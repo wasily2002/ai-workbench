@@ -100,20 +100,43 @@ docs/       项目总纲、API 索引、错误码、权限点、上线清单、�
 deploy/     部署脚本与反代示例   scripts/ 启动器、迁移、体检、打包
 ```
 
-## 八、已知边界
+## 八、界面预览
+
+工作台 9 个视图（截图目录 `docs/screenshots/`）：
+
+| 首页 | 文件 |
+| --- | --- |
+| ![首页](docs/screenshots/app-home.png) | ![文件](docs/screenshots/app-files.png) |
+
+| 搜索与 AI 问答 | 收件箱 |
+| --- | --- |
+| ![搜索](docs/screenshots/app-search.png) | ![收件箱](docs/screenshots/app-inbox.png) |
+
+| 世界 | 工单与 SLA |
+| --- | --- |
+| ![世界](docs/screenshots/app-worlds.png) | ![工单](docs/screenshots/app-tickets.png) |
+
+| 合规 | 用量与计费 |
+| --- | --- |
+| ![合规](docs/screenshots/app-compliance.png) | ![计费](docs/screenshots/app-billing.png) |
+
+HUD 驾驶舱与星图：`docs/screenshots/hud-index.png`、`docs/screenshots/hud-universe.png`、`docs/screenshots/hud-control.png`。
+
+## 九、已知边界
 
 - 技术存证（哈希、签名、时间戳）**不替代法律凭证**；涉及交易、发票、公证的业务须由持牌机构与律师复核。
 - 证据包校验只保证"内容未被篡改"，不保证内容本身的合法性。
 - 计费与支付当前为 mock 通道，未接真实支付网关。
 - 桌面入口为 Chromium 应用窗口，任务栏图标仍是浏览器图标；如需独立 exe 需 PyInstaller + pywebview 打包。
 
-## 九、路线图
+## 十、路线图
 
 - [ ] 真实支付渠道与对账
 - [ ] 检索重排与嵌入向量混合（当前为 BM25/FTS5 + 规则重排）
 - [ ] 独立桌面安装包（自带运行时与图标）
 - [ ] 多节点联邦的真实网络传输（当前本地回环验证）
 
-## 许可
+## 十一、许可
 
 内部评估阶段，暂未开放源码许可。如需商用授权请联系仓库所有者。
+
