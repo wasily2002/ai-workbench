@@ -4,6 +4,12 @@ from pathlib import Path
 
 MIG = Path("app/migrations")
 
+# Windows CI 默认 GBK/cp1252 控制台会把中文输出打成 UnicodeEncodeError，这里显式切 UTF-8。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 # 历史遗留的编号空洞：属于产品决策留白，不是漏文件。
 # 新增空洞时不要往这里加，应补齐迁移；这里仅登记既成事实。
 KNOWN_GAPS = {
