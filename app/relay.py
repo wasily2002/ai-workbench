@@ -132,16 +132,22 @@ async def in_world_event(request: Request,
     event = body.get("event") or {}
     eid = event.get("id")
     with get_conn() as conn:
+        # 去重键改成「同一来源节点 + 原始 hash」，因为本地会重新分配 seq/hash
+        remote_hash = event.get("hash") or ""
+        if remote_hash and conn.execute(
+                "SELECT 1 FROM world_events WHERE world_id=? AND prev_hash=? AND payload_json=? LIMIT 1",
+                (world_id, remote_hash, json.dumps(event.get("payload", {}), ensure_ascii=False))).fetchone():
+            return {"ok": True, "idempotent": True}
         if eid and conn.execute("SELECT id FROM world_events WHERE id=?", (eid,)).fetchone():
             return {"ok": True, "idempotent": True}
-        conn.execute(
-            """INSERT INTO world_events(world_id, event_type, payload_json, actor,
-               hash, prev_hash, origin_node) VALUES (?,?,?,?,?,?,?)""",
-            (world_id, event.get("event_type", "relayed"),
-             json.dumps(event.get("payload", {}), ensure_ascii=False),
-             event.get("actor"), event.get("hash"), event.get("prev_hash"), x_node_id))
+        from app.ledger import append_event
+        res = append_event(
+            conn, world_id, event.get("event_type", "relayed"),
+            {"payload": event.get("payload", {}), "relayed_from": x_node_id,
+             "remote_hash": remote_hash, "remote_prev": event.get("prev_hash")},
+            event.get("actor"))
         conn.commit()
-    return {"ok": True}
+    return {"ok": True, "seq": res["seq"], "hash": res["hash"]}
 
 
 @router.post("/api/relay/dht_announce")

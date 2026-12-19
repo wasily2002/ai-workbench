@@ -69,7 +69,7 @@
       <small class="sub" id="k-ledger-sub">可验证事件链 · world_events</small></div>
     <div class="card" style="grid-column:span 3"><h2>链头</h2>
       <div class="mono" id="k-ledger-head" style="font-size:12px;line-height:1.7;color:var(--muted)">—</div>
-      <small class="sub">逐行重算 sha256(prev_hash + body)；分叉检测看 seq 重复与多子节点</small></div>
+      <small class="sub">逐行重算 sha256(prev_hash + body) 并验 ES256 签名（谁写的）；分叉检测看 seq 重复与多子节点</small></div>
   </div>
 
   <!-- 世界占用 + 邻居延迟 -->
@@ -229,15 +229,19 @@ function renderWorldUsage() {
 function ledgerCell(l) {
   if (!l) return '<span class="hint">—</span>';
   const ok = l.ok;
+  const allSigned = l.events > 0 && l.unsigned === 0;
+  const sig = l.events === 0 ? "空链" : (allSigned ? "全部已签" : `未签 ${l.unsigned}`);
   return `<span class="badge ${ok ? "pub" : ""}" style="white-space:nowrap" title="${esc(l.error || "ok")}">${ok ? "✓ 已校验" : "✗ 异常"}</span>
-    <div class="hint mono" style="white-space:nowrap">${l.events} 条 ${esc(l.head || "")}</div>`;
+    <div class="hint mono" style="white-space:nowrap">${l.events} 条 · ${sig} ${esc(l.head || "")}</div>`;
 }
 
 function renderLedgerKpi(ws) {
   const total = ws.reduce((a, w) => a + ((w.ledger && w.ledger.events) || 0), 0);
+  const signed = ws.reduce((a, w) => a + ((w.ledger && w.ledger.signed) || 0), 0);
   const bad = ws.filter((w) => w.ledger && !w.ledger.ok).length;
   $("k-ledger").textContent = bad ? `${bad} 个异常` : "全部通过";
-  $("k-ledger-sub").textContent = `${ws.length} 个世界 · ${total} 条事件`;
+  $("k-ledger-sub").textContent =
+    `${ws.length} 个世界 · ${total} 条事件 · 已签 ${signed}${total > signed ? ` / 未签 ${total - signed}` : "（全部）"}`;
   const lines = ws.slice(0, 6).map((w) =>
     `${esc(short(w.world_id, 22))}  #${(w.ledger && w.ledger.events) || 0}  ${esc((w.ledger && w.ledger.head) || "")}`);
   $("k-ledger-head").innerHTML = lines.length ? lines.join("<br>") : "—";

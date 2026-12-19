@@ -26,6 +26,15 @@ from app.db import DB_PATH, get_conn, migration_status
 
 router = APIRouter()
 
+
+def _node_did() -> str | None:
+    """本节点身份；密钥不可用时不暴露，不影响节点契约其他部分。"""
+    try:
+        from app import node_identity
+        return node_identity.node_did()
+    except Exception:
+        return None
+
 PROTOCOL = "wb-node/1"
 STARTED_AT = datetime.now(timezone.utc).isoformat(timespec="seconds")
 CID_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -62,9 +71,11 @@ def node_info(request: Request, auth: dict = Depends(node_guard)):
     return {
         "protocol": PROTOCOL,
         "node_id": os.getenv("WORKBENCH_NODE_ID", "local"),
+        "did": _node_did(),
         "started_at": STARTED_AT,
         "endpoint": base,
         "capabilities": ["node/info", "node/peers", "node/fetch", "node/announce",
+                         "node/world/events", "node/world/verify",
                          "dht", "hud/overview"],
         "counts": counts,
         "schema": {"applied": len(st["applied"]),

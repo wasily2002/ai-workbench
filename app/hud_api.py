@@ -157,11 +157,14 @@ def overview(request: Request):
                 w["ledger"] = {
                     "ok": bool(v["ok"]) and not detect_forks(conn, w["world_id"]),
                     "events": v["count"],
+                    "signed": v.get("signed", 0),
+                    "unsigned": v.get("unsigned", 0),
                     "error": v["error"],
                     "head": (v["head_hash"] or "")[:12],
                 }
             except Exception as exc:
-                w["ledger"] = {"ok": False, "events": 0, "error": f"verify_failed:{exc}", "head": ""}
+                w["ledger"] = {"ok": False, "events": 0, "signed": 0, "unsigned": 0,
+                               "error": f"verify_failed:{exc}", "head": ""}
         peers = _peers(conn)
         migrations = _migrations(conn)
         disk = _disk(conn)

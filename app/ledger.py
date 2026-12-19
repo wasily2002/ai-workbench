@@ -25,6 +25,8 @@ import hashlib
 import json
 from typing import Iterable
 
+from app.db import get_conn
+
 GENESIS = "0" * 64
 CHAIN_VERSION = 2
 
@@ -62,13 +64,23 @@ def _head(conn, world_id: str) -> tuple[int, str]:
 
 def append_event(conn, world_id: str, event_type: str, payload, actor,
                  ts: str | None = None, did: str | None = None,
-                 signature: str | None = None) -> dict:
-    """追加一条事件并推进头指针。调用方负责 commit。"""
+                 signature: str | None = None, sign: bool = True) -> dict:
+    """追加一条事件并推进头指针。调用方负责 commit。
+
+    `sign=True` 时用本节点身份对 `(world_id, seq, hash)` 签名，落库 `did` + `signature`。
+    """
     seq0, prev = _head(conn, world_id)
     seq = seq0 + 1
     ts = ts or _utc_now()
     body_json = canonical_body(world_id, seq, event_type, payload, actor, ts)
     h = event_hash(prev, body_json)
+    if sign and not signature:
+        try:
+            from app import node_identity
+            signature = node_identity.sign_event(world_id, seq, h)
+            did = did or node_identity.node_did()
+        except Exception:
+            signature = None  # 密钥不可用不阻断写入，只是这条未背书
     conn.execute(
         "INSERT INTO world_events(world_id, event_type, payload_json, actor, hash, prev_hash, "
         "seq, body_json, signature, did, chain_version, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -80,12 +92,53 @@ def append_event(conn, world_id: str, event_type: str, payload, actor,
         "ON CONFLICT(world_id) DO UPDATE SET seq=excluded.seq, head_hash=excluded.head_hash, "
         "updated_at=excluded.updated_at",
         (world_id, seq, h))
-    return {"seq": seq, "hash": h, "prev_hash": prev, "body_json": body_json}
+    return {"seq": seq, "hash": h, "prev_hash": prev, "body_json": body_json,
+            "did": did, "signature": signature}
 
 
 def _utc_now() -> str:
     from datetime import datetime, timezone
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _jwk_of(did: str, own_did: str = "", own_jwk: dict | None = None) -> dict | None:
+    if not did:
+        return None
+    if own_did and did == own_did:
+        return own_jwk
+    try:
+        r = get_conn().execute(
+            "SELECT public_key_jwk FROM did_identities WHERE did=?", (did,)).fetchone()
+        return json.loads(r["public_key_jwk"]) if r else None
+    except Exception:
+        return None
+
+
+def _signer_jwks(items: list[dict]) -> dict:
+    """导出时带上签名者公钥：DID 自证，不需要对方事先登记。"""
+    out: dict[str, dict] = {}
+    dids = {r.get("did") for r in items if r.get("did")}
+    if not dids:
+        return out
+    try:
+        from app import node_identity
+        own = node_identity.node_did()
+        if own in dids:
+            out[own] = {"did": own, "public_key": node_identity.public_jwk()}
+    except Exception:
+        pass
+    rest = dids - set(out)
+    if rest:
+        try:
+            with_conn = [d for d in rest]
+            marks = ",".join("?" * len(with_conn))
+            for r in get_conn().execute(
+                    f"SELECT did, public_key_jwk FROM did_identities WHERE did IN ({marks})",
+                    tuple(with_conn)).fetchall():
+                out[r["did"]] = {"did": r["did"], "public_key": json.loads(r["public_key_jwk"])}
+        except Exception:
+            pass
+    return out
 
 
 def rows(conn, world_id: str, since_seq: int = 0, limit: int = 500) -> list[dict]:
@@ -100,10 +153,13 @@ def rows(conn, world_id: str, since_seq: int = 0, limit: int = 500) -> list[dict
 def export_chain(conn, world_id: str, since_seq: int = 0, limit: int = 500) -> dict:
     items = rows(conn, world_id, since_seq, limit)
     seq, head = _head(conn, world_id)
+    jwks = _signer_jwks(items)
     return {
         "world_id": world_id,
         "head": {"seq": seq, "hash": head},
         "chain_version": CHAIN_VERSION,
+        "signers": [{"did": d, "public_key": {k: j["public_key"][k] for k in ("crv", "kty", "x", "y")}}
+                    for d, j in jwks.items()],
         "events": [{
             "seq": r["seq"], "hash": r["hash"], "prev_hash": r["prev_hash"],
             "body_json": r["body_json"], "origin_node": r["origin_node"],
@@ -117,6 +173,8 @@ def verify_chain(conn, world_id: str) -> dict:
     """逐行重算。返回 ok/count/head_hash/broken_at/error。"""
     prev = GENESIS
     count = 0
+    signed = 0
+    unsigned = 0
     last_hash = GENESIS
     for r in rows(conn, world_id, 0, 1_000_000):
         count += 1
@@ -141,12 +199,22 @@ def verify_chain(conn, world_id: str) -> dict:
                 or body.get("world_id") != world_id
                 or str(body.get("ts")) != str(r["created_at"])):
             return _bad(world_id, count, last_hash, "body_column_mismatch")
+        if r["signature"]:
+            from app import node_identity
+            jwk = _jwk_of(r["did"], own_did=node_identity.node_did(),
+                          own_jwk=node_identity.public_jwk())
+            if not node_identity.verify_event(jwk, world_id, int(r["seq"]), r["hash"], r["signature"]):
+                return _bad(world_id, count, last_hash, "signature_invalid")
+            signed += 1
+        else:
+            unsigned += 1
         prev = r["hash"]
         last_hash = r["hash"]
     _seq, head = _head(conn, world_id)
     head_ok = head == last_hash
     return {
         "world_id": world_id, "ok": head_ok, "count": count,
+        "signed": signed, "unsigned": unsigned,
         "head_hash": last_hash, "head_seq": count,
         "error": None if head_ok else "head_pointer_mismatch",
         "chain_version": CHAIN_VERSION,
@@ -177,10 +245,32 @@ def detect_forks(conn, world_id: str) -> list[dict]:
     return forks
 
 
-def verify_remote(events: Iterable[dict], expected_head: str | None = None) -> dict:
-    """本地重算对端导出的链（不信任对方的 ok 结论）。"""
+def verify_remote(events: Iterable[dict], expected_head: str | None = None,
+                  signers: Iterable[dict] | None = None, strict: bool = False) -> dict:
+    """本地重算对端导出的链（不信任对方的 ok 结论）。
+
+    `signers`：[{did, public_key}]，来自导出体；DID 必须能由公钥派生，否则该签名不采信。
+    `strict=True` 时，未签名的行判定为失败（`unsigned_event`）。
+    """
+    had_signers = signers is not None
+    jwks: dict[str, dict] = {}
+    for sg in signers or []:
+        did, jwk = sg.get("did"), sg.get("public_key")
+        if not did or not isinstance(jwk, dict):
+            continue
+        try:
+            from app.did_auth import did_from_jwk
+            if did_from_jwk(jwk) != did:
+                continue  # 公钥与自称 DID 不符：不采信
+        except Exception:
+            continue
+        jwks[did] = jwk
+
+    from app import node_identity
     prev = GENESIS
     count = 0
+    signed = 0
+    unsigned = 0
     for e in events:
         count += 1
         if int(e.get("seq", 0)) != count:
@@ -189,10 +279,48 @@ def verify_remote(events: Iterable[dict], expected_head: str | None = None) -> d
             return {"ok": False, "count": count, "error": "prev_hash_mismatch"}
         if event_hash(prev, e.get("body_json") or "") != e.get("hash"):
             return {"ok": False, "count": count, "error": "hash_mismatch"}
+        sig, did = e.get("signature"), e.get("did")
+        if sig:
+            wid = e.get("world_id")
+            if not wid:
+                try:
+                    wid = json.loads(e.get("body_json") or "{}").get("world_id", "")
+                except Exception:
+                    wid = ""
+            # 对端给了 signers 就只认它列出的公钥（防"自带一把假公钥"）；
+            # 没给才回落到本地已知身份。
+            jwk = jwks.get(did) or (None if had_signers else _jwk_of(
+                did, node_identity.node_did(), node_identity.public_jwk()))
+            if not node_identity.verify_event(jwk, wid or "", count, e["hash"], sig):
+                return {"ok": False, "count": count, "error": "signature_invalid"}
+            signed += 1
+        else:
+            unsigned += 1
+            if strict:
+                return {"ok": False, "count": count, "error": "unsigned_event"}
         prev = e["hash"]
     if expected_head and prev != expected_head:
         return {"ok": False, "count": count, "error": "head_mismatch", "head_hash": prev}
-    return {"ok": True, "count": count, "head_hash": prev, "error": None}
+    return {"ok": True, "count": count, "signed": signed, "unsigned": unsigned,
+            "head_hash": prev, "error": None}
+
+
+def attest_unsigned(conn, world_id: str | None = None, dry_run: bool = False) -> dict:
+    """给已存在但未签名的行补本节点背书（签名不参与哈希，所以不改链）。"""
+    from app import node_identity
+    sql = "SELECT id, world_id, seq, hash FROM world_events WHERE signature IS NULL"
+    args: tuple = ()
+    if world_id:
+        sql += " AND world_id=?"
+        args = (world_id,)
+    rows_ = [r for r in conn.execute(sql, args).fetchall() if r["seq"] is not None]
+    did = node_identity.node_did()
+    for r in rows_:
+        sig = node_identity.sign_event(r["world_id"], int(r["seq"]), r["hash"])
+        if not dry_run:
+            conn.execute("UPDATE world_events SET signature=?, did=? WHERE id=?",
+                         (sig, did, r["id"]))
+    return {"attested": len(rows_), "did": did, "dry_run": dry_run}
 
 
 def backfill(conn, world_id: str | None = None, dry_run: bool = False) -> dict:
