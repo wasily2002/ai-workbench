@@ -106,6 +106,20 @@
 | GET | /api/oncall/current | 当前三级值班（登录即可读） |
 | GET/POST | /api/admin/reports · /{id}/resolve | 举报 |
 
+## 文件查看与 AI 整理（P7）
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | /api/files/{id}/raw | 原始字节（inline，带 `X-Content-SHA256`、RFC5987 中文名）；`?download=1` 转 attachment |
+| GET | /api/files/{id}/text | 已抽取正文（chunks 拼接，`limit` 默认 200000） |
+| GET | /api/files/{id}/view-plan | 只协商：`viewer/installed/enabled/needs_install/alternatives`，无副作用 |
+| POST | /api/files/{id}/view?auto_install=true | 缺查看器插件就装 + 授 `ui:mount` + 启用 |
+| GET | /plugin-assets/viewer_client.js | 查看器客户端渲染器（插件清单 `client_entry`） |
+| POST | /api/ai/organize/analyze | 只读扫描，返回带 `reason`/`confidence` 的整理建议 |
+| POST | /api/ai/organize/apply | 按勾选的 `decisions` 执行，`dry_run` 可预演；写 `ai_organize_runs` |
+| GET | /api/ai/organize/runs | 整理/自动装插件的可回溯历史（按租户隔离） |
+
+> 上线提醒：以上四个文件接口均按租户校验，**跨租户一律 404**；详见 `docs/FILE_VIEWER.md`、`docs/AI_ORGANIZE.md`。
+
 ## 同步与备份
 | 方法 | 路径 | 说明 |
 |---|---|---|

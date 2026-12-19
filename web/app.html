@@ -63,10 +63,47 @@ tr:hover td{background:#fafcff}
 footer{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);padding:6px 16px;font-size:11px;color:var(--muted);display:flex;gap:16px;z-index:10}
 #status-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#94a3b8;margin-right:4px}
 #status-dot.ok{background:var(--ok)}#status-dot.bad{background:var(--bad)}
-.toast{position:fixed;top:64px;right:16px;background:#fff;border:1px solid var(--line);border-left:3px solid var(--primary);padding:10px 14px;border-radius:8px;z-index:9999;font-size:13px;max-width:360px;box-shadow:0 4px 10px rgba(15,23,42,.06)}
+.toast{position:fixed;bottom:24px;right:16px;background:#fff;border:1px solid var(--line);border-left:3px solid var(--primary);padding:10px 14px;border-radius:8px;z-index:9999;font-size:13px;max-width:360px;box-shadow:0 4px 10px rgba(15,23,42,.06)}
 .toast.err{border-left-color:var(--bad)}
 .snippet{white-space:pre-wrap;color:#334155;font-size:12.5px;line-height:1.55;max-height:120px;overflow:hidden}
 @media(max-width:900px){aside{display:none}.grid2{grid-template-columns:1fr}}
+
+/* ---- 文件查看器（插件渲染区） ---- */
+.vw-wrap{margin-top:12px}
+.vw-head{display:flex;justify-content:space-between;align-items:center;gap:12px;
+  padding:10px 12px;border-bottom:1px solid var(--line);background:#f8fafc;border-radius:10px 10px 0 0}
+.vw-chip{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:999px;font-size:11px;
+  background:var(--primary-soft);color:var(--primary);border:1px solid #bfdbfe}
+.vw-actions{display:flex;gap:10px;align-items:center;font-size:12px}
+.vw-actions a{text-decoration:none}
+.vw-actions button{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:6px;padding:3px 10px;cursor:pointer;font-size:12px}
+.vw-actions button:hover{border-color:var(--primary);color:var(--primary)}
+.vw-body{max-height:60vh;overflow:auto;padding:12px}
+.vw-code pre{margin:0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+.vw-code .ln{display:inline-block;width:44px;color:#94a3b8;text-align:right;margin-right:12px;user-select:none}
+.vw-foot{color:var(--muted);font-size:11px;margin-top:8px}
+.vw-img img{max-width:100%;display:block;margin:0 auto}
+.vw-embed iframe{width:100%;height:60vh;border:0}
+.vw-media audio,.vw-media video{width:100%}
+.vw-sheet table{border-collapse:collapse;font-size:12px;min-width:100%}
+.vw-sheet th,.vw-sheet td{border:1px solid var(--line);padding:4px 8px;white-space:nowrap}
+.vw-sheet th{background:#f1f5f9;position:sticky;top:0}
+.vw-error{color:var(--bad);font-size:13px}
+.file-title{cursor:pointer;color:var(--primary)}
+.file-title:hover{text-decoration:underline}
+
+/* ---- AI 整理 ---- */
+.org-list{display:flex;flex-direction:column;gap:8px;margin-top:10px;max-height:52vh;overflow:auto}
+.org-item{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fff}
+/* 全局 input{width:100%} 会把复选框撑满，这里显式收窄 */
+.org-item>input[type=checkbox]{flex:0 0 15px;width:15px;height:15px;margin:3px 0 0;accent-color:var(--primary);cursor:pointer}
+.org-item .meta{flex:1;min-width:0}
+.org-kind{display:inline-block;font-size:11px;padding:1px 8px;border-radius:999px;background:#f1f5f9;color:var(--muted);margin-right:6px}
+.org-kind.medium{background:#fff7ed;color:#c2410c}
+.org-reason{font-size:12.5px;color:var(--ink);margin-top:4px}
+.org-titles{font-size:11.5px;color:var(--muted);margin-top:2px;word-break:break-all}
+.org-conf{font-size:11px;color:var(--muted);margin-top:4px}
+.org-empty{color:var(--muted);padding:12px 0}
 </style>
 </head>
 <body>
@@ -101,6 +138,7 @@ footer{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px sol
   <span id="status-schema">迁移 -</span>
   <span id="status-user"></span>
 </footer>
+<script src="/plugin-assets/viewer_client.js"></script>
 <script src="/static/config.js"></script>
 <script>
 /* ---------------- 基础 ---------------- */
@@ -239,6 +277,7 @@ VIEWS.files = async (main) => {
         <div class="row between">
           <h2 style="margin:0">${showTrash?'回收站':'文件'}（${list.length}）</h2>
           <div class="row">
+            <button id="btn-ai" title="AI 扫描重复/未归类/命名不规范等问题，先出建议再执行">AI 整理</button>
             <button class="ghost" id="btn-trash">${showTrash?'返回文件':'回收站'}</button>
           </div>
         </div>
@@ -253,15 +292,17 @@ VIEWS.files = async (main) => {
           <button class="ghost" id="btn-import">按路径导入</button>
           <button class="ghost" id="btn-scan">扫描目录</button>
         </div>`}
-        ${list.length ? `<table><thead><tr><th>标题</th><th>类型</th><th>来源</th><th>时间</th><th style="width:200px">操作</th></tr></thead><tbody>
+        <div id="viewer" class="card vw-wrap" style="display:none"></div>
+        <div id="org-panel"></div>
+        ${list.length ? `<table><thead><tr><th>标题</th><th>类型</th><th>来源</th><th>时间</th><th style="width:220px">操作</th></tr></thead><tbody>
           ${list.map(f=>`<tr>
-            <td>${esc(f.title)}</td>
+            <td><span class="file-title" data-file="${f.id}" title="点开预览">${esc(f.title)}</span></td>
             <td class="muted mono">${esc(f.mime||'-')}</td>
             <td><span class="badge">${esc(f.source_type||'-')}</span></td>
             <td class="muted">${dt(f.created_at||f.deleted_at)}</td>
             <td>${showTrash
               ? `<button class="ghost" data-restore="${f.id}">恢复</button>`
-              : `<button class="ghost" data-tag="${f.id}">标签</button><button class="danger" data-del="${f.id}">删除</button>`}</td>
+              : `<button class="ghost" data-file="${f.id}">打开</button><button class="ghost" data-tag="${f.id}">标签</button><button class="danger" data-del="${f.id}">删除</button>`}</td>
           </tr>`).join('')}
         </tbody></table>` : `<p class="muted">${showTrash?'回收站是空的。':'还没有文件。'}</p>`}
       </div>`;
@@ -308,6 +349,107 @@ VIEWS.files = async (main) => {
         await api('/api/files/'+b.dataset.tag+'/tags', {method:'POST', body:{name}});
         toast('已打标签：'+name); } catch(e){ toast(e.message,true); }
     });
+
+    /* ---- 点开文件：AI 判断查看器 → 缺插件自动装 → 插件渲染 ---- */
+    async function openFile(id, titleHint){
+      const box = document.getElementById('viewer');
+      const panel = document.getElementById('org-panel');
+      if (panel) panel.innerHTML = '';
+      box.style.display = 'block';
+      box.innerHTML = `<div class="vw-head"><b>${esc(titleHint||'')}</b>
+        <span class="vw-chip">AI 正在判断查看方式…</span></div>`;
+      box.scrollIntoView({behavior:'smooth', block:'nearest'});
+      try {
+        const plan = await api('/api/files/'+id+'/view', {method:'POST'});
+        if (!plan.ok || !plan.viewer){
+          box.innerHTML = `<div class="vw-head"><b>${esc(titleHint||'')}</b></div>
+            <div class="vw-body vw-error">该格式暂无可用的查看插件：
+              ${esc((plan.file&&plan.file.mime)||'未知 MIME')}。可下载后本地打开。</div>`;
+          return;
+        }
+        if (plan.auto_installed && plan.install && plan.install.actions && plan.install.actions.length){
+          toast(`AI 判断需要「${plan.viewer.name}」，已自动安装并启用`);
+        }
+        const el = document.createElement('div');
+        box.innerHTML = '';
+        box.appendChild(el);
+        window.WBViewer.mount(el, {
+          mode: plan.viewer.mode,
+          pluginName: plan.viewer.name + ' · 置信度 ' + Math.round((plan.viewer.confidence||0)*100) + '%',
+          title: plan.file.title,
+          fileId: plan.file.id,
+          mime: plan.file.mime,
+          rawUrl: plan.raw_url,
+          downloadUrl: plan.download_url,
+          onClose: ()=>{ box.style.display='none'; box.innerHTML=''; },
+        });
+      } catch(e){ box.innerHTML = `<div class="vw-body vw-error">打开失败：${esc(e.message)}</div>`; }
+    }
+    main.querySelectorAll('[data-file]').forEach(b=>b.onclick = (e)=>{
+      e.preventDefault();
+      const rowTitle = b.closest('tr');
+      openFile(b.dataset.file, rowTitle ? rowTitle.textContent.trim().split('\n')[0] : b.textContent.trim());
+    });
+
+    /* ---- AI 整理：先建议，勾选后执行 ---- */
+    const aiBtn = document.getElementById('btn-ai');
+    if (aiBtn) aiBtn.onclick = async ()=>{
+      aiBtn.disabled = true; aiBtn.textContent = 'AI 扫描中…';
+      try {
+        const res = await api('/api/ai/organize/analyze', {method:'POST', body:{limit:400}});
+        renderOrganize(res);
+      } catch(e){ toast(e.message, true); }
+      aiBtn.disabled = false; aiBtn.textContent = 'AI 整理';
+    };
+
+    function renderOrganize(res){
+      const box = document.getElementById('org-panel');
+      const issues = res.issues || [];
+      const kindName = {
+        duplicate_content:'重复内容', orphan:'未归类', untidy_title:'命名不规范',
+        missing_mime:'类型缺失', untagged:'缺标签', stale_draft:'长期未用'
+      };
+      if (!issues.length){
+        box.innerHTML = `<div class="card" style="margin-top:12px"><b>AI 整理</b>
+          <div class="org-empty">扫描 ${res.scanned} 个文件，没有发现需要整理的问题。</div></div>`;
+        return;
+      }
+      box.innerHTML = `<div class="card" style="margin-top:12px">
+        <div class="row between"><b>AI 整理建议（扫描 ${res.scanned} 个文件，${issues.length} 条）</b>
+          <div class="row"><button class="ghost" id="org-all">全选</button>
+            <button id="org-apply">执行选中（${issues.length}）</button></div></div>
+        <div class="org-list">${issues.map(it=>`
+          <label class="org-item">
+            <input type="checkbox" data-iss="${esc(it.id)}" checked>
+            <div class="meta">
+              <span class="org-kind ${esc(it.severity||'low')}">${esc(kindName[it.kind]||it.kind)}</span>
+              <span class="muted" style="font-size:11px">置信度 ${Math.round((it.confidence||0)*100)}%</span>
+              <div class="org-reason">${esc(it.reason)}</div>
+              <div class="org-titles">${esc((it.titles||[]).slice(0,4).join(' · '))}</div>
+            </div>
+          </label>`).join('')}</div>
+        <div class="muted" style="font-size:11px;margin-top:8px">
+          动作可逆：删除为软删除（回收站可恢复）、标签可移除、标题可改回。</div>
+      </div>`;
+      const all = box.querySelector('#org-all');
+      all.onclick = ()=>{
+        const boxes = [...box.querySelectorAll('[data-iss]')];
+        const on = boxes.some(b=>!b.checked);
+        boxes.forEach(b=> b.checked = on);
+      };
+      box.querySelector('#org-apply').onclick = async ()=>{
+        const picked = new Set([...box.querySelectorAll('[data-iss]')].filter(b=>b.checked).map(b=>b.dataset.iss));
+        const decisions = issues.filter(it=>picked.has(it.id)).map(it=>({action: it.action}));
+        if (!decisions.length) return toast('先勾选要执行的建议', true);
+        if (!confirm(`执行 ${decisions.length} 条整理动作？`)) return;
+        try {
+          const r = await api('/api/ai/organize/apply', {method:'POST', body:{decisions}});
+          toast(`已执行 ${r.applied}/${r.requested} 条`);
+          box.innerHTML = '';
+          render();
+        } catch(e){ toast(e.message, true); }
+      };
+    }
   }
   async function upload(files){
     if (!files.length) return;

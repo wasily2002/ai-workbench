@@ -108,6 +108,13 @@ def ensure_builtins(conn):
             register_manifest(conn, mod.MANIFEST, source="builtin")
         except Exception as e:
             logger.warning("builtin plugin register failed %s: %s", mod.__name__, e)
+    # 查看器插件（view.pdf / view.image / ...）：点开文件时按需安装
+    try:
+        from app.viewer import ensure_viewer_plugins
+        ensure_viewer_plugins(conn)
+        conn.commit()
+    except Exception as e:
+        logger.warning("viewer plugin register failed: %s", e)
 
 
 def _plugin_row(conn, plugin_id, version=None):
