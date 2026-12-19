@@ -90,22 +90,46 @@ $ProfileDir = Join-Path $env:LOCALAPPDATA "AIWorkbench\browser"
 
 if ($browser) {
     New-Item -ItemType Directory -Force -Path $ProfileDir | Out-Null
-    # 登录/入口窗口做成贴身面板大小并居中，避免大窗口里空一大片
-    $w, $h = 1000, 620
-    $x, $y = 180, 120
+    # 窗口大小/位置由 window_geometry.ps1 接管：可拖边框缩放、可最大化，并记住上次几何。
+    # 这里只给一个首次启动的默认尺寸（登录面板贴身的 1000x620 会显得太挤，默认给 1100x760）。
+    $w, $h = 1100, 760
+    $gx = $null; $gy = $null; $gmax = $false
+    $GeoFile = Join-Path $env:LOCALAPPDATA "AIWorkbench\window.json"
     try {
         Add-Type -AssemblyName System.Windows.Forms
-        $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-        $x = [int](($b.Width - $w) / 2); $y = [int](($b.Height - $h) / 2)
+        $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        if (Test-Path $GeoFile) {
+            # 记住上次的位置/大小：直接把 Windows 坐标交给 Chrome，避免“先开再挪”的竞态
+            $g = Get-Content $GeoFile -Raw | ConvertFrom-Json
+            $w = [Math]::Max(640, [Math]::Min([int]$g.w, $wa.Width))
+            $h = [Math]::Max(480, [Math]::Min([int]$g.h, $wa.Height))
+            $gx = [Math]::Min([Math]::Max([int]$g.x, $wa.X), $wa.X + $wa.Width - $w)
+            $gy = [Math]::Min([Math]::Max([int]$g.y, $wa.Y), $wa.Y + $wa.Height - $h)
+            $gmax = [bool]$g.max
+        } else {
+            if ($wa.Width -lt 1100 -or $wa.Height -lt 760) { $w = [int]($wa.Width * 0.9); $h = [int]($wa.Height * 0.9) }
+            $gx = $wa.X + [int](($wa.Width - $w) / 2)
+            $gy = $wa.Y + [int](($wa.Height - $h) / 2)
+        }
     } catch { }
-    $chrome = Start-Process -FilePath $browser -ArgumentList @(
+    $chromeArgs = @(
         "--app=$AppUrl",
         "--user-data-dir=$ProfileDir",
         "--window-size=$w,$h",
-        "--window-position=$x,$y",
         "--no-first-run",
         "--no-default-browser-check"
-    ) -PassThru
+    )
+    if ($null -ne $gx) { $chromeArgs += "--window-position=$gx,$gy" }
+    if ($gmax) { $chromeArgs += "--start-maximized" }
+    $chrome = Start-Process -FilePath $browser -ArgumentList $chromeArgs -PassThru
+    # 窗口几何守护：应用上次位置/大小、补 WS_THICKFRAME（可拖边缩放）与最大化按钮、持续记忆
+    try {
+        Start-Process -FilePath "powershell" -ArgumentList @(
+            "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
+            "-File", (Join-Path $PSScriptRoot "window_geometry.ps1"),
+            "-ProfileDir", "$ProfileDir"
+        ) -WindowStyle Hidden
+    } catch { }
     # 页面上的 ✕ 通过本机回环服务关闭整个应用窗口（浏览器不允许脚本关自己以外的窗口）
     try {
         Start-Process -FilePath "powershell" -ArgumentList @(
