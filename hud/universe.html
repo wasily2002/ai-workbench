@@ -440,7 +440,7 @@
         const act = b.dataset.act;
         if (act === 'interact') interact();
         else if (act === 'warp') warpToLocked();
-        else if (act === 'library') location.href = `/hud/world.html?world_id=${encodeURIComponent(t.world_id)}`;
+        else if (act === 'library') location.href = `/hud/${t.isDefault ? 'planet' : 'world'}.html?world_id=${encodeURIComponent(t.world_id)}`;
         else unlock();
       };
     });
@@ -562,7 +562,7 @@
       if (hit && hit.kind === 'world' && hit.isDefault) {
         // 自己的星球 = 图书馆：点击直接进入
         addEvent('图书馆', `进入 ${hit.name}`);
-        location.href = `/hud/world.html?world_id=${encodeURIComponent(hit.world_id)}`;
+        location.href = `/hud/${hit.isDefault ? 'planet' : 'world'}.html?world_id=${encodeURIComponent(hit.world_id)}`;
         return;
       }
       if (hit) lockTarget(hit); else if (lockId) unlock();

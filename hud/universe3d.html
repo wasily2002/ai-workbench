@@ -804,7 +804,7 @@
       const a = b.dataset.act;
       if (a === 'interact') interact();
       else if (a === 'warp') warpToLocked();
-      else if (a === 'library') location.href = `/hud/world.html?world_id=${encodeURIComponent(t.data.world_id)}`;
+      else if (a === 'library') location.href = `/hud/${t.data.isDefault ? 'planet' : 'world'}.html?world_id=${encodeURIComponent(t.data.world_id)}`;
       else { lockId = null; $('lockBar').classList.remove('show'); $('detailBody').className = 'muted'; $('detailBody').textContent = '点击星体或空间站锁定目标。'; }
     });
   }
@@ -812,7 +812,7 @@
     const t = lockId ? byId.get(lockId) : null;
     if (!t) { toast('先锁定一个目标'); return; }
     if (t.kind === 'world') {
-      if (t.isDefault) { location.href = `/hud/world.html?world_id=${encodeURIComponent(t.data.world_id)}`; return; }
+      if (t.isDefault) { location.href = `/hud/planet.html?world_id=${encodeURIComponent(t.data.world_id)}`; return; }
       addEvent('接入', `已接入世界 ${t.name}`);
       toast(`接入 ${t.name}`);
     } else if (t.kind === 'node') {
@@ -1050,7 +1050,7 @@
   addEventListener('mouseup', e => {
     if (dragging && !dragMoved) {
       const hit = pick(e.clientX, e.clientY);
-      if (hit && hit.isDefault) { location.href = `/hud/world.html?world_id=${encodeURIComponent(hit.data.world_id)}`; return; }
+      if (hit && hit.isDefault) { location.href = `/hud/planet.html?world_id=${encodeURIComponent(hit.data.world_id)}`; return; }
       if (hit) lockTarget(hit);
     }
     dragging = false;

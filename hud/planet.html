@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Workbench · 我的星球</title>
+<style>
+  :root{
+    --bg:#02040a; --panel:rgba(6,12,26,.82); --border:rgba(96,165,250,.22);
+    --text:#dbeafe; --muted:#7c93b8; --cyan:#38bdf8; --amber:#fbbf24; --violet:#a78bfa; --green:#34d399;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);
+    font:14px/1.55 "Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif;user-select:none}
+  #scene{position:fixed;inset:0;display:block;cursor:grab}
+  .topbar{position:fixed;top:0;left:0;right:0;height:52px;z-index:20;display:flex;align-items:center;justify-content:space-between;
+    padding:0 18px;background:linear-gradient(180deg,rgba(4,9,20,.94),rgba(4,9,20,.45));backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+  .brand{font-weight:700}.brand b{color:var(--cyan)}
+  .top-right{display:flex;align-items:center;gap:10px}
+  .nav a{color:var(--muted);text-decoration:none;padding:6px 10px;border-radius:8px;font-size:12.5px}
+  .nav a:hover{color:#fff}
+  .nav a.active{color:#fff;background:rgba(59,130,246,.24);border:1px solid rgba(96,165,250,.35)}
+  .top-actions{display:flex;gap:8px}
+  .btn{display:inline-block;padding:6px 11px;border-radius:8px;border:1px solid rgba(96,165,250,.35);background:rgba(59,130,246,.16);
+    color:#dbeafe;font-size:12.5px;text-decoration:none;cursor:pointer}
+  .btn:hover{background:rgba(59,130,246,.32)}
+  .hud{position:fixed;inset:0;z-index:10;pointer-events:none}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;backdrop-filter:blur(9px);
+    box-shadow:0 10px 30px rgba(0,0,0,.42)}
+  .worldcard{position:absolute;top:68px;left:16px;width:268px;padding:12px 14px}
+  .worldcard h3{margin:0 0 2px;font-size:15px;color:#e0f2fe}
+  .worldcard .sub{font-size:11.5px;color:var(--muted);display:flex;gap:8px;flex-wrap:wrap}
+  .badge{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(96,165,250,.3);color:#bfdbfe;background:rgba(30,64,175,.18)}
+  .legend{display:flex;flex-wrap:wrap;gap:10px;margin-top:9px;font-size:11px;color:var(--muted)}
+  .legend i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px}
+  .missions{position:absolute;left:16px;bottom:222px;width:268px;padding:10px 14px}
+  .missions h4{margin:0 0 6px;font-size:12px;color:#93c5fd}
+  .mission{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted);padding:2px 0}
+  .mission .dot{width:6px;height:6px;border-radius:50%;background:#475569}
+  .mission.done{color:#6ee7b7}.mission.done .dot{background:var(--green)}
+  .minimap-wrap{position:absolute;left:16px;bottom:16px;width:212px;padding:8px}
+  #minimap{display:block;margin:0 auto}
+  .minimap-title{text-align:center;font-size:10px;color:var(--muted);letter-spacing:1.5px;margin-top:2px}
+  .status{position:absolute;right:16px;bottom:16px;width:236px;padding:11px 14px;font-size:12px}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:3px 0}
+  .row .k{color:var(--muted)}
+  .bar{flex:1;height:7px;border-radius:999px;background:rgba(30,41,59,.9);border:1px solid rgba(96,165,250,.18);overflow:hidden;margin-left:10px}
+  .bar i{display:block;height:100%;background:linear-gradient(90deg,#38bdf8,#22d3ee)}
+  .prompt{position:absolute;left:50%;bottom:88px;transform:translateX(-50%);padding:7px 16px;border-radius:999px;
+    background:rgba(6,12,26,.9);border:1px solid rgba(96,165,250,.4);font-size:12.5px;opacity:0;transition:.15s;pointer-events:none;white-space:nowrap}
+  .prompt.show{opacity:1}
+  .prompt .muted{color:var(--muted)}
+  .hint{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);font-size:11px;color:var(--muted);pointer-events:none;white-space:nowrap}
+  .hint b{color:#bfdbfe}
+  kbd{font:11px ui-monospace,monospace;background:rgba(15,23,42,.95);border:1px solid rgba(96,165,250,.35);border-radius:4px;padding:1px 5px;color:#bfdbfe}
+  .detail-panel{position:absolute;top:68px;right:16px;bottom:16px;width:376px;padding:14px 16px;display:flex;flex-direction:column;
+    transform:translateX(calc(100% + 24px));transition:transform .22s ease;pointer-events:auto;z-index:15}
+  .detail-panel.open{transform:none}
+  .dp-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:8px}
+  .dp-head h3{margin:0;font-size:15px}
+  .dp-head .kind{font-size:11px;color:var(--muted)}
+  .icon-btn{background:transparent;border:1px solid rgba(96,165,250,.3);color:#bfdbfe;border-radius:8px;width:26px;height:26px;cursor:pointer;line-height:1}
+  .dp-body{overflow:auto;font-size:12.5px}
+  .kv{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px dashed rgba(96,165,250,.12)}
+  .kv span{color:var(--muted)}.kv b{text-align:right;word-break:break-all;font-weight:500}
+  .section-title{margin:12px 0 6px;font-size:11.5px;color:#93c5fd}
+  .file-row{display:flex;align-items:center;gap:7px;padding:4px 0;font-size:12px}
+  .file-row .dot{width:7px;height:7px;border-radius:50%;flex:none}
+  .file-row .dot.tower{background:#38bdf8}.file-row .dot.datacenter{background:#fbbf24}.file-row .dot.gallery{background:#c4b5fd}
+  .file-row .fname{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .file-row .fmime{color:var(--muted);font-size:10.5px}
+  .panel-actions{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap}
+  .search-box{display:flex;gap:6px;margin-top:12px}
+  .search-box input{flex:1;background:rgba(15,23,42,.9);border:1px solid rgba(96,165,250,.3);border-radius:8px;
+    color:#e0f2fe;padding:6px 9px;font-size:12px;outline:none}
+  .search-box input:focus{border-color:rgba(56,189,248,.7)}
+  .hit{padding:6px 0;border-bottom:1px dashed rgba(96,165,250,.12);font-size:12px}
+  .hit-title{color:#bfdbfe;margin-bottom:2px}
+  .hit-snippet{color:var(--muted);font-size:11px}
+  .muted{color:var(--muted)}
+  .err{position:fixed;top:70px;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:10px;
+    background:rgba(127,29,29,.9);border:1px solid rgba(248,113,113,.5);font-size:13px;display:none;z-index:40}
+  .loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:30;
+    background:radial-gradient(circle at 50% 40%,#081426,#02040a 70%);font-size:13px;color:#93c5fd}
+  .loading.hide{display:none}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<header class="topbar">
+  <div class="brand">AI Workbench · <b>我的星球</b></div>
+  <div class="top-right">
+    <span id="chipWorld" class="badge">解析世界…</span>
+    <nav class="nav">
+      <a href="/hud/index.html">驾驶舱</a>
+      <a href="/hud/universe.html">星图</a>
+      <a href="/hud/planet.html" class="active">我的星球</a>
+      <a href="/hud/world.html">图书馆</a>
+      <a href="/static/app.html">工作台</a>
+    </nav>
+    <div class="top-actions">
+      <a class="btn" href="/hud/universe.html">返回星图</a>
+      <a class="btn" href="/static/app.html">返回工作台</a>
+    </div>
+  </div>
+</header>
+
+<div class="hud">
+  <section class="panel worldcard">
+    <h3 id="worldName">我的星球</h3>
+    <div class="sub">
+      <span id="worldTenant">—</span>
+      <span id="worldStats">—</span>
+      <span id="worldVis">—</span>
+    </div>
+    <div class="legend">
+      <span><i style="background:#38bdf8"></i>图书馆塔</span>
+      <span><i style="background:#fbbf24"></i>数据中心</span>
+      <span><i style="background:#c4b5fd"></i>展馆</span>
+      <span><i style="background:#fde68a"></i>城市核心</span>
+    </div>
+  </section>
+
+  <section class="panel missions">
+    <h4>本星球任务</h4>
+    <div id="missionList"></div>
+  </section>
+
+  <div class="panel minimap-wrap">
+    <canvas id="minimap"></canvas>
+    <div class="minimap-title">城市雷达</div>
+  </div>
+
+  <section class="panel status">
+    <div class="row"><span class="k">速度</span><span id="speedVal">0 km/h</span></div>
+    <div class="row"><span class="k">能量</span><div class="bar"><i id="energyBar"></i></div></div>
+    <div class="row"><span class="k">系统警报</span><span id="alertVal">0 星</span></div>
+    <div class="row"><span class="k">坐标</span><span id="coordVal" class="muted">0 , 0</span></div>
+  </section>
+
+  <div class="prompt" id="prompt"></div>
+  <div class="hint"><b>WASD</b> 移动 · <b>Shift</b> 加速 · <b>空格</b> 刹车 · 拖拽转视角 · 滚轮缩放 · <kbd>E</kbd> 交互</div>
+</div>
+
+<aside class="panel detail-panel" id="panel">
+  <div class="dp-head">
+    <div>
+      <h3 id="panelTitle">建筑</h3>
+      <div class="kind" id="panelKind"></div>
+    </div>
+    <button class="icon-btn" id="btnClosePanel" title="关闭">×</button>
+  </div>
+  <div class="dp-body">
+    <div id="panelBody"></div>
+    <div class="search-box">
+      <input id="searchInput" placeholder="搜索本世界（关键词）" />
+      <button class="btn" id="btnSearch">搜索</button>
+    </div>
+    <div id="searchResults"></div>
+  </div>
+</aside>
+
+<div class="loading" id="loading">正在生成星球表面…</div>
+<div class="err" id="err"></div>
+
+<script src="/static/vendor/three.min.js"></script>
+<script type="module">
+import { createScene } from '/hud/js/planet/scene.js';
+import { buildTerrain } from '/hud/js/planet/terrain.js';
+import { buildCity } from '/hud/js/planet/city.js';
+import { Player } from '/hud/js/planet/player.js';
+import { Hud } from '/hud/js/planet/hud.js';
+import * as api from '/hud/js/planet/api.js';
+
+const $ = id => document.getElementById(id);
+
+async function boot() {
+  let worldId = null;
+  try { worldId = await api.resolveWorldId(); } catch (e) { /* 下面统一提示 */ }
+  if (!worldId) {
+    $('loading').classList.add('hide');
+    $('err').style.display = 'block';
+    $('err').textContent = '没有找到默认图书馆世界，请从星图进入，或在 URL 上带 ?world_id=';
+    return;
+  }
+  $('chipWorld').textContent = worldId;
+
+  const lib = await api.getLibrary(worldId).catch(() => null);
+  const world = lib?.world || { world_id: worldId, name: '我的星球' };
+  const stats = lib?.stats || {};
+  const files = await api.getLibraryFiles(worldId);
+
+  const app3d = createScene($('scene'));
+  const scene = app3d.scene;
+  const camera = app3d.camera;
+  buildTerrain(scene);
+  const { buildings } = buildCity(scene, files, world);
+  const player = new Player(scene);
+
+  const hud = new Hud({ world, worldId, files, buildings, player, stats });
+  hud.setNearest(null);
+  $('loading').classList.add('hide');
+
+  const sizeLabel = (sp, d) => {
+    if (!sp || !sp.userData.bw) return;
+    const wpp = (1.1547 * Math.max(d, 1)) / innerHeight;
+    const s = wpp * 0.5;
+    sp.scale.set(sp.userData.bw * s, sp.userData.bh * s, 1);
+  };
+
+  let nearestId = null;
+  app3d.onFrame((dt) => {
+    player.update(dt, buildings.filter(b => b.kind !== 'core' || true), camera);
+
+    // 最近可交互建筑
+    let best = null, bestD = Infinity;
+    for (const b of buildings) {
+      const d = Math.hypot(player.pos.x - b.position.x, player.pos.z - b.position.z);
+      if (d < b.radius + 11 && d < bestD) { best = b; bestD = d; }
+    }
+    if ((best?.id || null) !== nearestId) { nearestId = best?.id || null; hud.setNearest(best); }
+
+    // 标签：近处显示，远处淡出；核心常显
+    for (const b of buildings) {
+      if (!b.label) continue;
+      const d = camera.position.distanceTo(b.label.position);
+      const near = d < 190 || b.kind === 'core';
+      b.label.visible = near;
+      if (near) sizeLabel(b.label, d);
+    }
+    hud.update(player);
+    $('coordVal').textContent = `${Math.round(player.pos.x)} , ${Math.round(player.pos.z)}`;
+  });
+
+  // 供验收脚本读取
+  window.__planet = {
+    worldId, world, files, buildings, player, hud, camera, scene,
+    ready: true,
+    nearest: () => (nearestId ? buildings.find(b => b.id === nearestId) : null),
+    teleport(x, z) { player.pos.set(x, 0, z); player.vel.set(0, 0, 0); },
+  };
+}
+
+boot().catch(e => {
+  console.error(e);
+  $('loading').classList.add('hide');
+  $('err').style.display = 'block';
+  $('err').textContent = '星球加载失败：' + (e && e.message ? e.message : e);
+});
+</script>
+</body>
+</html>
