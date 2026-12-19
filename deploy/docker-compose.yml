@@ -1,0 +1,33 @@
+services:
+  workbench:
+    build: ..
+    image: ai-workbench:local
+    command: python -m app.main
+    environment:
+      - WORKBENCH_WORKSPACE=/data
+      - WORKBENCH_API_PORT=8000
+    volumes:
+      - workbench-data:/data
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    depends_on: [workbench]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "9090:9090"
+
+volumes:
+  workbench-data:

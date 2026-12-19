@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Workbench</title>
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="theme-color" content="#2563eb">
+<style>
+:root{--bg:#f6f8fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--primary:#2563eb;--primary-soft:#eff6ff}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink)}
+header{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;padding:14px 20px;display:flex;align-items:center;gap:16px}
+header h1{margin:0;font-size:16px;font-weight:700}
+header .search{flex:1;max-width:400px}
+header .search input{width:100%;padding:8px 12px;border-radius:8px;border:none;font-size:13px}
+header nav a{color:#fff;text-decoration:none;font-size:13px;padding:6px 10px;border-radius:6px}
+header nav a:hover{background:rgba(255,255,255,0.15)}
+.layout{display:flex;min-height:calc(100vh - 48px)}
+aside{width:180px;background:#fff;border-right:1px solid var(--line);padding:12px}
+aside a{display:block;padding:8px 10px;border-radius:6px;color:var(--ink);text-decoration:none;font-size:13px;margin-bottom:4px}
+aside a:hover,aside a.active{background:var(--primary-soft);color:var(--primary)}
+main{flex:1;padding:20px;overflow:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+.card h2{margin:0 0 12px;font-size:14px;color:var(--muted);font-weight:600;text-transform:uppercase}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.kpi{padding:14px;background:#fff;border:1px solid var(--line);border-radius:8px}
+.kpi .num{font-size:24px;font-weight:700;color:var(--primary)}
+.kpi .lbl{font-size:12px;color:var(--muted);margin-top:4px}
+footer{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);padding:6px 16px;font-size:11px;color:var(--muted);display:flex;gap:16px}
+#status-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#94a3b8;margin-right:4px}
+#status-dot.ok{background:#10b981}#status-dot.bad{background:#ef4444}
+.toast{position:fixed;top:12px;right:12px;background:#fffbe6;border:1px solid #f59e0b;padding:10px 14px;border-radius:8px;z-index:9999;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>AI Workbench</h1>
+  <div class="search"><input id="global-search" placeholder="搜索知识库… (Enter)"/></div>
+  <nav>
+    <a href="/static/status.html">状态</a>
+    <a href="/static/admin.html">后台</a>
+    <a href="/static/login.html" onclick="logout();return false;">退出</a>
+  </nav>
+</header>
+<div class="layout">
+  <aside id="nav">
+    <a href="#home" class="active" data-view="home">首页</a>
+    <a href="#search" data-view="search">搜索 / AI</a>
+    <a href="#worlds" data-view="worlds">世界</a>
+    <a href="#license" data-view="license">授权</a>
+    <a href="#compliance" data-view="compliance">合规</a>
+    <a href="#tasks" data-view="tasks">任务</a>
+    <a href="#settings" data-view="settings">设置</a>
+  </aside>
+  <main id="main"><div id="view-home"></div></main>
+</div>
+<footer>
+  <span><span id="status-dot"></span><span id="status-text">检查中</span></span>
+  <span id="status-files">-</span>
+  <span id="status-chunks">-</span>
+  <span id="status-schema">-</span>
+</footer>
+<script src="/static/config.js"></script>
+<script>
+function authHeaders(){
+  const bearer = localStorage.getItem('wb_token');
+  const lan = localStorage.getItem('wb_lan_token') || new URLSearchParams(location.search).get('token');
+  const h = {'Content-Type':'application/json'};
+  if (bearer) h['Authorization'] = 'Bearer ' + bearer;
+  if (lan) h['X-Workbench-Token'] = lan;
+  return h;
+}
+async function api(url, opts={}){
+  const r = await fetch(url, {...opts, headers:{...authHeaders(), ...(opts.headers||{})}});
+  if (r.status===401){
+    if (!localStorage.getItem('wb_token')) location.href='/static/login.html?next='+encodeURIComponent(location.pathname);
+    throw new Error('401');
+  }
+  if (r.status===202){
+    const j = await r.json().catch(()=>({}));
+    showToast('需要审批：' + (j.detail||'high risk'));
+    throw new Error('202');
+  }
+  if (!r.ok) throw new Error(r.status+' '+r.statusText);
+  return r.json();
+}
+function showToast(msg, ms=4000){
+  const t = document.createElement('div'); t.className='toast'; t.textContent=msg;
+  document.body.appendChild(t); setTimeout(()=>t.remove(), ms);
+}
+function logout(){ localStorage.removeItem('wb_token'); location.href='/static/login.html'; }
+document.getElementById('global-search').addEventListener('keydown', async (e)=>{
+  if (e.key==='Enter'){ const q=e.target.value.trim(); if(!q) return; location.hash='#search'; renderView('search'); }
+});
+document.querySelectorAll('#nav a').forEach(a => { a.onclick = (e)=>{ e.preventDefault();
+  document.querySelectorAll('#nav a').forEach(x=>x.classList.remove('active'));
+  a.classList.add('active'); const v=a.dataset.view; location.hash='#'+v; renderView(v); }; });
+async function renderView(v){
+  const main = document.getElementById('main');
+  if (v==='home') return renderHome(main);
+  if (v==='search') return renderSearch(main);
+  if (v==='worlds') return renderWorlds(main);
+  if (v==='license') return renderLicense(main);
+  if (v==='compliance') return renderCompliance(main);
+  if (v==='tasks') return renderTasks(main);
+  if (v==='settings') return renderSettings(main);
+}
+async function renderHome(main){
+  main.innerHTML='<div class="card"><h2>概览</h2><div class="kpis" id="kpis">加载中…</div></div>';
+  try{
+    const [h,files] = await Promise.all([api('/api/health'), api('/api/files/list?limit=5')]);
+    document.getElementById('kpis').innerHTML = `
+      <div class="kpi"><div class="num">${h.files||0}</div><div class="lbl">文件</div></div>
+      <div class="kpi"><div class="num">${h.chunks||0}</div><div class="lbl">分块</div></div>
+      <div class="kpi"><div class="num">${h.schema_versions||0}</div><div class="lbl">迁移版本</div></div>
+      <div class="kpi"><div class="num">${files.length}</div><div class="lbl">最近文件</div></div>`;
+  }catch(e){ main.innerHTML='<div class="card">加载失败：'+e.message+'</div>'; }
+}
+async function renderSearch(main){
+  main.innerHTML=`
+    <div class="card"><h2>搜索</h2>
+      <input id="s-q" placeholder="输入关键词…" style="width:100%;padding:8px;border:1px solid #e2e8f0;border-radius:6px;">
+      <div id="s-hits" style="margin-top:12px"></div>
+    </div>
+    <div class="card"><h2>AI 回答</h2>
+      <input id="a-q" placeholder="问 AI…" style="width:100%;padding:8px;border:1px solid #e2e8f0;border-radius:6px;">
+      <button onclick="askAI()" style="margin-top:8px;padding:8px 16px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;">提问</button>
+      <div id="a-out" style="margin-top:12px"></div>
+    </div>`;
+}
+window.askAI = async () => {
+  const q = document.getElementById('a-q').value.trim(); if (!q) return;
+  const out = document.getElementById('a-out'); out.innerHTML = '思考中…';
+  try{
+    const r = await api('/api/ask', {method:'POST', body:JSON.stringify({query:q})});
+    out.innerHTML = `<div style="font-size:11px;color:#f59e0b;margin-bottom:6px;">${r.ai_label||'AI 生成'}</div>
+      <div style="white-space:pre-wrap;line-height:1.6">${r.answer||''}</div>
+      ${(r.sources||[]).length ? '<h3 style="font-size:12px;color:#64748b;margin-top:12px">Sources</h3>' +
+        r.sources.map(s=>`<div style="padding:6px;border-left:2px solid #2563eb;margin:4px 0;font-size:12px">[${s.index}] ${s.title||''}</div>`).join('') : ''}`;
+  }catch(e){ out.innerHTML = '失败：'+e.message; }
+};
+async function renderWorlds(main){
+  main.innerHTML='<div class="card"><h2>世界</h2><div id="w-list">加载中…</div></div>';
+  try{
+    const worlds = await api('/api/worlds');
+    document.getElementById('w-list').innerHTML = worlds.length
+      ? worlds.map(w=>`<div style="padding:8px;border-bottom:1px solid #e2e8f0">${w.name||w.world_id}</div>`).join('')
+      : '<i>还没有世界</i>';
+  }catch(e){ document.getElementById('w-list').innerHTML = e.message; }
+}
+async function renderLicense(main){
+  main.innerHTML='<div class="card"><h2>授权</h2><div id="l-list">加载中…</div></div>';
+  try{
+    const orders = await api('/api/orders');
+    document.getElementById('l-list').innerHTML = orders.length
+      ? orders.map(o=>`<div style="padding:8px;border-bottom:1px solid #e2e8f0">#${o.id} ${o.order_type} · ${o.amount} · ${o.status}</div>`).join('')
+      : '<i>还没有订单</i>';
+  }catch(e){ document.getElementById('l-list').innerHTML = e.message; }
+}
+async function renderCompliance(main){
+  main.innerHTML='<div class="card"><h2>合规</h2><div id="c-list">加载中…</div></div>';
+  try{
+    const d = await api('/api/compliance/dashboard');
+    document.getElementById('c-list').innerHTML = `
+      <div class="kpis">
+        <div class="kpi"><div class="num">${d.orders_total||0}</div><div class="lbl">订单</div></div>
+        <div class="kpi"><div class="num">${d.orders_paid||0}</div><div class="lbl">已支付</div></div>
+        <div class="kpi"><div class="num">${d.snapshots||0}</div><div class="lbl">快照</div></div>
+        <div class="kpi"><div class="num">${d.packs||0}</div><div class="lbl">证据包</div></div>
+      </div>`;
+  }catch(e){ document.getElementById('c-list').innerHTML = e.message; }
+}
+async function renderTasks(main){
+  main.innerHTML='<div class="card"><h2>任务</h2><div id="t-list">加载中…</div></div>';
+  try{
+    const s = await api('/api/tasks/status');
+    document.getElementById('t-list').innerHTML = Object.entries(s).map(([k,v])=>
+      `<div style="padding:6px 0;border-bottom:1px solid #e2e8f0"><b>${k}</b>: ${v}</div>`).join('');
+  }catch(e){ document.getElementById('t-list').innerHTML = e.message; }
+}
+async function renderSettings(main){
+  main.innerHTML=`<div class="card"><h2>设置</h2>
+    <p style="font-size:13px">Token: <code>${(localStorage.getItem('wb_token')||'').slice(0,12)}…</code></p>
+    <button onclick="location.href='/static/status.html'">状态看板</button></div>`;
+}
+(async()=>{
+  try{
+    const h = await api('/api/health');
+    const dot = document.getElementById('status-dot');
+    dot.className = h.ok ? 'ok' : 'bad';
+    document.getElementById('status-text').textContent = h.ok ? '正常' : '异常';
+    document.getElementById('status-files').textContent = '文件 ' + (h.files||0);
+    document.getElementById('status-chunks').textContent = '分块 ' + (h.chunks||0);
+    document.getElementById('status-schema').textContent = '迁移 ' + (h.schema_versions||0);
+  }catch(e){ document.getElementById('status-dot').className='bad'; document.getElementById('status-text').textContent='离线'; }
+  const hash = location.hash.slice(1) || 'home';
+  renderView(hash);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/static/sw.js');
+})();
+</script>
+</body>
+</html>

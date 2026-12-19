@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>发票 · AI Workbench</title>
+<style>
+:root{--bg:#f6f8fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--primary:#2563eb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+header{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;display:flex;gap:14px;align-items:center}
+header strong{font-size:15px}header a{margin-left:auto;color:var(--primary);font-size:13px;text-decoration:none}
+main{max-width:960px;margin:0 auto;padding:20px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h2{margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}
+th{font-size:12px;color:var(--muted)}
+input,button{padding:8px 10px;border:1px solid var(--line);border-radius:6px;font-size:13px}
+button{background:var(--primary);color:#fff;border-color:var(--primary);cursor:pointer}
+.toast{position:fixed;top:12px;right:12px;background:#fff;border:1px solid #f59e0b;padding:10px 14px;border-radius:8px;font-size:13px}
+</style>
+</head>
+<body>
+<header><strong>AI Workbench · 发票</strong><a href="/static/app.html">返回工作台</a></header>
+<main>
+  <div class="card"><h2>开具发票</h2>
+    <input id="oid" placeholder="订单 ID（须已支付）" style="width:200px">
+    <button id="issue">开票</button>
+    <span style="font-size:12px;color:#64748b;margin-left:8px">红冲请在退款流程触发，或调用 /api/invoices/{id}/red-flush</span>
+  </div>
+  <div class="card"><h2>发票列表</h2>
+    <table><thead><tr><th>#</th><th>发票号</th><th>订单</th><th>金额</th><th>税额</th><th>状态</th><th>红冲号</th></tr></thead>
+    <tbody id="rows"></tbody></table>
+  </div>
+</main>
+<script src="/static/config.js"></script>
+<script>
+function h(){const b=localStorage.getItem('wb_token'),l=localStorage.getItem('wb_lan_token');const o={'Content-Type':'application/json'};if(b)o['Authorization']='Bearer '+b;if(l)o['X-Workbench-Token']=l;return o;}
+async function api(u,o={}){const r=await fetch(u,{...o,headers:{...h(),...(o.headers||{})}});if(r.status===401){location.href='/static/login.html?next='+encodeURIComponent(location.pathname);throw new Error('401');}const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.status);return j;}
+function toast(m){const d=document.createElement('div');d.className='toast';d.textContent=m;document.body.appendChild(d);setTimeout(()=>d.remove(),3000);}
+async function load(){
+  try{
+    const rows=await api('/api/invoices');
+    document.getElementById('rows').innerHTML=rows.length?rows.map(i=>`<tr><td>${i.id}</td><td>${i.invoice_no}</td><td>${i.order_id}</td><td>${i.amount}</td><td>${i.tax}</td><td>${i.status}</td><td>${i.red_flush_no||'-'}</td></tr>`).join(''):'<tr><td colspan="7">暂无发票</td></tr>';
+  }catch(e){document.getElementById('rows').innerHTML=`<tr><td colspan="7">${e.message}</td></tr>`;}
+}
+document.getElementById('issue').onclick=async()=>{
+  const oid=document.getElementById('oid').value.trim(); if(!oid)return;
+  try{const r=await api('/api/invoices/issue',{method:'POST',body:JSON.stringify({order_id:Number(oid)})});toast('已开票：'+r.invoice_no);load();}
+  catch(e){toast('失败：'+e.message);}
+};
+load();
+</script>
+</body>
+</html>

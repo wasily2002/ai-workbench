@@ -1,0 +1,106 @@
+# API 索引
+
+统一前缀 `/api`。鉴权：`Authorization: Bearer <session token>` 或 `X-Workbench-Token: <WORKBENCH_API_TOKEN>`；
+开发模式（`WORKBENCH_API_TOKEN` 为空）不校验。
+
+## 系统
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | /api/health | 健康检查（files / chunks / schema_versions） |
+| GET | /metrics | Prometheus 指标 |
+| GET | /api/providers/status | 服务商通道状态（provider / mode / configured / ready，9 个通道） |
+| GET | /api/tasks/status · /api/tasks/registered | 后台任务计数 / 注册表（name / target / started） |
+
+## 知识库
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | /api/files/import | 导入单个文件并索引 |
+| GET | /api/files/list | 文件列表 |
+| GET | /api/files/{id}/versions | 版本列表 |
+| GET | /api/files/{id}/versions/{vid}/chunk?chunk=n | 引用定位 |
+| DELETE | /api/files/{id} · POST /api/files/{id}/restore | 软删除/恢复 |
+| GET | /api/trash | 回收站 |
+| POST | /api/import/scan · /api/import/directory | 目录扫描/批量导入 |
+| GET | /api/search · /api/search/files · /api/search/diagnose | 全文/文件名/诊断 |
+| POST | /api/ask | 带引用问答（必带 ai_label） |
+| GET/POST/DELETE | /api/tags · /api/files/{id}/tags | 标签 |
+| GET/POST | /api/collections | 集合 |
+
+## 交易
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | /api/commerce/orders | 创建订单（返回 out_trade_no） |
+| GET | /api/orders · /api/orders/{id} | 订单查询 |
+| POST | /api/payments/callback/alipay · /wechat | 支付回调（幂等） |
+| POST | /api/invoices/issue · /api/invoices/{id}/red-flush | 开票/红冲 |
+| GET | /api/invoices · /api/invoices/{id}/verify | 发票查询/校验 |
+| POST | /api/finance/refund · /api/finance/settle | 退款 / 分账（RBAC：`finance:refund` / `finance:settle`，无权限 403；开启 2FA 后需 body 带 `totp` 或 `backup_code`） |
+
+## 合规
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | /api/compliance/gate/order/{id} | 下单合规闸门 |
+| POST | /api/compliance/packs · /packs/verify · /packs/{order_id}/build | 证据包 |
+| GET | /api/snapshots/{id} · /verify | 快照查询/验签 |
+| POST | /api/snapshots/{id}/anchor | 锚定 |
+| POST | /api/esign/contracts · /{id}/sign · GET /{id}/verify | 电子签 |
+
+## 数据集与算力
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST/GET | /api/datasets | 数据集 |
+| POST | /api/compute/providers · /jobs · /jobs/{id}/schedule · /tasks/{id}/run | 算力市场 |
+| GET | /api/compute/jobs · /tasks · /disputes | 查询 |
+| POST | /api/compute/jobs/{id}/dispatch | 派发并跑完该 job 的 queued 任务（幂等，返回报告） |
+| GET | /api/compute/jobs/{id}/report | 算力报告（任务明细 / 成功失败数 / units / 金额 / 结果 hash） |
+| POST | /api/compute/disputes · /{id}/resolve | 争议 |
+
+## 世界与串流
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET/POST | /api/worlds · /api/worlds/{id} · /api/universe/worlds | 世界 |
+| POST | /api/stream/sessions · /{token}/close | 串流会话与计费 |
+| GET | /api/stream/webrtc/capability · POST /offer | WebRTC 能力/协商 |
+| WS | /ws/world/{world_id} | 世界实时通道（join / leave / state 广播；`?token=` 或 `?session=` 校验） |
+| GET | /api/ws/rooms | 当前房间与在线连接数 |
+
+## 账号与治理
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | /api/auth/register · /login · /logout · /reset-request · /reset-confirm | 认证 |
+| GET | /api/auth/me | 当前用户与角色 |
+| POST | /api/auth/2fa/enroll · /verify · /disable | 两步验证 |
+| GET | /api/auth/2fa/status | 2FA 状态 + 备份码剩余 + 是否需要 step-up |
+| POST | /api/auth/2fa/backup-codes | 签发 8 枚一次性备份码（已开启 2FA 时需同时给 totp；轮换作废旧码） |
+| POST | /api/auth/password | 改密（校验旧密码 + 二次验证，成功吊销全部会话） |
+| GET/POST | /api/admin/approvals · /{id}/decide | 审批 |
+| GET/POST | /api/admin/tickets | 工单列表 / 建单（建单即按优先级落 SLA 窗口） |
+| GET | /api/admin/tickets/{id} | 工单详情：ticket + `sla` 状态（剩余秒/进度/级别）+ replies + events |
+| POST | /api/admin/tickets/{id}/reply | 回复；非内部回复推进首响并返回 `first_response` |
+| POST | /api/admin/tickets/{id}/assign | 指派处理人 |
+| POST | /api/admin/tickets/{id}/close | 关闭（记 `closed` 事件，停止升级） |
+| GET | /api/admin/tickets/sla/summary | SLA 汇总（只读，受 token/局域网中间件保护） |
+| POST | /api/admin/tickets/sla/sweep | 手动补扫（需 `admin:ops`），返回 scanned/due_soon/breached/escalated/operator |
+
+## 站内通知
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | /api/notifications · /api/notifications/count | 我的通知列表（`limit` / `unread_only`）/ 未读数 |
+| POST | /api/notifications/{id}/read · /api/notifications/read_all | 单条已读（重复读 `changed:false`）/ 全部已读 |
+| — | `/api/admin/tickets/sla/summary` 的 `notify` / `oncall` 字段 | 工单域通知累计/未读/最后时间 + 三级当前值班，供状态页展示 |
+
+## 值班表（SLA 升级自动派单）
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | /api/admin/oncall | 班次列表 + 三级当前值班快照 |
+| POST | /api/admin/oncall | 新建班次（需 `admin:ops`）：level / user_id / start_at / end_at / note |
+| DELETE | /api/admin/oncall/{id} | 删除班次（需 `admin:ops`） |
+| GET | /api/oncall/current | 当前三级值班（登录即可读） |
+| GET/POST | /api/admin/reports · /{id}/resolve | 举报 |
+
+## 同步与备份
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | /api/sync/pull · POST /api/sync/apply | 增量同步 |
+| GET/POST | /api/nodes · /api/nodes/register | 节点 |
+| POST | /api/backups · /api/backups/encrypted | 备份 |

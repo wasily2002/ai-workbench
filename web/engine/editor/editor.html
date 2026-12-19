@@ -1,0 +1,13 @@
+<!doctype html><html><head><meta charset="utf-8"><title>世界编辑器</title>
+<style>body{font-family:system-ui;margin:0;display:flex;height:100vh}#left{width:240px;padding:12px;border-right:1px solid #ddd}#canvas{flex:1}</style></head>
+<body><div id="left"><h3>实体</h3><div id="list"></div>
+<button onclick="addBox()">+ Box</button><button onclick="saveScene()">保存</button></div>
+<div id="canvas">3D 视图占位</div>
+<script>
+const state={objects:[]};
+function addBox(){state.objects.push({id:state.objects.length,type:'box',x:0,y:0,z:0});render()}
+function render(){document.getElementById('list').innerHTML=state.objects.map(o=>`<div>#${o.id} ${o.type}</div>`).join('')}
+async function saveScene(){const wid=new URLSearchParams(location.search).get('world')||'demo';
+await fetch(`/api/worlds/${wid}/scene`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({spec:{objects:state.objects}})});alert('已保存')}
+render();
+</script></body></html>

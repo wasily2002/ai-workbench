@@ -1,0 +1,12 @@
+fastapi>=0.111
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+pydantic>=2.7
+PyMuPDF>=1.24
+python-docx>=1.1
+Pillow>=10.3
+pytesseract>=0.3.10
+jieba>=0.42.1
+cryptography>=42.0
+prometheus-client>=0.20
+pyotp>=2.9

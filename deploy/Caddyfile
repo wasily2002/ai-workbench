@@ -1,0 +1,20 @@
+:8080 {
+    encode zstd gzip
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8000
+    }
+    handle /static/* {
+        root * ./web
+        file_server
+        header Cache-Control "public, max-age=3600"
+    }
+    handle {
+        redir /static/app.html 302
+    }
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy no-referrer
+        -Server
+    }
+}

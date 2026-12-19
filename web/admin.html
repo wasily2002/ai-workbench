@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>后台 · AI Workbench</title>
+<style>
+:root{--bg:#f6f8fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--primary:#2563eb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif}
+header{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;display:flex;align-items:center;gap:14px}
+header strong{font-size:15px}
+header a{margin-left:auto;font-size:13px;color:var(--primary);text-decoration:none}
+main{padding:20px;max-width:1080px;margin:0 auto;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h2{margin:0 0 12px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600;font-size:12px}
+button{padding:5px 10px;border:1px solid var(--line);background:#fff;border-radius:6px;font-size:12px;cursor:pointer}
+button.ok{border-color:#10b981;color:#10b981}
+button.no{border-color:#ef4444;color:#ef4444}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.tabs button.on{background:var(--primary);color:#fff;border-color:var(--primary)}
+.toast{position:fixed;top:12px;right:12px;background:#fff;border:1px solid #f59e0b;padding:10px 14px;border-radius:8px;font-size:13px}
+</style>
+</head>
+<body>
+<header><strong>AI Workbench · 后台</strong><a href="/static/app.html">返回工作台</a></header>
+<main>
+  <div class="card">
+    <h2>审批（高风险操作）</h2>
+    <table><thead><tr><th>#</th><th>类型</th><th>对象</th><th>申请人</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody id="approvals"></tbody></table>
+  </div>
+  <div class="card">
+    <h2>工单</h2>
+    <table><thead><tr><th>#</th><th>用户</th><th>主题</th><th>状态</th><th>优先级</th></tr></thead>
+    <tbody id="tickets"></tbody></table>
+  </div>
+  <div class="card">
+    <h2>举报（48 小时响应）</h2>
+    <table><thead><tr><th>#</th><th>对象</th><th>原因</th><th>状态</th></tr></thead>
+    <tbody id="reports"></tbody></table>
+  </div>
+</main>
+<script src="/static/config.js"></script>
+<script>
+function h(){const t=localStorage.getItem('wb_token');return t?{'Authorization':'Bearer '+t,'Content-Type':'application/json'}:{'Content-Type':'application/json'};}
+async function api(u,o={}){const r=await fetch(u,{...o,headers:{...h(),...(o.headers||{})}});if(r.status===401){location.href='/static/login.html?next='+encodeURIComponent(location.pathname);throw new Error('401');}if(!r.ok)throw new Error((await r.json().catch(()=>({}))).detail||r.status);return r.json();}
+function toast(m){const d=document.createElement('div');d.className='toast';d.textContent=m;document.body.appendChild(d);setTimeout(()=>d.remove(),3000);}
+async function loadApprovals(){
+  try{const rows=await api('/api/admin/approvals');
+    document.getElementById('approvals').innerHTML=rows.length?rows.map(a=>`<tr><td>${a.id}</td><td>${a.type}</td><td>${a.ref_id}</td><td>${a.requester_id||'-'}</td><td>${a.status}</td>
+      <td>${a.status==='pending'?`<button class="ok" onclick="decide(${a.id},true)">通过</button> <button class="no" onclick="decide(${a.id},false)">驳回</button>`:'—'}</td></tr>`).join(''):'<tr><td colspan="6">暂无审批</td></tr>';
+  }catch(e){document.getElementById('approvals').innerHTML=`<tr><td colspan="6">${e.message}</td></tr>`;}
+}
+async function decide(id,approve){
+  try{await api('/api/admin/approvals/'+id+'/decide',{method:'POST',body:JSON.stringify({approve})});toast('已'+(approve?'通过':'驳回'));loadApprovals();}catch(e){toast('失败：'+e.message);}
+}
+async function loadTickets(){
+  try{const rows=await api('/api/admin/tickets');
+    document.getElementById('tickets').innerHTML=rows.length?rows.map(t=>`<tr><td>${t.id}</td><td>${t.user_id||'-'}</td><td>${t.subject||''}</td><td>${t.status}</td><td>${t.priority||'normal'}</td></tr>`).join(''):'<tr><td colspan="5">暂无工单</td></tr>';
+  }catch(e){document.getElementById('tickets').innerHTML=`<tr><td colspan="5">${e.message}</td></tr>`;}
+}
+async function loadReports(){
+  try{const rows=await api('/api/admin/reports');
+    document.getElementById('reports').innerHTML=rows.length?rows.map(r=>`<tr><td>${r.id}</td><td>${r.target_type}:${r.target_id}</td><td>${r.reason||''}</td><td>${r.status}</td></tr>`).join(''):'<tr><td colspan="4">暂无举报</td></tr>';
+  }catch(e){document.getElementById('reports').innerHTML=`<tr><td colspan="4">${e.message}</td></tr>`;}
+}
+loadApprovals();loadTickets();loadReports();
+</script>
+</body>
+</html>

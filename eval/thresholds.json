@@ -1,0 +1,7 @@
+{
+  "recall_at_5": 0.5,
+  "citation_precision": 0.8,
+  "answer_groundedness": 0.7,
+  "p95_ask_seconds": 8.0,
+  "updated_at": "2026-12-19"
+}

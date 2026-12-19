@@ -1,0 +1,18 @@
+groups:
+  - name: workbench
+    rules:
+      - alert: WorkbenchDown
+        expr: up{job="workbench"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "AI Workbench 不可达" }
+      - alert: HighAskLatency
+        expr: histogram_quantile(0.95, rate(wb_ask_seconds_bucket[5m])) > 8
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "AI 问答 P95 超过 8 秒" }
+      - alert: OutboxBacklog
+        expr: wb_requests_total{status="500"} > 100
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "5xx 增多，检查 outbox worker" }

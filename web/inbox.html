@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>收集箱 · AI Workbench</title>
+<style>
+:root{--bg:#f6f8fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--primary:#2563eb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+header{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;display:flex;gap:14px;align-items:center}
+header strong{font-size:15px}header a{margin-left:auto;color:var(--primary);font-size:13px;text-decoration:none}
+main{max-width:960px;margin:0 auto;padding:20px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h2{margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+input,textarea,button{padding:8px 10px;border:1px solid var(--line);border-radius:6px;font-size:13px;font-family:inherit}
+input,textarea{width:100%}
+button{background:var(--primary);color:#fff;border-color:var(--primary);cursor:pointer;margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}
+th{font-size:12px;color:var(--muted)}
+.toast{position:fixed;top:12px;right:12px;background:#fff;border:1px solid #f59e0b;padding:10px 14px;border-radius:8px;font-size:13px}
+</style>
+</head>
+<body>
+<header><strong>AI Workbench · 收集箱</strong><a href="/static/app.html">返回工作台</a></header>
+<main>
+  <div class="card"><h2>网页快照（浏览器插件 / 手动）</h2>
+    <input id="url" placeholder="页面 URL">
+    <input id="title" placeholder="标题" style="margin-top:8px">
+    <textarea id="md" rows="4" placeholder="正文 Markdown（可选）" style="margin-top:8px"></textarea>
+    <button id="save">保存到收集箱</button>
+  </div>
+  <div class="card"><h2>已收集</h2>
+    <table><thead><tr><th>#</th><th>标题</th><th>URL</th><th>时间</th><th></th></tr></thead>
+    <tbody id="rows"></tbody></table>
+  </div>
+</main>
+<script src="/static/config.js"></script>
+<script>
+function h(){const b=localStorage.getItem('wb_token'),l=localStorage.getItem('wb_lan_token');const o={'Content-Type':'application/json'};if(b)o['Authorization']='Bearer '+b;if(l)o['X-Workbench-Token']=l;return o;}
+async function api(u,o={}){const r=await fetch(u,{...o,headers:{...h(),...(o.headers||{})}});if(r.status===401){location.href='/static/login.html?next='+encodeURIComponent(location.pathname);throw new Error('401');}const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.status);return j;}
+function toast(m){const d=document.createElement('div');d.className='toast';d.textContent=m;document.body.appendChild(d);setTimeout(()=>d.remove(),3000);}
+async function load(){
+  try{
+    const rows=await api('/api/inbox/list');
+    document.getElementById('rows').innerHTML=rows.length?rows.map(r=>`<tr><td>${r.id}</td><td>${r.title||''}</td><td style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.url||''}</td><td>${r.created_at||''}</td>
+      <td><button style="background:#fff;color:#ef4444;border-color:#ef4444;margin:0" onclick="del(${r.id})">删除</button></td></tr>`).join(''):'<tr><td colspan="5">收集箱为空</td></tr>';
+  }catch(e){document.getElementById('rows').innerHTML=`<tr><td colspan="5">${e.message}</td></tr>`;}
+}
+async function del(id){try{await api('/api/inbox/'+id,{method:'DELETE'});load();}catch(e){toast('失败：'+e.message);}}
+document.getElementById('save').onclick=async()=>{
+  const url=document.getElementById('url').value.trim();
+  if(!url){toast('请填写 URL');return;}
+  try{
+    await api('/api/inbox/capture',{method:'POST',body:JSON.stringify({url,title:document.getElementById('title').value.trim(),content_md:document.getElementById('md').value,client_capture_id:crypto.randomUUID()})});
+    toast('已保存');document.getElementById('url').value='';document.getElementById('title').value='';document.getElementById('md').value='';load();
+  }catch(e){toast('失败：'+e.message);}
+};
+load();
+</script>
+</body>
+</html>

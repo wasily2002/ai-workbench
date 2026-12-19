@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>重置密码 · AI Workbench</title>
+<style>
+:root{--bg:#f6f8fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--primary:#2563eb}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.box{width:380px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
+h1{margin:0 0 4px;font-size:18px}
+p.sub{margin:0 0 16px;font-size:12px;color:var(--muted);line-height:1.6}
+label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
+input{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;font-size:13px}
+button{width:100%;margin-top:16px;padding:10px;border:none;border-radius:8px;background:var(--primary);color:#fff;font-size:14px;cursor:pointer}
+.msg{margin-top:12px;font-size:12px;min-height:16px}
+.msg.bad{color:#ef4444}.msg.ok{color:#10b981}
+a{color:var(--primary);text-decoration:none;font-size:12px}
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>重置密码</h1>
+  <p class="sub">输入注册邮箱获取重置令牌；令牌 30 分钟内有效，仅可使用一次。</p>
+  <label>邮箱</label>
+  <input id="email" type="email" placeholder="you@example.com">
+  <button id="send">发送重置令牌</button>
+  <label>重置令牌</label>
+  <input id="token" placeholder="邮件中的令牌">
+  <label>新密码（至少 8 位）</label>
+  <input id="pw" type="password">
+  <button id="confirm">确认重置</button>
+  <div class="msg" id="msg"></div>
+  <p style="margin-top:14px"><a href="/static/login.html">返回登录</a></p>
+</div>
+<script>
+const msg = (t, ok) => { const m = document.getElementById('msg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'bad'); };
+document.getElementById('send').onclick = async () => {
+  msg('提交中…', true);
+  try {
+    const r = await fetch('/api/auth/reset-request', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: document.getElementById('email').value.trim() }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.status);
+    msg('如该邮箱已注册，重置令牌已发送。开发模式下令牌：' + (j.dev_token || '（见服务端日志）'), true);
+  } catch (e) { msg('失败：' + e.message); }
+};
+document.getElementById('confirm').onclick = async () => {
+  msg('提交中…', true);
+  try {
+    const r = await fetch('/api/auth/reset-confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: document.getElementById('token').value.trim(),
+        password: document.getElementById('pw').value }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.status);
+    msg('密码已重置，请重新登录。', true);
+    setTimeout(() => location.href = '/static/login.html', 1200);
+  } catch (e) { msg('失败：' + e.message); }
+};
+</script>
+</body>
+</html>

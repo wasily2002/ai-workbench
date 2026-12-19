@@ -1,0 +1,9 @@
+export const Transform=(pos=[0,0,0],rot=[0,0,0],scale=[1,1,1])=>({position:{x:pos[0],y:pos[1],z:pos[2]},rotation:{x:rot[0],y:rot[1],z:rot[2]},scale:{x:scale[0],y:scale[1],z:scale[2]}});
+export const Mesh=(kind='box',color=0x2563eb)=>({kind,color});
+export const Collider=(size=[1,1,1])=>({size});
+export const Portal=(target='')=>({target});
+export const Script=(src='')=>({src});
+export const Tag=(name='')=>({name});
+export const Animation=(clips=[])=>({clips,current:0,time:0});
+export const LOD=(levels=[])=>({levels,active:0});
+export const Networked=(id)=>({id,lastSync:0});

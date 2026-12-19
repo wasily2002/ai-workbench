@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>状态 · AI Workbench</title>
+<style>
+:root{--bg:#f6f8fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--primary:#2563eb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+header{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;display:flex;gap:14px;align-items:center}
+header strong{font-size:15px}header a{margin-left:auto;color:var(--primary);font-size:13px;text-decoration:none}
+main{max-width:900px;margin:0 auto;padding:20px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h2{margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.kpi{border:1px solid var(--line);border-radius:8px;padding:12px}
+.kpi .num{font-size:22px;font-weight:700;color:var(--primary)}
+.kpi .lbl{font-size:12px;color:var(--muted);margin-top:4px}
+pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;font-size:12px;overflow:auto;margin:0}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#94a3b8;margin-right:6px}
+.dot.ok{background:#10b981}.dot.bad{background:#ef4444}
+.rows{display:grid;gap:8px;font-size:13px}
+.row{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:8px;padding:9px 12px}
+.row .nm{font-weight:600;min-width:180px}
+.row .tg{color:var(--muted);font-size:12px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .badge{font-size:11px;padding:2px 8px;border-radius:999px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe}
+.row .badge.mock{background:#fff7ed;color:#c2410c;border-color:#fed7aa}
+.row .badge.real{background:#ecfdf5;color:#047857;border-color:#a7f3d0}
+.row .badge.off{background:#f1f5f9;color:#94a3b8;border-color:#e2e8f0}
+</style>
+</head>
+<body>
+<header><strong>AI Workbench · 状态</strong><a href="/static/app.html">返回工作台</a></header>
+<main>
+  <div class="card"><h2>运行状态 <span id="dot" class="dot"></span><span id="txt" style="font-size:12px;color:#64748b"></span></h2>
+    <div class="kpis">
+      <div class="kpi"><div class="num" id="k-files">-</div><div class="lbl">文件</div></div>
+      <div class="kpi"><div class="num" id="k-chunks">-</div><div class="lbl">分块</div></div>
+      <div class="kpi"><div class="num" id="k-schema">-</div><div class="lbl">迁移版本</div></div>
+      <div class="kpi"><div class="num" id="k-db">-</div><div class="lbl">数据库</div></div>
+    </div>
+  </div>
+  <div class="card"><h2>后台任务 <span id="task-sum" style="font-size:12px;color:#64748b"></span></h2>
+    <div id="tasks" class="rows">加载中…</div></div>
+  <div class="card"><h2>服务商通道（mock / real）</h2>
+    <div id="providers" class="rows">加载中…</div></div>
+  <div class="card"><h2>实时通道 <span id="ws-sum" style="font-size:12px;color:#64748b"></span></h2>
+    <div id="ws" class="rows">加载中…</div></div>
+  <div class="card"><h2>二次验证（step-up）</h2>
+    <div id="stepup" class="rows">加载中…</div></div>
+  <div class="card"><h2>工单 SLA <span id="sla-sum" style="font-size:12px;color:#64748b"></span></h2>
+    <div id="sla" class="rows">加载中…</div></div>
+  <div class="card"><h2>健康检查原始输出</h2><pre id="raw">加载中…</pre></div>
+</main>
+<script src="/static/config.js"></script>
+<script>
+function h(){const b=localStorage.getItem('wb_token'),l=localStorage.getItem('wb_lan_token');const o={'Content-Type':'application/json'};if(b)o['Authorization']='Bearer '+b;if(l)o['X-Workbench-Token']=l;return o;}
+async function api(u){const r=await fetch(u,{headers:h()});if(!r.ok)throw new Error(r.status);return r.json();}
+(async()=>{
+  try{
+    const hh=await api('/api/health');
+    document.getElementById('dot').className='dot '+(hh.ok?'ok':'bad');
+    document.getElementById('txt').textContent=hh.ok?'正常':'异常';
+    document.getElementById('k-files').textContent=hh.files??'-';
+    document.getElementById('k-chunks').textContent=hh.chunks??'-';
+    document.getElementById('k-schema').textContent=hh.schema_versions??'-';
+    document.getElementById('k-db').textContent=(hh.db||'').split(/[\\/]/).pop()||'-';
+    document.getElementById('raw').textContent=JSON.stringify(hh,null,2);
+  }catch(e){
+    document.getElementById('dot').className='dot bad';
+    document.getElementById('txt').textContent='无法连接服务';
+    document.getElementById('raw').textContent='error: '+e.message;
+  }
+  try{
+    const t=await api('/api/tasks/status');
+    const reg=await api('/api/tasks/registered');
+    document.getElementById('task-sum').textContent='· '+reg.count+' 项注册 / '+reg.running+' 项运行中';
+    document.getElementById('tasks').innerHTML=reg.tasks.map(x=>
+      '<div class="row"><span class="dot '+(x.started?'ok':'bad')+'"></span>'+
+      '<span class="nm">'+x.name+'</span><span class="tg">'+x.target+'</span>'+
+      '<span class="badge">'+(x.started?'running':'idle')+'</span></div>').join('')+
+      '<div class="row" style="border-style:dashed"><span class="tg">待处理：outbox '+t.outbox_pending+
+      ' · 待对账分账 '+t.settlement_submitted+' · 待红冲 '+t.redflush_pending+' · 留存到期 '+t.retention_due+'</span></div>';
+  }catch(e){document.getElementById('tasks').textContent='error: '+e.message;}
+  try{
+    const p=await api('/api/providers/status');
+    document.getElementById('providers').innerHTML=Object.entries(p).map(([k,v])=>
+      '<div class="row"><span class="dot '+(v.ready?'ok':'bad')+'"></span><span class="nm">'+k+'</span>'+
+      '<span class="tg">configured: '+(v.configured?'yes':'no')+'</span>'+
+      '<span class="badge '+(v.provider||'mock')+'">'+(v.provider||'mock')+'</span></div>').join('');
+  }catch(e){document.getElementById('providers').textContent='error: '+e.message;}
+  try{
+    const w=await api('/api/ws/rooms');
+    const clients=w.rooms.reduce((a,x)=>a+x.clients,0);
+    document.getElementById('ws-sum').textContent='· '+w.rooms.length+' 个房间 / '+clients+' 个连接';
+    document.getElementById('ws').innerHTML = w.rooms.length
+      ? w.rooms.map(x=>'<div class="row"><span class="dot ok"></span><span class="nm">'+x.world_id+
+          '</span><span class="tg">'+x.clients+' 个客户端</span><span class="badge">live</span></div>').join('')
+      : '<div class="row" style="border-style:dashed"><span class="tg">暂无连接 —— 打开 /static/universe.html 或在控制台 new WebSocket("/ws/world/&lt;world_id&gt;") 即可建连</span></div>';
+  }catch(e){document.getElementById('ws').textContent='error: '+e.message;}
+  try{
+    const s=await api('/api/auth/2fa/status');
+    document.getElementById('stepup').innerHTML='<div class="row"><span class="dot '+(s.totp_enabled?'ok':'')+
+      '"></span><span class="nm">TOTP</span><span class="tg">'+(s.totp_enabled
+        ? '已开启 · 备份码剩余 '+s.backup_codes_remaining+' 枚'
+        : '未开启（敏感操作不强制二次验证）')+'</span><span class="badge">'+
+      (s.step_up_required?'step-up':'password')+'</span></div>'+
+      '<div class="row" style="border-style:dashed"><span class="tg">改密 / 退款 / 分账在开启 2FA 后需要 body 带 totp 或 backup_code</span></div>';
+  }catch(e){
+    document.getElementById('stepup').innerHTML='<div class="row" style="border-style:dashed">'+
+      '<span class="tg">未登录或未带 token，读不到二次验证状态（该接口需登录）</span></div>';
+  }
+  try{
+    const s=await api('/api/admin/tickets/sla/summary');
+    document.getElementById('sla-sum').textContent='· 未关闭 '+s.total_open+' 单';
+    const pr=Object.entries(s.by_priority).map(([k,v])=>k+' '+v).join(' / ');
+    const mins=s.next_due?Math.round(s.next_due.remaining_seconds/60):null;
+    document.getElementById('sla').innerHTML=
+      '<div class="row"><span class="dot '+(s.breached?'bad':'ok')+'"></span><span class="nm">已超时</span>'+
+        '<span class="tg">'+s.breached+' 单</span><span class="badge '+(s.breached?'mock':'mock')+'">'+(s.breached?'breach':'ok')+'</span></div>'+
+      '<div class="row"><span class="dot '+(s.warning?'bad':'ok')+'"></span><span class="nm">临近超时</span>'+
+        '<span class="tg">'+s.warning+' 单（剩余不足 25%）</span><span class="badge">warn</span></div>'+
+      '<div class="row"><span class="nm">已升级</span><span class="tg">'+s.escalated+' 单</span></div>'+
+      '<div class="row"><span class="nm">按优先级</span><span class="tg">'+pr+'</span></div>'+
+      '<div class="row"><span class="nm">站内通知</span><span class="tg">'+
+        ((s.notify&&s.notify.total)||0)+' 条 · 未读 '+((s.notify&&s.notify.unread)||0)+' 条</span>'+
+        '<span class="badge">'+(s.notify?(s.notify.unread?'unread':'inbox'):'inbox')+'</span></div>'+
+      '<div class="row"><span class="nm">当前值班</span><span class="tg">'+
+        ['L1','L2','L3'].map((n,i)=>{const v=s.oncall&&s.oncall[String(i+1)];return n+' '+(v?('#'+v.user_id):'—');}).join(' / ')+
+        '</span><span class="badge">'+(s.oncall&&(s.oncall['1']||s.oncall['2']||s.oncall['3'])?'oncall':'off')+'</span></div>'+
+      (s.next_due?'<div class="row" style="border-style:dashed"><span class="tg">最近到期：#'+s.next_due.ticket_id+
+        ' · '+s.next_due.priority+' · 剩余 '+(mins<0?('已超 '+Math.abs(mins)):(mins))+' 分钟</span></div>'
+        :'<div class="row" style="border-style:dashed"><span class="tg">暂无未关闭工单</span></div>');
+  }catch(e){document.getElementById('sla').textContent='error: '+e.message;}
+})();
+</script>
+</body>
+</html>
