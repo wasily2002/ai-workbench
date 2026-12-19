@@ -235,6 +235,11 @@ def fork_world(world_id: str, body: dict | None, request: Request):
                      (new_world_id, user_id))
         conn.execute("INSERT INTO fork_records(parent_world_id, child_world_id, forked_by) VALUES (?,?,?)",
                      (world_id, new_world_id, user_id))
+        try:
+            conn.execute("UPDATE world_catalog SET forked_count=forked_count+1, updated_at=datetime('now') "
+                         "WHERE world_id=?", (world_id,))
+        except Exception:
+            pass  # 057 未应用
         _emit_event(conn, world_id, "forked_to", {"child_world_id": new_world_id}, user_id)
         _emit_event(conn, new_world_id, "forked_from", {"parent_world_id": world_id}, user_id)
         conn.commit()
