@@ -7,6 +7,10 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | /api/health | 健康检查（files / chunks / schema_versions） |
+| GET | /node/info | P6-3 节点自述（protocol / capabilities / counts / schema） |
+| GET | /node/peers | 邻居列表（DHT 登记 + NEIGHBOR_NODES 配置） |
+| GET | /node/fetch?cid= | 按 sha256 内容地址取 blob（ETag / X-Content-SHA256） |
+| POST | /node/announce | 邻居登记（别名 /api/dht/announce，附世界公告转发） |
 | GET | /metrics | Prometheus 指标 |
 | GET | /api/providers/status | 服务商通道状态（provider / mode / configured / ready，9 个通道） |
 | GET | /api/tasks/status · /api/tasks/registered | 后台任务计数 / 注册表（name / target / started） |
