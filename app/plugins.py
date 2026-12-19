@@ -1,9 +1,9 @@
-"""L3 插件运行时：manifest 校验 / 安装 / 启用 / 权限 / 审计 / sim tick。
+"""L3 插件运行时（v5.0 P1 对齐）：manifest / 安装 / 启用 / 权限 / 审计 / 世界 tick。
 
-原则（见 docs/PLUGIN_SPEC.md）：
+原则：
 - 服务端是世界状态权威：sim 插件只在服务端 tick，结果写 world_events；
 - view/asset/tool 插件不改世界状态，服务端只做声明与权限登记；
-- 权限默认最小：read:files 安装即授予，其余必须用户显式授权；
+- 权限默认最小：read:world + emit:events 安装即授予；写类/外网/控机必须显式授权；
 - 不 eval 用户代码：内置插件是仓库内模块，外部插件在 P2 由沙箱进程加载。
 """
 import hashlib
@@ -18,8 +18,15 @@ from app.db import get_conn
 logger = logging.getLogger("workbench.plugins")
 
 PLUGIN_TYPES = ("sim", "view", "asset", "tool")
-KNOWN_PERMISSIONS = ("read:files", "write:files", "net:outbound", "pc:control", "world:events")
-DEFAULT_PERMISSIONS = ("read:files",)
+ALLOWED_PERMISSIONS = {
+    "read:files", "write:files", "read:world", "write:world",
+    "emit:events", "net:outbound", "pc:control", "ui:mount", "storage",
+}
+DEFAULT_PERMISSIONS = ("read:world", "emit:events")
+DANGEROUS_PERMISSIONS = {"write:files", "write:world", "net:outbound", "pc:control"}
+# 旧 id → v5.0 命名空间 id（保持 P1 早期安装/页面可用）
+ALIASES = {"sim_clock": "sim.clock", "view_fps": "view.fps", "sim.time": "sim.clock"}
+
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,63}$")
 VER_RE = re.compile(r"^\d+\.\d+\.\d+([.\-+][0-9A-Za-z.\-]+)?$")
 
@@ -34,6 +41,11 @@ def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def resolve_id(plugin_id):
+    pid = (plugin_id or "").strip()
+    return ALIASES.get(pid, pid)
+
+
 # ---------------------------------------------------------------- manifest
 
 def canonical_hash(manifest: dict) -> str:
@@ -43,7 +55,7 @@ def canonical_hash(manifest: dict) -> str:
 
 
 def validate_manifest(m: dict):
-    """返回错误列表，空表示通过。"""
+    """返回错误列表，空表示通过（v5.0：client_entry 对 view/asset 必填）。"""
     errors = []
     if not isinstance(m, dict):
         return ["manifest_not_object"]
@@ -56,14 +68,17 @@ def validate_manifest(m: dict):
         errors.append("bad_type")
     if not m.get("name"):
         errors.append("missing_name")
+    if not m.get("entry"):
+        errors.append("missing_entry")
     perms = m.get("permissions", [])
-    if not isinstance(perms, list) or any(p not in KNOWN_PERMISSIONS for p in perms):
+    if not isinstance(perms, list) or any(p not in ALLOWED_PERMISSIONS for p in perms):
         errors.append("bad_permissions")
-    mv = m.get("min_wb_version", "0.2")
-    if not isinstance(mv, str):
-        errors.append("bad_min_wb_version")
+    if m.get("type") in ("view", "asset") and not m.get("client_entry"):
+        errors.append("client_entry_required")
     if m.get("type") == "sim" and not isinstance(m.get("api", {}).get("tick"), str):
         errors.append("sim_requires_tick")
+    if m.get("min_wb_version") is not None and not isinstance(m["min_wb_version"], str):
+        errors.append("bad_min_wb_version")
     return errors
 
 
@@ -87,7 +102,6 @@ def register_manifest(conn, manifest, source="local", user_id=None):
 
 
 def ensure_builtins(conn):
-    """把 app/builtin_plugins 的 manifest 幂等写进 plugins 表。"""
     for mod in BUILTINS:
         try:
             register_manifest(conn, mod.MANIFEST, source="builtin")
@@ -96,11 +110,12 @@ def ensure_builtins(conn):
 
 
 def _plugin_row(conn, plugin_id, version=None):
+    pid = resolve_id(plugin_id)
     if version:
         return conn.execute("SELECT * FROM plugins WHERE plugin_id=? AND version=?",
-                            (plugin_id, version)).fetchone()
+                            (pid, version)).fetchone()
     return conn.execute("SELECT * FROM plugins WHERE plugin_id=? ORDER BY id DESC LIMIT 1",
-                        (plugin_id,)).fetchone()
+                        (pid,)).fetchone()
 
 
 def _manifest(row):
@@ -115,16 +130,16 @@ def _manifest(row):
 def granted_permissions(conn, plugin_id, tenant_id=""):
     return {r["permission"] for r in conn.execute(
         "SELECT permission FROM plugin_permissions WHERE plugin_id=? AND tenant_id=?",
-        (plugin_id, tenant_id or ""))}
+        (resolve_id(plugin_id), tenant_id or ""))}
 
 
 def grant_permission(conn, plugin_id, permission, user_id=None, tenant_id=""):
-    if permission not in KNOWN_PERMISSIONS:
+    if permission not in ALLOWED_PERMISSIONS:
         raise ValueError("unknown_permission")
     conn.execute(
         """INSERT INTO plugin_permissions(plugin_id, tenant_id, permission, granted_by)
            VALUES (?,?,?,?) ON CONFLICT(plugin_id, tenant_id, permission) DO NOTHING""",
-        (plugin_id, tenant_id or "", permission, user_id))
+        (resolve_id(plugin_id), tenant_id or "", permission, user_id))
 
 
 def missing_permissions(conn, plugin_id, manifest, tenant_id=""):
@@ -138,21 +153,31 @@ def audit(conn, plugin_id, event_type, tenant_id=None, world_id=None, payload=No
     conn.execute(
         """INSERT INTO plugin_events(plugin_id, world_id, tenant_id, event_type, payload_json)
            VALUES (?,?,?,?,?)""",
-        (plugin_id, world_id, tenant_id, event_type,
+        (resolve_id(plugin_id), world_id, tenant_id, event_type,
          json.dumps(payload or {}, ensure_ascii=False)))
+
+
+def log_event(plugin_id, world_id, event_type, payload, tenant_id=None):
+    """v5.0 兼容签名：独立事务写审计。"""
+    with get_conn() as conn:
+        audit(conn, plugin_id, event_type, tenant_id=tenant_id,
+              world_id=world_id, payload=payload or {})
+        conn.commit()
 
 
 # ---------------------------------------------------------------- install/enable
 
 def install(conn, tenant_id, plugin_id, version=None, manifest=None, source="builtin", user_id=None):
-    """安装到租户（不自动启用）。manifest 为空时取 plugins 表里已注册版本。"""
+    pid = resolve_id(plugin_id)
     if manifest:
+        manifest = dict(manifest)
+        manifest["plugin_id"] = resolve_id(manifest.get("plugin_id"))
         h, errs = register_manifest(conn, manifest, source=source, user_id=user_id)
         if errs:
             return {"ok": False, "errors": errs}
         row = _plugin_row(conn, manifest["plugin_id"], manifest["version"])
     else:
-        row = _plugin_row(conn, plugin_id, version)
+        row = _plugin_row(conn, pid, version)
     if not row:
         return {"ok": False, "errors": ["plugin_not_found"]}
     mf = _manifest(row)
@@ -178,68 +203,68 @@ def _owned_world(conn, tenant_id, world_id):
 
 
 def enable(conn, tenant_id, plugin_id, world_id=None, config=None, grant=None, user_id=None):
+    pid = resolve_id(plugin_id)
     inst = conn.execute("SELECT * FROM plugin_installs WHERE tenant_id=? AND plugin_id=?",
-                        (tenant_id, plugin_id)).fetchone()
+                        (tenant_id, pid)).fetchone()
     if not inst:
         return {"ok": False, "errors": ["not_installed"]}
-    row = _plugin_row(conn, plugin_id, inst["version"])
+    row = _plugin_row(conn, pid, inst["version"])
     if not row:
         return {"ok": False, "errors": ["plugin_not_registered"]}
     mf = _manifest(row)
     for p in (grant or []):
         if p in (mf.get("permissions") or []):
-            grant_permission(conn, plugin_id, p, user_id, tenant_id)
-            audit(conn, plugin_id, "permission_grant", tenant_id=tenant_id,
+            grant_permission(conn, pid, p, user_id, tenant_id)
+            audit(conn, pid, "permission_grant", tenant_id=tenant_id,
                   world_id=world_id, payload={"permission": p, "via": "enable"})
-    missing = missing_permissions(conn, plugin_id, mf, tenant_id)
+    missing = missing_permissions(conn, pid, mf, tenant_id)
     if missing:
-        audit(conn, plugin_id, "enable_denied", tenant_id=tenant_id,
+        audit(conn, pid, "enable_denied", tenant_id=tenant_id,
               world_id=world_id, payload={"missing": missing})
         raise PermissionRequired(missing)
     if mf.get("type") == "sim":
         if not world_id:
-            world_id = conn.execute(
+            r = conn.execute(
                 """SELECT world_id FROM world_library_settings
                    WHERE tenant_id=? AND is_default_library=1 LIMIT 1""",
                 (tenant_id,)).fetchone()
-            world_id = world_id["world_id"] if world_id else None
+            world_id = r["world_id"] if r else None
         if not world_id:
             return {"ok": False, "errors": ["world_required"]}
     if world_id and not _owned_world(conn, tenant_id, world_id):
         return {"ok": False, "errors": ["world_not_in_tenant"]}
     cfg = dict(config or {})
-    if mf.get("type") == "sim" and not cfg.get("epoch"):
-        cfg["epoch"] = _now()
     conn.execute(
         """UPDATE plugin_installs SET enabled=1, world_id=?, config_json=?, updated_at=datetime('now')
            WHERE tenant_id=? AND plugin_id=?""",
-        (world_id, json.dumps(cfg, ensure_ascii=False), tenant_id, plugin_id))
-    audit(conn, plugin_id, "enable", tenant_id=tenant_id, world_id=world_id,
+        (world_id, json.dumps(cfg, ensure_ascii=False), tenant_id, pid))
+    audit(conn, pid, "enable", tenant_id=tenant_id, world_id=world_id,
           payload={"version": row["version"], "config": cfg})
-    return {"ok": True, "plugin_id": plugin_id, "enabled": True, "world_id": world_id,
-            "config": cfg}
+    return {"ok": True, "plugin_id": pid, "enabled": True, "world_id": world_id, "config": cfg}
 
 
-def disable(conn, tenant_id, plugin_id, user_id=None):
+def disable(conn, tenant_id, plugin_id, world_id=None, user_id=None):
+    pid = resolve_id(plugin_id)
     r = conn.execute("SELECT * FROM plugin_installs WHERE tenant_id=? AND plugin_id=?",
-                     (tenant_id, plugin_id)).fetchone()
+                     (tenant_id, pid)).fetchone()
     if not r:
         return {"ok": False, "errors": ["not_installed"]}
     conn.execute("""UPDATE plugin_installs SET enabled=0, updated_at=datetime('now')
-                    WHERE tenant_id=? AND plugin_id=?""", (tenant_id, plugin_id))
-    audit(conn, plugin_id, "disable", tenant_id=tenant_id, world_id=r["world_id"])
-    return {"ok": True, "plugin_id": plugin_id, "enabled": False}
+                    WHERE tenant_id=? AND plugin_id=?""", (tenant_id, pid))
+    audit(conn, pid, "disable", tenant_id=tenant_id, world_id=r["world_id"])
+    return {"ok": True, "plugin_id": pid, "enabled": False}
 
 
 def uninstall(conn, tenant_id, plugin_id, user_id=None):
+    pid = resolve_id(plugin_id)
     r = conn.execute("SELECT * FROM plugin_installs WHERE tenant_id=? AND plugin_id=?",
-                     (tenant_id, plugin_id)).fetchone()
+                     (tenant_id, pid)).fetchone()
     if not r:
         return {"ok": False, "errors": ["not_installed"]}
     conn.execute("DELETE FROM plugin_installs WHERE tenant_id=? AND plugin_id=?",
-                 (tenant_id, plugin_id))
-    audit(conn, plugin_id, "uninstall", tenant_id=tenant_id, world_id=r["world_id"])
-    return {"ok": True, "plugin_id": plugin_id}
+                 (tenant_id, pid))
+    audit(conn, pid, "uninstall", tenant_id=tenant_id, world_id=r["world_id"])
+    return {"ok": True, "plugin_id": pid}
 
 
 def list_installed(conn, tenant_id, world_id=None):
@@ -285,82 +310,111 @@ def list_catalog(conn):
     return out
 
 
-# ---------------------------------------------------------------- sim tick
+# ---------------------------------------------------------------- world tick
 
-def _due_installs(conn):
+def enabled_world_plugins(conn, world_id):
     rows = conn.execute(
-        """SELECT i.*, p.type, p.manifest_json FROM plugin_installs i
-           JOIN plugins p ON p.plugin_id=i.plugin_id AND p.version=i.version
-           WHERE i.enabled=1 AND p.type='sim'""").fetchall()
-    due = []
-    now = datetime.now(timezone.utc)
+        """SELECT i.plugin_id, i.version, i.config_json, i.tenant_id, p.manifest_json, p.type
+           FROM plugin_installs i JOIN plugins p
+             ON p.plugin_id=i.plugin_id AND p.version=i.version
+           WHERE i.world_id=? AND i.enabled=1""", (world_id,)).fetchall()
+    out = []
     for r in rows:
+        d = dict(r)
+        d["manifest"] = _manifest(r)
         try:
-            cfg = json.loads(r["config_json"] or "{}")
+            d["config"] = json.loads(d.pop("config_json") or "{}")
         except Exception:
-            cfg = {}
-        interval = max(5, int(cfg.get("interval_sec") or 30))
-        last = conn.execute(
-            """SELECT ts FROM plugin_events WHERE plugin_id=? AND tenant_id=?
-               AND event_type='tick' ORDER BY id DESC LIMIT 1""",
-            (r["plugin_id"], r["tenant_id"])).fetchone()
-        ok = True
-        if last and last["ts"]:
+            d["config"] = {}
+        out.append(d)
+    return out
+
+
+def _tick_due(conn, world_id, tick_seconds):
+    row = conn.execute("SELECT last_tick_at FROM world_tick_state WHERE world_id=?",
+                       (world_id,)).fetchone()
+    if not row or not row["last_tick_at"]:
+        return True
+    try:
+        last = datetime.fromisoformat(row["last_tick_at"])
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - last).total_seconds() >= max(5, tick_seconds)
+    except ValueError:
+        return True
+
+
+def tick_world(world_id, now=None, force=True):
+    """对某世界跑一次 sim tick：sim 插件 on_tick → world_events；更新 world_tick_state。"""
+    now = now or _now()
+    fired, skipped = [], []
+    conn = get_conn()
+    try:
+        for p in enabled_world_plugins(conn, world_id):
+            if p["type"] != "sim":
+                continue
+            interval = int(p["config"].get("tick_seconds")
+                           or p["config"].get("interval_sec") or 60)
+            if not force and not _tick_due(conn, world_id, interval):
+                skipped.append(p["plugin_id"])
+                continue
+            handler = SIM_HANDLERS.get(p["plugin_id"])
+            if not handler:
+                continue
             try:
-                ts = datetime.fromisoformat(last["ts"])
-                if ts.tzinfo is None:
-                    ts = ts.replace(tzinfo=timezone.utc)
-                ok = (now - ts).total_seconds() >= interval
-            except ValueError:
-                ok = True
-        if ok:
-            due.append((r, cfg))
-    return due
+                res = handler(world_id, now, p["config"])
+            except Exception as e:
+                logger.exception("sim %s tick failed: %s", p["plugin_id"], e)
+                audit(conn, p["plugin_id"], "tick_error", tenant_id=p["tenant_id"],
+                      world_id=world_id, payload={"error": str(e)[:300]})
+                continue
+            fired.append({"plugin_id": p["plugin_id"], **(res or {})})
+            audit(conn, p["plugin_id"], "tick", tenant_id=p["tenant_id"],
+                  world_id=world_id, payload=res or {})
+        if fired:
+            conn.execute(
+                """INSERT INTO world_tick_state(world_id, last_tick_at, tick_count)
+                   VALUES (?,?,1)
+                   ON CONFLICT(world_id) DO UPDATE SET
+                     last_tick_at=excluded.last_tick_at, tick_count=tick_count+1""",
+                (world_id, now))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"world_id": world_id, "ts": now, "fired": fired, "skipped": skipped}
 
 
 def run_due_sims(conn=None):
-    """执行到期的 sim 插件；返回执行条数。供 tick_loop / 测试调用。"""
+    """调度入口：对每个有启用 sim 插件的世界跑 tick（按 world_tick_state 节流）。"""
     own = conn is None
     if own:
         conn = get_conn()
-    count = 0
     try:
-        from app.worlds_api import _emit_event
-        for r, cfg in _due_installs(conn):
-            handler = SIM_HANDLERS.get(r["plugin_id"])
-            if not handler:
-                continue
-            ctx = {"world_id": r["world_id"], "tenant_id": r["tenant_id"],
-                   "config": cfg, "now": _now()}
-            try:
-                events = handler(conn, ctx) or []
-            except Exception as e:
-                logger.exception("sim plugin %s tick failed: %s", r["plugin_id"], e)
-                audit(conn, r["plugin_id"], "tick_error", tenant_id=r["tenant_id"],
-                      world_id=r["world_id"], payload={"error": str(e)[:300]})
-                continue
-            for ev in events:
-                if r["world_id"]:
-                    _emit_event(conn, r["world_id"], ev["event_type"], ev["payload"], None)
-            audit(conn, r["plugin_id"], "tick", tenant_id=r["tenant_id"],
-                  world_id=r["world_id"], payload={"events": len(events)})
-            count += 1
-        if own:
-            conn.commit()
+        rows = conn.execute(
+            """SELECT DISTINCT i.world_id FROM plugin_installs i
+               JOIN plugins p ON p.plugin_id=i.plugin_id AND p.version=i.version
+               WHERE i.enabled=1 AND i.world_id IS NOT NULL AND p.type='sim'""").fetchall()
     finally:
         if own:
             conn.close()
-    return count
+    n = 0
+    for r in rows:
+        try:
+            res = tick_world(r["world_id"], force=False)
+            if res["fired"]:
+                n += 1
+        except Exception as e:
+            logger.warning("tick_world %s failed: %s", r["world_id"], e)
+    return n
 
 
 async def tick_loop(interval=5):
-    """常驻协程：每 5s 选一次到期 sim 插件。"""
     import asyncio
     while True:
         try:
             n = await asyncio.to_thread(run_due_sims)
             if n:
-                logger.info("sim tick ran %s plugin(s)", n)
+                logger.info("sim tick ran %s world(s)", n)
         except asyncio.CancelledError:
             raise
         except Exception as e:

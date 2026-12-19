@@ -28,7 +28,7 @@ async def lifespan(app):
     except Exception as e:
         logger.warning("ws_world fanout skip: %s", e)
     try:
-        # L3 插件运行时：sim 插件在服务端 tick（每 5s 检查到期）
+        # L3 插件运行时：5s 巡检启用中的 sim 插件（v5.0 P1；tasks_boot 里另有 world_tick 兜底）
         from app.plugins import tick_loop
         plugin_tick = asyncio.create_task(tick_loop())
     except Exception as e:

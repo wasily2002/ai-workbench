@@ -1,68 +1,58 @@
-"""内置 sim 插件：世界时间流逝。
+"""sim.clock：世界时间流逝。每个 tick 写 world_events(clock_tick)。
 
-服务端是世界状态权威：每次 tick 由 `app.plugins.tick_loop` 调到，写 world_events，
-前端只做表现（不计算世界时间）。
-
-config:
-    interval_sec  写事件间隔（服务端最小 5s）
-    speed         世界时间倍率（1 = 真实时间）
-    epoch         世界纪元（ISO 字符串），缺省取首次启用时间
+v5.0 规范入口：on_tick(world_id, now, config) -> {tick}
+兼容早期 tick(conn, ctx) 调度与 sim_clock 别名。
 """
 import json
-from datetime import datetime, timezone
+
+from app.db import get_conn
 
 MANIFEST = {
-    "plugin_id": "sim_clock",
+    "plugin_id": "sim.clock",
+    "name": "世界时钟",
     "version": "1.0.0",
     "type": "sim",
-    "name": "世界时钟",
-    "description": "按固定间隔推进世界时间，写 world_events(type=clock_tick)，供 HUD/星图订阅。",
+    "description": "按 tick 推进世界时间，写 world_events(type=clock_tick)。",
     "author": "ai-workbench",
     "license": "Apache-2.0",
-    "min_wb_version": "0.2",
+    "min_wb_version": "0.5.0",
     "entry": "app/builtin_plugins/sim_clock.py",
-    "permissions": ["read:files"],
-    "api": {"tick": "tick(conn, ctx) -> list[event]"},
+    "permissions": ["read:world", "emit:events"],
+    "world_types": ["library", "community", "fork"],
+    "capabilities": ["tick"],
+    "api": {"tick": "on_tick(world_id, now, config) -> dict"},
     "config_schema": {
-        "interval_sec": {"type": "integer", "default": 30, "min": 5, "max": 3600},
-        "speed": {"type": "number", "default": 60, "min": 1, "max": 86400},
-        "epoch": {"type": "string", "default": ""},
+        "type": "object",
+        "properties": {"tick_seconds": {"type": "integer", "default": 60, "min": 5}},
     },
 }
 
+ALIASES = ["sim_clock"]
 
-def _now_iso():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+def on_tick(world_id, now, config=None):
+    """写一条 clock_tick；tick_count 来自 world_tick_state。"""
+    from app.worlds_api import _emit_event
+    cfg = config or {}
+    with get_conn() as conn:
+        row = conn.execute("SELECT tick_count FROM world_tick_state WHERE world_id=?",
+                           (world_id,)).fetchone()
+        count = (row["tick_count"] if row else 0) + 1
+        _emit_event(conn, world_id, "clock_tick",
+                    {"tick": count, "ts": now,
+                     "tick_seconds": int(cfg.get("tick_seconds") or 60)}, None)
+        conn.commit()
+    return {"tick": count}
 
 
 def tick(conn, ctx):
-    """ctx: {world_id, tenant_id, config, last_ts, now}"""
-    cfg = ctx.get("config") or {}
-    speed = float(cfg.get("speed") or 60)
-    epoch = cfg.get("epoch") or ""
-    try:
-        base = datetime.fromisoformat(epoch) if epoch else datetime.now(timezone.utc)
-    except ValueError:
-        base = datetime.now(timezone.utc)
-    if base.tzinfo is None:
-        base = base.replace(tzinfo=timezone.utc)
-    elapsed = max(0.0, (datetime.now(timezone.utc) - base).total_seconds())
-    world_seconds = int(elapsed * speed)
-    day = world_seconds // 86400 + 1
-    hour = (world_seconds % 86400) // 3600
-    minute = (world_seconds % 3600) // 60
-    payload = {
-        "world_time": f"D{day:03d} {hour:02d}:{minute:02d}",
-        "world_seconds": world_seconds,
-        "speed": speed,
-        "interval_sec": int(cfg.get("interval_sec") or 30),
-        "ts": _now_iso(),
-    }
-    return [{"event_type": "clock_tick", "payload": payload}]
+    """兼容旧调度：只返回事件，由 run_due_sims 落库。"""
+    return [{"event_type": "clock_tick",
+             "payload": {"ts": ctx.get("now"),
+                         "tick_seconds": int((ctx.get("config") or {}).get("tick_seconds") or 30)}}]
 
 
 def summary(conn, world_id):
-    """给前端/HUD 取最近一次世界时间（不写事件）。"""
     row = conn.execute(
         "SELECT payload_json, created_at FROM world_events "
         "WHERE world_id=? AND event_type='clock_tick' ORDER BY id DESC LIMIT 1",

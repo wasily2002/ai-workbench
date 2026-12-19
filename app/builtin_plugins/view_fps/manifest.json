@@ -1,0 +1,18 @@
+{
+  "plugin_id": "view.fps",
+  "name": "FPS 视角",
+  "version": "1.0.0",
+  "type": "view",
+  "description": "第一人称视角：眼高 3.4u，鼠标自由看四周，隐藏化身。",
+  "author": "ai-workbench",
+  "license": "Apache-2.0",
+  "min_wb_version": "0.5.0",
+  "entry": "app/builtin_plugins/view_fps.py",
+  "client_entry": "client.js",
+  "permissions": ["ui:mount"],
+  "world_types": ["library", "community", "fork"],
+  "config_schema": {
+    "type": "object",
+    "properties": { "eye_height": { "type": "number", "default": 3.4 } }
+  }
+}

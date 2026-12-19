@@ -1,13 +1,13 @@
-"""内置插件包：sim / view 两类最小实现。
+"""内置插件包（v5.0 命名空间）。
 
-每个模块导出：
-- MANIFEST: dict（符合 docs/PLUGIN_SPEC.md）
-- tick(conn, ctx) -> list[dict] | None   （仅 sim 类；返回要写入 world_events 的事件）
+- sim.clock：世界时钟（服务端 tick 写 world_events）
+- view.fps：第一人称视角（声明式 view 插件）
 """
 from app.builtin_plugins import sim_clock, view_fps
 
 BUILTINS = [sim_clock, view_fps]
 
+# sim 插件：plugin_id -> on_tick(world_id, now, config)
 SIM_HANDLERS = {
-    sim_clock.MANIFEST["plugin_id"]: sim_clock.tick,
+    sim_clock.MANIFEST["plugin_id"]: sim_clock.on_tick,
 }

@@ -29,7 +29,7 @@ def list_plugins(world_id: str = "", ctx: dict = Depends(current_tenant)):
     with get_conn() as conn:
         _ensure(conn)
         items = plugins.list_installed(conn, ctx["tenant_id"], world_id or None)
-    return {"tenant_id": ctx["tenant_id"], "plugins": items}
+    return {"tenant_id": ctx["tenant_id"], "items": items, "plugins": items}
 
 
 @router.get("/api/plugins/catalog")
@@ -100,6 +100,27 @@ def uninstall(plugin_id: str, ctx: dict = Depends(require_role("owner", "admin",
     return res
 
 
+@router.post("/api/plugins/permissions/grant")
+def grant_batch(body: dict, ctx: dict = Depends(require_role("owner", "admin"))):
+    """v5.0 兼容：一次性授予多个权限 {plugin_id, permissions:[...]}"""
+    pid = plugins.resolve_id(body.get("plugin_id"))
+    perms = body.get("permissions") or ([body["permission"]] if body.get("permission") else [])
+    if not pid:
+        raise HTTPException(400, "plugin_id_required")
+    with get_conn() as conn:
+        _ensure(conn)
+        for p in perms:
+            try:
+                plugins.grant_permission(conn, pid, p, tenant_id=ctx["tenant_id"])
+            except ValueError:
+                raise HTTPException(400, "unknown_permission")
+        plugins.audit(conn, pid, "permissions_granted", tenant_id=ctx["tenant_id"],
+                      world_id=body.get("world_id"), payload={"permissions": perms})
+        conn.commit()
+        return {"ok": True, "tenant_id": ctx["tenant_id"], "plugin_id": pid,
+                "granted": sorted(plugins.granted_permissions(conn, pid, ctx["tenant_id"]))}
+
+
 @router.get("/api/plugins/permissions/{plugin_id}")
 def get_permissions(plugin_id: str, ctx: dict = Depends(current_tenant)):
     with get_conn() as conn:
@@ -167,6 +188,15 @@ def events(plugin_id: str = Query(""), limit: int = Query(50, ge=1, le=500),
                     "event_type": r["event_type"], "payload": payload, "ts": r["ts"]})
     return {"events": out}
 
+
+
+@router.post("/api/worlds/{world_id}/tick")
+def tick_world(world_id: str, ctx: dict = Depends(require_role("owner", "admin", "member"))):
+    with get_conn() as conn:
+        _ensure(conn)
+        if not plugins._owned_world(conn, ctx["tenant_id"], world_id):
+            raise HTTPException(403, "world_not_in_tenant")
+    return plugins.tick_world(world_id, force=True)
 
 @router.get("/api/plugins/clock")
 def clock(world_id: str = "", ctx: dict = Depends(current_tenant)):

@@ -13,7 +13,24 @@ TASKS = [
     ("wal_checkpoint", "app.maintenance:checkpoint_task", 3600),
     # 切片 7（P1）：工单 SLA 计时与超时升级
     ("ticket_sla_sweep", "app.tickets_sla:sweep_task", 30),
+    # v5.0 L3：世界 tick（sim 插件，按 world_tick_state 节流）
+    ("world_tick", "app.tasks_boot:world_tick_task", 10),
 ]
+
+async def world_tick_task():
+    """对所有启用 sim 插件的世界跑一次到期 tick；服务端是世界状态权威。"""
+    from app.plugins import run_due_sims
+    n = run_due_sims()
+    try:
+        from app.db import get_conn
+        with get_conn() as conn:
+            conn.execute(
+                "INSERT INTO task_heartbeats(task_name, status, beat_at) VALUES ('world_tick','ok',datetime('now')) "
+                "ON CONFLICT(task_name) DO UPDATE SET status='ok', beat_at=datetime('now')")
+            conn.commit()
+    except Exception:
+        pass
+    return {"worlds_ticked": n}
 
 async def _resolve(target):
     import importlib
