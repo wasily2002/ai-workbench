@@ -11,11 +11,15 @@ from app.config import settings
 
 WHITELIST_PREFIXES = (
     "/api/health", "/api/auth/", "/api/payments/callback", "/api/esign/callback",
-    "/static", "/docs", "/openapi.json", "/redoc", "/metrics", "/",
+    "/static", "/docs", "/openapi.json", "/redoc", "/metrics",
 )
 
 
 def _whitelisted(path: str) -> bool:
+    # 注意：不能用 "/" 作前缀——`startswith("/")` 等于全放行。
+    # 首页与静态页面单独放行，业务接口仍由 token 把关。
+    if path == "/" or path.endswith(".html"):
+        return True
     return any(path == p or path.startswith(p) for p in WHITELIST_PREFIXES)
 
 

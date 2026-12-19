@@ -4,6 +4,9 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.auth_middleware import install as install_auth_middleware
+from app.metrics import install as install_metrics
+
 logger = logging.getLogger("workbench")
 
 
@@ -26,6 +29,12 @@ async def lifespan(app):
 
 
 app = FastAPI(title="AI Workbench", version="0.2", lifespan=lifespan)
+
+# 中间件注册顺序：Starlette 后注册者位于外层先执行。
+# 先 install_metrics 再 install_auth，使 auth 位于最外层：
+# 未认证请求在进入业务与指标统计前即被 401 拦截。
+install_metrics(app)
+install_auth_middleware(app)
 
 
 def _autoload_routers():
