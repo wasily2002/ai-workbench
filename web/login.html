@@ -5,81 +5,167 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>登录 · AI Workbench</title>
 <style>
-:root{--bg:#f6f8fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--primary:#2563eb}
+:root{
+  --bg:#f6f8fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;
+  --primary:#2563eb;--primary-soft:#eff6ff;--bad:#ef4444;--ok:#10b981;
+  --deep:#0b1220;--deep2:#131d33;
+}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
-.box{width:340px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
-h1{margin:0 0 4px;font-size:18px}
-p.sub{margin:0 0 18px;font-size:12px;color:var(--muted)}
-label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
-input{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;font-size:13px}
-button{width:100%;margin-top:16px;padding:10px;border:none;border-radius:8px;background:var(--primary);color:#fff;font-size:14px;cursor:pointer}
-button.ghost{background:#fff;color:var(--primary);border:1px solid var(--primary);margin-top:8px}
-.msg{margin-top:12px;font-size:12px;min-height:16px}
-.msg.bad{color:#ef4444}.msg.ok{color:#10b981}
-.foot{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between}
-a{color:var(--primary);text-decoration:none}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-size:14px;
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+.shell{min-height:100%;display:flex;align-items:stretch;justify-content:center}
+.frame{width:100%;max-width:960px;margin:auto;display:grid;grid-template-columns:1fr 1fr;
+  background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;
+  box-shadow:0 1px 2px rgba(15,23,42,.04)}
+/* 左：品牌面板（蓝黑），右：表单 */
+.brand{background:linear-gradient(150deg,var(--deep),var(--deep2));color:#e6edf7;
+  padding:32px 30px;display:flex;flex-direction:column;justify-content:space-between;min-height:420px}
+.brand .logo{display:flex;align-items:center;gap:9px;font-weight:700;font-size:16px;letter-spacing:.2px}
+.brand .dot{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#3b82f6,#60a5fa);
+  display:flex;align-items:center;justify-content:center;font-size:12px;color:#0b1220;font-weight:800}
+.brand .claim{margin:26px 0 0;font-size:20px;line-height:1.45;font-weight:600}
+.brand .claim small{display:block;margin-top:8px;font-size:12px;font-weight:400;color:#93a4bf;line-height:1.7}
+.brand .meta{font-size:11px;color:#7b8aa3;line-height:1.8;border-top:1px solid rgba(255,255,255,.08);padding-top:14px}
+.brand .meta code{color:#c7d5ea;font-family:ui-monospace,Consolas,monospace}
+
+.pane{padding:34px 34px 26px;display:flex;flex-direction:column;justify-content:center}
+h1{margin:0 0 2px;font-size:17px;font-weight:700}
+.sub{margin:0 0 20px;font-size:12px;color:var(--muted)}
+label{display:block;font-size:12px;color:var(--muted);margin:0 0 5px}
+input{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff;color:var(--ink)}
+input:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-soft)}
+.field{margin-bottom:13px}
+.field-row{display:flex;align-items:center;justify-content:space-between}
+.link-btn{background:none;border:none;padding:0;font:inherit;font-size:12px;color:var(--primary);cursor:pointer}
+button.primary{width:100%;margin-top:6px;padding:10px;border:none;border-radius:8px;background:var(--primary);
+  color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+button.primary:disabled{opacity:.6;cursor:default}
+.msg{margin-top:10px;font-size:12px;min-height:16px;color:var(--muted)}
+.msg.bad{color:var(--bad)}.msg.ok{color:var(--ok)}
+.foot{margin-top:18px;padding-top:14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);
+  display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.foot a,.foot button{font-size:12px}
+.hide{display:none !important}
+@media (max-width:720px){
+  .frame{grid-template-columns:1fr;max-width:420px;margin:24px 16px}
+  .brand{min-height:0;padding:22px}
+  .brand .claim{font-size:16px;margin-top:14px}
+  .brand .meta{display:none}
+  .pane{padding:22px}
+}
 </style>
 </head>
 <body>
-<form class="box" id="f">
-  <h1>AI Workbench</h1>
-  <p class="sub">本地优先的个人 AI 工作台</p>
-  <label>用户名</label>
-  <input id="u" autocomplete="username" required>
-  <label>密码</label>
-  <input id="p" type="password" autocomplete="current-password" required>
-  <label>两步验证码（已启用时填写）</label>
-  <input id="code" inputmode="numeric" maxlength="6" placeholder="6 位动态码">
-  <label id="dn-label" style="display:none">显示名称（可选）</label>
-  <input id="dn" style="display:none" placeholder="例如：刘工">
-  <button type="submit" id="submit">登录</button>
-  <button type="button" class="ghost" id="mode">首次使用：创建账号</button>
-  <button type="button" class="ghost" id="lan">用局域网 Token 进入</button>
-  <div class="msg" id="msg"></div>
-  <div class="foot"><a href="/static/reset.html">忘记密码</a><a href="/static/app.html">返回工作台</a></div>
-</form>
+<div class="shell">
+  <div class="frame">
+    <section class="brand">
+      <div class="logo"><span class="dot">W</span><span>AI Workbench</span></div>
+      <div class="claim">你的个人世界，运行在你自己的节点上
+        <small>账号即身份：每个用户独立一片空间，文件与对话只在本节点。<br>节点之间按同一套接口互联，不依赖某个中心服务器。</small>
+      </div>
+      <div class="meta">节点 <code id="nodeTag">local</code> · 同源接口 <code>/api</code><br>登录仅用于本机身份识别，不上传任何凭据到第三方。</div>
+    </section>
+
+    <section class="pane">
+      <h1 id="title">登录</h1>
+      <p class="sub" id="subtitle">输入用户名和密码即可进入</p>
+
+      <form id="f" autocomplete="on">
+        <div class="field">
+          <label for="u">用户名</label>
+          <input id="u" autocomplete="username" required autofocus>
+        </div>
+        <div class="field">
+          <label for="p">密码</label>
+          <input id="p" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="field hide" id="dn-wrap">
+          <label for="dn">显示名称（可选）</label>
+          <input id="dn" placeholder="例如：刘工">
+        </div>
+        <div class="field hide" id="code-wrap">
+          <div class="field-row">
+            <label for="code">两步验证码</label>
+            <button class="link-btn" type="button" id="code-toggle">填写</button>
+          </div>
+          <input id="code" inputmode="numeric" maxlength="6" placeholder="6 位动态码" class="hide">
+        </div>
+
+        <button class="primary" type="submit" id="submit">登录</button>
+        <div class="msg" id="msg"></div>
+      </form>
+
+      <div class="foot">
+        <button class="link-btn" type="button" id="mode">首次使用？创建账号</button>
+        <a href="/static/reset.html">忘记密码</a>
+        <button class="link-btn hide" type="button" id="lan">节点 Token 进入</button>
+      </div>
+    </section>
+  </div>
+</div>
+
 <script src="/static/config.js"></script>
 <script>
-const msg = (t, ok) => { const m = document.getElementById('msg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'bad'); };
+const $ = (id) => document.getElementById(id);
+const msg = (t, ok) => { const m = $('msg'); m.textContent = t; m.className = 'msg ' + (ok === true ? 'ok' : (ok === false ? 'bad' : '')); };
 const next = new URLSearchParams(location.search).get('next') || '/static/app.html';
 let regMode = false;
 
-document.getElementById('mode').addEventListener('click', () => {
-  regMode = !regMode;
-  document.getElementById('submit').textContent = regMode ? '创建账号并登录' : '登录';
-  document.getElementById('mode').textContent = regMode ? '已有账号：返回登录' : '首次使用：创建账号';
-  document.getElementById('code').style.display = regMode ? 'none' : '';
-  document.getElementById('dn').style.display = regMode ? '' : 'none';
-  document.getElementById('dn-label').style.display = regMode ? '' : 'none';
-  msg('', true);
+$('nodeTag').textContent = location.host || 'local';
+
+// 两步验证默认收起，避免登录页字段过多
+$('code-wrap').classList.remove('hide');
+$('code-wrap').querySelector('label').textContent = '两步验证（可选）';
+$('code-toggle').addEventListener('click', () => {
+  $('code').classList.toggle('hide');
+  $('code-toggle').textContent = $('code').classList.contains('hide') ? '填写' : '收起';
 });
 
-document.getElementById('f').addEventListener('submit', async (e) => {
+$('mode').addEventListener('click', () => {
+  regMode = !regMode;
+  $('title').textContent = regMode ? '创建账号' : '登录';
+  $('subtitle').textContent = regMode ? '首次使用，填用户名和密码即可创建' : '输入用户名和密码即可进入';
+  $('submit').textContent = regMode ? '创建并进入' : '登录';
+  $('mode').textContent = regMode ? '已有账号？去登录' : '首次使用？创建账号';
+  $('dn-wrap').classList.toggle('hide', !regMode);
+  $('code-wrap').classList.toggle('hide', regMode);
+  msg('');
+});
+
+$('f').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const username = document.getElementById('u').value.trim();
-  const password = document.getElementById('p').value;
-  msg(regMode ? '创建中…' : '登录中…', true);
+  const username = $('u').value.trim();
+  const password = $('p').value;
+  const btn = $('submit');
+  btn.disabled = true;
+  msg(regMode ? '创建中…' : '登录中…');
   try {
     if (regMode) {
       const r0 = await fetch('/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password, display_name: document.getElementById('dn').value.trim() }) });
+        body: JSON.stringify({ username, password, display_name: $('dn').value.trim() }) });
       const j0 = await r0.json().catch(() => ({}));
       if (!r0.ok) throw new Error(j0.detail || ('注册失败 ' + r0.status));
     }
     const r = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password, totp: document.getElementById('code').value.trim() }) });
-    const j = await r.json();
+      body: JSON.stringify({ username, password, totp: $('code').value.trim() }) });
+    const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.detail || r.status);
     localStorage.setItem('wb_token', j.token);
-    msg((regMode ? '账号已创建，' : '登录成功，') + '正在进入…', true);
+    if (j.tenant_id) localStorage.setItem('wb_tenant', j.tenant_id);
+    msg('正在进入…', true);
     location.href = next;
-  } catch (err) { msg((regMode ? '注册失败：' : '登录失败：') + err.message); }
+  } catch (err) {
+    msg((regMode ? '创建失败：' : '登录失败：') + (err.message === 'invalid_credentials' ? '用户名或密码不对' : err.message), false);
+    btn.disabled = false;
+  }
 });
-document.getElementById('lan').addEventListener('click', () => {
-  const t = prompt('输入局域网 Token（WORKBENCH_API_TOKEN）');
+
+$('lan').addEventListener('click', () => {
+  const t = prompt('输入节点 Token（WORKBENCH_API_TOKEN）');
   if (!t) return;
-  localStorage.setItem('wb_lan_token', t.trim()); location.href = next;
+  localStorage.setItem('wb_lan_token', t.trim());
+  location.href = next;
 });
 </script>
 </body>
