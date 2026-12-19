@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 
 [project.scripts]
 wb = "cli.wb:main"
+wb-plugin = "cli.wb_plugin:main"
 
 [tool.setuptools]
 packages = ["app", "cli"]

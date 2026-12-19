@@ -12,8 +12,9 @@ import logging
 import re
 from datetime import datetime, timezone
 
-from app.builtin_plugins import BUILTINS, SIM_HANDLERS
+from app.builtin_plugins import BUILTINS
 from app.db import get_conn
+from app.plugin_sandbox import run_on_tick
 
 logger = logging.getLogger("workbench.plugins")
 
@@ -312,6 +313,22 @@ def list_catalog(conn):
 
 # ---------------------------------------------------------------- world tick
 
+def _entry_path(manifest):
+    """manifest.entry → 绝对路径（相对仓库根）。"""
+    entry = (manifest or {}).get("entry") or ""
+    if not entry:
+        return None
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    p = entry if os.path.isabs(entry) else os.path.join(root, entry)
+    return p if os.path.exists(p) else None
+
+
+def _emit_event(conn, world_id, event_type, payload, actor):
+    from app.worlds_api import _emit_event as emit
+    return emit(conn, world_id, event_type, payload, actor)
+
+
 def enabled_world_plugins(conn, world_id):
     rows = conn.execute(
         """SELECT i.plugin_id, i.version, i.config_json, i.tenant_id, p.manifest_json, p.type
@@ -350,6 +367,9 @@ def tick_world(world_id, now=None, force=True):
     fired, skipped = [], []
     conn = get_conn()
     try:
+        st = conn.execute("SELECT tick_count FROM world_tick_state WHERE world_id=?",
+                          (world_id,)).fetchone()
+        tick_no = (st["tick_count"] if st else 0) + 1
         for p in enabled_world_plugins(conn, world_id):
             if p["type"] != "sim":
                 continue
@@ -358,19 +378,31 @@ def tick_world(world_id, now=None, force=True):
             if not force and not _tick_due(conn, world_id, interval):
                 skipped.append(p["plugin_id"])
                 continue
-            handler = SIM_HANDLERS.get(p["plugin_id"])
-            if not handler:
-                continue
-            try:
-                res = handler(world_id, now, p["config"])
-            except Exception as e:
-                logger.exception("sim %s tick failed: %s", p["plugin_id"], e)
+            entry = _entry_path(p["manifest"])
+            if not entry:
                 audit(conn, p["plugin_id"], "tick_error", tenant_id=p["tenant_id"],
-                      world_id=world_id, payload={"error": str(e)[:300]})
+                      world_id=world_id, payload={"error": "entry_not_found"})
                 continue
-            fired.append({"plugin_id": p["plugin_id"], **(res or {})})
+            allowed_net = "net:outbound" in granted_permissions(conn, p["plugin_id"],
+                                                                p["tenant_id"])
+            res = run_on_tick(entry, world_id, now, p["config"], tick_no=tick_no,
+                              allowed_net=allowed_net)
+            if not res.get("ok"):
+                audit(conn, p["plugin_id"], "tick_timeout" if res.get("timed_out") else "tick_error",
+                      tenant_id=p["tenant_id"], world_id=world_id,
+                      payload={"error": res.get("error", "")[:300],
+                               "elapsed_ms": res.get("elapsed_ms", 0)})
+                continue
+            for ev in res.get("events") or []:
+                if not isinstance(ev, dict) or not ev.get("event_type"):
+                    continue
+                _emit_event(conn, world_id, ev["event_type"], ev.get("payload") or {}, None)
+            fired.append({"plugin_id": p["plugin_id"], **res.get("result", {}),
+                          "elapsed_ms": res.get("elapsed_ms", 0)})
             audit(conn, p["plugin_id"], "tick", tenant_id=p["tenant_id"],
-                  world_id=world_id, payload=res or {})
+                  world_id=world_id,
+                  payload={"result": res.get("result", {}), "events": len(res.get("events") or []),
+                           "elapsed_ms": res.get("elapsed_ms", 0)})
         if fired:
             conn.execute(
                 """INSERT INTO world_tick_state(world_id, last_tick_at, tick_count)

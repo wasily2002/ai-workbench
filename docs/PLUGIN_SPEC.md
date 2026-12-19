@@ -85,6 +85,32 @@ install → validate manifest → plugins 表 → grant(危险权限) → enable
 - sim/tool：子进程或 WASM，5s 超时杀进程并写 `plugin_events`。
 - UI 不得全屏覆盖，只能挂三个 slot。
 
+### 7.1 服务端沙箱实现（P2，已落地）
+
+`app/plugin_sandbox.py`：
+
+| 能力 | 实现 |
+|---|---|
+| 静态校验 | `validate_source(path)`：AST 拒绝 `import sqlite3/subprocess/ctypes/socket/app.db` 与调用 `eval/exec/compile/__import__`；返回 `banned_import:*` / `banned_call:*` |
+| 隔离执行 | `run_on_tick(entry, world_id, now, config, tick_no, timeout=5, allowed_net=False)`：`subprocess + python -I`，stdin/stdout JSON 帧，跨平台不重入 uvicorn `__main__` |
+| 超时击杀 | `subprocess.run(timeout=5)` → `TimeoutExpired` 即杀进程，返回 `{ok:false, error:"timeout", timed_out:true}`，调用方写 `plugin_events(tick_timeout, {error, elapsed_ms})` |
+| 事件回写 | 插件只返回 `{events:[{event_type,payload}]}`，由平台 `_emit_event` 写 `world_events`，插件拿不到连接 |
+| 网络门禁 | `config.net_outbound` 且未授权 `net:outbound` → `permission_required:net:outbound`，进程不启动 |
+| 性能 | 冷启动 ~80–270ms/次（python 启动成本），5s tick 下 CPU 占用可接受；密集场景走 P3 常驻 worker |
+
+`plugins.tick_world` 已全部改走沙箱：`tick_no` 取 `world_tick_state.tick_count+1`，fired 项带 `elapsed_ms`。
+
+### 7.2 浏览器沙箱实现（P2，已落地）
+
+`hud/js/plugin-sandbox.js`（`window.WBPluginSandbox`）：
+
+- 插件 client entry 经 `importScripts` 在 Worker 中执行，无 DOM / localStorage / token；
+- 暴露 `wb.api.get/post`：宿主代发 fetch，白名单仅 `/api/worlds/*/library/*` 与 `/api/worlds/*/events`，越权返回 `api_not_allowed:*` 并触发 `violation`；
+- `wb.ui.mount(slot, {tag,text})`：slot 仅 `hud-left` / `hud-right` / `bottom`，元素白名单 + `textContent`，杜绝 HTML 注入；越权触发 `violation:ui`；
+- `wb.onWorldEvent(cb)` / `wb.log`；生命周期 `life:enter|update|input|exit`；
+- 引导代码不向插件暴露 `eval`，且 `wb-plugin validate` 静态扫描客户端 `eval(` / `new Function(` / `document.write(`。
+
+
 ## 8. 版本兼容
 
 `min_wb_version` 主版本必须与宿主一致（0.x 阶段比较次版本）；同 `plugin_id` 可并存多版本；

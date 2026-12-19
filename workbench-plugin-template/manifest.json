@@ -1,0 +1,19 @@
+{
+  "plugin_id": "sim.demo",
+  "name": "示例仿真插件",
+  "version": "0.1.0",
+  "type": "sim",
+  "description": "每 tick 产生一条 demo_tick 事件的脚手架。",
+  "author": "your-name",
+  "license": "Apache-2.0",
+  "min_wb_version": "0.5.0",
+  "entry": "plugin.py",
+  "permissions": ["read:world", "emit:events"],
+  "world_types": ["library"],
+  "capabilities": ["tick"],
+  "api": { "tick": "on_tick(world_id, now, config, ctx) -> {events:[{event_type,payload}]}" },
+  "config_schema": {
+    "type": "object",
+    "properties": { "tick_seconds": { "type": "integer", "default": 60, "min": 5 } }
+  }
+}

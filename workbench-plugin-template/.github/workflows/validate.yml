@@ -1,0 +1,30 @@
+name: plugin-validate
+
+on:
+  pull_request:
+    paths:
+      - "workbench-plugin-template/**"
+      - "app/plugin_sandbox.py"
+      - "app/plugins.py"
+      - "cli/wb_plugin.py"
+      - "docs/PLUGIN_SPEC.md"
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Validate template plugin
+        run: python -m cli.wb_plugin validate workbench-plugin-template
+      - name: Validate builtin plugins
+        run: |
+          python -c "from app.builtin_plugins import BUILTINS; print([b['plugin_id'] for b in BUILTINS])"
+          python -c "from app.plugin_sandbox import describe; import json; print(json.dumps(describe('app/builtin_plugins/sim_clock.py'), ensure_ascii=False))"

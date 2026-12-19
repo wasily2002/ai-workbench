@@ -90,8 +90,10 @@
         <input id="worldIdInput" placeholder="world_id（可留空）" />
         <div class="btns" style="margin-top:10px">
           <button class="ghost" onclick="reloadAll()">刷新</button>
+          <button class="ghost" onclick="runSandboxSelfTest()">沙箱自检</button>
           <a class="btn" href="/hud/planet.html" style="text-decoration:none"><button class="primary">去星球页</button></a>
         </div>
+        <div class="meta" id="sandboxResult" style="margin-top:8px"></div>
       </div>
 
       <div class="card" style="margin-top:16px">
@@ -104,6 +106,7 @@
 
 <div id="toast" class="toast"></div>
 
+<script src="/hud/js/plugin-sandbox.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const TOKEN_KEY = 'wb_token', TENANT_KEY = 'wb_tenant';
@@ -131,6 +134,29 @@ function toast(msg, ok = true) {
   el.style.display = 'block';
   clearTimeout(window.__tt);
   window.__tt = setTimeout(() => { el.style.display = 'none'; }, 2600);
+}
+
+function runSandboxSelfTest() {
+  if (typeof WBPluginSandbox === 'undefined') { toast('沙箱脚本未加载', false); return; }
+  const out = $('sandboxResult');
+  const lines = [];
+  const sb = new WBPluginSandbox({
+    baseUrl: location.origin,
+    token: localStorage.getItem(TOKEN_KEY),
+    tenant: localStorage.getItem(TENANT_KEY),
+    mountRoot: document.body,
+  });
+  sb.on('log', l => { lines.push(l); out.textContent = lines.join(' · '); });
+  sb.on('violation', v => { lines.push('violation:' + v.kind + (v.slot || v.url || '')); out.textContent = lines.join(' · '); });
+  sb.on('error', e => { lines.push('error:' + (e.error || 'unknown')); out.textContent = lines.join(' · '); });
+  sb.load({ id: 'selftest', clientEntry: '/hud/js/plugin-sandbox-selftest.js' });
+  setTimeout(() => {
+    sb.dispose();
+    const ok = lines.some(l => l.indexOf('banned_ok') === 0) && lines.some(l => l.indexOf('events_ok') === 0)
+      && !lines.some(l => l.indexOf('VIOLATION') >= 0);
+    toast(ok ? '沙箱自检通过' : '沙箱自检异常，见下方', ok);
+    out.style.color = ok ? '#34d399' : '#f87171';
+  }, 1600);
 }
 
 async function api(url, opts = {}) {

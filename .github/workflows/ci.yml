@@ -43,6 +43,10 @@ jobs:
       - name: Schema check
         run: python scripts/schema_check.py
 
+      - name: Validate plugins (manifest / entry AST / client)
+        run: |
+          python -m cli.wb_plugin validate workbench-plugin-template
+
       - name: Pytest
         run: python -m pytest -q
 
