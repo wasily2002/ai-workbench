@@ -13,12 +13,15 @@
 }
 *{box-sizing:border-box}
 html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font-size:14px;
+body{margin:0;background:#fff;color:var(--ink);font-size:14px;
   font-family:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
 .shell{min-height:100%;display:flex;align-items:stretch;justify-content:center}
-.frame{width:100%;max-width:960px;margin:auto;display:grid;grid-template-columns:1fr 1fr;
-  background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;
-  box-shadow:0 1px 2px rgba(15,23,42,.04)}
+/* 铺满窗口：无外边距、无边框、无圆角、无阴影 —— 只要面板本身 */
+.frame{width:100%;max-width:none;margin:0;display:grid;grid-template-columns:1fr 1fr;
+  min-height:100vh;background:var(--card);border:none;border-radius:0;box-shadow:none}
+.close{position:fixed;top:10px;right:12px;z-index:9;width:26px;height:26px;border:none;border-radius:6px;
+  background:transparent;color:#94a3b8;font-size:16px;line-height:1;cursor:pointer}
+.close:hover{background:#eef2f7;color:#0f172a}
 /* 左：品牌面板（蓝黑），右：表单 */
 .brand{background:linear-gradient(150deg,var(--deep),var(--deep2));color:#e6edf7;
   padding:32px 30px;display:flex;flex-direction:column;justify-content:space-between;min-height:420px}
@@ -65,6 +68,7 @@ button.primary:disabled{opacity:.6;cursor:default}
 </style>
 </head>
 <body>
+<button class="close" type="button" id="closeBtn" title="关闭">✕</button>
 <div class="shell">
   <div class="frame">
     <section class="brand">
@@ -256,6 +260,23 @@ $('didBtn').addEventListener('click', async () => {
     refreshDid();
   }
 });
+
+/* 关闭窗口：--app 窗口不允许脚本关闭自己，走本机回环关闭服务（launch.ps1 启动）。
+ * 没有该服务时退化为 window.close()，再不济就清场提示。 */
+$('closeBtn').addEventListener('click', async () => {
+  $('closeBtn').disabled = true;
+  try {
+    await fetch('http://127.0.0.1:47615/close', { mode: 'no-cors', cache: 'no-store' });
+  } catch (e) {}
+  try { window.close(); } catch (e) {}
+  setTimeout(() => {
+    try { window.open('', '_self').close(); } catch (e) {}
+    setTimeout(() => {
+      document.body.innerHTML = '<div style="height:100vh;display:flex;align-items:center;justify-content:center;color:#64748b;font:14px system-ui">已关闭，可直接关掉此窗口</div>';
+    }, 300);
+  }, 200);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('closeBtn').click(); });
 
 refreshDid();
 </script>

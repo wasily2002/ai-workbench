@@ -90,13 +90,32 @@ $ProfileDir = Join-Path $env:LOCALAPPDATA "AIWorkbench\browser"
 
 if ($browser) {
     New-Item -ItemType Directory -Force -Path $ProfileDir | Out-Null
-    Start-Process -FilePath $browser -ArgumentList @(
+    # 登录/入口窗口做成贴身面板大小并居中，避免大窗口里空一大片
+    $w, $h = 1000, 620
+    $x, $y = 180, 120
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $x = [int](($b.Width - $w) / 2); $y = [int](($b.Height - $h) / 2)
+    } catch { }
+    $chrome = Start-Process -FilePath $browser -ArgumentList @(
         "--app=$AppUrl",
         "--user-data-dir=$ProfileDir",
-        "--window-size=1440,960",
+        "--window-size=$w,$h",
+        "--window-position=$x,$y",
         "--no-first-run",
         "--no-default-browser-check"
-    )
+    ) -PassThru
+    # 页面上的 ✕ 通过本机回环服务关闭整个应用窗口（浏览器不允许脚本关自己以外的窗口）
+    try {
+        Start-Process -FilePath "powershell" -ArgumentList @(
+            "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
+            "-File", (Join-Path $PSScriptRoot "app_close_server.ps1"),
+            "-Port", "47615", "-WatchPid", "$($chrome.Id)", "-ProfileDir", "$ProfileDir"
+        ) -WindowStyle Hidden
+    } catch { }
+    # 说明：Chrome 的应用窗口标题条由浏览器自绘，Win32 去样式无效，这里不再尝试；
+    # 页面内右上角有 ✕ / Esc 可关闭，窗口本身按面板尺寸居中打开。
 } else {
     Start-Process $AppUrl
 }
