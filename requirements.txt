@@ -10,3 +10,4 @@ jieba>=0.42.1
 cryptography>=42.0
 prometheus-client>=0.20
 pyotp>=2.9
+mcp>=1.2,<2   # D4 MCP 服务端（FastMCP 在 mcp 2.x 被改名，须锁 <2）

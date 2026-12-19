@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>AI Workbench 选项</title>
+  <style>
+    body { font: 14px/1.6 system-ui, "Microsoft YaHei", sans-serif; max-width: 520px; margin: 32px auto; padding: 0 16px; color: #0f172a; }
+    label { display: block; margin-bottom: 14px; }
+    label span { display: block; font-size: 12px; color: #64748b; margin-bottom: 4px; }
+    input { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; }
+    button { padding: 8px 18px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; cursor: pointer; }
+    #msg { margin-left: 10px; color: #16a34a; font-size: 12px; }
+    code { background: #f1f5f9; padding: 1px 4px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h2>AI Workbench 选项</h2>
+  <label><span>工作台地址</span><input id="endpoint" placeholder="http://127.0.0.1:8000"></label>
+  <label><span>Token（WORKBENCH_API_TOKEN，开发模式可留空）</span><input id="token" type="password"></label>
+  <label><span>Tenant ID（可留空，默认用账户默认租户）</span><input id="tenant" placeholder="t_xxxxxxxx"></label>
+  <button id="save">保存</button><span id="msg"></span>
+  <p style="font-size:12px;color:#64748b">权限：需要 <code>contextMenus</code> / <code>storage</code> / <code>activeTab</code> / <code>scripting</code>；
+  仅向上面填写的地址发请求，不采集浏览历史。</p>
+  <script src="options.js"></script>
+</body>
+</html>

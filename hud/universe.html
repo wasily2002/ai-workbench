@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Workbench · 星图</title>
+<link rel="stylesheet" href="app.css">
+<style>
+  .layout { display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 14px; }
+  @media (max-width: 1000px) { .layout { grid-template-columns: 1fr; } }
+  #universe { height: 620px; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="brand">AI <span>Workbench</span> · 星图</div>
+  <nav>
+    <a href="index.html">驾驶舱</a>
+    <a href="universe.html">星图</a>
+    <a href="control.html">PC 控制</a>
+    <a href="/static/app.html">工作台</a>
+  </nav>
+</div>
+
+<div class="wrap">
+  <div class="card" style="margin-bottom:14px">
+    <div class="row between">
+      <h2 style="margin:0">宇宙拓扑（力导向 2D）</h2>
+      <div class="row">
+        <button class="ghost" id="btn-reload">重新加载</button>
+        <span class="sub" id="stat">—</span>
+      </div>
+    </div>
+    <canvas id="universe" width="1000" height="620"></canvas>
+    <div class="legend">
+      <span><i class="dot" style="background:#2f6bff"></i>世界（public 亮蓝 / private 灰蓝）</span>
+      <span><i class="dot" style="background:#22c55e"></i>DHT 节点</span>
+      <span><i class="dot" style="background:#f59e0b"></i>订阅连线</span>
+      <span>点节点看详情，实时事件会闪烁</span>
+    </div>
+  </div>
+
+  <div class="layout">
+    <div class="card">
+      <h2>详情</h2>
+      <div id="detail" class="sub">点击左侧星图里的节点。</div>
+    </div>
+    <div class="card">
+      <h2>实时事件</h2>
+      <div class="list mono" id="events" style="max-height:420px;overflow:auto">
+        <div class="sub">连上世界后显示 /ws/worlds/{id} 推送</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+const canvas = document.getElementById("universe");
+const ctx = canvas.getContext("2d");
+let nodes = [];
+let edges = [];
+let ws = null;
+let flash = {};
+
+function resize() {
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.max(600, Math.floor(rect.width));
+  canvas.height = 620;
+}
+window.addEventListener("resize", resize);
+
+function step() {
+  const w = canvas.width, h = canvas.height;
+  const cx = w / 2, cy = h / 2;
+  for (const n of nodes) {
+    if (n.fixed) continue;
+    n.vx += (cx - n.x) * 0.0006;
+    n.vy += (cy - n.y) * 0.0006;
+  }
+  for (const e of edges) {
+    const a = nodes.find((n) => n.id === e.a), b = nodes.find((n) => n.id === e.b);
+    if (!a || !b) continue;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const d = Math.max(30, Math.hypot(dx, dy));
+    const f = (d - 140) * 0.0025;
+    const ux = (dx / d) * f, uy = (dy / d) * f;
+    a.vx += ux; a.vy += uy; b.vx -= ux; b.vy -= uy;
+  }
+  for (let i = 0; i < nodes.length; i++) {
+    for (let j = i + 1; j < nodes.length; j++) {
+      const a = nodes[i], b = nodes[j];
+      let dx = b.x - a.x, dy = b.y - a.y;
+      let d2 = dx * dx + dy * dy;
+      if (d2 < 1) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = 1; }
+      if (d2 < 140 * 140) {
+        const d = Math.sqrt(d2);
+        const f = 1600 / d2;
+        const ux = (dx / d) * f, uy = (dy / d) * f;
+        a.vx -= ux; a.vy -= uy; b.vx += ux; b.vy += uy;
+      }
+    }
+  }
+  for (const n of nodes) {
+    if (n.fixed) continue;
+    n.vx *= 0.86; n.vy *= 0.86;
+    n.x = Math.max(24, Math.min(w - 24, n.x + n.vx));
+    n.y = Math.max(24, Math.min(h - 24, n.y + n.vy));
+  }
+}
+
+function draw() {
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#060a14";
+  ctx.fillRect(0, 0, w, h);
+  // 星点背景
+  ctx.fillStyle = "rgba(120,150,200,0.16)";
+  for (let i = 0; i < 90; i++) {
+    const x = (i * 137.5) % w, y = (i * 71.3) % h;
+    ctx.fillRect(x, y, 1.4, 1.4);
+  }
+  for (const e of edges) {
+    const a = nodes.find((n) => n.id === e.a), b = nodes.find((n) => n.id === e.b);
+    if (!a || !b) continue;
+    ctx.strokeStyle = "rgba(245,158,11,0.42)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  for (const n of nodes) {
+    const t = flash[n.id] || 0;
+    const r = n.kind === "world" ? 10 : 6;
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, r + (t > 0 ? 6 : 0), 0, Math.PI * 2);
+    ctx.fillStyle = n.kind === "world"
+      ? (n.public ? "#2f6bff" : "#3b4b6b")
+      : "#22c55e";
+    ctx.globalAlpha = t > 0 ? 0.6 + 0.4 * t : 1;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    if (t > 0) flash[n.id] = Math.max(0, t - 0.03);
+    ctx.fillStyle = "rgba(230,237,247,0.82)";
+    ctx.font = "11px 'Noto Sans SC', system-ui";
+    ctx.fillText(n.label, n.x + r + 5, n.y + 4);
+  }
+}
+
+function loop() { step(); draw(); requestAnimationFrame(loop); }
+
+async function load() {
+  try {
+    const worlds = await api("GET", "/api/worlds?limit=60");
+    let peers = [];
+    try { peers = await api("GET", "/api/dht/nodes"); } catch (e) {}
+    nodes = [];
+    edges = [];
+    worlds.forEach((w, i) => {
+      nodes.push({
+        id: `w:${w.world_id}`, kind: "world", label: w.name || w.world_id,
+        public: w.visibility === "public",
+        x: canvas.width / 2 + Math.cos(i * 2.4) * 180,
+        y: canvas.height / 2 + Math.sin(i * 2.4) * 150,
+        vx: 0, vy: 0, raw: w,
+      });
+    });
+    for (const p of peers.slice(0, 40)) {
+      nodes.push({
+        id: `n:${p.node_id}`, kind: "node", label: p.node_id,
+        x: Math.random() * canvas.width, y: Math.random() * canvas.height,
+        vx: 0, vy: 0, raw: p,
+      });
+    }
+    // 订阅连线：world -> node（endpoint 对应 node 的 id 时连；无对应则跳过）
+    for (const w of worlds.slice(0, 30)) {
+      try {
+        const subs = await api("GET", `/api/worlds/${encodeURIComponent(w.world_id)}/subscriptions`);
+        for (const s of subs || []) {
+          const target = nodes.find((n) => n.kind === "node" && n.raw.node_id === s.node_id);
+          if (target) edges.push({ a: `w:${w.world_id}`, b: target.id });
+        }
+      } catch (e) {}
+    }
+    document.getElementById("stat").textContent = `${nodes.filter(n => n.kind === "world").length} 世界 · ${nodes.filter(n => n.kind === "node").length} 节点 · ${edges.length} 连线`;
+  } catch (e) {}
+}
+
+function bindClick() {
+  canvas.addEventListener("click", async (ev) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+    const hit = nodes.find((n) => Math.hypot(n.x - x, n.y - y) < 16);
+    if (!hit) return;
+    flash[hit.id] = 1;
+    if (hit.kind === "world") {
+      const w = await api("GET", `/api/worlds/${encodeURIComponent(hit.raw.world_id)}`);
+      document.getElementById("detail").innerHTML = `
+        <div class="name" style="font-size:15px">${esc(w.name || w.world_id)}</div>
+        <div class="mono sub">${esc(w.world_id)}</div>
+        <p>可见性：<b>${esc(w.visibility)}</b>　成员：${(w.members || []).length}　事件：${(w.events || []).length}</p>
+        <p class="mono sub">hash ${esc((w.manifest_hash || "").slice(0, 24))}…</p>
+        <p class="sub">最近事件：<br>${(w.events || []).slice(0, 6).map(e => `· ${esc(e.event_type)} @ ${esc(e.created_at)}`).join("<br>") || "无"}</p>`;
+      connectWs(w.world_id);
+    } else {
+      document.getElementById("detail").innerHTML = `
+        <div class="name" style="font-size:15px">${esc(hit.raw.node_id)}</div>
+        <p class="mono sub">${esc(hit.raw.endpoint)}</p>
+        <p>状态：<b>${esc(hit.raw.status)}</b>　最近：${esc(hit.raw.last_seen)}</p>`;
+    }
+  });
+}
+
+function connectWs(worldId) {
+  if (ws) { try { ws.close(); } catch (e) {} }
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const q = WB.token ? `?token=${encodeURIComponent(WB.token)}` : "";
+  ws = new WebSocket(`${proto}://${location.host}/ws/worlds/${encodeURIComponent(worldId)}${q}`);
+  const box = document.getElementById("events");
+  box.innerHTML = "";
+  ws.onmessage = (m) => {
+    let d; try { d = JSON.parse(m.data); } catch (e) { return; }
+    if (d.type === "event" || d.type === "backfill") {
+      flash[`w:${worldId}`] = 1;
+      const div = document.createElement("div");
+      div.className = "item";
+      div.innerHTML = `<div style="flex:1"><div class="name">${esc(d.event_type)}</div>
+        <div class="sub mono">${esc(JSON.stringify(d.payload || {}))}</div></div>
+        <span class="badge">${esc(d.created_at || "")}</span>`;
+      box.prepend(div);
+      while (box.children.length > 40) box.lastChild.remove();
+    } else if (d.type === "joined") {
+      const div = document.createElement("div");
+      div.className = "sub";
+      div.textContent = `已连上 ${worldId}`;
+      box.prepend(div);
+    }
+  };
+  ws.onerror = () => toast("WebSocket 连接失败（检查 token 或服务）", true);
+}
+
+resize(); load(); bindClick(); loop();
+document.getElementById("btn-reload").addEventListener("click", load);
+</script>
+</body>
+</html>

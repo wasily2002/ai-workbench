@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Workbench · PC 控制</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="top">
+  <div class="brand">AI <span>Workbench</span> · PC 控制</div>
+  <nav>
+    <a href="index.html">驾驶舱</a>
+    <a href="universe.html">星图</a>
+    <a href="control.html">PC 控制</a>
+    <a href="/static/app.html">工作台</a>
+  </nav>
+</div>
+
+<div class="wrap grid k2">
+  <div class="card">
+    <h2>文件浏览</h2>
+    <div class="row" style="margin-bottom:10px">
+      <input id="path" placeholder="目录绝对路径，需在 PC_CONTROL_ROOTS 内">
+      <button id="btn-ls">列出</button>
+    </div>
+    <div class="list" id="files" style="max-height:420px;overflow:auto">
+      <div class="sub">未加载。服务端需设置 PC_CONTROL_ROOTS，例如 <span class="mono">D:\wasily-work</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>执行命令（白名单）</h2>
+    <div class="grid" style="gap:8px">
+      <input id="cmd" placeholder="例如 echo hello（受 PC_CONTROL_COMMANDS 限制，不走 shell）">
+      <div class="row">
+        <button id="btn-run">执行</button>
+        <span class="sub">写操作/执行命令在开启 2FA 时会要求 TOTP（请求体加 totp 字段）</span>
+      </div>
+      <pre class="mono" id="out" style="background:#0a1220;border:1px solid var(--line);border-radius:10px;padding:12px;min-height:140px;white-space:pre-wrap;margin:0">—</pre>
+    </div>
+  </div>
+
+  <div class="card" style="grid-column:1/-1">
+    <div class="row between"><h2 style="margin:0">审计日志</h2><button class="ghost" id="btn-audit">刷新</button></div>
+    <table>
+      <thead><tr><th>#</th><th>动作</th><th>详情</th><th>用户</th><th>时间</th></tr></thead>
+      <tbody id="audit"><tr><td colspan="5" class="sub">未加载</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+async function ls() {
+  const path = document.getElementById("path").value.trim();
+  if (!path) return toast("填目录路径", true);
+  try {
+    const r = await api("POST", "/api/pc/ls", { path });
+    const box = document.getElementById("files");
+    box.innerHTML = "";
+    for (const it of r.items) {
+      const div = document.createElement("div");
+      div.className = "item";
+      div.style.cursor = it.is_dir ? "pointer" : "default";
+      div.innerHTML = `<span class="badge">${it.is_dir ? "DIR" : "FILE"}</span>
+        <div style="flex:1" class="mono">${esc(it.name)}</div>
+        <span class="sub">${it.is_dir ? "" : it.size + " B"}</span>`;
+      if (it.is_dir) {
+        div.addEventListener("click", () => {
+          document.getElementById("path").value = (r.path.endsWith("\\") ? r.path : r.path + "\\") + it.name;
+          ls();
+        });
+      }
+      box.appendChild(div);
+    }
+    toast(`列出 ${r.items.length} 项`);
+  } catch (e) {}
+}
+
+async function run() {
+  const cmd = document.getElementById("cmd").value.trim();
+  if (!cmd) return;
+  if (!confirm(`确认执行：${cmd}？`)) return;
+  const totp = prompt("如已开启 2FA，请输入 TOTP（未开启直接确定）", "") || "";
+  try {
+    const r = await api("POST", "/api/pc/run", { cmd, totp });
+    document.getElementById("out").textContent =
+      `exit=${r.returncode}\n--- stdout ---\n${r.stdout}\n--- stderr ---\n${r.stderr}`;
+    audit();
+  } catch (e) {}
+}
+
+async function audit() {
+  try {
+    const rows = await api("GET", "/api/pc/audit?limit=50");
+    const tb = document.getElementById("audit");
+    tb.innerHTML = rows.length ? rows.map((r) => `<tr>
+      <td>${r.id}</td><td>${esc(r.action)}</td>
+      <td class="mono">${esc(r.detail)}</td><td>${r.user_id ?? ""}</td>
+      <td>${esc(r.created_at)}</td></tr>`).join("")
+      : '<tr><td colspan="5" class="sub">暂无记录</td></tr>';
+  } catch (e) {}
+}
+
+document.getElementById("btn-ls").addEventListener("click", ls);
+document.getElementById("btn-run").addEventListener("click", run);
+document.getElementById("btn-audit").addEventListener("click", audit);
+audit();
+</script>
+</body>
+</html>

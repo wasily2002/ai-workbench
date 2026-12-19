@@ -1,0 +1,87 @@
+:root {
+  --bg: #070b16;
+  --bg-2: #0d1426;
+  --panel: #101a2e;
+  --line: #1e2b45;
+  --ink: #e6edf7;
+  --muted: #8ba0bd;
+  --primary: #2f6bff;
+  --primary-2: #4d8bff;
+  --ok: #22c55e;
+  --warn: #f59e0b;
+  --bad: #ef4444;
+  --radius: 12px;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: radial-gradient(1200px 600px at 20% -10%, #12224a 0%, transparent 60%), var(--bg);
+  color: var(--ink);
+  font: 13px/1.6 "Noto Sans SC", system-ui, "Microsoft YaHei", sans-serif;
+}
+a { color: var(--primary-2); text-decoration: none; }
+.top {
+  display: flex; align-items: center; gap: 16px;
+  padding: 12px 20px; border-bottom: 1px solid var(--line);
+  background: rgba(9, 14, 26, 0.82); backdrop-filter: blur(8px);
+  position: sticky; top: 0; z-index: 10;
+}
+.top .brand { font-weight: 700; letter-spacing: 0.04em; }
+.top .brand span { color: var(--primary-2); }
+.top nav { display: flex; gap: 6px; margin-left: auto; }
+.top nav a {
+  color: var(--muted); padding: 6px 12px; border-radius: 8px; border: 1px solid transparent;
+}
+.top nav a:hover { color: var(--ink); border-color: var(--line); }
+.top nav a.active { color: var(--ink); background: rgba(47, 107, 255, 0.16); border-color: rgba(47, 107, 255, 0.4); }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 20px; }
+.grid { display: grid; gap: 14px; }
+.grid.k4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.grid.k2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 900px) { .grid.k4, .grid.k2 { grid-template-columns: 1fr; } }
+.card {
+  background: linear-gradient(180deg, rgba(20, 31, 53, 0.92), rgba(13, 20, 38, 0.92));
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 16px;
+}
+.card h2 { margin: 0 0 10px; font-size: 12px; letter-spacing: 0.12em; color: var(--muted); font-weight: 600; text-transform: uppercase; }
+.kpi { font-size: 26px; font-weight: 700; }
+.kpi small { display: block; font-size: 11px; color: var(--muted); font-weight: 500; margin-top: 4px; }
+.row { display: flex; align-items: center; gap: 10px; }
+.row.between { justify-content: space-between; }
+.list { display: flex; flex-direction: column; gap: 8px; }
+.item {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: rgba(16, 26, 46, 0.7);
+}
+.item .name { font-weight: 600; }
+.item .sub { color: var(--muted); font-size: 12px; }
+.badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.badge.ok { color: #b9f6ce; border-color: rgba(34, 197, 94, 0.45); background: rgba(34, 197, 94, 0.12); }
+.badge.pub { color: #cfe0ff; border-color: rgba(47, 107, 255, 0.45); background: rgba(47, 107, 255, 0.14); }
+button, .btn {
+  background: var(--primary); color: #fff; border: 0; border-radius: 9px;
+  padding: 8px 14px; font: inherit; cursor: pointer; white-space: nowrap;
+  flex: 0 0 auto;
+}
+button.ghost { background: transparent; border: 1px solid var(--line); color: var(--ink); }
+button:hover { filter: brightness(1.08); }
+input, textarea, select {
+  background: #0a1220; color: var(--ink); border: 1px solid var(--line);
+  border-radius: 9px; padding: 8px 10px; font: inherit; width: 100%;
+}
+textarea { min-height: 88px; resize: vertical; }
+.mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
+th { color: var(--muted); font-weight: 600; }
+#toast {
+  position: fixed; right: 20px; bottom: 20px; z-index: 99;
+  background: #10203c; border: 1px solid var(--line); color: var(--ink);
+  padding: 10px 14px; border-radius: 10px; opacity: 0; transform: translateY(8px);
+  transition: all 0.18s ease; max-width: 360px;
+}
+#toast.show { opacity: 1; transform: translateY(0); }
+#toast.bad { border-color: rgba(239, 68, 68, 0.6); }
+canvas { display: block; width: 100%; background: #060a14; border: 1px solid var(--line); border-radius: var(--radius); }
+.side { position: sticky; top: 68px; align-self: start; }
