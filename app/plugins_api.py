@@ -212,3 +212,30 @@ def clock(world_id: str = "", ctx: dict = Depends(current_tenant)):
         if not wid:
             raise HTTPException(404, "world_not_found")
         return {"world_id": wid, "clock": sim_clock.summary(conn, wid)}
+
+# ---------------------------------------------------------------- registry（P4）
+
+@router.get("/api/plugins/registry")
+def registry_list(source: str = "", ctx: dict = Depends(current_tenant)):
+    from app import plugin_registry
+    return plugin_registry.list_registry(source or None)
+
+
+@router.post("/api/plugins/registry/install")
+def registry_install(body: dict, ctx: dict = Depends(require_role("owner", "admin"))):
+    from app import plugin_registry
+    pid = body.get("plugin_id")
+    if not pid:
+        raise HTTPException(400, "plugin_id_required")
+    with get_conn() as conn:
+        _ensure(conn)
+        res = plugin_registry.install_package(
+            conn, ctx["tenant_id"], pid, version=body.get("version"),
+            registry_source=body.get("source") or None,
+            user_id=ctx.get("user_id"))
+    if not res.get("ok"):
+        code = res.get("error")
+        status = 409 if code in ("sha256_mismatch", "signature_invalid", "signature_missing",
+                                 "public_key_missing") else 400
+        raise HTTPException(status, detail={"error": code, "detail": res.get("detail", "")})
+    return res

@@ -6,7 +6,7 @@
 
 不是再做一个聊天工具：所有回答都有出处，所有资产可登记许可，所有交易可出证据包。
 
-> 状态：内部可运行版本（v0.2）。92 个后端模块、59 个数据库迁移版本、92 个自动化测试全绿，验收矩阵 25/25。
+> 状态：v0.5 插件生态（P1–P5）。125 个自动化测试全绿，schema_versions=61，GitHub CI 通过。
 
 ---
 
@@ -16,7 +16,20 @@
 
 **采集 → 入库 → 分块索引 → 混合检索 → 带引用的 AI 回答 → 世界（知识库）共享 → 资产登记 → 许可 → 交易 → 支付 → 分账 → 发票 → 证据包 → 合规总览**
 
-## 二、核心能力
+
+## 二、插件生态（v5.0）
+
+- **四类插件**：`sim`（世界行为）/ `view`（视角）/ `asset`（资源）/ `tool`（AI·MCP 工具）；服务端是世界状态权威，客户端只做表现。
+- **规范**：`docs/PLUGIN_SPEC.md`；模板 `workbench-plugin-template/`；校验 `python -m cli.wb_plugin validate <dir>`。
+- **沙箱**：sim 在独立进程跑 `on_tick`，5s 超时被杀并写 `plugin_events`；view/asset 的 `client.js` 在 Web Worker 中加载，仅 `wb.api`（白名单）与三个 UI slot。
+- **权限**：默认 `read:world + emit:events`；`write:files / write:world / net:outbound / pc:control` 需显式授权 + 审计。
+- **视角**：`hud/js/viewmodes/` 统一 `enter/update/exit/onInput`，支持 `fps | third | topdown | vr`（WebXR，本地 vendored three）。
+- **市场**：`workbench-registry/registry.json` + `hud/market.html`，sha256 + Ed25519 验签后安装；已验证清单 `docs/VERIFIED_PLUGINS.md`。
+- **回执**：`docs/RECEIPT_5_0.md`（P1）、`docs/RECEIPT_P2.md`、`docs/RECEIPT_P3.md`、`docs/RECEIPT_P4.md`、`docs/RECEIPT_P5.md`。
+
+贡献流程见 `CONTRIBUTING.md`；许可状态见 `docs/LICENSE_DECISION.md`（待确认）。
+
+## 三、核心能力
 
 | 模块 | 能力 | 实现状态 |
 | --- | --- | --- |
@@ -36,7 +49,7 @@
 | 多端 | PWA + Service Worker、HUD 驾驶舱、Chrome 扩展、CLI、桌面启动器 | 已实现 |
 | 可观测 | `/api/health`（迁移版本、任务数、降级原因、配额告警）、讲解站 | 已实现 |
 
-## 三、架构
+## 四、架构
 
 ```
 ┌──────────────── 表现层 ────────────────┐
@@ -57,7 +70,7 @@
 - **可迁移**：59 个版本化迁移，启动时幂等应用，升级不断数据。
 - **可审计**：事件链 + 哈希存证，任何回答都能回到分块与原始文件。
 
-## 四、技术栈
+## 五、技术栈
 
 - 后端：Python 3.12（CI 固定 3.11）+ FastAPI + SQLite（WAL/FTS5）
 - 任务：asyncio 队列 + outbox worker，进程内任务存活数上报
@@ -65,7 +78,7 @@
 - 加密与签名：Ed25519 / AES-GCM / RSA2
 - 多端：PWA + Service Worker（离线壳）+ 局域网 Token
 
-## 五、快速开始
+## 六、快速开始
 
 ```powershell
 git clone https://github.com/wasily2002/ai-workbench.git

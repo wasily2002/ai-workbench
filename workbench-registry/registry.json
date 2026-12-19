@@ -1,0 +1,26 @@
+{
+  "name": "AI Workbench 官方样例 registry",
+  "updated_at": "2026-12-19T22:00:00+08:00",
+  "public_key": "ae5ba0ae8188aba081dbba23af799d7342eb99060d248f2568af06ff857763ee",
+  "require_signature": true,
+  "plugins": [
+    {
+      "id": "sim.demo",
+      "name": "示例仿真插件",
+      "type": "sim",
+      "author": "ai-workbench",
+      "license": "Apache-2.0",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "url": "plugins/sim.demo-0.1.0.zip",
+          "sha256": "922c4a567bf3fd6d2c844932e0af28695990e5abe7b594b112c1dd908f64de77",
+          "signature": "9aa5b20c0ba978bce012a500936fdebb4c6122cdeabe85f9ccb19fe313563d58212957a055d39f362d9a638dda3b24c5cf4d32bf3b6570b7e3ce9bac56525e0a",
+          "author": "ai-workbench",
+          "license": "Apache-2.0",
+          "min_wb_version": "0.5.0"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI Workbench · 插件市场</title>
+<style>
+  :root{
+    --bg:#050b18; --line:rgba(125,211,252,.16);
+    --fg:#e6f1ff; --dim:#8aa4bf; --cyan:#22d3ee;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 700px at 50% -20%,#0b2544 0%,var(--bg) 60%,#02060f 100%);
+       color:var(--fg);font-family:"Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
+  header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;
+         border-bottom:1px solid var(--line);background:rgba(5,11,24,.86);position:sticky;top:0;z-index:5;backdrop-filter:blur(6px)}
+  .brand{font-size:15px}
+  nav a{color:var(--dim);text-decoration:none;font-size:13px;margin-left:14px;padding:5px 10px;border-radius:8px}
+  nav a.active{color:#04121f;background:linear-gradient(180deg,#7dd3fc,#38bdf8);font-weight:600}
+  main{max-width:1060px;margin:0 auto;padding:22px 20px 60px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:16px}
+  .card{background:linear-gradient(180deg,rgba(12,26,46,.92),rgba(8,16,30,.92));border:1px solid var(--line);
+        border-radius:14px;padding:14px 16px;margin-bottom:14px}
+  .row{display:flex;align-items:center;gap:12px;justify-content:space-between;
+       padding:12px 0;border-top:1px dashed rgba(125,211,252,.12)}
+  .row:first-of-type{border-top:0}
+  .name{font-size:14px}
+  .meta{color:var(--dim);font-size:12px;margin-top:4px;line-height:1.55}
+  .pill{display:inline-block;font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--line);
+        color:#9fd8f5;margin-right:5px}
+  .pill.sim{color:#fcd34d;border-color:rgba(251,191,36,.35)}
+  .pill.ok{color:#6ee7b7;border-color:rgba(52,211,153,.4)}
+  button{cursor:pointer;font-family:inherit;font-size:12.5px;border-radius:9px;padding:7px 12px;white-space:nowrap;
+         border:1px solid var(--line);background:rgba(14,32,54,.9);color:#d8ecff}
+  button.primary{background:linear-gradient(180deg,#7dd3fc,#38bdf8);color:#04121f;font-weight:600;border-color:transparent}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  input{background:rgba(8,18,32,.9);border:1px solid var(--line);border-radius:9px;color:var(--fg);
+        padding:8px 10px;font-size:13px;width:100%;font-family:inherit}
+  .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:rgba(8,18,32,.96);
+         border:1px solid var(--line);padding:10px 16px;border-radius:10px;font-size:13px;display:none;z-index:9}
+  .log{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:#9fb6cd;max-height:220px;overflow:auto;
+       white-space:pre-wrap;line-height:1.6}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">AI Workbench · 插件市场</div>
+  <nav>
+    <a href="/hud/index.html">工作台</a>
+    <a href="/hud/plugins.html">插件</a>
+    <a href="/hud/market.html" class="active">市场</a>
+  </nav>
+</header>
+<main>
+  <h1>去中心化插件市场</h1>
+  <div class="sub">registry → sha256 → Ed25519 验签 → 解包校验 → 安装。不做中心化审核，已验证列表见 docs/VERIFIED_PLUGINS.md。</div>
+
+  <div class="card">
+    <div style="display:flex;gap:10px;align-items:center">
+      <input id="regSource" placeholder="registry 地址（留空用本地 workbench-registry/registry.json）" />
+      <button class="primary" onclick="loadRegistry()">加载</button>
+    </div>
+    <div class="meta" id="regMeta" style="margin-top:8px">未加载</div>
+  </div>
+
+  <div class="card">
+    <h2 style="font-size:14px;margin:0 0 6px;color:#cfe9ff">可安装插件</h2>
+    <div id="list" class="meta">加载中…</div>
+  </div>
+
+  <div class="card">
+    <h2 style="font-size:14px;margin:0 0 6px;color:#cfe9ff">安装日志</h2>
+    <div id="log" class="log">—</div>
+  </div>
+</main>
+<div id="toast" class="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const TOKEN_KEY = 'wb_token', TENANT_KEY = 'wb_tenant';
+const q = new URLSearchParams(location.search);
+if (q.get('token')) localStorage.setItem(TOKEN_KEY, q.get('token'));
+if (q.get('tenant')) localStorage.setItem(TENANT_KEY, q.get('tenant'));
+if (q.get('registry')) $('regSource').value = q.get('registry');
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+function headers(json) {
+  const h = {};
+  const t = localStorage.getItem(TOKEN_KEY), ten = localStorage.getItem(TENANT_KEY);
+  if (t) h['Authorization'] = 'Bearer ' + t;
+  if (ten) h['X-Tenant-Id'] = ten;
+  if (json) h['Content-Type'] = 'application/json';
+  return h;
+}
+function toast(msg, ok = true) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.style.borderColor = ok ? 'rgba(52,211,153,.5)' : 'rgba(248,113,113,.5)';
+  el.style.display = 'block';
+  clearTimeout(window.__tt);
+  window.__tt = setTimeout(() => { el.style.display = 'none'; }, 3000);
+}
+function log(line) {
+  const el = $('log');
+  el.textContent = (el.textContent === '—' ? '' : el.textContent + '\n') + line;
+  el.scrollTop = el.scrollHeight;
+}
+
+let registry = null;
+
+async function loadRegistry() {
+  const src = $('regSource').value.trim();
+  const url = '/api/plugins/registry' + (src ? ('?source=' + encodeURIComponent(src)) : '');
+  $('list').textContent = '加载中…';
+  try {
+    const r = await fetch(url, { headers: headers() });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
+    registry = d;
+    $('regMeta').innerHTML = [
+      `<b>${esc(d.name || '未命名')}</b>`,
+      `<span class="pill ${d.require_signature ? 'ok' : ''}">${d.require_signature ? '强制验签' : '签名可选'}</span>`,
+      d.public_key ? `<span class="pill">pub ${esc(d.public_key.slice(0, 12))}…</span>` : '<span class="pill">无公钥</span>',
+      `<span class="pill">${d.items.length} 个插件</span>`,
+    ].join(' ');
+    render(d.items);
+    log(`registry loaded: ${d.items.length} plugin(s) from ${d.source}`);
+  } catch (e) {
+    $('list').textContent = '加载失败：' + e.message;
+    toast('registry 加载失败：' + e.message, false);
+  }
+}
+
+function render(items) {
+  if (!items.length) { $('list').textContent = 'registry 为空'; return; }
+  $('list').innerHTML = items.map(p => {
+    const v = p.versions[0] || {};
+    return `<div class="row">
+      <div>
+        <div class="name">${esc(p.name)} <span class="meta">${esc(p.id)} · v${esc(p.latest)}</span></div>
+        <div class="meta">
+          <span class="pill ${esc(p.type)}">${esc(p.type)}</span>
+          <span class="pill ${v.signed ? 'ok' : ''}">${v.signed ? '已签名' : '未签名'}</span>
+          <span class="pill">sha256 ${esc((v.sha256 || '').slice(0, 12))}…</span>
+          ${esc(p.license || '')} ${esc(p.author || '')}
+        </div>
+      </div>
+      <button class="primary" onclick="install('${esc(p.id)}','${esc(p.latest)}')">安装</button>
+    </div>`;
+  }).join('');
+}
+
+async function install(pid, version) {
+  const src = $('regSource').value.trim();
+  log(`install ${pid}@${version} …`);
+  try {
+    const r = await fetch('/api/plugins/registry/install', {
+      method: 'POST', headers: headers(true),
+      body: JSON.stringify({ plugin_id: pid, version, source: src || undefined }),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) {
+      const det = d && d.detail;
+      throw new Error((det && (det.error + (det.detail ? ': ' + det.detail : ''))) || ('HTTP ' + r.status));
+    }
+    log(`OK ${d.plugin_id}@${d.version} sha256=${d.sha256.slice(0, 16)}… signed=${d.signed}`);
+    toast('安装成功：' + d.plugin_id);
+  } catch (e) {
+    log(`FAIL ${pid}: ${e.message}`);
+    toast('安装失败：' + e.message, false);
+  }
+}
+
+loadRegistry();
+</script>
+</body>
+</html>

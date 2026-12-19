@@ -77,6 +77,59 @@ def cmd_hash(d, **_):
     return 0
 
 
+def cmd_pack(d, out=None, **_):
+    import hashlib
+    import zipfile
+    d = os.path.abspath(d)
+    mf, err = _load_manifest(d)
+    if err:
+        print("FAIL", err)
+        return 1
+    out = out or os.path.join(os.getcwd(), f"{mf.get('plugin_id')}-{mf.get('version')}.zip")
+    files = []
+    for root, _dirs, names in os.walk(d):
+        for n in names:
+            p = os.path.join(root, n)
+            rel = os.path.relpath(p, d).replace("\\", "/")
+            if rel.startswith(".github/") or rel.endswith(".pyc"):
+                continue
+            files.append((p, rel))
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for p, rel in sorted(files):
+            z.write(p, rel)
+    sha = hashlib.sha256(open(out, "rb").read()).hexdigest()
+    print(f"PACK {out}")
+    print(f"     bytes={os.path.getsize(out)} sha256={sha}")
+    return 0
+
+
+def cmd_sign(d, key, **_):
+    import hashlib
+    import zipfile
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    mf, err = _load_manifest(os.path.abspath(d))
+    if err:
+        print("FAIL", err)
+        return 1
+    zpath = os.path.join(os.getcwd(), f"{mf['plugin_id']}-{mf['version']}.zip")
+    if not os.path.exists(zpath):
+        zpath = d if d.endswith(".zip") else zpath
+    if not os.path.exists(zpath):
+        print("FAIL zip_not_found; run `wb-plugin pack <dir>` first")
+        return 1
+    sha = hashlib.sha256(open(zpath, "rb").read()).hexdigest()
+    k = serialization.load_pem_private_key(open(key, "rb").read(), password=None)
+    payload = f"{mf['plugin_id']}@{mf['version']}:{sha}".encode()
+    sig = k.sign(payload).hex()
+    pub = k.public_key().public_bytes(serialization.Encoding.Raw,
+                                      serialization.PublicFormat.Raw).hex()
+    print(f"sha256={sha}")
+    print(f"signature={sig}")
+    print(f"public_key={pub}")
+    return 0
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="wb-plugin", description="Workbench 插件工具")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -88,7 +141,19 @@ def main(argv=None):
     h = sub.add_parser("hash", help="输出 manifest 规范化 sha256")
     h.add_argument("dir")
 
+    pk = sub.add_parser("pack", help="打包插件目录为 zip 并输出 sha256")
+    pk.add_argument("dir")
+    pk.add_argument("-o", "--out")
+
+    sg = sub.add_parser("sign", help="用 Ed25519 私钥对已打包 zip 签名")
+    sg.add_argument("dir")
+    sg.add_argument("--key", required=True)
+
     a = ap.parse_args(argv)
+    if a.cmd == "pack":
+        return cmd_pack(a.dir, a.out)
+    if a.cmd == "sign":
+        return cmd_sign(a.dir, a.key)
     if a.cmd == "validate":
         return cmd_validate(a.dir, a.quiet)
     if a.cmd == "hash":
