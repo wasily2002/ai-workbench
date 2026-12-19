@@ -1,15 +1,40 @@
+"""合规：交易门禁 / 证据包打包与校验 / 合规看板 / 电子签回调。
+
+证据包口径（本期）：
+- `manifest.json`：订单、合同、规则确认、实名校验、支付流水 + 生成时间；
+- `manifest.sha256.txt`：`manifest.json` 字节的 sha256（包内自校验，防"改 manifest 不改哈希"）；
+- `compliance_packs.manifest_hash` 存 **zip 文件** 的 sha256（防"改包体"）；
+- 校验时两者都要过：zip 摘要对得上 + 包内 manifest 摘要对得上。
+注意：`esign_callback` 暂留在本模块（本期不迁移，下一版挪到 esign_api.py）。
+"""
 import hashlib
+import json
 import os
+import zipfile
+from datetime import datetime, timezone
 
 from fastapi import APIRouter
 
-from app.db import get_conn
+from app.db import DB_PATH, get_conn
 
 router = APIRouter()
+
+PACK_DIR = os.path.abspath(os.path.join(os.path.dirname(DB_PATH), "..", "exports", "packs"))
 
 
 def realname_hash(subject):
     return hashlib.sha256((subject or "").encode("utf-8")).hexdigest()
+
+
+def _safe_rows(conn, sql, params=()):
+    try:
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    except Exception:
+        return []
+
+
+def _write_json(z, name, obj):
+    z.writestr(name, json.dumps(obj, ensure_ascii=False, sort_keys=True, indent=2))
 
 
 @router.get("/api/compliance/gate/order/{oid}")
@@ -41,16 +66,50 @@ def gate_order(oid: int):
 
 @router.post("/api/compliance/packs")
 def create_pack(body: dict):
+    """生成证据包 zip：manifest.json + manifest.sha256.txt + 分项 JSON。"""
+    order_id = int(body["order_id"])
     with get_conn() as conn:
-        cur = conn.execute("INSERT INTO compliance_packs(order_id, status, zip_path) VALUES (?, 'created', '')",
-                           (body.get("order_id"),))
+        order = conn.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
+        if not order:
+            return {"ok": False, "reason": "order_not_found"}
+        contract = conn.execute(
+            "SELECT * FROM contracts WHERE order_id=? ORDER BY id DESC LIMIT 1", (order_id,)).fetchone()
+        manifest = {
+            "order": dict(order),
+            "contract": dict(contract) if contract else None,
+            "rule_acceptances": _safe_rows(conn, "SELECT * FROM rule_acceptances WHERE order_id=?", (order_id,)),
+            "realname_verifications": _safe_rows(
+                conn, "SELECT * FROM realname_verifications WHERE id_hash=?",
+                (realname_hash(order["buyer"]),)),
+            "payments": _safe_rows(conn, "SELECT * FROM payments WHERE order_id=?", (order_id,)),
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        manifest_bytes = json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
+        manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+
+        os.makedirs(PACK_DIR, exist_ok=True)
+        zip_path = os.path.join(PACK_DIR, f"pack_{order_id}_{int(datetime.now().timestamp())}.zip")
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("manifest.json", manifest_bytes)
+            z.writestr("manifest.sha256.txt", manifest_sha256)
+            _write_json(z, "order.json", manifest["order"])
+            _write_json(z, "contract.json", manifest["contract"] or {})
+            _write_json(z, "rule_acceptances.json", manifest["rule_acceptances"])
+            _write_json(z, "realname_verifications.json", manifest["realname_verifications"])
+            _write_json(z, "payments.json", manifest["payments"])
+
+        zip_sha256 = hashlib.sha256(open(zip_path, "rb").read()).hexdigest()
+        cur = conn.execute(
+            "INSERT INTO compliance_packs(order_id, status, zip_path, manifest_hash) VALUES (?, 'created', ?, ?)",
+            (order_id, zip_path, zip_sha256))
         conn.commit()
-    return {"id": cur.lastrowid, "status": "created"}
+    return {"id": cur.lastrowid, "status": "created", "zip_path": zip_path,
+            "manifest_hash": zip_sha256, "manifest_sha256": manifest_sha256}
 
 
 @router.post("/api/compliance/packs/verify")
 def verify_pack(body: dict):
-    """校验证据包：文件存在 + sha256 与入库 manifest_hash 一致 + manifest.json 可读。"""
+    """校验证据包：zip 摘要与入库一致 + 包内 manifest 摘要与 manifest.sha256.txt 一致。"""
     pack_id = body.get("pack_id")
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM compliance_packs WHERE id=?", (pack_id,)).fetchone()
@@ -63,13 +122,19 @@ def verify_pack(body: dict):
     if row["manifest_hash"] and digest != row["manifest_hash"]:
         return {"valid": False, "pack_id": pack_id, "reason": "hash_mismatch",
                 "expected": row["manifest_hash"], "actual": digest}
-    import json, zipfile
     try:
         with zipfile.ZipFile(path) as z:
-            manifest = json.loads(z.read("manifest.json"))
+            manifest_bytes = z.read("manifest.json")
+            manifest = json.loads(manifest_bytes)
+            inner = z.read("manifest.sha256.txt").decode().strip() if "manifest.sha256.txt" in z.namelist() else ""
     except Exception as e:
         return {"valid": False, "pack_id": pack_id, "reason": f"manifest_unreadable:{e}"}
+    actual_manifest = hashlib.sha256(manifest_bytes).hexdigest()
+    if inner and inner != actual_manifest:
+        return {"valid": False, "pack_id": pack_id, "reason": "manifest_hash_mismatch",
+                "expected": inner, "actual": actual_manifest}
     return {"valid": True, "pack_id": pack_id, "manifest_hash": digest,
+            "manifest_sha256": actual_manifest,
             "order_id": manifest.get("order", {}).get("id")}
 
 
