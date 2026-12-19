@@ -1,7 +1,7 @@
 // PWA Service Worker：应用外壳缓存 + 离线兜底
 // 约定：/api/ 一律直连，不缓存（数据必须新鲜）；GET 静态资源网络优先、失败回落缓存，
 // 导航请求失败回落 /static/offline.html。
-const V = "wb-v2";
+const V = "wb-v3";  // v3：工作台改版（上传 / 收件箱 / 世界 / 工单 / 计费）
 const SHELL = [
   "/static/app.html",
   "/static/login.html",

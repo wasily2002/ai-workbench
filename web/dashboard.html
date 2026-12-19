@@ -1,8 +1,10 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>跳转中 · AI Workbench</title></head><body>
 <script>
-const m={'/static/dashboard.html':'#tasks','/static/licensing.html':'#license',
+const m={'/static/dashboard.html':'#home','/static/licensing.html':'#billing',
 '/static/compliance.html':'#compliance','/static/universe.html':'#worlds',
 '/static/world_runner.html':'#worlds','/static/rules.html':'#settings'};
 location.replace('/static/app.html'+(m[location.pathname]||'#home'));
-</script></body></html>
+</script>
+<p style="font-family:system-ui;padding:20px">正在打开工作台… <a href="/static/app.html">点此手动进入</a></p>
+</body></html>

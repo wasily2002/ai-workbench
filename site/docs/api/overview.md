@@ -29,7 +29,9 @@
 | 指标 | `GET /metrics` |
 | 搜索 | `GET /api/search?q=&k=` |
 | 问答 | `POST /api/ask` |
-| 抓取 | `POST /api/inbox/capture` |
+| 抓取 | `POST /api/inbox/capture`、`GET /api/inbox/list` |
+| 上传 | `POST /api/files/upload`（multipart，字段 `files`，单文件 ≤ 50MB） |
+| 文件 | `GET /api/files/list`、`POST /api/files/import`、`DELETE /api/files/{id}`、`POST /api/files/{id}/restore`、`GET /api/trash` |
 | 世界 | `GET/POST /api/worlds`、`/api/worlds/{id}`、`join/leave/fork/publish/star`、`/subscriptions` |
 | 目录 | `GET /api/worlds/catalog` |
 | DHT | `POST /api/dht/announce`、`GET /api/dht/nodes`、`GET /api/dht/nearest` |

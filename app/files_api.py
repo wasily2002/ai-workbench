@@ -1,6 +1,60 @@
-from fastapi import APIRouter, HTTPException, Query
+import os
+import tempfile
+import uuid
+
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from app.db import get_conn
+from app.importer import import_file
+
 router = APIRouter()
+
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+
+
+@router.post("/api/files/upload")
+async def upload_files(files: list[UploadFile] = File(...)):
+    """浏览器上传（多文件）：落临时目录 → import_file → 删除临时文件。
+
+    与 /api/files/import 的区别是不依赖服务器可见路径，前端可直接拖拽上传。
+    """
+    results = []
+    tmpdir = os.path.join(tempfile.gettempdir(), "wb_uploads")
+    os.makedirs(tmpdir, exist_ok=True)
+    for uf in files:
+        name = os.path.basename(uf.filename or "upload.bin")
+        ext = os.path.splitext(name)[1][:16]
+        # 用子目录保留原始文件名：import_file 以 basename 作为文件标题
+        sub = os.path.join(tmpdir, uuid.uuid4().hex)
+        os.makedirs(sub, exist_ok=True)
+        tmp = os.path.join(sub, name if name else f"upload{ext}")
+        size = 0
+        try:
+            with open(tmp, "wb") as out:
+                while True:
+                    chunk = await uf.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > MAX_UPLOAD_BYTES:
+                        raise HTTPException(413, f"file_too_large:{name}")
+                    out.write(chunk)
+            r = import_file(tmp, source_type="upload")
+            r["name"] = name
+            r["size"] = size
+            results.append(r)
+        except HTTPException as e:
+            results.append({"ok": False, "name": name, "reason": e.detail})
+        except Exception as e:  # 单个文件失败不影响其余
+            results.append({"ok": False, "name": name, "reason": str(e)})
+        finally:
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+                if os.path.isdir(sub):
+                    os.rmdir(sub)
+            except OSError:
+                pass
+    return {"uploaded": sum(1 for r in results if r.get("ok")), "results": results}
 
 @router.get("/api/files/list")
 def list_files(source_type: str = None, limit: int = 100):

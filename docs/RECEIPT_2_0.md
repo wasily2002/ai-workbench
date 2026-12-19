@@ -148,7 +148,24 @@ Start-Process .\.venv\Scripts\python.exe -ArgumentList '-m','app.main' -WindowSt
 # /api/health  /metrics  /hud/  /site/
 ```
 
-## 八、交付物清单
+## 八、补丁：工作台功能补齐（2026-12-19 追加）
+
+首版 `web/app.html` 只是外壳（7 个只读视图、无上传、搜索点不开结果、6 个 449 字节空页）。本次补齐：
+
+| 项 | 改动 | 验证 |
+| --- | --- | --- |
+| 上传 | 新增 `POST /api/files/upload`（multipart 多文件，≤50MB，保留原始文件名，临时文件即时清理） | `tests/test_upload.py` 2 例通过；实传 `上传用例.md` 后 FTS 命中「喙鲸」 |
+| 工作台 | `web/app.html` 重写为 9 视图（首页/文件/搜索 AI/收件箱/世界/工单/合规/用量计费/设置），全部接真实接口 | 无头 Edge 截图 `app-{home,files,search,inbox,worlds,tickets,compliance,billing,settings}.png` |
+| 鉴权头 | 修正前端把局域网 token 发成 `X-Workbench-Token`（服务端读 `X-LAN-Token`）导致除健康检查外全部 401 的 bug | 修正后 `/api/files/list`、`/api/worlds`、`/api/usage` 均 200 |
+| 用量字段 | `/api/usage` 实际返回 `metrics`（原前端读 `items`，永远显示"—"） | 计费页四项进度条正常 |
+| 一键登录 | `?bearer=<token>` 写入 localStorage 并从地址栏抹掉；`?tenant=` 直传租户 | 截图链路即用此方式登录 |
+| 占位页 | 6 个 449 字节空页（dashboard/licensing/compliance/universe/world_runner/rules）统一跳转到对应视图 | 各页均落到 `app.html#…` |
+| PWA | `sw.js` 缓存版本 `wb-v2 → wb-v3`，避免客户端继续用旧外壳 | 新装设备加载新版 |
+| 回归 | `pytest -q` → **85 passed**（原 83 + 上传 2 例） | 实际输出 |
+
+已知保留：`/api/usage` 在未绑定租户的账号（如直接 `X-User-Id: 1`）返回 400，前端已给出「没有绑定租户」的引导文案；`/api/admin/tickets` 目前对所有已认证用户可读，生产需按 `docs/PERMISSIONS.md` 收口。
+
+## 九、交付物清单
 
 | 类别 | 路径 |
 | --- | --- |
@@ -161,3 +178,4 @@ Start-Process .\.venv\Scripts\python.exe -ArgumentList '-m','app.main' -WindowSt
 | 讲解站 | `site/index.html`、`site/docs/**`、`site/.vitepress/config.ts`、`site/package.json`、`site/LICENSE` |
 | 观测 / CI | `app/metrics.py`、`app/main.py`（health degraded + `/hud` `/site` 挂载）、`.github/workflows/ci.yml` |
 | 截图 | `docs/screenshots/hud-{index,universe,control}.png`、`site-home.png` |
+

@@ -7,197 +7,752 @@
 <link rel="manifest" href="/static/manifest.webmanifest">
 <meta name="theme-color" content="#2563eb">
 <style>
-:root{--bg:#f6f8fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--primary:#2563eb;--primary-soft:#eff6ff}
+:root{--bg:#f6f8fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--primary:#2563eb;--primary-soft:#eff6ff;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444}
 *{box-sizing:border-box}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink)}
-header{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;padding:14px 20px;display:flex;align-items:center;gap:16px}
-header h1{margin:0;font-size:16px;font-weight:700}
-header .search{flex:1;max-width:400px}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);font-size:14px}
+a{color:var(--primary)}
+header{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;padding:12px 20px;display:flex;align-items:center;gap:16px;position:sticky;top:0;z-index:20}
+header h1{margin:0;font-size:16px;font-weight:700;white-space:nowrap}
+header .search{flex:1;max-width:440px}
 header .search input{width:100%;padding:8px 12px;border-radius:8px;border:none;font-size:13px}
+header nav{display:flex;gap:4px}
 header nav a{color:#fff;text-decoration:none;font-size:13px;padding:6px 10px;border-radius:6px}
-header nav a:hover{background:rgba(255,255,255,0.15)}
-.layout{display:flex;min-height:calc(100vh - 48px)}
-aside{width:180px;background:#fff;border-right:1px solid var(--line);padding:12px}
-aside a{display:block;padding:8px 10px;border-radius:6px;color:var(--ink);text-decoration:none;font-size:13px;margin-bottom:4px}
-aside a:hover,aside a.active{background:var(--primary-soft);color:var(--primary)}
-main{flex:1;padding:20px;overflow:auto}
+header nav a:hover{background:rgba(255,255,255,.15)}
+.layout{display:flex;min-height:calc(100vh - 54px)}
+aside{width:186px;background:#fff;border-right:1px solid var(--line);padding:12px;flex:0 0 186px}
+aside a{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:6px;color:var(--ink);text-decoration:none;font-size:13px;margin-bottom:4px;cursor:pointer}
+aside a:hover{background:#f1f5f9}
+aside a.active{background:var(--primary-soft);color:var(--primary);font-weight:600}
+aside .cnt{font-size:11px;color:var(--muted)}
+main{flex:1;padding:20px;overflow:auto;padding-bottom:60px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
-.card h2{margin:0 0 12px;font-size:14px;color:var(--muted);font-weight:600;text-transform:uppercase}
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.card h2{margin:0 0 12px;font-size:13px;color:var(--muted);font-weight:600;letter-spacing:.4px}
+.card h3{margin:16px 0 8px;font-size:14px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row.between{justify-content:space-between}
+.grow{flex:1;min-width:160px}
+input,textarea,select{padding:8px 10px;border:1px solid var(--line);border-radius:7px;font:inherit;background:#fff;color:var(--ink);width:100%}
+textarea{min-height:76px;resize:vertical}
+button{padding:8px 14px;background:var(--primary);color:#fff;border:none;border-radius:7px;cursor:pointer;font:inherit;white-space:nowrap}
+button:hover{filter:brightness(1.06)}
+button.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+button.danger{background:#fff;color:var(--bad);border:1px solid #fecaca}
+button:disabled{opacity:.5;cursor:not-allowed}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
 .kpi{padding:14px;background:#fff;border:1px solid var(--line);border-radius:8px}
 .kpi .num{font-size:24px;font-weight:700;color:var(--primary)}
 .kpi .lbl{font-size:12px;color:var(--muted);margin-top:4px}
-footer{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);padding:6px 16px;font-size:11px;color:var(--muted);display:flex;gap:16px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500;font-size:12px}
+tr:hover td{background:#fafcff}
+.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;border:1px solid var(--line);color:var(--muted);background:#f8fafc}
+.badge.pub{color:#065f46;background:#ecfdf5;border-color:#a7f3d0}
+.badge.priv{color:#475569;background:#f1f5f9}
+.badge.hi{color:#9a3412;background:#fff7ed;border-color:#fed7aa}
+.muted{color:var(--muted)}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px}
+.list-item{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
+.list-item:last-child{border-bottom:none}
+.drop{border:1.5px dashed #bfdbfe;background:#f8fbff;border-radius:10px;padding:18px;text-align:center;color:var(--muted);cursor:pointer}
+.drop.hover{background:#eff6ff;border-color:var(--primary)}
+.bar{height:8px;background:#eef2f7;border-radius:999px;overflow:hidden;margin-top:6px}
+.bar > i{display:block;height:100%;background:var(--primary)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+footer{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);padding:6px 16px;font-size:11px;color:var(--muted);display:flex;gap:16px;z-index:10}
 #status-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#94a3b8;margin-right:4px}
-#status-dot.ok{background:#10b981}#status-dot.bad{background:#ef4444}
-.toast{position:fixed;top:12px;right:12px;background:#fffbe6;border:1px solid #f59e0b;padding:10px 14px;border-radius:8px;z-index:9999;font-size:13px}
+#status-dot.ok{background:var(--ok)}#status-dot.bad{background:var(--bad)}
+.toast{position:fixed;top:64px;right:16px;background:#fff;border:1px solid var(--line);border-left:3px solid var(--primary);padding:10px 14px;border-radius:8px;z-index:9999;font-size:13px;max-width:360px;box-shadow:0 4px 10px rgba(15,23,42,.06)}
+.toast.err{border-left-color:var(--bad)}
+.snippet{white-space:pre-wrap;color:#334155;font-size:12.5px;line-height:1.55;max-height:120px;overflow:hidden}
+@media(max-width:900px){aside{display:none}.grid2{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <header>
   <h1>AI Workbench</h1>
-  <div class="search"><input id="global-search" placeholder="搜索知识库… (Enter)"/></div>
+  <div class="search"><input id="global-search" placeholder="搜索知识库…（Enter）"/></div>
   <nav>
     <a href="/static/status.html">状态</a>
     <a href="/static/admin.html">后台</a>
-    <a href="/static/login.html" onclick="logout();return false;">退出</a>
+    <a href="/hud/">驾驶舱</a>
+    <a href="/static/login.html" onclick="doLogout();return false;">退出</a>
   </nav>
 </header>
 <div class="layout">
   <aside id="nav">
-    <a href="#home" class="active" data-view="home">首页</a>
-    <a href="#search" data-view="search">搜索 / AI</a>
-    <a href="#worlds" data-view="worlds">世界</a>
-    <a href="#license" data-view="license">授权</a>
-    <a href="#compliance" data-view="compliance">合规</a>
-    <a href="#tasks" data-view="tasks">任务</a>
-    <a href="#settings" data-view="settings">设置</a>
+    <a data-view="home">首页 <span class="cnt" id="cnt-files"></span></a>
+    <a data-view="files">文件 <span class="cnt" id="cnt-files2"></span></a>
+    <a data-view="search">搜索 / AI</a>
+    <a data-view="inbox">收件箱 <span class="cnt" id="cnt-inbox"></span></a>
+    <a data-view="worlds">世界 <span class="cnt" id="cnt-worlds"></span></a>
+    <a data-view="tickets">工单 <span class="cnt" id="cnt-tickets"></span></a>
+    <a data-view="compliance">合规</a>
+    <a data-view="billing">用量 / 计费</a>
+    <a data-view="settings">设置</a>
   </aside>
-  <main id="main"><div id="view-home"></div></main>
+  <main id="main"><div class="card">加载中…</div></main>
 </div>
 <footer>
   <span><span id="status-dot"></span><span id="status-text">检查中</span></span>
-  <span id="status-files">-</span>
-  <span id="status-chunks">-</span>
-  <span id="status-schema">-</span>
+  <span id="status-files">文件 -</span>
+  <span id="status-chunks">分块 -</span>
+  <span id="status-schema">迁移 -</span>
+  <span id="status-user"></span>
 </footer>
 <script src="/static/config.js"></script>
 <script>
-function authHeaders(){
+/* ---------------- 基础 ---------------- */
+function esc(s){
+  return String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function authHeaders(extra){
   const bearer = localStorage.getItem('wb_token');
   const lan = localStorage.getItem('wb_lan_token') || new URLSearchParams(location.search).get('token');
-  const h = {'Content-Type':'application/json'};
+  const tenant = localStorage.getItem('wb_tenant') || new URLSearchParams(location.search).get('tenant');
+  const h = Object.assign({'Content-Type':'application/json'}, extra||{});
   if (bearer) h['Authorization'] = 'Bearer ' + bearer;
-  if (lan) h['X-Workbench-Token'] = lan;
+  if (lan) h['X-LAN-Token'] = lan;   // 服务端鉴权中间件读取的是 X-LAN-Token
+  if (tenant) h['X-Tenant-Id'] = tenant;
   return h;
 }
 async function api(url, opts={}){
-  const r = await fetch(url, {...opts, headers:{...authHeaders(), ...(opts.headers||{})}});
+  const o = Object.assign({}, opts);
+  o.headers = authHeaders(opts.headers||{});
+  if (o.body instanceof FormData) delete o.headers['Content-Type'];
+  if (o.body && !(o.body instanceof FormData) && typeof o.body !== 'string') o.body = JSON.stringify(o.body);
+  const r = await fetch(url, o);
   if (r.status===401){
-    if (!localStorage.getItem('wb_token')) location.href='/static/login.html?next='+encodeURIComponent(location.pathname);
-    throw new Error('401');
+    const lan = localStorage.getItem('wb_lan_token') || new URLSearchParams(location.search).get('token');
+    if (!localStorage.getItem('wb_token') && !lan){
+      location.href='/static/login.html?next='+encodeURIComponent('/static/app.html');
+    }
+    throw new Error('未登录或凭据失效');
   }
   if (r.status===202){
     const j = await r.json().catch(()=>({}));
-    showToast('需要审批：' + (j.detail||'high risk'));
-    throw new Error('202');
+    toast('需要审批：' + (j.detail||'high risk'), true); throw new Error('202');
   }
-  if (!r.ok) throw new Error(r.status+' '+r.statusText);
-  return r.json();
+  const txt = await r.text();
+  let data = null;
+  try { data = txt ? JSON.parse(txt) : null; } catch(e){ data = txt; }
+  if (!r.ok){
+    const msg = (data && (data.detail || data.reason)) || (r.status+' '+r.statusText);
+    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+  }
+  return data;
 }
-function showToast(msg, ms=4000){
-  const t = document.createElement('div'); t.className='toast'; t.textContent=msg;
-  document.body.appendChild(t); setTimeout(()=>t.remove(), ms);
+function toast(msg, isErr){
+  const t = document.createElement('div');
+  t.className = 'toast' + (isErr?' err':'');
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(()=>t.remove(), isErr?6000:3200);
 }
-function logout(){ localStorage.removeItem('wb_token'); location.href='/static/login.html'; }
-document.getElementById('global-search').addEventListener('keydown', async (e)=>{
-  if (e.key==='Enter'){ const q=e.target.value.trim(); if(!q) return; location.hash='#search'; renderView('search'); }
-});
-document.querySelectorAll('#nav a').forEach(a => { a.onclick = (e)=>{ e.preventDefault();
-  document.querySelectorAll('#nav a').forEach(x=>x.classList.remove('active'));
-  a.classList.add('active'); const v=a.dataset.view; location.hash='#'+v; renderView(v); }; });
-async function renderView(v){
+function doLogout(){
+  api('/api/auth/logout', {method:'POST'}).catch(()=>{});
+  localStorage.removeItem('wb_token');
+  location.href='/static/login.html';
+}
+function num(n){ return (n==null?0:n).toLocaleString('zh-CN'); }
+function dt(s){ return s ? String(s).replace('T',' ').slice(0,16) : ''; }
+
+/* ---------------- 视图路由 ---------------- */
+const VIEWS = {};
+function go(view, arg){
+  document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('active', a.dataset.view===view));
+  location.hash = '#' + view + (arg?('='+encodeURIComponent(arg)):'');
+  renderView(view, arg);
+}
+async function renderView(v, arg){
   const main = document.getElementById('main');
-  if (v==='home') return renderHome(main);
-  if (v==='search') return renderSearch(main);
-  if (v==='worlds') return renderWorlds(main);
-  if (v==='license') return renderLicense(main);
-  if (v==='compliance') return renderCompliance(main);
-  if (v==='tasks') return renderTasks(main);
-  if (v==='settings') return renderSettings(main);
+  const fn = VIEWS[v] || VIEWS.home;
+  main.innerHTML = '<div class="card muted">加载中…</div>';
+  try { await fn(main, arg); }
+  catch(e){ main.innerHTML = '<div class="card">加载失败：'+esc(e.message)+'</div>'; }
 }
-async function renderHome(main){
-  main.innerHTML='<div class="card"><h2>概览</h2><div class="kpis" id="kpis">加载中…</div></div>';
-  try{
-    const [h,files] = await Promise.all([api('/api/health'), api('/api/files/list?limit=5')]);
-    document.getElementById('kpis').innerHTML = `
-      <div class="kpi"><div class="num">${h.files||0}</div><div class="lbl">文件</div></div>
-      <div class="kpi"><div class="num">${h.chunks||0}</div><div class="lbl">分块</div></div>
-      <div class="kpi"><div class="num">${h.schema_versions||0}</div><div class="lbl">迁移版本</div></div>
-      <div class="kpi"><div class="num">${files.length}</div><div class="lbl">最近文件</div></div>`;
-  }catch(e){ main.innerHTML='<div class="card">加载失败：'+e.message+'</div>'; }
-}
-async function renderSearch(main){
-  main.innerHTML=`
-    <div class="card"><h2>搜索</h2>
-      <input id="s-q" placeholder="输入关键词…" style="width:100%;padding:8px;border:1px solid #e2e8f0;border-radius:6px;">
-      <div id="s-hits" style="margin-top:12px"></div>
+document.querySelectorAll('#nav a').forEach(a => a.onclick = ()=> go(a.dataset.view));
+document.getElementById('global-search').addEventListener('keydown', (e)=>{
+  if (e.key==='Enter'){
+    const q = e.target.value.trim(); if (!q) return;
+    go('search'); setTimeout(()=>{ const i=document.getElementById('s-q'); if(i){ i.value=q; runSearch(); } }, 30);
+  }
+});
+
+/* ---------------- 首页 ---------------- */
+VIEWS.home = async (main) => {
+  const [h, files, worlds, tasks] = await Promise.all([
+    api('/api/health'),
+    api('/api/files/list?limit=6').catch(()=>[]),
+    api('/api/worlds?limit=100').catch(()=>[]),
+    api('/api/tasks/status').catch(()=>({})),
+  ]);
+  let usage = null;
+  try { usage = await api('/api/usage'); } catch(e) {}
+  const askQuota = usage && usage.metrics ? (usage.metrics.ask||{}) : null;
+  main.innerHTML = `
+    <div class="card">
+      <div class="row between"><h2 style="margin:0">概览</h2>
+        <div class="row">
+          <button class="ghost" onclick="go('files')">上传文件</button>
+          <button class="ghost" onclick="go('inbox')">抓网页</button>
+          <button onclick="go('search')">问 AI</button>
+        </div>
+      </div>
+      <div class="kpis" style="margin-top:12px">
+        <div class="kpi"><div class="num">${num(h.files)}</div><div class="lbl">文件</div></div>
+        <div class="kpi"><div class="num">${num(h.chunks)}</div><div class="lbl">分块</div></div>
+        <div class="kpi"><div class="num">${num(worlds.length)}</div><div class="lbl">世界</div></div>
+        <div class="kpi"><div class="num">${askQuota?num(askQuota.used)+'/'+num(askQuota.quota):'—'}</div><div class="lbl">本月提问用量</div></div>
+        <div class="kpi"><div class="num">${num(h.schema_versions)}</div><div class="lbl">迁移版本</div></div>
+      </div>
     </div>
-    <div class="card"><h2>AI 回答</h2>
-      <input id="a-q" placeholder="问 AI…" style="width:100%;padding:8px;border:1px solid #e2e8f0;border-radius:6px;">
-      <button onclick="askAI()" style="margin-top:8px;padding:8px 16px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;">提问</button>
+    <div class="grid2">
+      <div class="card">
+        <div class="row between"><h2 style="margin:0">最近文件</h2><a href="#files" onclick="go('files');return false;">全部</a></div>
+        ${files.length ? `<table><thead><tr><th>标题</th><th>来源</th><th>时间</th></tr></thead><tbody>
+          ${files.map(f=>`<tr><td>${esc(f.title)}</td><td><span class="badge">${esc(f.source_type||'-')}</span></td><td class="muted">${dt(f.created_at)}</td></tr>`).join('')}
+        </tbody></table>` : '<p class="muted">还没有文件，先去「文件」上传，或把网页抓进收件箱。</p>'}
+      </div>
+      <div class="card">
+        <h2>后台任务</h2>
+        ${Object.keys(tasks).length ? `<table><tbody>
+          ${Object.entries(tasks).map(([k,v])=>`<tr><td class="mono">${esc(k)}</td><td style="text-align:right"><b>${esc(v)}</b></td></tr>`).join('')}
+        </tbody></table>` : '<p class="muted">暂无后台任务数据。</p>'}
+        <p class="muted" style="margin-top:10px">调度器健康与降级判定见 <a href="/static/status.html">状态页</a> · <a href="/api/health" target="_blank">/api/health</a></p>
+      </div>
+    </div>`;
+};
+
+/* ---------------- 文件 ---------------- */
+VIEWS.files = async (main) => {
+  let showTrash = false;
+  async function render(){
+    const [files, trash] = await Promise.all([
+      api('/api/files/list?limit=200').catch(()=>[]),
+      api('/api/trash').catch(()=>[]),
+    ]);
+    const list = showTrash ? trash : files;
+    main.innerHTML = `
+      <div class="card">
+        <div class="row between">
+          <h2 style="margin:0">${showTrash?'回收站':'文件'}（${list.length}）</h2>
+          <div class="row">
+            <button class="ghost" id="btn-trash">${showTrash?'返回文件':'回收站'}</button>
+          </div>
+        </div>
+        ${showTrash?'':`
+        <div class="drop" id="drop" style="margin:12px 0">
+          <div><b>拖拽文件到这里</b>，或点击选择（支持多选，单文件 ≤ 50MB）</div>
+          <div class="muted" id="up-state" style="margin-top:6px">支持 pdf / docx / md / txt / 图片等可解析格式</div>
+          <input id="file-input" type="file" multiple style="display:none">
+        </div>
+        <div class="row" style="margin-bottom:6px">
+          <input id="import-path" class="grow" placeholder="或按服务器路径导入，例如 D:\\docs\\报告.pdf">
+          <button class="ghost" id="btn-import">按路径导入</button>
+          <button class="ghost" id="btn-scan">扫描目录</button>
+        </div>`}
+        ${list.length ? `<table><thead><tr><th>标题</th><th>类型</th><th>来源</th><th>时间</th><th style="width:200px">操作</th></tr></thead><tbody>
+          ${list.map(f=>`<tr>
+            <td>${esc(f.title)}</td>
+            <td class="muted mono">${esc(f.mime||'-')}</td>
+            <td><span class="badge">${esc(f.source_type||'-')}</span></td>
+            <td class="muted">${dt(f.created_at||f.deleted_at)}</td>
+            <td>${showTrash
+              ? `<button class="ghost" data-restore="${f.id}">恢复</button>`
+              : `<button class="ghost" data-tag="${f.id}">标签</button><button class="danger" data-del="${f.id}">删除</button>`}</td>
+          </tr>`).join('')}
+        </tbody></table>` : `<p class="muted">${showTrash?'回收站是空的。':'还没有文件。'}</p>`}
+      </div>`;
+
+    const trashBtn = document.getElementById('btn-trash');
+    if (trashBtn) trashBtn.onclick = ()=>{ showTrash = !showTrash; render(); };
+
+    if (!showTrash){
+      const input = document.getElementById('file-input');
+      const drop = document.getElementById('drop');
+      drop.onclick = ()=> input.click();
+      input.onchange = ()=> upload([...input.files]);
+      drop.addEventListener('dragover', e=>{ e.preventDefault(); drop.classList.add('hover'); });
+      drop.addEventListener('dragleave', ()=> drop.classList.remove('hover'));
+      drop.addEventListener('drop', e=>{
+        e.preventDefault(); drop.classList.remove('hover');
+        upload([...e.dataTransfer.files]);
+      });
+      document.getElementById('btn-import').onclick = async ()=>{
+        const p = document.getElementById('import-path').value.trim();
+        if (!p) return toast('填一个服务器上存在的路径', true);
+        try { const r = await api('/api/files/import', {method:'POST', body:{path:p}});
+          toast(r.ok ? `导入成功，分块 ${r.chunks}` : ('失败：'+(r.reason||'')), !r.ok); render();
+        } catch(e){ toast(e.message, true); }
+      };
+      document.getElementById('btn-scan').onclick = async ()=>{
+        const root = document.getElementById('import-path').value.trim() || prompt('要扫描的目录绝对路径');
+        if (!root) return;
+        try { const r = await api('/api/import/scan', {method:'POST', body:{root, limit:200, dry_run:true}});
+          toast(`扫描到 ${r.count} 个文件（试运行，未导入）`);
+        } catch(e){ toast(e.message, true); }
+      };
+    }
+    main.querySelectorAll('[data-del]').forEach(b=>b.onclick = async ()=>{
+      if (!confirm('移入回收站？')) return;
+      try { await api('/api/files/'+b.dataset.del, {method:'DELETE'}); toast('已移入回收站'); render(); } catch(e){ toast(e.message,true); }
+    });
+    main.querySelectorAll('[data-restore]').forEach(b=>b.onclick = async ()=>{
+      try { await api('/api/files/'+b.dataset.restore+'/restore', {method:'POST'}); toast('已恢复'); render(); } catch(e){ toast(e.message,true); }
+    });
+    main.querySelectorAll('[data-tag]').forEach(b=>b.onclick = async ()=>{
+      const name = prompt('标签名（不存在会自动创建）'); if (!name) return;
+      try { await api('/api/tags', {method:'POST', body:{name}}).catch(()=>{});
+        await api('/api/files/'+b.dataset.tag+'/tags', {method:'POST', body:{name}});
+        toast('已打标签：'+name); } catch(e){ toast(e.message,true); }
+    });
+  }
+  async function upload(files){
+    if (!files.length) return;
+    const state = document.getElementById('up-state');
+    const fd = new FormData();
+    files.forEach(f=> fd.append('files', f, f.name));
+    if (state) state.textContent = `上传中 0/${files.length}…`;
+    try {
+      const r = await api('/api/files/upload', {method:'POST', body:fd});
+      const ok = r.uploaded||0, bad = (r.results||[]).filter(x=>!x.ok);
+      toast(`上传完成：成功 ${ok}，失败 ${bad.length}`);
+      if (bad.length) toast(bad.map(b=>b.name+': '+b.reason).join('；'), true);
+      render();
+    } catch(e){
+      if (state) state.textContent = '上传失败：'+e.message;
+      toast(e.message, true);
+    }
+  }
+  await render();
+};
+
+/* ---------------- 搜索 / AI ---------------- */
+VIEWS.search = async (main) => {
+  main.innerHTML = `
+    <div class="card">
+      <h2>搜索</h2>
+      <div class="row"><input id="s-q" class="grow" placeholder="输入关键词，回车或点搜索"><button id="s-btn">搜索</button></div>
+      <div id="s-hits" style="margin-top:12px" class="muted">输入关键词开始检索。</div>
+    </div>
+    <div class="card">
+      <h2>AI 回答</h2>
+      <div class="row"><input id="a-q" class="grow" placeholder="例如：上个月的工单 SLA 超时情况"></div>
+      <div class="row" style="margin-top:8px"><button id="a-btn">提问</button><span class="muted" id="a-hint"></span></div>
       <div id="a-out" style="margin-top:12px"></div>
     </div>`;
-}
-window.askAI = async () => {
-  const q = document.getElementById('a-q').value.trim(); if (!q) return;
-  const out = document.getElementById('a-out'); out.innerHTML = '思考中…';
-  try{
-    const r = await api('/api/ask', {method:'POST', body:JSON.stringify({query:q})});
-    out.innerHTML = `<div style="font-size:11px;color:#f59e0b;margin-bottom:6px;">${r.ai_label||'AI 生成'}</div>
-      <div style="white-space:pre-wrap;line-height:1.6">${r.answer||''}</div>
-      ${(r.sources||[]).length ? '<h3 style="font-size:12px;color:#64748b;margin-top:12px">Sources</h3>' +
-        r.sources.map(s=>`<div style="padding:6px;border-left:2px solid #2563eb;margin:4px 0;font-size:12px">[${s.index}] ${s.title||''}</div>`).join('') : ''}`;
-  }catch(e){ out.innerHTML = '失败：'+e.message; }
+  const run = window.runSearch = async ()=>{
+    const q = document.getElementById('s-q').value.trim(); if (!q) return;
+    const box = document.getElementById('s-hits'); box.innerHTML = '检索中…';
+    try {
+      const r = await api('/api/search?q='+encodeURIComponent(q)+'&limit=20');
+      const hits = r.hits || [];
+      box.innerHTML = hits.length ? `<div class="muted">命中 ${hits.length} 个分块</div>` + hits.map(hh=>`
+        <div class="list-item">
+          <div style="flex:1">
+            <div><b>${esc(hh.title||('文件 #'+hh.file_id))}</b>
+              <span class="badge">chunk ${esc(hh.chunk_index!=null?hh.chunk_index:'-')}</span></div>
+            <div class="snippet">${esc(hh.chunk_text||'')}</div>
+          </div>
+          <span class="muted mono">#${esc(hh.file_id)}</span>
+        </div>`).join('') : '<p class="muted">没有命中。换个词，或先把资料导入「文件」。</p>';
+    } catch(e){ box.innerHTML = '检索失败：'+esc(e.message); }
+  };
+  document.getElementById('s-btn').onclick = run;
+  document.getElementById('s-q').addEventListener('keydown', e=>{ if(e.key==='Enter') run(); });
+  document.getElementById('a-btn').onclick = async ()=>{
+    const q = document.getElementById('a-q').value.trim(); if (!q) return;
+    const out = document.getElementById('a-out'), hint = document.getElementById('a-hint');
+    out.innerHTML = '<span class="muted">思考中…</span>'; hint.textContent = '';
+    const t0 = performance.now();
+    try {
+      const r = await api('/api/ask', {method:'POST', body:{query:q}});
+      hint.textContent = ((performance.now()-t0)/1000).toFixed(2)+'s';
+      out.innerHTML = `<div class="muted" style="margin-bottom:6px">${esc(r.ai_label||'AI 生成')}</div>
+        <div style="white-space:pre-wrap;line-height:1.65">${esc(r.answer||'')}</div>
+        ${(r.sources||[]).length ? '<h3>参考来源</h3>' + r.sources.map(s=>`<div class="list-item"><span class="badge">[${esc(s.index)}]</span><div style="flex:1">${esc(s.title||'')}</div></div>`).join('') : ''}`;
+    } catch(e){ out.innerHTML = '失败：'+esc(e.message); }
+  };
 };
-async function renderWorlds(main){
-  main.innerHTML='<div class="card"><h2>世界</h2><div id="w-list">加载中…</div></div>';
-  try{
-    const worlds = await api('/api/worlds');
-    document.getElementById('w-list').innerHTML = worlds.length
-      ? worlds.map(w=>`<div style="padding:8px;border-bottom:1px solid #e2e8f0">${w.name||w.world_id}</div>`).join('')
-      : '<i>还没有世界</i>';
-  }catch(e){ document.getElementById('w-list').innerHTML = e.message; }
-}
-async function renderLicense(main){
-  main.innerHTML='<div class="card"><h2>授权</h2><div id="l-list">加载中…</div></div>';
-  try{
-    const orders = await api('/api/orders');
-    document.getElementById('l-list').innerHTML = orders.length
-      ? orders.map(o=>`<div style="padding:8px;border-bottom:1px solid #e2e8f0">#${o.id} ${o.order_type} · ${o.amount} · ${o.status}</div>`).join('')
-      : '<i>还没有订单</i>';
-  }catch(e){ document.getElementById('l-list').innerHTML = e.message; }
-}
-async function renderCompliance(main){
-  main.innerHTML='<div class="card"><h2>合规</h2><div id="c-list">加载中…</div></div>';
-  try{
-    const d = await api('/api/compliance/dashboard');
-    document.getElementById('c-list').innerHTML = `
-      <div class="kpis">
-        <div class="kpi"><div class="num">${d.orders_total||0}</div><div class="lbl">订单</div></div>
-        <div class="kpi"><div class="num">${d.orders_paid||0}</div><div class="lbl">已支付</div></div>
-        <div class="kpi"><div class="num">${d.snapshots||0}</div><div class="lbl">快照</div></div>
-        <div class="kpi"><div class="num">${d.packs||0}</div><div class="lbl">证据包</div></div>
+
+/* ---------------- 收件箱 ---------------- */
+VIEWS.inbox = async (main) => {
+  async function render(){
+    const items = await api('/api/inbox/list?limit=100').catch(()=>[]);
+    main.innerHTML = `
+      <div class="card">
+        <h2>新建抓取</h2>
+        <div class="row"><input id="c-url" class="grow" placeholder="https://…"></div>
+        <div class="row" style="margin-top:8px"><input id="c-title" class="grow" placeholder="标题（可空）"></div>
+        <textarea id="c-body" placeholder="正文（可空，粘贴摘要/选中文本）" style="margin-top:8px"></textarea>
+        <div class="row" style="margin-top:8px"><button id="c-btn">保存到收件箱</button>
+          <span class="muted">浏览器里更顺手的方式：安装 <a href="/site/docs/clients/extension.md" target="_blank">MV3 扩展</a>右键抓取。</span></div>
+      </div>
+      <div class="card">
+        <h2>收件箱（${items.length}）</h2>
+        ${items.length ? items.map(it=>`
+          <div class="list-item">
+            <div style="flex:1">
+              <div><b>${esc(it.title||it.url||('#'+it.id))}</b></div>
+              <div class="muted mono" style="word-break:break-all">${esc(it.url||'')}</div>
+              <div class="muted">${dt(it.created_at)}</div>
+            </div>
+            <button class="danger" data-del="${it.id}">删除</button>
+          </div>`).join('') : '<p class="muted">收件箱是空的。</p>'}
       </div>`;
-  }catch(e){ document.getElementById('c-list').innerHTML = e.message; }
-}
-async function renderTasks(main){
-  main.innerHTML='<div class="card"><h2>任务</h2><div id="t-list">加载中…</div></div>';
-  try{
-    const s = await api('/api/tasks/status');
-    document.getElementById('t-list').innerHTML = Object.entries(s).map(([k,v])=>
-      `<div style="padding:6px 0;border-bottom:1px solid #e2e8f0"><b>${k}</b>: ${v}</div>`).join('');
-  }catch(e){ document.getElementById('t-list').innerHTML = e.message; }
-}
-async function renderSettings(main){
-  main.innerHTML=`<div class="card"><h2>设置</h2>
-    <p style="font-size:13px">Token: <code>${(localStorage.getItem('wb_token')||'').slice(0,12)}…</code></p>
-    <button onclick="location.href='/static/status.html'">状态看板</button></div>`;
-}
-(async()=>{
-  try{
+    document.getElementById('c-btn').onclick = async ()=>{
+      const url = document.getElementById('c-url').value.trim();
+      const title = document.getElementById('c-title').value.trim();
+      const content_md = document.getElementById('c-body').value;
+      if (!url && !content_md) return toast('至少填 URL 或正文', true);
+      try {
+        await api('/api/inbox/capture', {method:'POST', body:{
+          url: url || 'about:blank', title: title || url || '手动抓取',
+          content_md, client_capture_id: (crypto.randomUUID?crypto.randomUUID():String(Date.now()+Math.random()))
+        }});
+        toast('已存入收件箱'); render();
+      } catch(e){ toast(e.message, true); }
+    };
+    main.querySelectorAll('[data-del]').forEach(b=>b.onclick = async ()=>{
+      if (!confirm('删除这条抓取？')) return;
+      try { await api('/api/inbox/'+b.dataset.del, {method:'DELETE'}); toast('已删除'); render(); } catch(e){ toast(e.message,true); }
+    });
+  }
+  await render();
+};
+
+/* ---------------- 世界 ---------------- */
+VIEWS.worlds = async (main) => {
+  async function render(detailId){
+    const worlds = await api('/api/worlds?limit=100').catch(()=>[]);
+    let detail = null;
+    if (detailId){
+      detail = await api('/api/worlds/'+encodeURIComponent(detailId)).catch(e=>null);
+    }
+    main.innerHTML = `
+      <div class="card">
+        <div class="row between"><h2 style="margin:0">世界（${worlds.length}）</h2>
+          <div class="row"><input id="w-name" placeholder="新世界名称" style="width:200px"><button id="w-create">创建</button></div>
+        </div>
+        <div class="muted" style="margin:8px 0">世界是一份可发布、可 Fork 的内容单元；发布后出现在公共目录，成员动作以事件链记录。</div>
+        ${worlds.length ? `<table><thead><tr><th>名称</th><th>可见性</th><th>成员</th><th>Fork 自</th><th>创建</th><th style="width:280px">操作</th></tr></thead><tbody>
+          ${worlds.map(w=>`<tr>
+            <td><a href="#" data-detail="${esc(w.world_id)}">${esc(w.name||w.world_id)}</a><div class="muted mono">${esc(w.world_id)}</div></td>
+            <td><span class="badge ${w.visibility==='public'?'pub':'priv'}">${esc(w.visibility||'private')}</span></td>
+            <td>${num(w.members||0)}</td>
+            <td class="muted mono">${esc(w.forked_from||'-')}</td>
+            <td class="muted">${dt(w.created_at)}</td>
+            <td>
+              <button class="ghost" data-act="star" data-id="${esc(w.world_id)}">星标</button>
+              <button class="ghost" data-act="publish" data-id="${esc(w.world_id)}">发布</button>
+              <button class="ghost" data-act="fork" data-id="${esc(w.world_id)}">Fork</button>
+              <button class="ghost" data-act="join" data-id="${esc(w.world_id)}">加入</button>
+            </td>
+          </tr>`).join('')}
+        </tbody></table>` : '<p class="muted">还没有世界，先创建一个。</p>'}
+      </div>
+      ${detail ? `<div class="card">
+        <div class="row between"><h2 style="margin:0">${esc(detail.name||detail.world_id)}</h2>
+          <span class="badge ${detail.visibility==='public'?'pub':'priv'}">${esc(detail.visibility)}</span></div>
+        <p class="muted mono">${esc(detail.world_id)} · hash ${esc((detail.manifest_hash||'').slice(0,16))}…</p>
+        <h3>成员（${(detail.members||[]).length}）</h3>
+        <div class="row">${(detail.members||[]).map(m=>`<span class="badge">${esc(m.user_id)} · ${esc(m.role)}</span>`).join('') || '<span class="muted">无</span>'}</div>
+        <h3>事件（最近 20）</h3>
+        ${(detail.events||[]).slice(0,20).map(ev=>`<div class="list-item">
+          <span class="badge">${esc(ev.event_type)}</span>
+          <div style="flex:1" class="mono muted">${esc(ev.payload_json||'')}</div>
+          <span class="muted">${dt(ev.created_at)}</span></div>`).join('') || '<p class="muted">还没有事件。</p>'}
+      </div>` : ''}`;
+
+    document.getElementById('w-create').onclick = async ()=>{
+      const name = document.getElementById('w-name').value.trim();
+      if (!name) return toast('填名称', true);
+      try { await api('/api/worlds', {method:'POST', body:{name, visibility:'private'}}); toast('已创建'); render(); }
+      catch(e){ toast(e.message, true); }
+    };
+    main.querySelectorAll('[data-detail]').forEach(a=>a.onclick = (e)=>{ e.preventDefault(); render(a.dataset.detail); });
+    main.querySelectorAll('[data-act]').forEach(b=>b.onclick = async ()=>{
+      const id = b.dataset.id, act = b.dataset.act;
+      try {
+        if (act==='star') { const r = await api('/api/worlds/'+encodeURIComponent(id)+'/star', {method:'POST', body:{}}); toast(r.starred? '已星标':'已星标过'); }
+        if (act==='publish') { await api('/api/worlds/'+encodeURIComponent(id)+'/publish', {method:'POST', body:{visibility:'public'}}); toast('已发布到公共目录'); }
+        if (act==='fork') { const r = await api('/api/worlds/'+encodeURIComponent(id)+'/fork', {method:'POST', body:{}}); toast('已 Fork：'+ (r.world_id||'')); }
+        if (act==='join') { await api('/api/worlds/'+encodeURIComponent(id)+'/join', {method:'POST', body:{}}); toast('已加入'); }
+        render(id);
+      } catch(e){ toast(e.message, true); }
+    });
+  }
+  await render();
+};
+
+/* ---------------- 工单 ---------------- */
+VIEWS.tickets = async (main) => {
+  async function render(openId){
+    let tickets = [], sla = null;
+    try { tickets = await api('/api/admin/tickets?limit=100'); } catch(e) { tickets = null; }
+    try { sla = await api('/api/admin/tickets/sla/summary'); } catch(e) {}
+    const detail = openId ? await api('/api/admin/tickets/'+openId).catch(()=>null) : null;
+    main.innerHTML = `
+      <div class="card">
+        <div class="row between"><h2 style="margin:0">工单</h2>
+          <div class="row"><input id="t-subject" placeholder="主题" style="width:220px">
+            <select id="t-priority" style="width:110px"><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option></select>
+            <button id="t-create">新建</button></div>
+        </div>
+        ${sla?`<div class="kpis" style="margin:12px 0">
+          ${Object.entries(sla).filter(([k,v])=>typeof v!=='object').map(([k,v])=>`<div class="kpi"><div class="num">${esc(v)}</div><div class="lbl">${esc(k)}</div></div>`).join('')}
+        </div>
+        ${sla.by_priority && typeof sla.by_priority==='object' ? `<div class="row" style="margin-bottom:10px">${Object.entries(sla.by_priority).map(([k,v])=>`<span class="badge">${esc(k)}: ${esc(typeof v==='object'?JSON.stringify(v):v)}</span>`).join('')}</div>`:''}`:''}
+        ${tickets===null ? '<p class="muted">无权限或接口不可用。</p>' : (tickets.length ? `<table><thead><tr><th>#</th><th>主题</th><th>优先级</th><th>状态</th><th>创建</th><th>操作</th></tr></thead><tbody>
+          ${tickets.map(t=>`<tr><td>${t.id}</td><td><a href="#" data-open="${t.id}">${esc(t.subject)}</a></td>
+            <td><span class="badge ${t.priority==='urgent'?'hi':''}">${esc(t.priority)}</span></td>
+            <td>${esc(t.status)}</td><td class="muted">${dt(t.created_at)}</td>
+            <td><button class="ghost" data-open="${t.id}">查看</button></td></tr>`).join('')}
+        </tbody></table>` : '<p class="muted">还没有工单。</p>')}
+      </div>
+      ${detail?`<div class="card">
+        <h2>#${detail.id} ${esc(detail.subject)}</h2>
+        <p style="white-space:pre-wrap">${esc(detail.body||'')}</p>
+        <p class="muted">状态：${esc(detail.status)} · 优先级：${esc(detail.priority)} ${detail.sla_due_at?'· SLA 截止 '+dt(detail.sla_due_at):''}</p>
+        <textarea id="t-reply" placeholder="回复内容"></textarea>
+        <div class="row" style="margin-top:8px"><button id="t-send">回复</button><button class="ghost" id="t-close">关闭工单</button></div>
+        ${(detail.replies||[]).length?'<h3>回复</h3>'+detail.replies.map(r=>`<div class="list-item"><div style="flex:1;white-space:pre-wrap">${esc(r.body)}</div><span class="muted">${dt(r.created_at)}</span></div>`).join(''):''}
+      </div>`:''}`;
+
+    document.getElementById('t-create').onclick = async ()=>{
+      const subject = document.getElementById('t-subject').value.trim();
+      if (!subject) return toast('填主题', true);
+      try { await api('/api/admin/tickets', {method:'POST', body:{subject, body:'', priority:document.getElementById('t-priority').value}});
+        toast('已创建'); render(); } catch(e){ toast(e.message,true); }
+    };
+    main.querySelectorAll('[data-open]').forEach(a=>a.onclick = (e)=>{ e.preventDefault(); render(a.dataset.open); });
+    if (detail){
+      document.getElementById('t-send').onclick = async ()=>{
+        const body = document.getElementById('t-reply').value.trim(); if (!body) return;
+        try { await api('/api/admin/tickets/'+detail.id+'/reply', {method:'POST', body:{body}}); toast('已回复'); render(detail.id); }
+        catch(e){ toast(e.message,true); }
+      };
+      document.getElementById('t-close').onclick = async ()=>{
+        if (!confirm('关闭这个工单？')) return;
+        try { await api('/api/admin/tickets/'+detail.id+'/close', {method:'POST', body:{}}); toast('已关闭'); render(); }
+        catch(e){ toast(e.message,true); }
+      };
+    }
+  }
+  await render();
+};
+
+/* ---------------- 合规 ---------------- */
+VIEWS.compliance = async (main) => {
+  const [dash, packs] = await Promise.all([
+    api('/api/compliance/dashboard').catch(()=>null),
+    api('/api/compliance/packs').catch(()=>[]),
+  ]);
+  main.innerHTML = `
+    <div class="card">
+      <h2>合规概览</h2>
+      ${dash?`<div class="kpis">
+        <div class="kpi"><div class="num">${num(dash.orders_total)}</div><div class="lbl">订单</div></div>
+        <div class="kpi"><div class="num">${num(dash.orders_paid)}</div><div class="lbl">已支付</div></div>
+        <div class="kpi"><div class="num">${num(dash.snapshots)}</div><div class="lbl">快照</div></div>
+        <div class="kpi"><div class="num">${num(dash.packs)}</div><div class="lbl">证据包</div></div>
+      </div>`:'<p class="muted">拿不到合规看板数据。</p>'}
+    </div>
+    <div class="card">
+      <h2>证据包（${packs.length}）</h2>
+      <div class="row" style="margin-bottom:10px">
+        <input id="pk-order" placeholder="订单 id（按订单构建证据包）" style="width:220px">
+        <button id="pk-build">构建</button>
+        <span class="muted">构建后可用「校验」验证双哈希（内容哈希 + 包内 manifest 摘要）。</span>
+      </div>
+      ${packs.length?`<table><thead><tr><th>#</th><th>订单</th><th>状态</th><th>manifest 摘要</th><th>创建</th><th>操作</th></tr></thead><tbody>
+        ${packs.map(p=>`<tr><td>${p.id}</td><td>${p.order_id}</td><td><span class="badge">${esc(p.status)}</span></td>
+          <td class="mono muted">${esc((p.manifest_hash||'').slice(0,18))}…</td><td class="muted">${dt(p.created_at)}</td>
+          <td><button class="ghost" data-verify="${p.id}">校验</button></td></tr>`).join('')}
+      </tbody></table>`:'<p class="muted">还没有证据包。</p>'}
+      <p class="muted" style="margin-top:10px">校验失败会累加指标 <span class="mono">wb_pack_failure_total</span>，可在 <a href="/metrics" target="_blank">/metrics</a> 观察。</p>
+    </div>`;
+  document.getElementById('pk-build').onclick = async ()=>{
+    const oid = document.getElementById('pk-order').value.trim();
+    if (!oid) return toast('填订单 id', true);
+    try { const r = await api('/api/compliance/packs/'+oid+'/build', {method:'POST', body:{}});
+      toast('已构建：'+ (r.zip_path||'').split('\\').pop()); go('compliance');
+    } catch(e){ toast(e.message,true); }
+  };
+  main.querySelectorAll('[data-verify]').forEach(b=>b.onclick = async ()=>{
+    try { const r = await api('/api/compliance/packs/verify', {method:'POST', body:{pack_id:Number(b.dataset.verify)}});
+      toast(r.valid ? '校验通过（双哈希一致）' : ('校验失败：'+(r.reason||'')), !r.valid);
+    } catch(e){ toast(e.message,true); }
+  });
+};
+
+/* ---------------- 用量 / 计费 ---------------- */
+VIEWS.billing = async (main) => {
+  const [usage, plans, sub] = await Promise.all([
+    api('/api/usage').catch(e=>null),
+    api('/api/plans').catch(()=>[]),
+    api('/api/subscription').catch(()=>null),
+  ]);
+  const items = (usage && usage.metrics) || {};
+  const label = {ask:'AI 提问', storage_gb:'存储 GB', compute_units:'算力单位', tokens:'Tokens'};
+  main.innerHTML = `
+    <div class="card">
+      <h2>当前租户用量${usage && usage.tenant_id?`（${esc(usage.tenant_id)}）`:''}</h2>
+      ${Object.keys(items).length ? Object.entries(items).map(([k,v])=>{
+        const pct = v.quota ? Math.min(100, Math.round(v.used/v.quota*100)) : 0;
+        return `<div style="margin-bottom:12px">
+          <div class="row between"><b>${esc(label[k]||k)}</b><span class="muted">${num(v.used)} / ${num(v.quota)}</span></div>
+          <div class="bar"><i style="width:${pct}%"></i></div></div>`;
+      }).join('') : '<p class="muted">拿不到用量：当前账号没有绑定租户。请到「设置」检查租户，或重新注册账号。</p>'}
+    </div>
+    <div class="card">
+      <h2>套餐</h2>
+      <div class="grid3">
+        ${(plans||[]).map(p=>`<div class="kpi">
+          <div style="font-weight:700">${esc(p.name)}</div>
+          <div class="num" style="font-size:20px">¥${(p.monthly_price_cents/100).toFixed(0)}<span class="muted" style="font-size:12px">/月</span></div>
+          <div class="muted mono" style="font-size:11px;margin:6px 0">${esc(p.quota_json||'')}</div>
+          <button class="ghost" data-plan="${esc(p.id)}">切换到该套餐</button>
+        </div>`).join('')}
+      </div>
+      <h3>当前订阅</h3>
+      ${sub && sub.plan_id ? `<p>套餐 <b>${esc(sub.plan_id)}</b>，到期 ${esc((sub.period_end||'').slice(0,10))}</p>` : '<p class="muted">当前没有付费订阅（或未绑定租户）。</p>'}
+      <h3>绑卡（mock 支付通道）</h3>
+      <div class="row"><input id="pm-card" placeholder="卡号（仅存后四位）" style="width:220px">
+        <select id="pm-provider" style="width:120px"><option value="alipay">支付宝</option><option value="wechat">微信</option></select>
+        <button id="pm-add">绑卡</button></div>
+      <p class="muted">付费套餐必须先绑卡，否则升级返回 402 payment_method_required。真实支付签名链路见 site/docs。</p>
+    </div>`;
+  document.getElementById('pm-add').onclick = async ()=>{
+    const card_no = document.getElementById('pm-card').value.trim();
+    if (card_no.length < 8) return toast('卡号至少 8 位', true);
+    try { const r = await api('/api/payment-methods', {method:'POST', body:{card_no, provider:document.getElementById('pm-provider').value}});
+      toast('已绑定 '+r.masked+'（id '+r.id+'）'); } catch(e){ toast(e.message,true); }
+  };
+  main.querySelectorAll('[data-plan]').forEach(b=>b.onclick = async ()=>{
+    try { const r = await api('/api/subscription/upgrade', {method:'POST', body:{plan_id:b.dataset.plan}});
+      toast('已升级到 '+r.plan_id+'，到期 '+r.period_end);
+    } catch(e){ toast(e.message, true); }
+  });
+};
+
+/* ---------------- 设置 ---------------- */
+VIEWS.settings = async (main) => {
+  const [me, tenants, twofa, tags] = await Promise.all([
+    api('/api/auth/me').catch(()=>null),
+    api('/api/tenants').catch(()=>[]),
+    api('/api/auth/2fa/status').catch(()=>null),
+    api('/api/tags').catch(()=>[]),
+  ]);
+  main.innerHTML = `
+    <div class="card">
+      <h2>账号</h2>
+      ${me?`<p>用户 <b>${esc(me.username||me.display_name||me.user_id)}</b>（id ${esc(me.user_id)}）${(me.roles||[]).length?' <span class="badge pub">'+esc((me.roles||[]).join(','))+'</span>':''}</p>`:'<p class="muted">未取到账号信息。</p>'}
+      <p class="muted">两步验证：${twofa && twofa.enabled ? '已开启' : '未开启'}　·　本地 token：<span class="mono">${esc((localStorage.getItem('wb_token')||'').slice(0,12)||'（未设置）')}…</span></p>
+    </div>
+    <div class="card">
+      <h2>连接设置（保存在本机 localStorage）</h2>
+      <div class="grid2">
+        <div><label class="muted">Bearer Token</label><input id="st-token" placeholder="WORKBENCH_API_TOKEN"></div>
+        <div><label class="muted">局域网 Token</label><input id="st-lan" placeholder="X-LAN-Token（可空）"></div>
+        <div><label class="muted">租户 X-Tenant-Id</label><input id="st-tenant" placeholder="t_xxxxxxxx（可空）"></div>
+        <div style="display:flex;align-items:flex-end"><button id="st-save">保存</button></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>我的租户</h2>
+      ${(tenants||[]).length ? `<table><thead><tr><th>租户</th><th>名称</th><th>角色</th><th>套餐</th><th>操作</th></tr></thead><tbody>
+        ${tenants.map(t=>`<tr><td class="mono">${esc(t.tenant_id||t.id)}</td><td>${esc(t.name||'')}</td><td>${esc(t.role||'')}</td><td>${esc(t.plan_id||'')}</td>
+          <td><button class="ghost" data-tenant="${esc(t.tenant_id||t.id)}">切换</button></td></tr>`).join('')}
+      </tbody></table>` : '<p class="muted">没有租户记录。用 /static/login.html 注册的新账号会自动建默认租户。</p>'}
+    </div>
+    <div class="card">
+      <h2>标签（${(tags||[]).length}）</h2>
+      <div class="row">${(tags||[]).map(t=>`<span class="badge">${esc(t.name)}</span>`).join('') || '<span class="muted">暂无</span>'}</div>
+      <div class="row" style="margin-top:8px"><input id="tg-name" placeholder="新标签" style="width:180px"><button id="tg-add">添加</button></div>
+    </div>
+    <div class="card">
+      <h2>相关入口</h2>
+      <div class="row">
+        <a href="/static/status.html"><button class="ghost">状态看板</button></a>
+        <a href="/static/admin.html"><button class="ghost">管理后台</button></a>
+        <a href="/hud/"><button class="ghost">HUD 驾驶舱</button></a>
+        <a href="/site/"><button class="ghost">讲解站</button></a>
+        <a href="/static/inbox.html"><button class="ghost">旧版收件箱</button></a>
+      </div>
+    </div>`;
+  ['token','lan','tenant'].forEach(k=>{
+    const el = document.getElementById('st-'+k);
+    el.value = localStorage.getItem(k==='token'?'wb_token':(k==='lan'?'wb_lan_token':'wb_tenant')) || '';
+  });
+  document.getElementById('st-save').onclick = ()=>{
+    localStorage.setItem('wb_token', document.getElementById('st-token').value.trim());
+    localStorage.setItem('wb_lan_token', document.getElementById('st-lan').value.trim());
+    localStorage.setItem('wb_tenant', document.getElementById('st-tenant').value.trim());
+    toast('已保存，刷新页面生效'); bootStatus();
+  };
+  main.querySelectorAll('[data-tenant]').forEach(b=>b.onclick = async ()=>{
+    try { await api('/api/tenants/switch/'+encodeURIComponent(b.dataset.tenant), {method:'POST'});
+      localStorage.setItem('wb_tenant', b.dataset.tenant); toast('已切换租户，刷新后全站生效'); }
+    catch(e){ toast(e.message,true); }
+  });
+  document.getElementById('tg-add').onclick = async ()=>{
+    const name = document.getElementById('tg-name').value.trim(); if (!name) return;
+    try { await api('/api/tags', {method:'POST', body:{name}}); toast('已添加'); go('settings'); } catch(e){ toast(e.message,true); }
+  };
+};
+
+/* ---------------- 状态条 / 启动 ---------------- */
+async function bootStatus(){
+  try {
     const h = await api('/api/health');
-    const dot = document.getElementById('status-dot');
-    dot.className = h.ok ? 'ok' : 'bad';
-    document.getElementById('status-text').textContent = h.ok ? '正常' : '异常';
-    document.getElementById('status-files').textContent = '文件 ' + (h.files||0);
-    document.getElementById('status-chunks').textContent = '分块 ' + (h.chunks||0);
-    document.getElementById('status-schema').textContent = '迁移 ' + (h.schema_versions||0);
-  }catch(e){ document.getElementById('status-dot').className='bad'; document.getElementById('status-text').textContent='离线'; }
-  const hash = location.hash.slice(1) || 'home';
-  renderView(hash);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/static/sw.js');
+    document.getElementById('status-dot').className = h.ok ? 'ok' : 'bad';
+    document.getElementById('status-text').textContent = h.ok ? (h.degraded?'降级运行':'正常') : '异常';
+    document.getElementById('status-files').textContent = '文件 ' + num(h.files);
+    document.getElementById('status-chunks').textContent = '分块 ' + num(h.chunks);
+    document.getElementById('status-schema').textContent = '迁移 ' + num(h.schema_versions);
+  } catch(e){
+    document.getElementById('status-dot').className='bad';
+    document.getElementById('status-text').textContent='离线';
+  }
+  api('/api/auth/me').then(me=>{
+    document.getElementById('status-user').textContent = me ? ('用户 ' + (me.username||me.id)) : '';
+  }).catch(()=>{});
+  Promise.all([
+    api('/api/files/list?limit=500').catch(()=>[]),
+    api('/api/inbox/list?limit=200').catch(()=>[]),
+    api('/api/worlds?limit=200').catch(()=>[]),
+    api('/api/admin/tickets?limit=200').catch(()=>[]),
+  ]).then(([f,i,w,t])=>{
+    const set = (id,v)=>{ const el=document.getElementById(id); if(el) el.textContent = v; };
+    set('cnt-files', f.length||''); set('cnt-files2', f.length||'');
+    set('cnt-inbox', i.length||''); set('cnt-worlds', w.length||''); set('cnt-tickets', t.length||'');
+  });
+}
+
+(function boot(){
+  // 支持一键登录链接：/static/app.html?bearer=<token>（写入 localStorage 后从地址栏抹掉）
+  const qp = new URLSearchParams(location.search);
+  if (qp.get('bearer')){
+    localStorage.setItem('wb_token', qp.get('bearer'));
+    qp.delete('bearer');
+    const qs = qp.toString();
+    history.replaceState(null, '', location.pathname + (qs?('?'+qs):'') + location.hash);
+  }
+  bootStatus();
+  const raw = location.hash.slice(1) || 'home';
+  const [view, arg] = raw.split('=');
+  renderView(view, arg ? decodeURIComponent(arg) : undefined);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/static/sw.js').catch(()=>{});
+  window.addEventListener('hashchange', ()=>{
+    const [v2, a2] = location.hash.slice(1).split('=');
+    renderView(v2, a2?decodeURIComponent(a2):undefined);
+  });
 })();
 </script>
 </body>
 </html>
+
+
