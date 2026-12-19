@@ -89,6 +89,37 @@ async def broadcast(world_id: str, event: dict):
         _room(world_id).discard(ws)
 
 
+async def relay_ship(world_id: str, sender, data: dict):
+    """把一艘飞船的位置转发给同房间其它连接（多人飞行）。
+
+    白名单字段 + 数值裁剪，避免客户端塞任意大对象把房间打爆。
+    """
+    def num(k, lo=-1e6, hi=1e6, default=0.0):
+        try:
+            return max(lo, min(hi, float(data.get(k, default))))
+        except Exception:
+            return default
+    payload = {
+        "type": "ship",
+        "id": str(data.get("id") or "")[:64],
+        "name": str(data.get("name") or "anon")[:40],
+        "x": num("x"), "y": num("y"), "z": num("z"),
+        "h": num("h", -7, 7), "energy": num("energy", 0, 100, 100),
+    }
+    text = json.dumps(payload)
+    dead = []
+    for ws in list(_room(world_id)):
+        if ws is sender:
+            continue
+        try:
+            if ws.client_state == WebSocketState.CONNECTED:
+                await ws.send_text(text)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        _room(world_id).discard(ws)
+
+
 async def _fanout_once():
     with get_conn() as conn:
         worlds = [r["world_id"] for r in conn.execute(
@@ -160,6 +191,9 @@ async def world_events_ws(websocket: WebSocket, world_id: str):
                     data = json.loads(msg)
                     if data.get("type") == "ping":
                         await websocket.send_json({"type": "pong"})
+                    elif data.get("type") == "ship":
+                        # 多人：飞船状态只转发、不入库（存档走 PUT /api/worlds/{id}/ship）
+                        await relay_ship(world_id, websocket, data)
                 except Exception:
                     pass
     except WebSocketDisconnect:

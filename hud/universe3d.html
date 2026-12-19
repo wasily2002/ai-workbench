@@ -1,0 +1,1093 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Workbench · 宇宙 3D</title>
+<style>
+  :root{
+    --bg:#02040a; --panel:rgba(6,12,26,.80); --border:rgba(96,165,250,.20);
+    --text:#dbeafe; --muted:#7c93b8; --cyan:#38bdf8; --green:#34d399; --amber:#fbbf24; --violet:#a78bfa; --danger:#f87171;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);overflow:hidden;user-select:none;
+    font:14px/1.5 "Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif}
+  #scene{position:fixed;inset:0;display:block}
+  .topbar{position:fixed;top:0;left:0;right:0;height:54px;z-index:20;display:flex;align-items:center;justify-content:space-between;
+    padding:0 18px;background:linear-gradient(180deg,rgba(4,9,20,.92),rgba(4,9,20,.5));backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+  .brand{font-weight:700}.brand b{color:var(--cyan)}
+  .top-right{display:flex;align-items:center;gap:12px}
+  .badge{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid rgba(96,165,250,.3);color:#bfdbfe;background:rgba(30,64,175,.16)}
+  .nav a{color:var(--muted);text-decoration:none;margin-left:8px;padding:6px 9px;border-radius:8px;font-size:12.5px}
+  .nav a:hover{color:#fff}
+  .nav a.active{color:#fff;background:rgba(59,130,246,.24);border:1px solid rgba(96,165,250,.35)}
+  .hud{position:fixed;inset:0;z-index:10;pointer-events:none}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;backdrop-filter:blur(8px);
+    box-shadow:0 10px 30px rgba(0,0,0,.4);pointer-events:auto}
+  .status{position:absolute;top:70px;left:16px;width:250px;padding:11px 14px;font-size:12px}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:3px 0}
+  .k{color:var(--muted)}
+  .bar{flex:1;height:7px;border-radius:999px;background:rgba(30,41,59,.9);overflow:hidden;margin-left:10px;border:1px solid rgba(96,165,250,.18)}
+  .bar i{display:block;height:100%;transition:width .12s linear;background:linear-gradient(90deg,#38bdf8,#22d3ee)}
+  .bar.hull i{background:linear-gradient(90deg,#34d399,#10b981)}
+  .panel h4{margin:0 0 8px;font-size:12.5px;color:#93c5fd;font-weight:600}
+  .detail{position:absolute;top:250px;left:16px;width:288px;max-height:34vh;overflow:auto;padding:11px 14px}
+  .kv{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:12px;border-bottom:1px dashed rgba(96,165,250,.10)}
+  .kv span{color:var(--muted)}.kv b{text-align:right;word-break:break-all}
+  .muted{color:var(--muted)}
+  .missions{position:absolute;bottom:16px;left:16px;width:300px;padding:11px 14px}
+  .mission{display:flex;align-items:center;gap:8px;font-size:12px;padding:3px 0}
+  .mission .dot{width:7px;height:7px;border-radius:50%;background:#475569;flex:none}
+  .mission.done .dot{background:var(--green);box-shadow:0 0 8px var(--green)}
+  .mission.done{color:#6ee7b7}
+  .mission .pg{margin-left:auto;color:#93c5fd;font-variant-numeric:tabular-nums}
+  .events{position:absolute;top:70px;right:16px;width:296px;max-height:40vh;display:flex;flex-direction:column;padding:11px 13px}
+  .event-list{overflow:auto;font-size:12px}
+  .ev{padding:5px 0;border-bottom:1px dashed rgba(96,165,250,.12);display:flex;gap:6px;align-items:baseline}
+  .ev-time{color:#475569;font-size:10px}
+  .ev-type{color:#93c5fd;font-size:10px;border:1px solid rgba(96,165,250,.25);border-radius:999px;padding:0 5px}
+  .radar-wrap{position:absolute;bottom:16px;right:16px;width:186px;padding:8px}
+  #radar{width:170px;height:170px;display:block}
+  .radar-label{font-size:10px;color:var(--muted);text-align:center;letter-spacing:1px}
+  .hint{position:absolute;bottom:16px;left:330px;right:220px;padding:7px 12px;font-size:11px;color:var(--muted);pointer-events:none;text-align:center}
+  .hint b{color:#bfdbfe}
+  .lockbar{position:absolute;bottom:64px;left:50%;transform:translateX(-50%);display:none;align-items:center;gap:10px;padding:6px 14px;border-radius:999px;
+    background:rgba(6,12,26,.86);border:1px solid rgba(96,165,250,.35);font-size:12px;pointer-events:auto}
+  .lockbar.show{display:flex}
+  .lock-dot{width:8px;height:8px;border-radius:50%;background:var(--cyan);box-shadow:0 0 10px var(--cyan)}
+  .actionbar{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);display:flex;gap:7px;pointer-events:auto}
+  button{background:rgba(59,130,246,.16);color:#dbeafe;border:1px solid rgba(96,165,250,.32);border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer}
+  button:hover{background:rgba(59,130,246,.3)}
+  kbd{font:11px ui-monospace,monospace;background:rgba(15,23,42,.9);border:1px solid rgba(96,165,250,.3);border-radius:4px;padding:1px 4px;color:#bfdbfe}
+  .toast{position:fixed;top:64px;left:50%;transform:translateX(-50%);padding:8px 16px;border-radius:999px;background:rgba(6,12,26,.92);
+    border:1px solid rgba(96,165,250,.4);font-size:12px;opacity:0;transition:.2s;pointer-events:none;z-index:40}
+  .toast.show{opacity:1}
+  .flash{position:fixed;inset:0;background:#e0f2fe;opacity:0;pointer-events:none;z-index:30;transition:opacity .18s}
+  .crosshair{position:fixed;left:50%;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;pointer-events:none;z-index:12;opacity:.45}
+  .crosshair:before,.crosshair:after{content:"";position:absolute;background:#7dd3fc}
+  .crosshair:before{left:7px;top:0;width:2px;height:16px}
+  .crosshair:after{top:7px;left:0;height:2px;width:16px}
+  .dmg{position:fixed;inset:0;box-shadow:inset 0 0 120px rgba(248,113,113,.75);opacity:0;pointer-events:none;z-index:29;transition:opacity .25s}
+  @media (max-width:1100px){.events{display:none}.hint{display:none}.missions{width:250px}}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<header class="topbar">
+  <div class="brand">AI Workbench · <b>宇宙 3D</b></div>
+  <div class="top-right">
+    <span id="counts" class="badge">加载中…</span>
+    <span id="online" class="badge">在线 1</span>
+    <nav class="nav">
+      <a href="/hud/index.html">驾驶舱</a>
+      <a href="/hud/universe.html">星图 2D</a>
+      <a href="/hud/universe3d.html" class="active">星图 3D</a>
+      <a href="/hud/world.html">图书馆</a>
+      <a href="/static/app.html">工作台</a>
+    </nav>
+  </div>
+</header>
+
+<div class="hud">
+  <section class="panel status">
+    <div class="row"><span class="k">坐标</span><span id="hudCoord">0 , 0</span></div>
+    <div class="row"><span class="k">速度</span><span id="hudSpeed">0 u/s</span></div>
+    <div class="row"><span class="k">能量</span><div class="bar"><i id="hudEnergy"></i></div></div>
+    <div class="row"><span class="k">船体</span><div class="bar hull"><i id="hudHull"></i></div></div>
+    <div class="row"><span class="k">扫描</span><span id="hudScan">就绪</span></div>
+    <div class="row"><span class="k">击落 / 存档</span><span id="hudKills">0 · <span id="saveState" class="muted">—</span></span></div>
+  </section>
+
+  <aside class="panel detail">
+    <h4>目标详情</h4>
+    <div id="detailBody" class="muted">点击星体或空间站锁定目标。</div>
+  </aside>
+
+  <aside class="panel events">
+    <h4>实时事件</h4>
+    <div id="events" class="event-list"><div class="muted">世界事件与多人飞行状态。</div></div>
+  </aside>
+
+  <section class="panel missions">
+    <h4>任务</h4>
+    <div id="missionList"></div>
+  </section>
+
+  <div class="lockbar" id="lockBar">
+    <span class="lock-dot"></span><span id="lockName">—</span>
+    <span id="lockDist" class="muted">0u</span>
+    <span class="muted"><kbd>E</kbd> 交互 <kbd>F</kbd> 曲速 <kbd>X</kbd> 开火</span>
+  </div>
+
+  <div class="actionbar">
+    <button id="btnReload">重新加载</button>
+    <button id="btnCamera">视角归位 <kbd>H</kbd></button>
+    <button id="btnScan">扫描 <kbd>R</kbd></button>
+    <button id="btnWarp">曲速 <kbd>F</kbd></button>
+    <button id="btnInteract">交互 <kbd>E</kbd></button>
+  </div>
+
+  <div class="hint panel"><b>WASD</b> 推进 · <b>Shift</b> 加力 · <b>空格</b> 刹车 · 拖拽转视角 · 滚轮缩放 · <b>R</b> 扫描 · <b>X</b> 开火</div>
+
+  <div class="radar-wrap panel">
+    <canvas id="radar"></canvas>
+    <div class="radar-label">星域雷达</div>
+  </div>
+  <div class="crosshair"></div>
+</div>
+<div class="flash" id="flash"></div>
+<div class="dmg" id="dmg"></div>
+<div id="toast" class="toast"></div>
+
+<script src="/static/vendor/three.min.js"></script>
+<script>
+(() => {
+  'use strict';
+  const TAU = Math.PI * 2;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const dist2 = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const $ = id => document.getElementById(id);
+
+  // 深链登录态
+  (() => {
+    const q = new URLSearchParams(location.search);
+    if (q.get('token')) localStorage.setItem('wb_token', q.get('token'));
+    if (q.get('tenant')) localStorage.setItem('wb_tenant', q.get('tenant'));
+  })();
+  const token = () => localStorage.getItem('wb_token') || '';
+  const tenant = () => localStorage.getItem('wb_tenant') || '';
+  function authHeaders(json) {
+    const h = {};
+    if (token()) h['Authorization'] = 'Bearer ' + token();
+    if (tenant()) h['X-Tenant-Id'] = tenant();
+    if (json) h['Content-Type'] = 'application/json';
+    return h;
+  }
+
+  // ---------- 状态 ----------
+  const STATE_VERSION = 1;
+  const ship = { x: 0, y: 0, z: 0, vx: 0, vz: 0, heading: 0, energy: 100, hull: 100 };
+  const cam = { yaw: Math.PI, pitch: 0.52, dist: 300 };
+  const keys = new Set();
+  let targets = [];           // {id,kind,name,x,z,r,mesh,label,data,discovered,isDefault,...}
+  let byId = new Map();
+  let lockId = null, hoverId = null;
+  let defaultWorldId = null;
+  let worldIdForChannel = null;
+  let stats = { scanned: 0, collected: 0, warps: 0, kills: 0, deaths: 0, distance: 0 };
+  const MISSIONS = [
+    { id: 'scan', title: '扫描 5 个目标', goal: 5 },
+    { id: 'collect', title: '采集 3 块数据碎片', goal: 3 },
+    { id: 'warp', title: '完成 2 次曲速跃迁', goal: 2 },
+    { id: 'kill', title: '击落 1 架无人机', goal: 1 },
+  ];
+  let missions = MISSIONS.map(m => ({ ...m, progress: 0, done: false }));
+  const achievements = [];
+  let dirty = false, saveTimer = 0, lastSaveAt = 0;
+
+  // ---------- Three 基础 ----------
+  const canvas = $('scene');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.setSize(innerWidth, innerHeight);
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x02040a, 0.00016);
+  const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.5, 12000);
+  camera.position.set(0, 60, 140);
+  scene.add(new THREE.AmbientLight(0x8899cc, 0.9));
+  const keyLight = new THREE.DirectionalLight(0xffffff, 0.9);
+  keyLight.position.set(300, 500, 200);
+  scene.add(keyLight);
+
+  const objects = [];        // 可 raycast
+  const edges = [];          // 可视连线
+  const shipGroup = new THREE.Group();
+  scene.add(shipGroup);
+  const otherShips = new Map();
+  const enemies = [];
+  const tracers = [];
+  let scanSphere = null;
+
+  function makeHaloTexture(color = '190,227,248') {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    const rg = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    rg.addColorStop(0, `rgba(${color},0.95)`);
+    rg.addColorStop(0.35, `rgba(${color},0.34)`);
+    rg.addColorStop(1, `rgba(${color},0)`);
+    g.fillStyle = rg;
+    g.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(c);
+  }
+  function makeLabel(text, color = '#dbeafe') {
+    const pad = 10, fs = 26;
+    const c = document.createElement('canvas');
+    const g = c.getContext('2d');
+    g.font = `600 ${fs}px "Noto Sans SC", system-ui, sans-serif`;
+    const w = Math.ceil(g.measureText(text).width) + pad * 2;
+    c.width = w; c.height = fs + pad * 2;
+    const g2 = c.getContext('2d');
+    g2.font = `600 ${fs}px "Noto Sans SC", system-ui, sans-serif`;
+    g2.fillStyle = 'rgba(3,8,18,0.55)';
+    g2.fillRect(0, 0, c.width, c.height);
+    g2.fillStyle = color;
+    g2.textBaseline = 'middle';
+    g2.fillText(text, pad, c.height / 2);
+    const tex = new THREE.CanvasTexture(c);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    const scale = 0.085;
+    sp.scale.set(c.width * scale, c.height * scale, 1);
+    sp.userData.isLabel = true;
+    sp.userData.tw = c.width; sp.userData.th = c.height;
+    return sp;
+  }
+
+  // ---------- 星空 / 星云 ----------
+  function buildStarfield() {
+    const n = 3600, pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const r = 2200 + Math.random() * 4200;
+      const th = Math.random() * TAU, ph = Math.acos(2 * Math.random() - 1);
+      pos[i * 3] = r * Math.sin(ph) * Math.cos(th);
+      pos[i * 3 + 1] = r * Math.cos(ph) * 0.7;
+      pos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
+      const b = 0.55 + Math.random() * 0.45;
+      col[i * 3] = b * 0.82; col[i * 3 + 1] = b * 0.92; col[i * 3 + 2] = b;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    scene.add(new THREE.Points(geo, new THREE.PointsMaterial({
+      size: 7, sizeAttenuation: true, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false, fog: false,
+    })));
+    // 星云：大尺度半透明球
+    const neb = [
+      { x: -1400, y: 200, z: -900, r: 900, c: 0x1d4ed8, o: 0.07 },
+      { x: 1600, y: -300, z: 600, r: 1000, c: 0x7c3aed, o: 0.06 },
+      { x: 300, y: -500, z: -1800, r: 800, c: 0x0e7490, o: 0.07 },
+    ];
+    const nebTex = makeHaloTexture('120,150,255');
+    const nebViolet = makeHaloTexture('170,140,255');
+    const nebTeal = makeHaloTexture('120,220,235');
+    for (const [i, n2] of neb.entries()) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: [nebTex, nebViolet, nebTeal][i % 3], transparent: true, opacity: n2.o * 3.2,
+        depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+      }));
+      sp.position.set(n2.x, n2.y, n2.z);
+      sp.scale.set(n2.r * 2.6, n2.r * 2.0, 1);
+      scene.add(sp);
+    }
+  }
+
+  // ---------- 飞船 ----------
+  function buildShip() {
+    const body = new THREE.Mesh(
+      new THREE.ConeGeometry(2.2, 9, 4),
+      new THREE.MeshStandardMaterial({ color: 0xdbeafe, emissive: 0x1e40af, emissiveIntensity: 0.7, metalness: 0.4, roughness: 0.4 })
+    );
+    body.rotation.x = Math.PI / 2;   // 机头指向 +Z
+    body.rotation.y = Math.PI / 4;
+    shipGroup.add(body);
+    const wing = new THREE.Mesh(
+      new THREE.BoxGeometry(12, 0.5, 3),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0369a1, emissiveIntensity: 0.8 })
+    );
+    wing.position.z = -1.5;
+    shipGroup.add(wing);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: makeHaloTexture('56,189,248'), transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    halo.scale.set(26, 26, 1);
+    shipGroup.add(halo);
+    const me = makeLabel('我', '#e0f2fe');
+    me.position.y = 8;
+    me.scale.multiplyScalar(0.7);
+    shipGroup.add(me);
+  }
+
+  // ---------- 宇宙构建 ----------
+  async function fetchJson(urls) {
+    for (const u of (Array.isArray(urls) ? urls : [urls])) {
+      try {
+        const r = await fetch(u, { headers: authHeaders(false) });
+        if (!r.ok) continue;
+        const j = await r.json();
+        if (Array.isArray(j)) return j;
+        if (j && Array.isArray(j.items)) return j.items;
+        return j;
+      } catch (_) {}
+    }
+    return null;
+  }
+  function clearUniverse() {
+    for (const t of targets) {
+      if (t.mesh) { scene.remove(t.mesh); }
+      if (t.label) { scene.remove(t.label); }
+    }
+    for (const e of edges) scene.remove(e.line);
+    targets = []; byId = new Map(); edges.length = 0; objects.length = 0;
+    for (const en of enemies) scene.remove(en.mesh);
+    enemies.length = 0;
+  }
+  async function loadUniverse() {
+    toast('正在构建 3D 宇宙…');
+    clearUniverse();
+    const [worlds, nodes, def] = await Promise.all([
+      fetchJson('/api/worlds?limit=200'),
+      fetchJson(['/api/dht/nodes', '/api/nodes']),
+      fetchJson('/api/library/default'),
+    ]);
+    defaultWorldId = (def && def.world_id) || null;
+    const files = defaultWorldId
+      ? (await fetchJson(`/api/worlds/${encodeURIComponent(defaultWorldId)}/library/files?limit=40`)) || []
+      : (await fetchJson('/api/files/list?limit=40')) || [];
+    let fragFiles = files || [];
+    if (!fragFiles.length) {
+      const fb = await fetchJson(['/api/files/list?limit=40']);
+      fragFiles = Array.isArray(fb) ? fb : [];
+    }
+
+    // 世界 → 星球
+    (worlds || []).forEach((w, i) => {
+      const ang = (i / Math.max((worlds || []).length, 1)) * TAU + 0.3;
+      const ring = 420 + (i % 3) * 210;
+      const pub = (w.visibility || 'private') === 'public';
+      const isDefault = !!defaultWorldId && w.world_id === defaultWorldId;
+      const R = pub ? 26 : 18;
+      const x = Math.cos(ang) * ring, z = Math.sin(ang) * ring;
+      const mat = new THREE.MeshStandardMaterial({
+        color: isDefault ? 0xfcd34d : (pub ? 0x38bdf8 : 0x64748b),
+        emissive: isDefault ? 0xd97706 : (pub ? 0x0ea5e9 : 0x334155),
+        emissiveIntensity: isDefault ? 0.85 : (pub ? 1.25 : 0.75), roughness: 0.35, metalness: 0.15,
+      });
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(R, 32, 24), mat);
+      mesh.position.set(x, 0, z);
+      scene.add(mesh);
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: makeHaloTexture(isDefault ? '251,191,36' : (pub ? '56,189,248' : '148,163,184')), transparent: true,
+        opacity: pub ? 0.85 : 0.45, depthWrite: false, blending: THREE.AdditiveBlending,
+      }));
+      halo.scale.set(R * 7, R * 7, 1);
+      halo.position.copy(mesh.position);
+      scene.add(halo);
+      // 轨道环
+      const ringMesh = new THREE.Mesh(
+        new THREE.RingGeometry(R * 1.7, R * 1.78, 96),
+        new THREE.MeshBasicMaterial({ color: isDefault ? 0xfbbf24 : (pub ? 0x38bdf8 : 0x94a3b8), transparent: true, opacity: isDefault ? 0.9 : 0.5, side: THREE.DoubleSide })
+      );
+      ringMesh.rotation.x = Math.PI / 2.2;
+      ringMesh.position.copy(mesh.position);
+      scene.add(ringMesh);
+      const label = makeLabel(isDefault ? `★ ${w.name} · 我的星球` : w.name, isDefault ? '#fde68a' : '#dbeafe');
+      label.position.set(x, R + 20, z);
+      scene.add(label);
+      const t = { id: 'w:' + w.world_id, kind: 'world', name: w.name, x, z, r: R, mesh, label,
+                  data: w, isDefault, public: pub, discovered: true, baseY: 0, ringMesh };
+      targets.push(t); byId.set(t.id, t);
+      mesh.userData.targetId = t.id;
+      objects.push(mesh);
+    });
+
+    // 节点 → 空间站
+    (nodes || []).forEach((n, i) => {
+      const nid = n.node_id || n.id || ('node_' + i);
+      const ang = (i / Math.max((nodes || []).length, 1)) * TAU - 0.8;
+      const ring = 820 + (i % 2) * 160;
+      const x = Math.cos(ang) * ring, z = Math.sin(ang) * ring;
+      const mesh = new THREE.Mesh(
+        new THREE.OctahedronGeometry(12, 0),
+        new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x059669, emissiveIntensity: 1.0, roughness: 0.4 })
+      );
+      mesh.position.set(x, 10, z);
+      scene.add(mesh);
+      const label = makeLabel('◈ ' + (n.name || nid), '#a7f3d0');
+      label.position.set(x, 32, z);
+      scene.add(label);
+      const t = { id: 'n:' + nid, kind: 'node', name: String(n.name || nid), x, z, r: 12,
+                  mesh, label, data: n, discovered: true };
+      targets.push(t); byId.set(t.id, t);
+      mesh.userData.targetId = t.id;
+      objects.push(mesh);
+    });
+
+    // 文件 → 数据碎片
+    fragFiles.forEach((f, i) => {
+      const ang = (i / Math.max(fragFiles.length, 1)) * TAU + 1.5;
+      const ring = 260 + (i % 4) * 170;
+      const x = Math.cos(ang) * ring, z = Math.sin(ang) * ring;
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(7, 7, 7),
+        new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xb45309, emissiveIntensity: 0.9 })
+      );
+      mesh.position.set(x, 6, z);
+      scene.add(mesh);
+      const label = makeLabel('◆ ' + (f.title || ('file_' + f.id)), '#fde68a');
+      label.position.set(x, 18, z);
+      label.visible = false;
+      scene.add(label);
+      const t = { id: 'f:' + (f.id ?? i), kind: 'file', name: f.title || ('file_' + f.id),
+                  x, z, r: 7, mesh, label, data: f, discovered: false, collected: false };
+      targets.push(t); byId.set(t.id, t);
+      mesh.userData.targetId = t.id;
+      objects.push(mesh);
+    });
+
+    // 连线：fork 星轨 + 航道
+    const worldsArr = targets.filter(t => t.kind === 'world');
+    for (const t of worldsArr) {
+      const parent = t.data.forked_from || t.data.parent_world_id;
+      if (parent && byId.get('w:' + parent)) {
+        addEdge(byId.get('w:' + parent), t, 0xa78bfa, true);
+      }
+    }
+    worldsArr.forEach((w, i) => {
+      const next = worldsArr[(i + 1) % Math.max(worldsArr.length, 1)];
+      if (next && next.id !== w.id) addEdge(w, next, 0x1e3a8a, false);
+    });
+    targets.filter(t => t.kind === 'node').forEach((n, i) => {
+      const w = worldsArr[i % Math.max(worldsArr.length, 1)];
+      if (w) addEdge(n, w, 0x155e75, false);
+    });
+
+    // 无人机
+    spawnEnemies(3);
+    // 世界频道
+    worldIdForChannel = defaultWorldId || (worldsArr[0] && worldsArr[0].data.world_id) || null;
+    connectWs();
+    $('counts').textContent = `${worldsArr.length} 星体 · ${targets.filter(t => t.kind === 'node').length} 空间站 · ${targets.filter(t => t.kind === 'file').length} 碎片`;
+    addEvent('系统', `3D 宇宙加载完成：${worldsArr.length} 星体 / ${targets.filter(t => t.kind === 'node').length} 空间站 / ${targets.filter(t => t.kind === 'file').length} 碎片`);
+    toast('3D 宇宙已就绪');
+  }
+  function addEdge(a, b, color, strong) {
+    const mid = new THREE.Vector3((a.x + b.x) / 2 + (b.z - a.z) * 0.12, 12, (a.z + b.z) / 2 - (b.x - a.x) * 0.12);
+    const curve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(a.x, 4, a.z), mid, new THREE.Vector3(b.x, 4, b.z)
+    );
+    const geo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(48));
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({
+      color, transparent: true, opacity: strong ? 0.75 : 0.22,
+    }));
+    scene.add(line);
+    edges.push({ line, curve, strong, aId: a.id, bId: b.id });
+  }
+
+  // ---------- 无人机 ----------
+  function spawnEnemies(n) {
+    for (let i = 0; i < n; i++) {
+      const body = new THREE.Mesh(
+        new THREE.OctahedronGeometry(6, 0),
+        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x7f1d1d, emissiveIntensity: 1.1 })
+      );
+      const ang = Math.random() * TAU, ring = 500 + Math.random() * 400;
+      body.position.set(Math.cos(ang) * ring, 8, Math.sin(ang) * ring);
+      scene.add(body);
+      const label = makeLabel('⚠ 无人机', '#fca5a5');
+      label.position.copy(body.position).add(new THREE.Vector3(0, 16, 0));
+      scene.add(label);
+      const idx = enemies.length;
+      const tg = { id: 'e:' + idx, kind: 'enemy', name: '无人机 ' + (idx + 1), x: body.position.x, z: body.position.z,
+                   r: 8, mesh: body, label, data: {}, discovered: true, enemy: null };
+      body.userData.targetId = tg.id;
+      objects.push(body);
+      const en = { mesh: body, label, hp: 2, cool: 2, dead: false, orbit: Math.random() * TAU, tg };
+      tg.enemy = en;
+      targets.push(tg); byId.set(tg.id, tg);
+      enemies.push(en);
+    }
+  }
+
+  // ---------- 主循环 ----------
+  let frameCount = 0;
+  let last = performance.now();
+  let hudT = 0, netT = 0, elapsed = 0;
+  const tmpV = new THREE.Vector3();
+
+  function stepPhysics(dt) {
+    const boost = keys.has('boost') && ship.energy > 0;
+    const power = boost ? 250 : 100;
+    if (keys.has('left')) ship.heading -= 2.4 * dt;
+    if (keys.has('right')) ship.heading += 2.4 * dt;
+    let thrusting = false;
+    if (keys.has('up') || keys.has('down')) {
+      const dir = keys.has('up') ? 1 : -0.5;
+      const fx = Math.sin(ship.heading), fz = Math.cos(ship.heading);
+      ship.vx += fx * power * dir * dt;
+      ship.vz += fz * power * dir * dt;
+      thrusting = dir > 0;
+    }
+    if (keys.has('brake')) { ship.vx *= 0.90; ship.vz *= 0.90; }
+    ship.vx *= 0.995; ship.vz *= 0.995;
+    const sp = Math.hypot(ship.vx, ship.vz);
+    const maxSp = boost ? 500 : 290;
+    if (sp > maxSp) { ship.vx = ship.vx / sp * maxSp; ship.vz = ship.vz / sp * maxSp; }
+    ship.x += ship.vx * dt; ship.z += ship.vz * dt;
+    const rr = Math.hypot(ship.x, ship.z);
+    if (rr > 2600) {
+      const k = 2600 / rr;
+      ship.x *= k; ship.z *= k; ship.vx *= 0.35; ship.vz *= 0.35;
+      if (elapsed - (stepPhysics.lastWarn || -99) > 4) { stepPhysics.lastWarn = elapsed; addEvent('边界', '已达星域边界，自动回压'); }
+    }
+    stats.distance += sp * dt;
+    if (boost && thrusting) ship.energy = clamp(ship.energy - 15 * dt, 0, 100);
+    else if (!boost) ship.energy = clamp(ship.energy + 7 * dt, 0, 100);
+    if (ship.hull < 100) ship.hull = clamp(ship.hull + 2.2 * dt, 0, 100);
+    dirty = true;
+  }
+  function stepEnemies(dt) {
+    for (const en of enemies) {
+      if (en.dead) continue;
+      const p = en.mesh.position;
+      const d = Math.hypot(ship.x - p.x, ship.z - p.z);
+      const ang = Math.atan2(ship.x - p.x, ship.z - p.z);
+      if (d < 700 && d > 80) {
+        p.x += Math.sin(ang) * 42 * dt;
+        p.z += Math.cos(ang) * 42 * dt;
+      } else if (d <= 80) {
+        en.orbit += dt * 0.9;
+        p.x += Math.sin(en.orbit) * 26 * dt;
+        p.z += Math.cos(en.orbit) * 26 * dt;
+      } else {
+        en.orbit += dt * 0.25;
+        p.x += Math.cos(en.orbit) * 30 * dt;
+        p.z += Math.sin(en.orbit) * 30 * dt;
+      }
+      en.mesh.rotation.y += dt * 1.6;
+      en.label.position.set(p.x, p.y + 16, p.z);
+      en.tg.x = p.x; en.tg.z = p.z;
+      en.cool -= dt;
+      if (d < 95 && en.cool <= 0) {
+        en.cool = 3.2;
+        damageShip(4);
+        tracer(p, new THREE.Vector3(ship.x, 2, ship.z), 0xf87171);
+      }
+    }
+    for (let i = tracers.length - 1; i >= 0; i--) {
+      const tr = tracers[i];
+      tr.life -= dt;
+      tr.line.material.opacity = Math.max(0, tr.life / tr.max);
+      if (tr.life <= 0) { scene.remove(tr.line); tracers.splice(i, 1); }
+    }
+  }
+  function tracer(from, to, color) {
+    const geo = new THREE.BufferGeometry().setFromPoints([from.clone(), to.clone()]);
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1 }));
+    scene.add(line);
+    tracers.push({ line, life: 0.22, max: 0.22 });
+  }
+  function damageShip(n) {
+    ship.hull = clamp(ship.hull - n, 0, 100);
+    $('dmg').style.opacity = '0.75';
+    setTimeout(() => { $('dmg').style.opacity = '0'; }, 180);
+    if (ship.hull <= 0) {
+      stats.deaths++; ship.hull = 100; ship.energy = 100;
+      ship.x = 0; ship.z = 0; ship.vx = ship.vz = 0;
+      addEvent('警告', '船体失效，已紧急回港');
+      toast('船体失效：已回港修复');
+    }
+  }
+  function sizeLabel(sp, d) {
+    if (!sp || !sp.userData || !sp.userData.tw) return;
+    const wpp = (1.1547 * Math.max(d, 1)) / innerHeight;
+    const s = wpp * 0.40;
+    sp.scale.set(sp.userData.tw * s, sp.userData.th * s, 1);
+  }
+  function updateCamera(dt) {
+    const target = tmpV.set(ship.x, 4, ship.z);
+    const sp = Math.hypot(ship.vx, ship.vz);
+    const back = cam.dist + Math.min(sp * 0.12, 60);
+    const cx = target.x + Math.sin(cam.yaw) * Math.cos(cam.pitch) * back;
+    const cy = target.y + Math.sin(cam.pitch) * back;
+    const cz = target.z + Math.cos(cam.yaw) * Math.cos(cam.pitch) * back;
+    camera.position.lerp(new THREE.Vector3(cx, cy, cz), 1 - Math.pow(0.0015, dt));
+    camera.lookAt(target);
+  }
+
+  function frame(t) {
+    const dt = Math.min(0.05, (t - last) / 1000);
+    last = t; elapsed += dt; frameCount++;
+    if (window.__uni3d) window.__uni3d.lastDt = dt;
+    stepPhysics(dt);
+    stepEnemies(dt);
+    shipGroup.position.set(ship.x, 2, ship.z);
+    shipGroup.rotation.y = ship.heading;
+    updateCamera(dt);
+    // 星球呼吸 / 碎片旋转 / 空间站自转
+    for (const tg of targets) {
+      if (tg.kind === 'world') {
+        const s = 1 + Math.sin(elapsed * 1.4 + tg.x * 0.01) * 0.015;
+        tg.mesh.scale.setScalar(s);
+        if (tg.ringMesh) tg.ringMesh.rotation.z += dt * 0.15;
+      } else if (tg.kind === 'file') {
+        tg.mesh.rotation.y += dt * 0.9; tg.mesh.rotation.x += dt * 0.4;
+        tg.mesh.position.y = 6 + Math.sin(elapsed * 1.8 + tg.x) * 3;
+      } else if (tg.kind === 'node') {
+        tg.mesh.rotation.y += dt * 1.2;
+      }
+      if (tg.label) sizeLabel(tg.label, camera.position.distanceTo(tg.label.position));
+    }
+    for (const [, o] of otherShips) sizeLabel(o.label, camera.position.distanceTo(o.label.position));
+    // fork 星轨流动点
+    for (const ed of edges) {
+      if (!ed.strong) continue;
+      if (!ed.dot) {
+        ed.dot = new THREE.Mesh(new THREE.SphereGeometry(1.4, 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0xc4b5fd }));
+        scene.add(ed.dot);
+      }
+      const p = (elapsed * 0.16) % 1;
+      ed.dot.position.copy(ed.curve.getPoint(p));
+    }
+    // 扫描球
+    if (scanSphere) {
+      scanSphere.scale.multiplyScalar(1 + dt * 1.9);
+      scanSphere.material.opacity = Math.max(0, scanSphere.material.opacity - dt * 0.55);
+      if (scanSphere.material.opacity <= 0.01) {
+        scene.remove(scanSphere); scanSphere.geometry.dispose(); scanSphere.material.dispose(); scanSphere = null;
+      }
+    }
+    // 其它飞船
+    for (const [id, o] of otherShips) {
+      o.mesh.position.set(o.x, 2, o.z);
+      o.mesh.rotation.y = o.h;
+      o.label.position.set(o.x, 12, o.z);
+      o.mesh.rotation.z = Math.sin(t * 0.002 + id.length) * 0.15;
+    }
+    renderer.render(scene, camera);
+    drawRadar();
+    hudT += dt;
+    if (hudT > 0.1) { hudT = 0; updateHud(); }
+    netT += dt;
+    if (netT > 0.3) { netT = 0; publishShip(); }
+    saveTimer += dt;
+    if (saveTimer > 6 && dirty) { saveTimer = 0; saveState(); }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- HUD ----------
+  function updateHud() {
+    $('hudCoord').textContent = `${Math.round(ship.x)} , ${Math.round(ship.z)}`;
+    $('hudSpeed').textContent = `${Math.round(Math.hypot(ship.vx, ship.vz))} u/s`;
+    $('hudEnergy').style.width = ship.energy.toFixed(0) + '%';
+    $('hudHull').style.width = ship.hull.toFixed(0) + '%';
+    $('hudScan').textContent = scan.cooldown > 0 ? `冷却 ${scan.cooldown.toFixed(1)}s` : '就绪';
+    $('hudKills').firstChild.nodeValue = `${stats.kills} · `;
+    if (lockId) {
+      const t = byId.get(lockId);
+      if (t) $('lockDist').textContent = `${Math.round(dist2(ship, t))}u`;
+    }
+  }
+  function renderMissions() {
+    $('missionList').innerHTML = missions.map(m => `
+      <div class="mission ${m.done ? 'done' : ''}">
+        <span class="dot"></span><span>${esc(m.title)}</span>
+        <span class="pg">${Math.min(m.progress, m.goal)}/${m.goal}</span>
+      </div>`).join('');
+  }
+  function progress(id, n = 1) {
+    const m = missions.find(x => x.id === id);
+    if (!m || m.done) return;
+    m.progress = Math.min(m.goal, m.progress + n);
+    if (m.progress >= m.goal) {
+      m.done = true;
+      addEvent('任务', `完成：${m.title}`);
+      toast(`任务完成：${m.title}`);
+      unlockAch('mission_' + id, `任务达成 · ${m.title}`);
+    }
+    renderMissions(); dirty = true;
+  }
+  function unlockAch(id, title) {
+    if (achievements.includes(id)) return;
+    achievements.push(id);
+    addEvent('成就', title);
+    toast(`🏆 ${title}`);
+    dirty = true;
+  }
+  function addEvent(type, text) {
+    const div = document.createElement('div');
+    div.className = 'ev';
+    const t = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    div.innerHTML = `<span class="ev-time">${t}</span><span class="ev-type">${esc(type)}</span><span>${esc(text)}</span>`;
+    $('events').prepend(div);
+    while ($('events').children.length > 40) $('events').lastChild.remove();
+  }
+  let toastT = null;
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg; el.classList.add('show');
+    clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 2100);
+  }
+
+  // ---------- 雷达 ----------
+  const radar = $('radar'), rctx = radar.getContext('2d');
+  const RS = 170;
+  function drawRadar() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    if (radar.width !== RS * dpr) { radar.width = RS * dpr; radar.height = RS * dpr; radar.style.width = RS + 'px'; radar.style.height = RS + 'px'; }
+    rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    rctx.clearRect(0, 0, RS, RS);
+    rctx.fillStyle = 'rgba(3,8,18,0.72)';
+    rctx.beginPath(); rctx.arc(RS / 2, RS / 2, RS / 2 - 2, 0, TAU); rctx.fill();
+    rctx.strokeStyle = 'rgba(96,165,250,0.28)'; rctx.stroke();
+    const range = 1700, k = (RS / 2 - 8) / range;
+    rctx.strokeStyle = 'rgba(56,189,248,0.12)';
+    for (const rr of [0.33, 0.66, 1]) {
+      rctx.beginPath(); rctx.arc(RS / 2, RS / 2, (RS / 2 - 8) * rr, 0, TAU); rctx.stroke();
+    }
+    for (const t of targets) {
+      if (!t.discovered || t.collected) continue;
+      const dx = (t.x - ship.x) * k, dy = (t.z - ship.z) * k;
+      if (Math.hypot(dx, dy) > RS / 2 - 6) continue;
+      rctx.fillStyle = t.kind === 'world' ? (t.isDefault ? '#fbbf24' : (t.public ? '#38bdf8' : '#94a3b8'))
+        : t.kind === 'node' ? '#34d399' : '#fbbf24';
+      rctx.beginPath(); rctx.arc(RS / 2 + dx, RS / 2 + dy, t.kind === 'world' ? 3 : 2, 0, TAU); rctx.fill();
+      if (lockId === t.id) { rctx.strokeStyle = '#fff'; rctx.beginPath(); rctx.arc(RS / 2 + dx, RS / 2 + dy, 5, 0, TAU); rctx.stroke(); }
+    }
+    for (const en of enemies) {
+      if (en.dead) continue;
+      const dx = (en.mesh.position.x - ship.x) * k, dy = (en.mesh.position.z - ship.z) * k;
+      if (Math.hypot(dx, dy) > RS / 2 - 6) continue;
+      rctx.fillStyle = '#f87171';
+      rctx.beginPath(); rctx.arc(RS / 2 + dx, RS / 2 + dy, 2.4, 0, TAU); rctx.fill();
+    }
+    rctx.save();
+    rctx.translate(RS / 2, RS / 2);
+    rctx.rotate(-ship.heading);
+    rctx.fillStyle = '#e0f2fe';
+    rctx.beginPath(); rctx.moveTo(0, -5); rctx.lineTo(3.4, 4); rctx.lineTo(-3.4, 4); rctx.closePath(); rctx.fill();
+    rctx.restore();
+  }
+
+  // ---------- 交互 ----------
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  let dragging = false, dragMoved = false, lastX = 0, lastY = 0;
+
+  function pick(cx, cy) {
+    pointer.x = (cx / innerWidth) * 2 - 1;
+    pointer.y = -(cy / innerHeight) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const hits = raycaster.intersectObjects(objects, false);
+    for (const h of hits) {
+      const id = h.object.userData.targetId;
+      if (id && byId.has(id)) return byId.get(id);
+    }
+    return null;
+  }
+  function lockTarget(t) {
+    if (!t) return;
+    lockId = t.id; $('lockBar').classList.add('show');
+    $('lockName').textContent = t.name;
+    renderDetail(t);
+    addEvent('锁定', `${t.kind === 'world' ? '星体' : t.kind === 'node' ? '空间站' : '碎片'} ${t.name}`);
+  }
+  function renderDetail(t) {
+    const d = t.data || {};
+    $('detailBody').className = '';
+    $('detailBody').innerHTML = `
+      <div class="kv"><span>类型</span><b>${t.kind === 'world' ? (t.public ? '星体 · 公开' : '星体 · 私有') : t.kind === 'node' ? '空间站' : '数据碎片'}</b></div>
+      <div class="kv"><span>名称</span><b>${esc(t.name)}</b></div>
+      <div class="kv"><span>坐标</span><b>${Math.round(t.x)} , ${Math.round(t.z)}</b></div>
+      <div class="kv"><span>距我</span><b>${Math.round(dist2(ship, t))} u</b></div>
+      ${t.kind === 'world' ? `<div class="kv"><span>world_id</span><b>${esc(d.world_id || '')}</b></div>
+        <div class="kv"><span>成员</span><b>${d.members ?? 0}</b></div>` : ''}
+      ${t.kind === 'node' ? `<div class="kv"><span>endpoint</span><b>${esc(d.endpoint || '—')}</b></div>` : ''}
+      ${t.kind === 'file' ? `<div class="kv"><span>file_id</span><b>${esc(d.id ?? '')}</b></div>` : ''}
+      <div style="display:flex;gap:6px;margin-top:9px;flex-wrap:wrap">
+        ${t.isDefault ? '<button data-act="library">★ 进入图书馆</button>' : ''}
+        <button data-act="interact">交互</button><button data-act="warp">曲速</button><button data-act="release">解除</button>
+      </div>`;
+    $('detailBody').querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
+      const a = b.dataset.act;
+      if (a === 'interact') interact();
+      else if (a === 'warp') warpToLocked();
+      else if (a === 'library') location.href = `/hud/world.html?world_id=${encodeURIComponent(t.data.world_id)}`;
+      else { lockId = null; $('lockBar').classList.remove('show'); $('detailBody').className = 'muted'; $('detailBody').textContent = '点击星体或空间站锁定目标。'; }
+    });
+  }
+  function interact() {
+    const t = lockId ? byId.get(lockId) : null;
+    if (!t) { toast('先锁定一个目标'); return; }
+    if (t.kind === 'world') {
+      if (t.isDefault) { location.href = `/hud/world.html?world_id=${encodeURIComponent(t.data.world_id)}`; return; }
+      addEvent('接入', `已接入世界 ${t.name}`);
+      toast(`接入 ${t.name}`);
+    } else if (t.kind === 'node') {
+      addEvent('握手', `与空间站 ${t.name} 握手成功`);
+      toast(`握手 ${t.name}`);
+      ship.energy = clamp(ship.energy + 10, 0, 100);
+    } else if (t.kind === 'enemy') {
+      toast('按 X 开火击落无人机');
+      return;
+    } else {
+      if (t.collected) { toast('该碎片已采集'); return; }
+      t.collected = true;
+      t.mesh.visible = false; t.label.visible = false;
+      scene.remove(t.mesh); scene.remove(t.label);
+      objects.splice(objects.indexOf(t.mesh), 1);
+      stats.collected++; progress('collect');
+      ship.energy = clamp(ship.energy + 4, 0, 100);
+      addEvent('采集', `采集数据碎片 ${t.name}`);
+      toast(`已采集 ${t.name}`);
+      dirty = true;
+    }
+  }
+  const scan = { cooldown: 0, r: 0 };
+  function doScan() {
+    if (scan.cooldown > 0) { toast(`扫描冷却 ${scan.cooldown.toFixed(1)}s`); return; }
+    scan.cooldown = 4;
+    const geo = new THREE.SphereGeometry(1, 24, 16);
+    const mat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, wireframe: true, transparent: true, opacity: 0.32 });
+    scanSphere = new THREE.Mesh(geo, mat);
+    scanSphere.position.set(ship.x, 0, ship.z);
+    scanSphere.scale.setScalar(20);
+    scene.add(scanSphere);
+    let found = 0;
+    for (const t of targets) {
+      if (t.discovered) continue;
+      if (dist2(ship, t) < 1500) {
+        t.discovered = true; t.label.visible = true;
+        found++; stats.scanned++;
+      }
+    }
+    if (found) { progress('scan', found); toast(`扫描发现 ${found} 个目标`); }
+    else { progress('scan', 1); toast('扫描完成'); }
+    addEvent('扫描', '发出扫描脉冲');
+    dirty = true;
+  }
+  function warpToLocked() {
+    const t = lockId ? byId.get(lockId) : null;
+    if (!t) { toast('先锁定目标'); return; }
+    if (ship.energy < 25) { toast('能量不足'); return; }
+    ship.energy -= 25;
+    const ang = Math.random() * TAU;
+    const nx = t.x + Math.cos(ang) * (t.r + 90), nz = t.z + Math.sin(ang) * (t.r + 90);
+    $('flash').style.opacity = '0.9';
+    setTimeout(() => { $('flash').style.opacity = '0'; }, 160);
+    ship.x = nx; ship.z = nz; ship.vx = ship.vz = 0;
+    stats.warps++; progress('warp');
+    t.discovered = true; t.label.visible = true;
+    addEvent('曲速', `跃迁至 ${t.name}`);
+    toast(`已跃迁：${t.name}`);
+    dirty = true;
+  }
+  function fire() {
+    const t = lockId ? byId.get(lockId) : null;
+    if (!t) { toast('锁定无人机后开火'); return; }
+    const en = t.kind === 'enemy' ? t.enemy : null;
+    if (!en || en.dead) { toast('锁定无人机后开火'); return; }
+    if (dist2(ship, { x: en.mesh.position.x, z: en.mesh.position.z }) > 500) { toast('目标超出射程'); return; }
+    tracer(new THREE.Vector3(ship.x, 2, ship.z), en.mesh.position.clone(), 0x7dd3fc);
+    en.hp -= 1;
+    if (en.hp <= 0) {
+      en.dead = true;
+      scene.remove(en.mesh); scene.remove(en.label);
+      const ti = objects.indexOf(en.mesh); if (ti >= 0) objects.splice(ti, 1);
+      const tj = targets.indexOf(t.tg); if (tj >= 0) targets.splice(tj, 1);
+      byId.delete(t.id);
+      if (lockId === t.id) { lockId = null; $('lockBar').classList.remove('show'); }
+      stats.kills++; progress('kill');
+      addEvent('战斗', '击落一架无人机');
+      toast('击落无人机');
+      unlockAch('first_blood', '首次击落');
+      dirty = true;
+    }
+  }
+
+  // ---------- 存档 ----------
+  async function loadState() {
+    const wid = defaultWorldId || worldIdForChannel;
+    if (!wid) return;
+    try {
+      const r = await fetch(`/api/worlds/${encodeURIComponent(wid)}/ship`, { headers: authHeaders(false) });
+      if (!r.ok) return;
+      const j = await r.json();
+      const s = j.state || {};
+      if (j.exists) {
+        ship.x = Number(s.x) || 0; ship.z = Number(s.z) || 0;
+        ship.vx = Number(s.vx) || 0; ship.vz = Number(s.vz) || 0;
+        ship.heading = Number(s.heading) || 0;
+        ship.energy = Number(s.energy ?? 100); ship.hull = Number(s.hull ?? 100);
+        if (Math.hypot(ship.x, ship.z) > 2500) { ship.x = 0; ship.z = 0; ship.vx = 0; ship.vz = 0; }
+        stats = { scanned: 0, collected: 0, warps: 0, kills: 0, deaths: 0, distance: 0, ...(s.stats || {}) };
+        if (Array.isArray(s.missions) && s.missions.length) {
+          for (const m of missions) {
+            const saved = s.missions.find(x => x.id === m.id);
+            if (saved) { m.progress = Number(saved.progress) || 0; m.done = !!saved.done; }
+          }
+          renderMissions();
+        }
+        addEvent('存档', '已恢复上次飞行进度');
+      }
+      $('saveState').textContent = j.exists ? '已载入' : '新飞行';
+    } catch (_) {}
+  }
+  let saving = false;
+  async function saveState() {
+    const wid = defaultWorldId || worldIdForChannel;
+    if (!wid || saving) return;
+    saving = true;
+    try {
+      const r = await fetch(`/api/worlds/${encodeURIComponent(wid)}/ship`, {
+        method: 'PUT',
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          state: {
+            x: ship.x, y: 0, z: ship.z, vx: ship.vx, vz: ship.vz,
+            heading: ship.heading, energy: ship.energy, hull: ship.hull,
+            stats, missions: missions.map(m => ({ id: m.id, progress: m.progress, done: m.done })),
+          },
+        }),
+      });
+      if (r.ok) { $('saveState').textContent = '已保存 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false }); dirty = false; }
+      else { $('saveState').textContent = '保存失败'; }
+    } catch (_) { $('saveState').textContent = '保存失败'; }
+    saving = false;
+  }
+
+  // ---------- 多人 ----------
+  let ws = null, wsTriedNoToken = false, onlineCount = 1;
+  const myId = Math.random().toString(36).slice(2, 10);
+  function connectWs() {
+    if (!worldIdForChannel) return;
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const tk = token();
+    const url = `${proto}//${location.host}/ws/worlds/${encodeURIComponent(worldIdForChannel)}` + (tk ? `?token=${encodeURIComponent(tk)}` : '');
+    try {
+      ws = new WebSocket(url);
+      ws.onopen = () => { $('online').textContent = '在线 ' + onlineCount; addEvent('WS', '世界频道已连接'); };
+      ws.onclose = () => {
+        if (tk && !wsTriedNoToken) { wsTriedNoToken = true; connectWsNoToken(); return; }
+        $('online').textContent = '离线';
+      };
+      ws.onmessage = (ev) => {
+        let m;
+        try { m = JSON.parse(ev.data); } catch (_) { return; }
+        if (m.type === 'ship') {
+          if (m.id === myId) return;
+          upsertOtherShip(m);
+        } else if (m.type === 'joined' || m.type === 'backfill' || m.type === 'event') {
+          if (m.type === 'event') addEvent(m.event_type || 'event', JSON.stringify(m.payload || {}).slice(0, 80));
+        }
+      };
+    } catch (_) { $('online').textContent = '离线'; }
+  }
+  function connectWsNoToken() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    try {
+      ws = new WebSocket(`${proto}//${location.host}/ws/worlds/${encodeURIComponent(worldIdForChannel)}`);
+      ws.onmessage = (ev) => {
+        let m; try { m = JSON.parse(ev.data); } catch (_) { return; }
+        if (m.type === 'ship' && m.id !== myId) upsertOtherShip(m);
+      };
+    } catch (_) {}
+  }
+  function upsertOtherShip(m) {
+    let o = otherShips.get(m.id);
+    if (!o) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.ConeGeometry(1.8, 7, 4),
+        new THREE.MeshStandardMaterial({ color: 0xa7f3d0, emissive: 0x047857, emissiveIntensity: 0.9 }));
+      body.rotation.x = Math.PI / 2;
+      g.add(body);
+      const label = makeLabel(String(m.name || '玩家'), '#a7f3d0');
+      scene.add(g); scene.add(label);
+      o = { mesh: g, label, x: 0, z: 0, h: 0, last: 0 };
+      otherShips.set(m.id, o);
+      onlineCount = otherShips.size + 1;
+      $('online').textContent = '在线 ' + onlineCount;
+      addEvent('多人', `${m.name || '玩家'} 进入星域`);
+    }
+    o.x = m.x; o.z = m.z; o.h = m.h; o.last = performance.now();
+  }
+  function publishShip() {
+    if (!ws || ws.readyState !== 1) return;
+    try {
+      ws.send(JSON.stringify({ type: 'ship', id: myId, name: token() ? '玩家' : '本机', x: ship.x, y: 0, z: ship.z, h: ship.heading, energy: ship.energy }));
+    } catch (_) {}
+  }
+
+  // ---------- 输入 ----------
+  const KEYMAP = {
+    KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down',
+    KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
+    ShiftLeft: 'boost', ShiftRight: 'boost', Space: 'brake',
+  };
+  addEventListener('keydown', e => {
+    const k = KEYMAP[e.code];
+    if (k) { keys.add(k); e.preventDefault(); }
+    if (e.code === 'KeyE') interact();
+    else if (e.code === 'KeyF') warpToLocked();
+    else if (e.code === 'KeyR') doScan();
+    else if (e.code === 'KeyX') fire();
+    else if (e.code === 'KeyH') { cam.yaw = ship.heading + Math.PI; cam.pitch = 0.52; cam.dist = 300; toast('视角归位'); }
+  });
+  addEventListener('keyup', e => {
+    const k = KEYMAP[e.code];
+    if (k) { keys.delete(k); e.preventDefault(); }
+  });
+  canvas.addEventListener('mousedown', e => {
+    dragging = true; dragMoved = false; lastX = e.clientX; lastY = e.clientY;
+  });
+  addEventListener('mousemove', e => {
+    if (dragging) {
+      const dx = e.clientX - lastX, dy = e.clientY - lastY;
+      if (Math.abs(dx) + Math.abs(dy) > 3) {
+        dragMoved = true;
+        cam.yaw -= dx * 0.005;
+        cam.pitch = clamp(cam.pitch + dy * 0.004, 0.05, 1.4);
+        lastX = e.clientX; lastY = e.clientY;
+      }
+      return;
+    }
+    const hit = pick(e.clientX, e.clientY);
+    hoverId = hit ? hit.id : null;
+    canvas.style.cursor = hit ? 'pointer' : 'grab';
+  });
+  addEventListener('mouseup', e => {
+    if (dragging && !dragMoved) {
+      const hit = pick(e.clientX, e.clientY);
+      if (hit && hit.isDefault) { location.href = `/hud/world.html?world_id=${encodeURIComponent(hit.data.world_id)}`; return; }
+      if (hit) lockTarget(hit);
+    }
+    dragging = false;
+  });
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    cam.dist = clamp(cam.dist * (e.deltaY < 0 ? 0.9 : 1.1), 45, 600);
+  }, { passive: false });
+  addEventListener('resize', () => {
+    renderer.setSize(innerWidth, innerHeight);
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+  });
+  addEventListener('blur', () => keys.clear());
+  addEventListener('beforeunload', () => { if (dirty) saveState(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && dirty) saveState(); });
+
+  // ---------- 按钮 ----------
+  $('btnReload').onclick = () => loadUniverse().then(loadState);
+  $('btnCamera').onclick = () => { cam.yaw = ship.heading + Math.PI; cam.pitch = 0.52; cam.dist = 300; toast('视角归位'); };
+  $('btnScan').onclick = doScan;
+  $('btnWarp').onclick = warpToLocked;
+  $('btnInteract').onclick = interact;
+
+  // ---------- 启动 ----------
+  buildStarfield();
+  buildShip();
+  renderMissions();
+  (async () => {
+    await loadUniverse();
+    await loadState();
+    requestAnimationFrame(frame);
+    window.__uni3d.ready = true;
+  })();
+  // 暴露只读调试句柄，便于自动化验收
+  window.__uni3d = { ship, cam, targets: () => targets, enemies, stats: () => stats, missions: () => missions, save: saveState, lock: (id) => lockTarget(byId.get(id)), others: () => otherShips.size, frames: () => frameCount, elapsed: () => elapsed, interact, scan: doScan, warp: warpToLocked, fire, keys, debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; } };
+})();
+</script>
+</body>
+</html>
