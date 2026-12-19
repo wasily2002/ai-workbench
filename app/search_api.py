@@ -17,4 +17,13 @@ def diagnose(q: str):
 
 @router.post("/api/ask")
 def api_ask(body: dict):
-    return ask(body.get("query", ""))
+    import time
+    from app import metrics
+    t0 = time.perf_counter()
+    try:
+        r = ask(body.get("query", ""))
+    except Exception:
+        metrics.observe_ask(time.perf_counter() - t0, ok=False)
+        raise
+    metrics.observe_ask(time.perf_counter() - t0, ok=True)
+    return r

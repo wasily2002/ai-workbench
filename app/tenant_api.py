@@ -108,5 +108,10 @@ def upgrade_plan(body: dict, ctx: dict = Depends(current_tenant)):
         conn.execute("UPDATE tenants SET plan_id=?, updated_at=datetime('now') WHERE id=?",
                      (plan_id, ctx["tenant_id"]))
         conn.commit()
+    try:
+        from app import metrics
+        metrics.ORDER_SUCCESS.labels(kind="subscription_upgrade").inc()
+    except Exception:
+        pass
     return {"subscription_id": cur.lastrowid, "tenant_id": ctx["tenant_id"],
             "plan_id": plan_id, "period_end": end.isoformat(timespec="seconds")}

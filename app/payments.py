@@ -1,16 +1,34 @@
-import json
+import functools
+import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import PlainTextResponse, JSONResponse
 from app.config import settings
 from app.db import get_conn
+from app import metrics
 from app.providers import alipay as alipay_p
 from app.providers import wechat as wechat_p
 
 router = APIRouter()
 
 
+def timed_callback(provider: str):
+    """E 阶段：支付回调耗时打点（含异常路径）。"""
+
+    def deco(fn):
+        @functools.wraps(fn)
+        async def wrapper(*args, **kwargs):
+            t0 = time.perf_counter()
+            try:
+                return await fn(*args, **kwargs)
+            finally:
+                metrics.PAY_CALLBACK.labels(provider=provider).observe(time.perf_counter() - t0)
+        return wrapper
+    return deco
+
+
 @router.post("/api/payments/callback/alipay")
+@timed_callback("alipay")
 async def alipay_callback(request: Request):
     body = await request.body()
     ct = request.headers.get("content-type", "")
@@ -45,6 +63,7 @@ async def alipay_callback(request: Request):
             payment_id = cur.lastrowid
         if new_status == "paid" and order["status"] != "paid":
             conn.execute("UPDATE orders SET status='paid', paid_at=datetime('now') WHERE id=?", (order["id"],))
+            metrics.ORDER_SUCCESS.labels(kind="order_paid").inc()
             from app.licenses import issue_license_for_order
             issue_license_for_order(conn, order["id"])
             conn.commit()
@@ -58,6 +77,7 @@ async def alipay_callback(request: Request):
 
 
 @router.post("/api/payments/callback/wechat")
+@timed_callback("wechat")
 async def wechat_callback(request: Request):
     body = await request.body()
     headers = {k.lower(): v for k, v in request.headers.items()}
@@ -102,6 +122,7 @@ async def wechat_callback(request: Request):
                 (order["id"], tx, new_status, order["amount"], body.decode("utf-8", errors="replace")))
         if new_status == "paid" and order["status"] != "paid":
             conn.execute("UPDATE orders SET status='paid', paid_at=datetime('now') WHERE id=?", (order["id"],))
+            metrics.ORDER_SUCCESS.labels(kind="order_paid").inc()
             from app.licenses import issue_license_for_order
             issue_license_for_order(conn, order["id"])
             conn.commit()

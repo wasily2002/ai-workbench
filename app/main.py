@@ -79,16 +79,38 @@ except Exception as e:
 def health():
     import sqlite3
     from app.db import DB_PATH
+    reasons = []
+    tasks_running = 0
+    alerts_24h = 0
     try:
         c = sqlite3.connect(DB_PATH)
         files = c.execute("SELECT COUNT(*) FROM files").fetchone()[0]
         chunks = c.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
         schema = c.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
+        try:
+            alerts_24h = c.execute(
+                "SELECT COUNT(*) FROM quota_alerts WHERE COALESCE(notified_at, alert_date) >= datetime('now','-1 day')"
+            ).fetchone()[0]
+        except sqlite3.Error:
+            alerts_24h = 0
         c.close()
     except Exception as e:
         return {"ok": False, "error": str(e)}
+    # 后台任务存活（同进程内检查；跨进程部署需换心跳表，见 RECEIPT_2_0 偏差说明）
+    try:
+        from app.tasks_boot import TASKS, _tasks
+        tasks_running = sum(1 for t in _tasks if not t.done())
+        # _tasks 为空说明调度器尚未启动（如 ASGI 未走 lifespan），不算降级
+        if _tasks and tasks_running < len(TASKS):
+            reasons.append(f"tasks_registered_lt_expected:{tasks_running}/{len(TASKS)}")
+    except Exception:
+        pass
+    if alerts_24h:
+        reasons.append(f"quota_alerts_24h:{alerts_24h}")
     return {"ok": True, "files": files, "chunks": chunks,
-            "schema_versions": schema, "db": DB_PATH}
+            "schema_versions": schema, "db": DB_PATH,
+            "degraded": bool(reasons), "degraded_reasons": reasons,
+            "tasks_running": tasks_running, "quota_alerts_24h": alerts_24h}
 
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "web")
@@ -116,6 +138,10 @@ HUD_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "hud")
 if os.path.isdir(HUD_DIR):
     # 阶段 D6：太空游戏化 HUD（驾驶舱 / 星图 / PC 控制）
     app.mount("/hud", StaticFiles(directory=HUD_DIR, html=True), name="hud")
+SITE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "site")
+if os.path.isdir(SITE_DIR):
+    # 阶段 D8：讲解站（静态页可直接打开，也挂到 /site）
+    app.mount("/site", StaticFiles(directory=SITE_DIR, html=True), name="site")
 
 
 if __name__ == "__main__":

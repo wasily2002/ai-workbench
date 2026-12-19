@@ -4,24 +4,51 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
+          cache: pip
+
       - name: Install deps
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-dev.txt
+          pip install -r requirements.txt
+          if (Test-Path requirements-dev.txt) { pip install -r requirements-dev.txt }
+
+      - name: Byte-compile (app / cli / daemon / scripts)
+        run: python -m compileall -q app cli daemon scripts
+
       - name: Check migrations
         run: python scripts/check_migrations.py
+
       - name: Apply migrations
         run: python scripts/migrate.py
+
       - name: Schema check
         run: python scripts/schema_check.py
+
       - name: Pytest
         run: python -m pytest -q
+
+      - name: Import smoke (routers + HUD/SITE mount)
+        run: |
+          python -c "import sys; sys.path.insert(0,'.'); from app.main import app; p=app.openapi()['paths']; assert '/api/health' in p; assert '/api/worlds' in p; print('routes', len(p))"
+
+      - name: Static deliverables present
+        run: |
+          if (-not (Test-Path hud/index.html)) { throw 'hud missing' }
+          if (-not (Test-Path site/index.html)) { throw 'site missing' }
+          if (-not (Test-Path extension/manifest.json)) { throw 'extension missing' }
+          if (-not (Test-Path web/sw.js)) { throw 'pwa sw missing' }

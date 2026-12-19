@@ -110,29 +110,35 @@ def create_pack(body: dict):
 @router.post("/api/compliance/packs/verify")
 def verify_pack(body: dict):
     """校验证据包：zip 摘要与入库一致 + 包内 manifest 摘要与 manifest.sha256.txt 一致。"""
+    from app import metrics
+
+    def _fail(reason: str, **extra):
+        # E 阶段：失败原因计数（reason 为低基数枚举，允许 manifest_unreadable 收敛）
+        key = reason.split(":", 1)[0]
+        metrics.PACK_FAILURE.labels(reason=key).inc()
+        return {"valid": False, "pack_id": body.get("pack_id"), "reason": reason, **extra}
+
     pack_id = body.get("pack_id")
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM compliance_packs WHERE id=?", (pack_id,)).fetchone()
     if not row:
-        return {"valid": False, "pack_id": pack_id, "reason": "pack_not_found"}
+        return _fail("pack_not_found")
     path = row["zip_path"]
     if not path or not os.path.exists(path):
-        return {"valid": False, "pack_id": pack_id, "reason": "zip_missing"}
+        return _fail("zip_missing")
     digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
     if row["manifest_hash"] and digest != row["manifest_hash"]:
-        return {"valid": False, "pack_id": pack_id, "reason": "hash_mismatch",
-                "expected": row["manifest_hash"], "actual": digest}
+        return _fail("hash_mismatch", expected=row["manifest_hash"], actual=digest)
     try:
         with zipfile.ZipFile(path) as z:
             manifest_bytes = z.read("manifest.json")
             manifest = json.loads(manifest_bytes)
             inner = z.read("manifest.sha256.txt").decode().strip() if "manifest.sha256.txt" in z.namelist() else ""
     except Exception as e:
-        return {"valid": False, "pack_id": pack_id, "reason": f"manifest_unreadable:{e}"}
+        return _fail(f"manifest_unreadable:{e}")
     actual_manifest = hashlib.sha256(manifest_bytes).hexdigest()
     if inner and inner != actual_manifest:
-        return {"valid": False, "pack_id": pack_id, "reason": "manifest_hash_mismatch",
-                "expected": inner, "actual": actual_manifest}
+        return _fail("manifest_hash_mismatch", expected=inner, actual=actual_manifest)
     return {"valid": True, "pack_id": pack_id, "manifest_hash": digest,
             "manifest_sha256": actual_manifest,
             "order_id": manifest.get("order", {}).get("id")}

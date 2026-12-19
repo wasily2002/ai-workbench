@@ -1,0 +1,12 @@
+{
+  "name": "ai-workbench-docs",
+  "private": true,
+  "version": "2.0.0",
+  "description": "AI Workbench v2 讲解站（VitePress）",
+  "scripts": {
+    "docs:dev": "vitepress dev",
+    "docs:build": "vitepress build",
+    "docs:preview": "vitepress preview"
+  },
+  "license": "Apache-2.0"
+}

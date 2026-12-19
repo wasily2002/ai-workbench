@@ -77,7 +77,7 @@ def cmd_import(args):
 
 
 def cmd_search(args):
-    _print(_call("GET", f"/api/search?q={urllib.parse.quote(args.query)}&k={args.k}"))
+    _print(_call("GET", f"/api/search?q={urllib.parse.quote(args.query)}&limit={args.k}"))
 
 
 def cmd_scan(args):
@@ -135,4 +135,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
