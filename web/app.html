@@ -610,12 +610,19 @@ VIEWS.billing = async (main) => {
     <div class="card">
       <h2>套餐</h2>
       <div class="grid3">
-        ${(plans||[]).map(p=>`<div class="kpi">
+        ${(plans||[]).map(p=>{
+          let q = null;
+          try { q = typeof p.quota_json === 'string' ? JSON.parse(p.quota_json) : (p.quota_json || null); } catch(e) { q = null; }
+          const limits = q && typeof q === 'object' && Object.keys(q).length
+            ? Object.entries(q).map(([k,v])=>`<div class="muted" style="font-size:12px">${esc(label[k]||k)} ${num(v)}</div>`).join('')
+            : `<div class="muted mono" style="font-size:11px">${esc(p.quota_json||'')}</div>`;
+          return `<div class="kpi">
           <div style="font-weight:700">${esc(p.name)}</div>
           <div class="num" style="font-size:20px">¥${(p.monthly_price_cents/100).toFixed(0)}<span class="muted" style="font-size:12px">/月</span></div>
-          <div class="muted mono" style="font-size:11px;margin:6px 0">${esc(p.quota_json||'')}</div>
+          <div style="margin:6px 0">${limits}</div>
           <button class="ghost" data-plan="${esc(p.id)}">切换到该套餐</button>
-        </div>`).join('')}
+        </div>`;
+        }).join('')}
       </div>
       <h3>当前订阅</h3>
       ${sub && sub.plan_id ? `<p>套餐 <b>${esc(sub.plan_id)}</b>，到期 ${esc((sub.period_end||'').slice(0,10))}</p>` : '<p class="muted">当前没有付费订阅（或未绑定租户）。</p>'}
