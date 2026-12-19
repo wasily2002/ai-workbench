@@ -1,4 +1,4 @@
-"""验收矩阵（22 项）——手册口径的切片 0–2 全量验收。
+"""验收矩阵（25 项）——手册口径切片 0–2 全量验收 + 修复实施单 v1.1 三项（FIX）。
 
 用法：
     python scripts\\acceptance_matrix.py            # 需要服务在 http://127.0.0.1:8000 运行
@@ -51,6 +51,9 @@ MATRIX = [
     (20, "文件列表可用", "http", "/api/files/list", lambda d: isinstance(d, list)),
     (21, "下单出 OTN 单号", "http", "/api/commerce/orders", "POST"),
     (22, "证据包 build + verify（防篡改）", "test", "tests/test_evidence_pack_verify.py::test_evidence_pack_verify"),
+    (23, "FIX-1 鉴权中间件 + /metrics 先拦后计", "test", "tests/test_fix_1_8.py::test_auth_middleware_blocks_unauthenticated"),
+    (24, "FIX-2 collections rule_json / batch_tag 一次性撤销", "test", "tests/test_fix_1_8.py::test_batch_tag_undo_is_one_time"),
+    (25, "FIX-3 合同签署双路径验签 + 证据包双哈希", "test", "tests/test_fix_1_8.py::test_compliance_pack_create_and_verify"),
 ]
 
 
@@ -123,3 +126,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

@@ -65,5 +65,8 @@ def decrypt_backup(bak_path, dst_dir, key=None):
     pt = AESGCM(key).decrypt(nonce, ct, None)
     os.makedirs(dst_dir, exist_ok=True)
     with tarfile.open(fileobj=io.BytesIO(pt), mode="r:gz") as tar:
-        tar.extractall(dst_dir)
+        try:
+            tar.extractall(dst_dir, filter="data")  # py3.12+ 显式过滤，避免 3.14 行为变更告警
+        except TypeError:
+            tar.extractall(dst_dir)
     return {"dst": dst_dir}

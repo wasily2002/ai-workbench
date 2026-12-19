@@ -140,3 +140,16 @@
 | `test_notification_retention_purge` | 90 天前的通知被清、当天保留 |
 
 合计：**77 passed**（v5 的 73 + 本组 4）。
+
+## 七、v7 新增用例（修复实施单 v1.1，任务 1–8，6 个）
+
+| 用例（`tests/test_fix_1_8.py`） | 覆盖 |
+|---|---|
+| `test_auth_middleware_blocks_unauthenticated` | 有 token 时未带凭据 401，`X-LAN-Token` 与 `Bearer` 均 200，`/api/health`、`/metrics` 放行（任务 1+6） |
+| `test_collections_rule_json_is_valid_json` | `rule_json` 落库后可 `json.loads` 还原（任务 2） |
+| `test_batch_tag_undo_is_one_time` | batch_tag 撤销成功、第二次调用 `expired_or_invalid`、`file_tags` 归零（任务 2） |
+| `test_contract_sign_and_verify_both_paths` | 签署走 esign_api，`/api/esign/.../verify` 与 `/api/contracts/{cid}/verify-signature` 双路径 valid（任务 3） |
+| `test_compliance_pack_create_and_verify` | 证据包生成 + zip 摘要与包内 manifest 摘要双校验（任务 4） |
+| `test_backup_encrypt_excludes_keys` | 加密备份可解密还原，且 `keys/`、`backups/` 不入包（任务 5） |
+
+合计：**83 passed**（v6 的 77 + 本组 6）。验收矩阵同步 22 → **25 项**（新增 FIX-1/2/3 三行）。
