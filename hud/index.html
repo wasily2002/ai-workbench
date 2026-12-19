@@ -3,14 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI Workbench · HUD</title>
+<title>AI Workbench · 驾驶舱</title>
 <link rel="stylesheet" href="app.css">
+<style>
+  .kpi .delta{font-size:11px;color:var(--muted);font-weight:500;margin-left:6px}
+  .barwrap{height:6px;background:#0a1220;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+  .barwrap>i{display:block;height:100%;background:linear-gradient(90deg,var(--primary),var(--primary-2))}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  .dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px;vertical-align:middle}
+  .dot.ok{background:var(--ok);box-shadow:0 0 8px rgba(34,197,94,.6)}
+  .dot.warn{background:var(--warn)}
+  .dot.bad{background:var(--bad)}
+  .dot.idle{background:#43536f}
+  .mig{display:grid;grid-template-columns:1fr;gap:8px}
+  .miglist{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
+  #chart{height:150px}
+  details.card>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px}
+  details.card>summary::-webkit-details-marker{display:none}
+  details.card>summary::before{content:"▸";color:var(--muted);transition:transform .15s}
+  details.card[open]>summary::before{transform:rotate(90deg)}
+  .hint{color:var(--muted);font-size:12px}
+  .stale{opacity:.55}
+</style>
 </head>
 <body>
 <div class="top">
-  <div class="brand">AI <span>Workbench</span> · HUD</div>
+  <div class="brand">AI <span>Workbench</span> · 驾驶舱</div>
   <nav>
-    <a href="index.html">驾驶舱</a>
+    <a href="index.html" class="active">驾驶舱</a>
     <a href="universe.html">星图</a><a href="universe3d.html">星图 3D</a>
     <a href="control.html">PC 控制</a>
     <a href="/static/app.html">工作台</a>
@@ -18,26 +38,72 @@
 </div>
 
 <div class="wrap grid">
-  <div class="grid k4">
-    <div class="card"><h2>节点</h2><div class="kpi" id="k-node">—</div><small class="sub" id="k-node-sub">读取中</small></div>
-    <div class="card"><h2>世界</h2><div class="kpi" id="k-worlds">—</div><small class="sub">已注册世界数</small></div>
-    <div class="card"><h2>在线节点</h2><div class="kpi" id="k-peers">—</div><small class="sub">DHT online</small></div>
-    <div class="card"><h2>迁移版本</h2><div class="kpi" id="k-schema">—</div><small class="sub">schema_versions</small></div>
+  <!-- 值班状态条 -->
+  <div class="row between">
+    <div class="hint">节点值班面板 · 自动刷新 <b id="auto">15s</b> · 上次更新 <span id="ts">—</span>
+      <span id="staleTag" class="badge" style="display:none">数据可能过期</span></div>
+    <div class="row">
+      <button class="ghost" id="btn-toggle">暂停自动刷新</button>
+      <button class="ghost" id="btn-refresh">刷新</button>
+    </div>
   </div>
 
+  <div class="grid k4">
+    <div class="card"><h2>节点</h2>
+      <div class="kpi" id="k-node">—</div>
+      <small class="sub" id="k-node-sub">读取中</small></div>
+    <div class="card"><h2>世界 · 本租户</h2>
+      <div class="kpi" id="k-worlds">—</div>
+      <small class="sub" id="k-worlds-sub">文件 / 成员</small></div>
+    <div class="card"><h2>在线节点</h2>
+      <div class="kpi" id="k-peers">—</div>
+      <small class="sub" id="k-peers-sub">DHT · 平均 RTT</small></div>
+    <div class="card"><h2>迁移版本</h2>
+      <div class="kpi" id="k-schema">—</div>
+      <small class="sub" id="k-schema-sub">schema</small></div>
+  </div>
+
+  <!-- 世界占用 + 邻居延迟 -->
   <div class="grid k2">
     <div class="card">
-      <div class="row between"><h2 style="margin:0">世界列表</h2>
-        <div class="row">
-          <button class="ghost" id="btn-refresh">刷新</button>
-          <button id="btn-create">创建世界</button>
-        </div>
+      <div class="row between"><h2 style="margin:0">世界占用</h2><span class="hint" id="disk">—</span></div>
+      <table style="margin-top:8px">
+        <thead><tr><th>世界</th><th>可见性</th><th class="num">文件</th><th class="num">体积</th><th>占比</th><th class="num">成员</th></tr></thead>
+        <tbody id="worldRows"><tr><td colspan="6" class="hint">读取中…</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="row between"><h2 style="margin:0">邻居延迟</h2><span class="hint">探活 /api/health · 缓存 20s</span></div>
+      <table style="margin-top:8px">
+        <thead><tr><th>节点</th><th>端点</th><th class="num">RTT</th><th class="num">最近</th></tr></thead>
+        <tbody id="peerRows"><tr><td colspan="4" class="hint">读取中…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- 迁移耗时 -->
+  <div class="card">
+    <div class="row between"><h2 style="margin:0">迁移耗时</h2><span class="hint" id="migSrc">—</span></div>
+    <canvas id="chart" style="margin-top:10px"></canvas>
+    <div class="mig" style="margin-top:10px">
+      <div class="row between"><span class="hint" id="migRange">—</span><span class="hint" id="migPeak">—</span></div>
+      <div id="migRows" class="list"></div>
+    </div>
+  </div>
+
+  <!-- 世界操作 -->
+  <div class="grid k2">
+    <div class="card">
+      <div class="row between"><h2 style="margin:0">世界列表（全部租户）</h2>
+        <div class="row"><button class="ghost" id="btn-refresh2">刷新</button>
+          <button id="btn-create">创建世界</button></div>
       </div>
       <div class="list" id="worlds" style="margin-top:12px"></div>
     </div>
 
     <div class="card">
-      <h2>创建 / Fork</h2>
+      <h2>创建 / Fork / 发布</h2>
       <div class="grid" style="gap:8px">
         <input id="w-id" placeholder="world_id（留空自动生成）">
         <input id="w-name" placeholder="名称">
@@ -50,35 +116,201 @@
           <button class="ghost" id="btn-fork">Fork 选中世界</button>
           <button class="ghost" id="btn-publish">发布选中世界</button>
         </div>
-        <div class="sub" id="sel-hint">未选中世界：先在左侧点一条。</div>
+        <div class="sub hint" id="sel-hint">未选中世界：先在左侧点一条。</div>
       </div>
     </div>
   </div>
 
-  <div class="card">
-    <h2>连接设置（存本地 localStorage）</h2>
-    <div class="grid k2" style="gap:8px">
+  <details class="card">
+    <summary><h2 style="margin:0">连接设置（存本地 localStorage）</h2></summary>
+    <div class="grid k2" style="gap:8px;margin-top:12px">
       <input id="c-endpoint" placeholder="服务地址（留空=同源，默认 http://127.0.0.1:8010）">
       <input id="c-token" placeholder="WORKBENCH_API_TOKEN（开发可空）" type="password">
       <input id="c-tenant" placeholder="X-Tenant-Id（可空）">
       <button id="btn-save">保存设置</button>
     </div>
-  </div>
+  </details>
 </div>
 
 <script src="app.js"></script>
 <script>
 let worlds = [];
 let selected = null;
+let overview = null;
+let timer = null;
+let auto = true;
+let failCount = 0;
 
-function render() {
-  const box = document.getElementById("worlds");
-  if (!worlds.length) { box.innerHTML = '<div class="sub">还没有世界，右侧创建一个。</div>'; return; }
+const $ = (id) => document.getElementById(id);
+
+function fmtBytes(n) {
+  n = Number(n || 0);
+  if (n < 1024) return n + " B";
+  const u = ["KB", "MB", "GB", "TB"];
+  let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return n.toFixed(n >= 10 ? 0 : 1) + " " + u[i];
+}
+function fmtDur(ms) {
+  if (ms == null) return "—";
+  if (ms < 1) return "<1 ms";
+  if (ms < 1000) return Math.round(ms) + " ms";
+  return (ms / 1000).toFixed(2) + " s";
+}
+function fmtUptime(s) {
+  s = Number(s || 0);
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  if (d) return `${d}d ${h}h`;
+  if (h) return `${h}h ${m}m`;
+  return `${m}m ${s % 60}s`;
+}
+function short(id, n = 10) { return id && id.length > n ? id.slice(0, n) + "…" : (id || "—"); }
+
+function rttClass(rtt) {
+  if (rtt == null) return "idle";
+  if (rtt <= 20) return "ok";
+  if (rtt <= 80) return "warn";
+  return "bad";
+}
+
+function renderKpis() {
+  const o = overview; if (!o) return;
+  const online = o.peers.filter((p) => p.status === "online");
+  const rtts = o.peers.map((p) => p.rtt_ms).filter((x) => x != null);
+  const avg = rtts.length ? (rtts.reduce((a, b) => a + b, 0) / rtts.length) : null;
+
+  $("k-node").textContent = o.node.node_id;
+  $("k-node-sub").textContent = `pid ${o.node.pid} · 已运行 ${fmtUptime(o.node.uptime_s)} · 库 ${fmtBytes(o.node.db_bytes)}`;
+  $("k-worlds").textContent = o.totals.worlds;
+  $("k-worlds-sub").textContent = `${o.totals.files} 文件 · ${o.totals.chunks} 分块 · ${o.totals.members} 成员`;
+  $("k-peers").textContent = `${online.length}/${o.peers.length}`;
+  $("k-peers-sub").textContent = `DHT · 平均 RTT ${avg == null ? "—" : avg.toFixed(1) + " ms"}`;
+  $("k-schema").textContent = o.schema.max_version || "—";
+  $("k-schema-sub").innerHTML = o.schema.pending.length
+    ? `已应用 ${o.schema.applied} · <span class="badge" style="border-color:rgba(245,158,11,.5);color:#fde68a">待执行 ${o.schema.pending.length}</span>`
+    : `已应用 ${o.schema.applied} · 无待执行`;
+  $("disk").textContent = `blob ${fmtBytes(o.node.blob_bytes)} · 库 ${fmtBytes(o.node.db_bytes)}`;
+}
+
+function renderWorldUsage() {
+  const box = $("worldRows");
+  const ws = (overview && overview.worlds) || [];
+  if (!ws.length) { box.innerHTML = '<tr><td colspan="6" class="hint">还没有世界</td></tr>'; return; }
+  const max = Math.max(1, ...ws.map((w) => w.bytes || 0));
+  box.innerHTML = ws.map((w) => `
+    <tr>
+      <td><div class="name">${esc(w.name || w.world_id)}</div>
+        <div class="hint mono">${esc(short(w.world_id, 18))}${w.forked_from ? " · fork" : ""}</div></td>
+      <td><span class="badge ${w.visibility === "public" ? "pub" : ""}">${esc(w.visibility || "private")}</span></td>
+      <td class="num">${w.files}</td>
+      <td class="num mono">${fmtBytes(w.bytes)}</td>
+      <td><div class="barwrap"><i style="width:${Math.max(2, (w.bytes / max) * 100)}%"></i></div></td>
+      <td class="num">${w.members}</td>
+    </tr>`).join("");
+}
+
+function renderPeers() {
+  const box = $("peerRows");
+  const ps = (overview && overview.peers) || [];
+  if (!ps.length) { box.innerHTML = '<tr><td colspan="4" class="hint">没有邻居：设置 NEIGHBOR_NODES 或调 /api/dht/announce</td></tr>'; return; }
+  box.innerHTML = ps.slice(0, 10).map((p) => `
+    <tr class="${p.age_s != null && p.age_s > 3600 ? "stale" : ""}">
+      <td><span class="dot ${p.status !== "online" ? "idle" : rttClass(p.rtt_ms)}"></span>${esc(short(p.node_id, 14))}</td>
+      <td class="hint mono">${esc(short(p.endpoint || "—", 34))}</td>
+      <td class="num mono">${p.rtt_ms == null ? "超时" : p.rtt_ms + " ms"}</td>
+      <td class="num hint">${p.age_s == null ? "—" : p.age_s + "s"}</td>
+    </tr>`).join("");
+}
+
+function renderMigrations() {
+  const m = (overview && overview.migrations) || { items: [], source: "—" };
+  const items = (m.items || []).slice(0, 20).reverse();   // 旧 → 新
+  $("migSrc").textContent = m.source === "runs"
+    ? "耗时来自 migration_runs（本次起记录）"
+    : "旧库没有耗时记录，按 schema_migrations.applied_at 展示时间线";
+  const withDur = items.filter((i) => i.duration_ms != null);
+  $("migRange").textContent = items.length
+    ? `最近 ${items.length} 次：v${items[0].version} → v${items[items.length - 1].version}`
+    : "暂无迁移记录";
+  if (withDur.length) {
+    const peak = withDur.reduce((a, b) => (b.duration_ms > a.duration_ms ? b : a));
+    $("migPeak").textContent = `峰值 v${peak.version} · ${fmtDur(peak.duration_ms)}`;
+  } else {
+    $("migPeak").textContent = "";
+  }
+  $("migRows").innerHTML = withDur.slice(-6).reverse().map((i) => `
+    <div class="item" style="padding:8px 10px">
+      <span class="mono">v${esc(i.version)}</span>
+      <span class="hint" style="flex:1">${esc(i.started_at || "")}</span>
+      <span class="badge ${i.ok ? "ok" : ""}">${i.ok ? fmtDur(i.duration_ms) : "失败"}</span>
+    </div>`).join("") || '<div class="hint">本次升级后开始记录耗时，再跑一次迁移即可看到。</div>';
+  drawChart(items);
+}
+
+function drawChart(items) {
+  const c = $("chart");
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = c.clientWidth || 800, h = c.clientHeight || 150;
+  c.width = Math.floor(w * dpr); c.height = Math.floor(h * dpr);
+  const ctx = c.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const pad = { l: 44, r: 12, t: 12, b: 20 };
+  const pts = items.map((i) => i.duration_ms).map((v) => (v == null ? null : v));
+  const vals = pts.filter((v) => v != null);
+  if (!vals.length) {
+    ctx.fillStyle = "#8ba0bd"; ctx.font = "12px 'Noto Sans SC', system-ui";
+    ctx.fillText("暂无耗时数据（迁移一次后出现）", pad.l, h / 2);
+    return;
+  }
+  const maxV = Math.max(1, ...vals) * 1.15;
+  const X = (i) => pad.l + (items.length <= 1 ? 0 : (i / (items.length - 1)) * (w - pad.l - pad.r));
+  const Y = (v) => pad.t + (1 - v / maxV) * (h - pad.t - pad.b);
+
+  // 网格 + 刻度
+  ctx.strokeStyle = "rgba(30,43,69,.9)"; ctx.lineWidth = 1;
+  ctx.fillStyle = "#8ba0bd"; ctx.font = "11px ui-monospace, Consolas, monospace";
+  for (let g = 0; g <= 4; g++) {
+    const v = (maxV / 4) * g, y = Y(v);
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+    ctx.fillText(fmtDur(v), 4, y + 4);
+  }
+
+  // 折线
+  ctx.strokeStyle = "#4d8bff"; ctx.lineWidth = 2; ctx.beginPath();
+  let started = false;
+  pts.forEach((v, i) => {
+    if (v == null) return;
+    const x = X(i), y = Y(v);
+    if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // 点 + 版本尾号
+  pts.forEach((v, i) => {
+    if (v == null) return;
+    const x = X(i), y = Y(v);
+    ctx.fillStyle = "#e6edf7";
+    ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill();
+    if (i === pts.length - 1 || items.length <= 8) {
+      ctx.fillStyle = "#8ba0bd";
+      ctx.fillText("v" + items[i].version, Math.max(2, x - 10), h - 5);
+    }
+  });
+  if (vals.length === 1) {
+    ctx.fillStyle = "#8ba0bd"; ctx.font = "12px 'Noto Sans SC', system-ui";
+    ctx.fillText("只有 1 次带耗时的迁移：升级后开始计时，后续迁移会连成曲线", pad.l + 12, pad.t + 18);
+  }
+}
+
+function renderList() {
+  const box = $("worlds");
+  if (!worlds.length) { box.innerHTML = '<div class="hint">还没有世界，右侧创建一个。</div>'; return; }
   box.innerHTML = worlds.map((w) => `
     <div class="item" data-id="${esc(w.world_id)}" style="cursor:pointer">
       <div style="flex:1">
         <div class="name">${esc(w.name || w.world_id)}</div>
-        <div class="sub mono">${esc(w.world_id)} · ${esc(w.manifest_hash || "").slice(0, 12)}…</div>
+        <div class="hint mono">${esc(w.world_id)} · ${esc((w.manifest_hash || "").slice(0, 12))}…</div>
       </div>
       <span class="badge ${w.visibility === "public" ? "pub" : ""}">${esc(w.visibility || "private")}</span>
       <span class="badge">成员 ${w.members ?? 0}</span>
@@ -88,80 +320,95 @@ function render() {
       selected = el.getAttribute("data-id");
       box.querySelectorAll(".item").forEach((x) => (x.style.borderColor = ""));
       el.style.borderColor = "rgba(47,107,255,.65)";
-      document.getElementById("sel-hint").textContent = `已选中：${selected}`;
+      $("sel-hint").textContent = `已选中：${selected}`;
     });
   });
 }
 
-async function load() {
+async function loadOverview() {
   try {
-    const h = await api("GET", "/api/health");
-    document.getElementById("k-node").textContent = h.db ? "local" : "—";
-    document.getElementById("k-node-sub").textContent = h.ok ? `服务在线 · ${h.files} 文件` : "服务异常";
-    document.getElementById("k-schema").textContent = h.schema_versions ?? "—";
-  } catch (e) { /* toast 已提示 */ }
+    overview = await api("GET", "/api/hud/overview");
+    failCount = 0;
+    $("staleTag").style.display = "none";
+    renderKpis(); renderWorldUsage(); renderPeers(); renderMigrations();
+    $("ts").textContent = new Date().toLocaleTimeString();
+  } catch (e) {
+    failCount++;
+    if (failCount >= 2) $("staleTag").style.display = "";
+  }
+}
+
+async function loadWorlds() {
   try {
     worlds = await api("GET", "/api/worlds");
-    document.getElementById("k-worlds").textContent = worlds.length;
-    render();
-  } catch (e) {}
-  try {
-    const nodes = await api("GET", "/api/dht/nodes");
-    document.getElementById("k-peers").textContent = (nodes || []).filter((n) => n.status === "online").length;
+    renderList();
   } catch (e) {}
 }
 
-document.getElementById("btn-refresh").addEventListener("click", load);
-document.getElementById("btn-create").addEventListener("click", () => document.getElementById("w-id").focus());
+async function loadAll() { await Promise.all([loadOverview(), loadWorlds()]); }
 
-document.getElementById("btn-do-create").addEventListener("click", async () => {
+function setAuto(on) {
+  auto = on;
+  $("btn-toggle").textContent = on ? "暂停自动刷新" : "恢复自动刷新";
+  $("auto").textContent = on ? "15s" : "已暂停";
+  if (timer) { clearInterval(timer); timer = null; }
+  if (on) timer = setInterval(loadOverview, 15000);
+}
+
+$("btn-refresh").addEventListener("click", loadAll);
+$("btn-refresh2").addEventListener("click", loadAll);
+$("btn-toggle").addEventListener("click", () => setAuto(!auto));
+$("btn-create").addEventListener("click", () => $("w-id").focus());
+
+$("btn-do-create").addEventListener("click", async () => {
   const body = {
-    world_id: document.getElementById("w-id").value.trim() || undefined,
-    name: document.getElementById("w-name").value.trim() || undefined,
-    visibility: document.getElementById("w-vis").value,
+    world_id: $("w-id").value.trim() || undefined,
+    name: $("w-name").value.trim() || undefined,
+    visibility: $("w-vis").value,
   };
   try {
     const r = await api("POST", "/api/worlds", body);
     toast(`已创建 ${r.world_id}`);
-    document.getElementById("w-id").value = "";
-    document.getElementById("w-name").value = "";
-    load();
+    $("w-id").value = ""; $("w-name").value = "";
+    loadAll();
   } catch (e) {}
 });
 
-document.getElementById("btn-fork").addEventListener("click", async () => {
+$("btn-fork").addEventListener("click", async () => {
   if (!selected) return toast("请先选中世界", true);
   try {
     const r = await api("POST", `/api/worlds/${encodeURIComponent(selected)}/fork`, {});
     toast(`已 Fork 出 ${r.world_id}`);
-    load();
+    loadAll();
   } catch (e) {}
 });
 
-document.getElementById("btn-publish").addEventListener("click", async () => {
+$("btn-publish").addEventListener("click", async () => {
   if (!selected) return toast("请先选中世界", true);
   try {
     await api("POST", `/api/worlds/${encodeURIComponent(selected)}/publish`, { visibility: "public" });
     toast("已发布到公共目录");
-    load();
+    loadAll();
   } catch (e) {}
 });
 
-document.getElementById("c-endpoint").value = WB.endpoint;
-document.getElementById("c-token").value = WB.token;
-document.getElementById("c-tenant").value = WB.tenant;
-document.getElementById("btn-save").addEventListener("click", () => {
-  localStorage.setItem("wb_endpoint", document.getElementById("c-endpoint").value.trim());
-  localStorage.setItem("wb_token", document.getElementById("c-token").value.trim());
-  localStorage.setItem("wb_tenant", document.getElementById("c-tenant").value.trim());
+$("c-endpoint").value = WB.endpoint;
+$("c-token").value = WB.token;
+$("c-tenant").value = WB.tenant;
+$("btn-save").addEventListener("click", () => {
+  localStorage.setItem("wb_endpoint", $("c-endpoint").value.trim());
+  localStorage.setItem("wb_token", $("c-token").value.trim());
+  localStorage.setItem("wb_tenant", $("c-tenant").value.trim());
   WB.endpoint = localStorage.getItem("wb_endpoint");
   WB.token = localStorage.getItem("wb_token");
   WB.tenant = localStorage.getItem("wb_tenant");
   toast("设置已保存");
-  load();
+  loadAll();
 });
 
-load();
+addEventListener("resize", () => overview && renderMigrations());
+loadAll();
+setAuto(true);
 </script>
 </body>
 </html>

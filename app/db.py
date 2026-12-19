@@ -1,4 +1,6 @@
 import os, re, sqlite3
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 DB_PATH = os.path.expanduser(
@@ -63,6 +65,22 @@ def _split_statements(sql):
     return stmts
 
 
+def _now_iso():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _record_run(conn, version, started_at, duration_ms, ok, error=None):
+    """迁移耗时记录（064 起）。表不存在时静默跳过，保证旧库也能跑。"""
+    try:
+        conn.execute(
+            """INSERT INTO migration_runs(version, started_at, finished_at, duration_ms, ok, error)
+               VALUES (?,?,?,?,?,?)""",
+            (version, started_at, _now_iso(), int(duration_ms), 1 if ok else 0, error))
+        conn.commit()
+    except sqlite3.Error:
+        pass
+
+
 def apply_migrations(dry_run=False, verbose=True):
     conn = _conn()
     _ensure_migrations_table(conn)
@@ -79,6 +97,8 @@ def apply_migrations(dry_run=False, verbose=True):
                   + (" [dry-run]" if dry_run else ""))
         if dry_run:
             applied.append(version); continue
+        started_at = _now_iso()
+        t0 = time.perf_counter()
         try:
             for s in stmts:
                 try:
@@ -92,9 +112,11 @@ def apply_migrations(dry_run=False, verbose=True):
             conn.execute("INSERT INTO schema_migrations(version) VALUES (?)", (version,))
             conn.commit()
             applied.append(version)
+            _record_run(conn, version, started_at, (time.perf_counter() - t0) * 1000, True)
         except Exception as e:
             conn.rollback()
             failed.append((version, str(e)))
+            _record_run(conn, version, started_at, (time.perf_counter() - t0) * 1000, False, str(e))
             if verbose: print(f"   [FAIL] {version}: {e}")
     conn.close()
     return {"applied": applied, "skipped": skipped, "failed": failed, "db": DB_PATH}
