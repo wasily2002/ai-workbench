@@ -46,6 +46,13 @@ button.primary:disabled{opacity:.6;cursor:default}
 .foot{margin-top:18px;padding-top:14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);
   display:flex;gap:14px;flex-wrap:wrap;align-items:center}
 .foot a,.foot button{font-size:12px}
+.sep{display:flex;align-items:center;gap:10px;margin:16px 0 12px;color:var(--muted);font-size:11px}
+.sep::before,.sep::after{content:"";flex:1;height:1px;background:var(--line)}
+.key-btn{width:100%;padding:10px;border-radius:8px;border:1px solid var(--primary);background:#fff;color:var(--primary);
+  font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.key-btn:hover{background:var(--primary-soft)}
+.key-btn:disabled{opacity:.6;cursor:default}
+.key-meta{margin-top:8px;font-size:11px;color:var(--muted);line-height:1.6;word-break:break-all}
 .hide{display:none !important}
 @media (max-width:720px){
   .frame{grid-template-columns:1fr;max-width:420px;margin:24px 16px}
@@ -101,6 +108,10 @@ button.primary:disabled{opacity:.6;cursor:default}
         <a href="/static/reset.html">忘记密码</a>
         <button class="link-btn hide" type="button" id="lan">节点 Token 进入</button>
       </div>
+
+      <div class="sep"><span>或</span></div>
+      <button class="key-btn" type="button" id="didBtn">用本机密钥免密进入</button>
+      <div class="key-meta" id="didMeta">本机尚无身份，点击后生成密钥（私钥不出本机，换密码无法找回）</div>
     </section>
   </div>
 </div>
@@ -167,6 +178,85 @@ $('lan').addEventListener('click', () => {
   localStorage.setItem('wb_lan_token', t.trim());
   location.href = next;
 });
+
+/* ---------------- 本机密钥身份（DID，P6-1/P6-2） ----------------
+ * 私钥由浏览器生成且不可导出，只存在 IndexedDB；节点只收到公钥和一次签名。
+ * DID = did:wb:<base64url(sha256(JSON{"crv","kty","x","y"}))[:22]>，与 app/did_auth.py 一致。
+ */
+const DID_DB = 'wb_identity', DID_STORE = 'keys', DID_KEY = 'primary';
+const idbOpen = () => new Promise((res, rej) => {
+  const r = indexedDB.open(DID_DB, 1);
+  r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(DID_STORE)) r.result.createObjectStore(DID_STORE); };
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+});
+const idbGet = async (k) => { const db = await idbOpen(); return new Promise((res, rej) => {
+  const q = db.transaction(DID_STORE, 'readonly').objectStore(DID_STORE).get(k);
+  q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); };
+const idbPut = async (k, v) => { const db = await idbOpen(); return new Promise((res, rej) => {
+  const tx = db.transaction(DID_STORE, 'readwrite'); tx.objectStore(DID_STORE).put(v, k);
+  tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }); };
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)))
+  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+async function newIdentity() {
+  if (!(window.crypto && crypto.subtle)) throw new Error('浏览器不支持 WebCrypto');
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+  const raw = await crypto.subtle.exportKey('jwk', kp.publicKey);
+  const jwk = { crv: raw.crv, kty: raw.kty, x: raw.x, y: raw.y };
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(jwk)));
+  const rec = { did: 'did:wb:' + b64u(digest).slice(0, 22), jwk, privateKey: kp.privateKey, createdAt: Date.now() };
+  await idbPut(DID_KEY, rec);
+  return rec;
+}
+
+async function didLogin(rec) {
+  const ch = await (await fetch('/api/auth/did/challenge?did=' + encodeURIComponent(rec.did))).json();
+  if (!ch || !ch.nonce) throw new Error('取挑战失败');
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' },
+    rec.privateKey, new TextEncoder().encode(ch.message));
+  const r = await fetch('/api/auth/did/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ did: rec.did, public_key: rec.jwk, nonce: ch.nonce, signature: b64u(sig) })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || ('登录失败 ' + r.status));
+  return j;
+}
+
+async function refreshDid() {
+  const rec = await idbGet(DID_KEY).catch(() => null);
+  const btn = $('didBtn'), meta = $('didMeta');
+  if (rec) {
+    btn.textContent = '以本机身份进入';
+    meta.textContent = '本机身份 ' + rec.did + ' · 免密码，私钥不出本机';
+  } else {
+    btn.textContent = '生成本机身份并进入';
+    meta.textContent = '本机尚无身份，点击后生成密钥（私钥不出本机，丢失即无法用密码找回）';
+  }
+  return rec;
+}
+
+$('didBtn').addEventListener('click', async () => {
+  const btn = $('didBtn');
+  btn.disabled = true;
+  msg('正在验证身份…');
+  try {
+    let rec = await idbGet(DID_KEY).catch(() => null);
+    if (!rec) { rec = await newIdentity(); msg('已生成密钥，正在进入…'); }
+    const j = await didLogin(rec);
+    localStorage.setItem('wb_token', j.token);
+    if (j.tenant_id) localStorage.setItem('wb_tenant', j.tenant_id);
+    localStorage.setItem('wb_did', j.did);
+    msg('正在进入…', true);
+    location.href = next;
+  } catch (err) {
+    msg('身份登录失败：' + err.message, false);
+    btn.disabled = false;
+    refreshDid();
+  }
+});
+
+refreshDid();
 </script>
 </body>
 </html>
