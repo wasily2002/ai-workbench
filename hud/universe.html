@@ -94,7 +94,7 @@
     <div id="events" class="event-list"><div class="muted">接入世界后接收 /ws/worlds/{id} 推送。</div></div>
   </aside>
   <div class="hint panel">
-    <b>WASD</b> 推进 · <b>Shift</b> 加力 · <b>空格</b> 刹车 · 点击锁定 · <b>E</b> 交互 · <b>F</b> 曲速 · <b>R</b> 扫描 · <b>H</b> 归航 · <b>拖拽</b> 平移 · <b>滚轮</b> 缩放
+    <b>WASD</b> 飞行（A/D 边飞边转） · <b>Shift</b> 加力 · <b>空格</b> 刹车 · 点击锁定 · <b>E</b> 交互 · <b>F</b> 曲速 · <b>R</b> 扫描 · <b>H</b> 归航 · <b>拖拽</b> 平移 · <b>滚轮</b> 缩放
   </div>
   <div class="lockbar" id="lockBar">
     <span class="lock-dot"></span>
@@ -148,7 +148,7 @@
     if (q.get('tenant')) localStorage.setItem('wb_tenant', q.get('tenant'));
   })();
   const MINI_SIZE = 170;
-  const cam = { x: 0, y: 0, zoom: 0.5, follow: true };
+  const cam = { x: 0, y: 0, zoom: 0.5, follow: true, rot: 0 };
   const ship = { x: 0, y: 0, vx: 0, vy: 0, angle: -Math.PI / 2, energy: 100, thrust: 0 };
   const warp = { t: 0, active: false, fx: 0, fy: 0, tx: 0, ty: 0, target: null };
   const keys = new Set();
@@ -197,10 +197,21 @@
     ripples.push({ x, y, r: Math.max(6, r || 8), speed: 220, alpha: 1, color: color || '56,189,248' });
   }
   function worldToScreen(x, y) {
-    return { x: (x - cam.x) * cam.zoom + W / 2, y: (y - cam.y) * cam.zoom + H / 2 };
+    // cam.rot：跟随模式下令机头朝屏幕上方，因此整张星图随飞船一起转
+    const dx = (x - cam.x) * cam.zoom, dy = (y - cam.y) * cam.zoom;
+    const c = Math.cos(cam.rot), s = Math.sin(cam.rot);
+    return { x: dx * c - dy * s + W / 2, y: dx * s + dy * c + H / 2 };
   }
   function screenToWorld(x, y) {
-    return { x: (x - W / 2) / cam.zoom + cam.x, y: (y - H / 2) / cam.zoom + cam.y };
+    const dx = x - W / 2, dy = y - H / 2;
+    const c = Math.cos(cam.rot), s = Math.sin(cam.rot);
+    return { x: (dx * c + dy * s) / cam.zoom + cam.x, y: (-dx * s + dy * c) / cam.zoom + cam.y };
+  }
+  function angLerp(from, to, k) {
+    let d = to - from;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    return from + d * k;
   }
 
   // ---------- 初始化 ----------
@@ -526,6 +537,8 @@
   window.addEventListener('keydown', (e) => {
     const k = KEYMAP[e.code];
     if (k) { keys.add(k); e.preventDefault(); }
+    // 推进即回到跟随视角（自由拖拽后不跟则飞船会飞出画面）
+    if (e.code === 'KeyW' || e.code === 'KeyS' || e.code === 'ArrowUp' || e.code === 'ArrowDown') cam.follow = true;
     if (e.code === 'KeyE') interact();
     else if (e.code === 'KeyF') warpToLocked();
     else if (e.code === 'KeyR') doScan();
@@ -541,8 +554,10 @@
       const dx = e.clientX - mouse.sx, dy = e.clientY - mouse.sy;
       if (Math.abs(dx) + Math.abs(dy) > 3) {
         mouse.moved = true;
-        cam.x -= dx / cam.zoom;
-        cam.y -= dy / cam.zoom;
+        // 画面已随机头旋转，拖拽位移要按 cam.rot 反算回世界坐标
+        const c = Math.cos(cam.rot), s = Math.sin(cam.rot);
+        cam.x -= (dx * c + dy * s) / cam.zoom;
+        cam.y -= (-dx * s + dy * c) / cam.zoom;
         cam.follow = false;
         mouse.sx = e.clientX; mouse.sy = e.clientY;
       }
@@ -600,8 +615,8 @@
     }
     const boost = keys.has('boost') && ship.energy > 0;
     const power = boost ? 260 : 105;
-    if (keys.has('left')) ship.angle -= 2.6 * dt;
-    if (keys.has('right')) ship.angle += 2.6 * dt;
+    const turning = (keys.has('left') ? -1 : 0) + (keys.has('right') ? 1 : 0);
+    if (turning) ship.angle += turning * 2.6 * dt;
     let thrusting = false;
     if (keys.has('up') || keys.has('down')) {
       const dir = keys.has('up') ? 1 : -0.55;
@@ -609,10 +624,20 @@
       ship.vy += Math.sin(ship.angle) * power * dir * dt;
       thrusting = dir > 0;
     }
+    // 一边飞一边转弯：速度矢量向机头收敛（有“抓地力”，走弧线而不是横滑）
+    let sp = Math.hypot(ship.vx, ship.vy);
+    if (sp > 0.5) {
+      const va = Math.atan2(ship.vy, ship.vx);
+      const grip = thrusting ? 5.2 : (turning ? 3.2 : 1.2);
+      const na = angLerp(va, ship.angle, Math.min(1, grip * dt));
+      ship.vx = Math.cos(na) * sp;
+      ship.vy = Math.sin(na) * sp;
+      if (turning) { ship.vx *= 1 - Math.min(0.5, 0.45 * dt); ship.vy *= 1 - Math.min(0.5, 0.45 * dt); }
+    }
     ship.thrust = lerp(ship.thrust, thrusting ? (boost ? 1 : 0.6) : 0, 0.18);
     if (keys.has('brake')) { ship.vx *= 0.90; ship.vy *= 0.90; }
     ship.vx *= 0.995; ship.vy *= 0.995;
-    const sp = Math.hypot(ship.vx, ship.vy);
+    sp = Math.hypot(ship.vx, ship.vy);
     const maxSp = boost ? 520 : 300;
     if (sp > maxSp) { ship.vx = ship.vx / sp * maxSp; ship.vy = ship.vy / sp * maxSp; }
     ship.x += ship.vx * dt;
@@ -631,6 +656,8 @@
     if (cam.follow) {
       cam.x = lerp(cam.x, ship.x, 1 - Math.pow(0.001, dt));
       cam.y = lerp(cam.y, ship.y, 1 - Math.pow(0.001, dt));
+      // 视角随被控飞船转：机头永远朝屏幕上方，所以可以一边飞一边转弯
+      cam.rot = angLerp(cam.rot, -Math.PI / 2 - ship.angle, 1 - Math.pow(0.002, dt));
     }
     if (scan.active) {
       scan.r += 900 * dt;
@@ -858,7 +885,7 @@
     const p = worldToScreen(ship.x, ship.y);
     ctx.save();
     ctx.translate(p.x, p.y);
-    ctx.rotate(ship.angle + Math.PI / 2);
+    ctx.rotate(ship.angle + Math.PI / 2 + cam.rot);
     const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 34);
     glow.addColorStop(0, 'rgba(56,189,248,0.55)');
     glow.addColorStop(1, 'rgba(56,189,248,0)');

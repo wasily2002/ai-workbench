@@ -69,3 +69,12 @@ def test_wasd_axis_wired():
     inp = open(os.path.join(VM_DIR, "input.js"), encoding="utf-8").read()
     for key in ("KeyW", "KeyA", "KeyS", "KeyD"):
         assert key in inp, key
+
+def test_universe_fly_and_turn():
+    """星图回归：可以一边飞一边转弯 —— 视角随机头旋转 + 速度矢量向机头收敛。"""
+    src = open(os.path.join(ROOT, "hud", "universe.html"), encoding="utf-8").read()
+    assert "cam.rot" in src, "星图相机缺少旋转量"
+    assert "Math.cos(cam.rot)" in src, "worldToScreen 没有应用相机旋转"
+    assert "angLerp(cam.rot" in src, "相机没有跟随飞船机头"
+    assert "angLerp(va, ship.angle" in src, "速度矢量没有向机头收敛（会横滑）"
+    assert "ship.angle += turning" in src, "A/D 没有驱动偏航"
