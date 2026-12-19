@@ -2,6 +2,9 @@
 
 ESIGN_PROVIDER=mock 时本地签名（Ed25519）并记录 timestamp_token；
 接真实服务时改为 provider 调用，表结构不变。
+
+注意：`_keypair()` 每次签名都生成新私钥，私钥不持久化——签名为 mock 语义，
+只保证"文本未被篡改 + 公钥能验过"，不能用于重签审计；接真实 CA 后由服务商托管密钥。
 """
 import base64
 import hashlib
