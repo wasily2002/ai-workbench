@@ -31,7 +31,10 @@ a{color:var(--primary);text-decoration:none}
   <input id="p" type="password" autocomplete="current-password" required>
   <label>两步验证码（已启用时填写）</label>
   <input id="code" inputmode="numeric" maxlength="6" placeholder="6 位动态码">
-  <button type="submit">登录</button>
+  <label id="dn-label" style="display:none">显示名称（可选）</label>
+  <input id="dn" style="display:none" placeholder="例如：刘工">
+  <button type="submit" id="submit">登录</button>
+  <button type="button" class="ghost" id="mode">首次使用：创建账号</button>
   <button type="button" class="ghost" id="lan">用局域网 Token 进入</button>
   <div class="msg" id="msg"></div>
   <div class="foot"><a href="/static/reset.html">忘记密码</a><a href="/static/app.html">返回工作台</a></div>
@@ -40,17 +43,38 @@ a{color:var(--primary);text-decoration:none}
 <script>
 const msg = (t, ok) => { const m = document.getElementById('msg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'bad'); };
 const next = new URLSearchParams(location.search).get('next') || '/static/app.html';
+let regMode = false;
+
+document.getElementById('mode').addEventListener('click', () => {
+  regMode = !regMode;
+  document.getElementById('submit').textContent = regMode ? '创建账号并登录' : '登录';
+  document.getElementById('mode').textContent = regMode ? '已有账号：返回登录' : '首次使用：创建账号';
+  document.getElementById('code').style.display = regMode ? 'none' : '';
+  document.getElementById('dn').style.display = regMode ? '' : 'none';
+  document.getElementById('dn-label').style.display = regMode ? '' : 'none';
+  msg('', true);
+});
+
 document.getElementById('f').addEventListener('submit', async (e) => {
-  e.preventDefault(); msg('登录中…', true);
+  e.preventDefault();
+  const username = document.getElementById('u').value.trim();
+  const password = document.getElementById('p').value;
+  msg(regMode ? '创建中…' : '登录中…', true);
   try {
+    if (regMode) {
+      const r0 = await fetch('/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password, display_name: document.getElementById('dn').value.trim() }) });
+      const j0 = await r0.json().catch(() => ({}));
+      if (!r0.ok) throw new Error(j0.detail || ('注册失败 ' + r0.status));
+    }
     const r = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: document.getElementById('u').value.trim(),
-        password: document.getElementById('p').value, totp: document.getElementById('code').value.trim() }) });
+      body: JSON.stringify({ username, password, totp: document.getElementById('code').value.trim() }) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || r.status);
     localStorage.setItem('wb_token', j.token);
-    msg('登录成功，正在进入…', true); location.href = next;
-  } catch (err) { msg('登录失败：' + err.message); }
+    msg((regMode ? '账号已创建，' : '登录成功，') + '正在进入…', true);
+    location.href = next;
+  } catch (err) { msg((regMode ? '注册失败：' : '登录失败：') + err.message); }
 });
 document.getElementById('lan').addEventListener('click', () => {
   const t = prompt('输入局域网 Token（WORKBENCH_API_TOKEN）');
