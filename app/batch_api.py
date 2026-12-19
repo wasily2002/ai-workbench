@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from app.db import get_conn
 router = APIRouter()
 
+
 @router.post("/api/batch/tag")
 def batch_tag(body: dict):
     ids = body.get("ids", []); tags = body.get("tags", [])
@@ -18,6 +19,7 @@ def batch_tag(body: dict):
         conn.commit()
     return {"undo_token": token, "affected": len(ids)}
 
+
 @router.post("/api/batch/delete")
 def batch_delete(body: dict):
     ids = body.get("ids", []); token = str(uuid.uuid4())
@@ -29,6 +31,7 @@ def batch_delete(body: dict):
         conn.commit()
     return {"undo_token": token, "affected": len(ids)}
 
+
 @router.post("/api/batch/undo")
 def batch_undo(body: dict):
     token = body.get("undo_token", "")
@@ -39,8 +42,17 @@ def batch_undo(body: dict):
         if r["op_type"] == "batch_delete":
             for fid in payload.get("ids", []):
                 conn.execute("UPDATE files SET deleted_at=NULL WHERE id=?", (fid,))
+        elif r["op_type"] == "batch_tag":
+            for fid in payload.get("ids", []):
+                for name in payload.get("tags", []):
+                    conn.execute(
+                        "DELETE FROM file_tags WHERE file_id=? AND tag_id IN (SELECT id FROM tags WHERE name=?)",
+                        (fid, name))
+        # 一次性 token：撤销成功后立即失效，避免同一 token 重复撤销
+        conn.execute("UPDATE operation_log SET expires_at=datetime('now') WHERE undo_token=?", (token,))
         conn.commit()
     return {"ok": True, "undone": r["op_type"]}
+
 
 @router.get("/api/batch/ops")
 def batch_ops():

@@ -53,24 +53,31 @@ def anchor_snapshot(snapshot_id):
         if not row:
             return {"ok": False, "reason": "snapshot_not_found"}
         receipt = anchor_hash(row["hash"], kind="snapshot", ref_id=snapshot_id)
-        conn.execute("UPDATE compliance_snapshots SET signature=signature WHERE id=?", (snapshot_id,))
+        # 回执落库：此前是无操作 SQL（signature=signature），锚定结果没持久化
+        conn.execute(
+            "UPDATE compliance_snapshots SET signature=? WHERE id=?",
+            (json.dumps(receipt, ensure_ascii=False, sort_keys=True), snapshot_id))
         conn.commit()
     return {"ok": True, **receipt}
 
 
 def anchor_pending(limit=20):
-    """补偿任务：给还没有 receipt 的合规快照补锚定（后台每轮调用）。"""
+    """补偿任务：给还没有 receipt 的合规快照补锚定，并把回执写回 DB。"""
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT id, hash FROM compliance_snapshots ORDER BY id DESC LIMIT 200").fetchall()
-    done = 0
-    for r in rows[:limit]:
-        if not r["hash"]:
-            continue
-        if os.path.exists(_receipt_path(r["hash"])):
-            continue
-        anchor_hash(r["hash"], kind="snapshot", ref_id=r["id"])
-        done += 1
+        done = 0
+        for r in rows[:limit]:
+            if not r["hash"]:
+                continue
+            if os.path.exists(_receipt_path(r["hash"])):
+                continue
+            receipt = anchor_hash(r["hash"], kind="snapshot", ref_id=r["id"])
+            conn.execute(
+                "UPDATE compliance_snapshots SET signature=? WHERE id=?",
+                (json.dumps(receipt, ensure_ascii=False, sort_keys=True), r["id"]))
+            done += 1
+        conn.commit()
     return {"anchored": done, "scanned": len(rows[:limit])}
 
 
