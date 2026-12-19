@@ -24,5 +24,8 @@ def test_window_geometry_script_present():
 def test_launcher_uses_geometry_watcher():
     src = _read("launch.ps1")
     assert "window_geometry.ps1" in src, "启动器没有拉起几何守护"
-    assert "--window-position" not in src, "不要再写死窗口位置（会把窗口放回屏幕外）"
+    assert "window.json" in src, "启动器没有读取上次窗口几何"
+    assert "--window-position" in src, "应把记住的位置交给 Chrome"
+    # 尺寸不能写死：--window-size 必须是变量
+    assert "--window-size=$w,$h" in src, "窗口尺寸不能硬编码"
     assert "--kiosk" not in src
