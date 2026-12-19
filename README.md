@@ -1,5 +1,7 @@
 # AI Workbench
 
+[![ci](https://github.com/wasily2002/ai-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/wasily2002/ai-workbench/actions/workflows/ci.yml)
+
 **本地优先的 AI 知识工作台 + 开放世界引擎 + 数据/效果资产授权交易基础设施。**
 
 不是再做一个聊天工具：所有回答都有出处，所有资产可登记许可，所有交易可出证据包。
