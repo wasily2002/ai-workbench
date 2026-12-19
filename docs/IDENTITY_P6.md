@@ -57,6 +57,20 @@ tenant_id = "t_" + sha256(did)[:8]
 - 未做密钥轮换 / 多设备授权（下一步：`did_identities` 支持一 DID 多设备公钥 + 授权签名）。
 - 未接入链上锚定；`world_events` 已是 append-only，后续可加哈希链 + 节点签名做成可验证事件流。
 
+## 6.1 P6-4 已落地：节点间用同一把身份签名
+
+`/node/*` 不再依赖共享 token：节点用自己的 DID 私钥签每个请求，对端用公钥验签。
+
+```
+wb-node-req:<METHOD>:<path?query>:<sha256(body)>:<ts>:<nonce>
+请求头：X-WB-DID / X-WB-TS / X-WB-NONCE / X-WB-SIG(base64url ES256 raw r||s)
+```
+
+- 实现：`app/node_auth.py`（`node_guard` 依赖 + `sign_request()` 客户端辅助）；`/node/` 从共享 token 白名单里移出，改由 `node_guard` 自己把关。
+- 防重放：nonce 在 300s 内一次性；时钟偏移 > ±300s 直接 `clock_skew`。
+- 公钥来源：`did_identities.public_key_jwk`，验签同时刷新 `last_seen_at`。
+- 测试：`tests/test_node_auth.py` 6 条（正常/重放/偏移/未登记 DID/篡改目标/开启 token 后仍可用 DID）。
+
 ## 7. 验收
 
 ```powershell

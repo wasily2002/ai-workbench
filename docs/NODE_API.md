@@ -6,9 +6,48 @@ AI Workbench 的组网不做中心注册：任何一个节点只要实现下面�
 
 - 传输：HTTP/1.1，JSON 请求/响应（`/node/fetch` 例外，返回二进制）。
 - 身份：`node_id` 是节点自报的稳定标识（默认取 `WORKBENCH_NODE_ID`，未设置则为 `local`）。
-- 鉴权：服务端设置了 `WORKBENCH_API_TOKEN` 时，节点间调用需带 `X-LAN-Token: <token>` 或 `Authorization: Bearer <token>`；未设置即开发模式全放行。
+- 鉴权（P6-4 起，DID 签名优先）：
+  - **节点间**用 DID 私钥签每个请求（见下节「请求签名」），对端用公钥验签，不共享任何密钥；
+  - 浏览器/脚本这类拿不到私钥的调用方，仍可用 `X-LAN-Token` 或 `Authorization: Bearer <token>`（需服务端配置了 `WORKBENCH_API_TOKEN`）；
+  - 两者都没有且未配置 token（开发模式）时放行。
 - 错误：HTTP 状态码 + `{"detail": "<snake_case_code>"}`，例如 `cid_not_found`、`endpoint_must_be_http`。
 - 幂等：`/node/announce` 可重复调用（同 `node_id` 走 upsert 刷新 `last_seen`）。
+
+## 请求签名（`X-WB-SIG`）
+
+```
+wb-node-req:<METHOD>:<path?query>:<sha256(body) hex>:<ts>:<nonce>
+```
+
+| 头 | 说明 |
+|---|---|
+| `X-WB-DID` | `did:wb:…`，对方已登记的公钥身份（P6-1 派生，无需注册中心） |
+| `X-WB-TS` | Unix 秒，允许 ±300s 时钟偏移 |
+| `X-WB-NONCE` | 随机串，服务端 TTL 300s 内拒绝重复（防重放） |
+| `X-WB-SIG` | `base64url(ES256 raw r\|\|s 64B)`，DER 也接受 |
+
+失败一律 `401`，`detail` 取值：`unknown_did`、`missing_signature`、`bad_signature`、`clock_skew`、`replayed_nonce`。
+
+签名服务端实现：`app/node_auth.py`（`node_guard` 依赖 + `sign_request()` 客户端辅助，测试也用它）。
+验签只认 P-256 / SHA-256，且 body 必须参与签名——改一个字节或换一个路径都会 `bad_signature`。
+
+### 一次带签名的调用
+
+```python
+from cryptography.hazmat.primitives.asymmetric import ec
+from app.did_auth import b64u_encode, did_from_jwk
+from app.node_auth import sign_request
+import httpx
+
+key = ec.generate_private_key(ec.SECP256R1())
+n = key.public_key().public_numbers()
+jwk = {"crv": "P-256", "kty": "EC",
+       "x": b64u_encode(n.x.to_bytes(32, "big")), "y": b64u_encode(n.y.to_bytes(32, "big"))}
+did = did_from_jwk(jwk)          # 首次使用前在自己的库里 ensure_user 登记公钥
+
+h = sign_request(key, did, "GET", "/node/info")
+print(httpx.get("http://10.0.0.5:8010/node/info", headers=h).json()["auth_mode"])  # did
+```
 
 ## 1) `GET /node/info`
 
@@ -105,7 +144,7 @@ sha256sum <下载到的文件>
 
 - 只加字段、不改语义；删字段视为 major 升级（`wb-node/2`）。
 - 调用方必须容忍未知字段与未知 `capabilities`。
-- 本期未做：节点签名（`did:wb` 验签）、分片传输、限速与配额。计划在 P6-4 与多设备密钥轮换一起做。
+- 本期未做：分片传输、限速与配额、节点能力协商后的路由选择。计划在 P6-5。
 
 ## 测试
 

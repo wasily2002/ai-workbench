@@ -16,10 +16,11 @@ import os
 import re
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
 from app import dht_p2p
+from app.node_auth import node_guard
 from app.db import DB_PATH, get_conn, migration_status
 
 router = APIRouter()
@@ -51,7 +52,7 @@ def _counts(conn) -> dict:
 
 
 @router.get("/node/info")
-def node_info(request: Request):
+def node_info(request: Request, auth: dict = Depends(node_guard)):
     """节点自述：ID、协议版本、能力、存量规模、迁移状态。"""
     with get_conn() as conn:
         counts = _counts(conn)
@@ -69,11 +70,12 @@ def node_info(request: Request):
                    "max_version": st["applied"][-1] if st["applied"] else None,
                    "pending": st["pending"]},
         "limits": {"fetch_max_bytes": 512 * 1024 * 1024, "list_limit": 200},
+        "auth_mode": auth.get("mode"),
     }
 
 
 @router.get("/node/peers")
-def node_peers(limit: int = Query(200, ge=1, le=500)):
+def node_peers(limit: int = Query(200, ge=1, le=500), auth: dict = Depends(node_guard)):
     """邻居列表：DHT 里登记过的节点 + 本进程配置的 NEIGHBOR_NODES（去重）。"""
     with get_conn() as conn:
         rows = [dict(r) for r in conn.execute(
@@ -89,7 +91,7 @@ def node_peers(limit: int = Query(200, ge=1, le=500)):
 
 
 @router.post("/node/announce")
-def node_announce(body: dict):
+def node_announce(body: dict, auth: dict = Depends(node_guard)):
     """对方向我登记：等价 /api/dht/announce，另附世界公告转发（可选）。"""
     node_id = (body.get("node_id") or "").strip()
     endpoint = (body.get("endpoint") or "").strip().rstrip("/")
@@ -106,11 +108,11 @@ def node_announce(body: dict):
             forwarded = forward_dht_announce(world_id, body.get("manifest_hash", ""), endpoint)
         except Exception:
             forwarded = {"error": "relay_unavailable"}
-    return {"protocol": PROTOCOL, **res, "forwarded": forwarded}
+    return {"protocol": PROTOCOL, "auth_mode": auth.get("mode"), **res, "forwarded": forwarded}
 
 
 @router.get("/node/fetch")
-def node_fetch(cid: str, request: Request):
+def node_fetch(cid: str, request: Request, auth: dict = Depends(node_guard)):
     """按内容地址取 blob。cid = sha256(内容)，取回后可自校验。"""
     cid = (cid or "").lower()
     if not CID_RE.match(cid):

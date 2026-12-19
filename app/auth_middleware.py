@@ -12,6 +12,9 @@ from app.config import settings
 WHITELIST_PREFIXES = (
     "/api/health", "/api/auth/", "/api/payments/callback", "/api/esign/callback",
     "/static", "/docs", "/openapi.json", "/redoc", "/metrics",
+    # /node/* 由 app.node_auth.node_guard 自己把关（DID 签名优先，token 兼容），
+    # 不能先被共享 token 拦掉，否则节点间无法用密钥互认。
+    "/node/",
 )
 
 
