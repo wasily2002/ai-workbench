@@ -66,4 +66,10 @@ def ensure_free_tenant(conn, user_id: int) -> str:
         "INSERT INTO subscriptions(tenant_id, plan_id, status, period_start, period_end) "
         "VALUES (?, 'free', 'active', datetime('now'), datetime('now','+30 days'))",
         (tenant_id,))
+    # v4.0：每个租户一个默认世界 = 自己的星球 = 图书馆（要点：失败不阻断注册）
+    try:
+        from app.world_library import ensure_default_library
+        ensure_default_library(conn, tenant_id, user_id)
+    except Exception:
+        pass
     return tenant_id

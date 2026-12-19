@@ -73,6 +73,7 @@
       <a href="/hud/index.html">驾驶舱</a>
       <a href="/hud/universe.html" class="active">星图</a>
       <a href="/hud/control.html">PC 控制</a>
+      <a href="/hud/world.html">图书馆</a>
       <a href="/static/app.html">工作台</a>
     </nav>
   </div>
@@ -140,6 +141,12 @@
   const toastEl = document.getElementById('toast');
 
   let W = 0, H = 0, DPR = 1;
+  // 深链：?token=&tenant= 注入登录态（app 窗口/截图工具用）
+  (() => {
+    const q = new URLSearchParams(location.search);
+    if (q.get('token')) localStorage.setItem('wb_token', q.get('token'));
+    if (q.get('tenant')) localStorage.setItem('wb_tenant', q.get('tenant'));
+  })();
   const MINI_SIZE = 170;
   const cam = { x: 0, y: 0, zoom: 0.5, follow: true };
   const ship = { x: 0, y: 0, vx: 0, vy: 0, angle: -Math.PI / 2, energy: 100, thrust: 0 };
@@ -243,20 +250,37 @@
     }
     return [];
   }
+  let defaultWorldId = null;
   async function loadUniverse() {
     toast('正在扫描宇宙…');
-    const [worlds, nodes, files] = await Promise.all([
+    const [worlds, nodes, def] = await Promise.all([
       fetchJson(['/api/worlds?limit=200']),
       fetchJson(['/api/dht/nodes', '/api/dht/nearest?limit=40', '/api/nodes']),
-      fetchJson(['/api/files/list?limit=40']),
+      fetchJsonOne(['/api/library/default']),
     ]);
+    defaultWorldId = (def && def.world_id) || null;
+    // 数据碎片 = 「我的星球」里的文件；没有默认图书馆时退回全局文件列表
+    const files = defaultWorldId
+      ? await fetchJson([`/api/worlds/${encodeURIComponent(defaultWorldId)}/library/files?limit=40`])
+      : await fetchJson(['/api/files/list?limit=40']);
     buildUniverse(worlds, nodes, files);
     const wc = targets.filter(t => t.kind === 'world').length;
     const nc = targets.filter(t => t.kind === 'node').length;
     const fc = targets.filter(t => t.kind === 'file').length;
     elCounts.textContent = `${wc} 星体 · ${nc} 空间站 · ${fc} 碎片`;
     addEvent('系统', `宇宙加载完成：${wc} 星体 · ${nc} 空间站 · ${fc} 数据碎片`);
+    if (defaultWorldId) addEvent('图书馆', `我的星球：${defaultWorldId}（点击星球进入图书馆）`);
     toast('宇宙已加载');
+  }
+  async function fetchJsonOne(urls) {
+    for (const u of (Array.isArray(urls) ? urls : [urls])) {
+      try {
+        const r = await fetch(u, { headers: authHeaders() });
+        if (!r.ok) continue;
+        return await r.json();
+      } catch (_) {}
+    }
+    return null;
   }
   function buildUniverse(worlds, nodes, files) {
     targets = [];
@@ -279,6 +303,7 @@
         y: Math.sin(angle) * ring * 0.78,
         r: pub ? 26 + Math.min(members, 8) * 2.2 : 18 + Math.min(members, 6) * 1.6,
         public: pub, fork, members,
+        isDefault: !!defaultWorldId && w.world_id === defaultWorldId,
         phase: Math.random() * TAU,
         discovered: false,
       };
@@ -405,6 +430,7 @@
         <div class="kv"><span>类型</span><b>${esc(t.raw.mime || '—')}</b></div>
         <div class="kv"><span>来源</span><b>${esc(t.raw.source_type || '—')}</b></div>` : ''}
       <div class="detail-actions">
+        ${t.isDefault ? '<button data-act="library">★ 进入图书馆</button>' : ''}
         <button data-act="interact">交互 <kbd>E</kbd></button>
         <button data-act="warp">曲速 <kbd>F</kbd></button>
         <button data-act="release">解除 <kbd>Esc</kbd></button>
@@ -414,6 +440,7 @@
         const act = b.dataset.act;
         if (act === 'interact') interact();
         else if (act === 'warp') warpToLocked();
+        else if (act === 'library') location.href = `/hud/world.html?world_id=${encodeURIComponent(t.world_id)}`;
         else unlock();
       };
     });
@@ -532,6 +559,12 @@
   window.addEventListener('mouseup', (e) => {
     if (mouse.down && !mouse.moved && e.button === 0) {
       const hit = pickTarget(e.clientX, e.clientY);
+      if (hit && hit.kind === 'world' && hit.isDefault) {
+        // 自己的星球 = 图书馆：点击直接进入
+        addEvent('图书馆', `进入 ${hit.name}`);
+        location.href = `/hud/world.html?world_id=${encodeURIComponent(hit.world_id)}`;
+        return;
+      }
       if (hit) lockTarget(hit); else if (lockId) unlock();
     }
     mouse.down = false;
@@ -742,6 +775,15 @@
       ctx.beginPath();
       ctx.ellipse(p.x, p.y, rad * 1.9, rad * 0.62, -0.4 + t.phase * 0.1, 0, TAU);
       ctx.stroke();
+      if (t.isDefault) {
+        ctx.strokeStyle = 'rgba(251,191,36,0.75)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rad + 12, time * 0.0004, time * 0.0004 + TAU);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
       const body = ctx.createRadialGradient(p.x - rad * 0.3, p.y - rad * 0.3, rad * 0.15, p.x, p.y, rad * pulse);
       if (t.public) {
         body.addColorStop(0, '#e0f2fe'); body.addColorStop(0.45, '#38bdf8'); body.addColorStop(1, '#1d4ed8');
@@ -804,7 +846,10 @@
       ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = locked ? '#ffffff' : 'rgba(219,234,254,0.85)';
-      const label = t.kind === 'world' ? `${t.name}${t.public ? '' : ' · 私有'}` : (t.kind === 'node' ? `◈ ${t.name}` : `◆ ${t.name}`);
+      const label = t.kind === 'world'
+        ? (t.isDefault ? `★ ${t.name} · 我的星球` : `${t.name}${t.public ? '' : ' · 私有'}`)
+        : (t.kind === 'node' ? `◈ ${t.name}` : `◆ ${t.name}`);
+      ctx.fillStyle = t.isDefault ? '#fde68a' : (locked ? '#ffffff' : 'rgba(219,234,254,0.85)');
       ctx.fillText(label, p.x, p.y + rad + 16);
     }
     ctx.restore();

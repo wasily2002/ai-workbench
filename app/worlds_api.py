@@ -117,8 +117,12 @@ def create_world(body: dict, request: Request):
 def list_worlds(visibility: str = None, limit: int = 50):
     sql = """SELECT w.rowid AS id, w.world_id, w.name, w.manifest_hash, w.visibility, w.tenant_id,
                     w.forked_from, w.parent_world_id, w.created_at,
+                    COALESCE(s.kind, 'community') AS kind,
+                    COALESCE(s.is_default_library, 0) AS is_default_library,
                     (SELECT COUNT(*) FROM world_members m WHERE m.world_id=w.world_id) AS members
-             FROM worlds w WHERE 1=1"""
+             FROM worlds w
+             LEFT JOIN world_library_settings s ON s.world_id=w.world_id
+             WHERE 1=1"""
     params = []
     if visibility:
         sql += " AND w.visibility=?"
@@ -126,7 +130,20 @@ def list_worlds(visibility: str = None, limit: int = 50):
     sql += " ORDER BY w.created_at DESC, w.world_id DESC LIMIT ?"
     params.append(limit)
     with get_conn() as conn:
-        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+        try:
+            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+        except Exception:  # 059 未应用：退回不带 library 字段的旧查询
+            legacy = """SELECT w.rowid AS id, w.world_id, w.name, w.manifest_hash, w.visibility,
+                               w.tenant_id, w.forked_from, w.parent_world_id, w.created_at,
+                               (SELECT COUNT(*) FROM world_members m WHERE m.world_id=w.world_id) AS members
+                        FROM worlds w WHERE 1=1"""
+            lp = []
+            if visibility:
+                legacy += " AND w.visibility=?"
+                lp.append(visibility)
+            legacy += " ORDER BY w.created_at DESC, w.world_id DESC LIMIT ?"
+            lp.append(limit)
+            return [dict(r) for r in conn.execute(legacy, lp).fetchall()]
 
 
 @router.get("/api/worlds/catalog")
@@ -162,7 +179,13 @@ def get_world(world_id: str):
             "SELECT id, event_type, payload_json, actor, hash, created_at "
             "FROM world_events WHERE world_id=? ORDER BY id DESC LIMIT 50",
             (world_id,)).fetchall()]
-    return {**dict(row), "members": members, "events": events}
+        try:
+            settings = conn.execute("SELECT * FROM world_library_settings WHERE world_id=?",
+                                    (world_id,)).fetchone()
+        except Exception:  # 059 未应用
+            settings = None
+    return {**dict(row), "settings": dict(settings) if settings else {},
+            "members": members, "events": events}
 
 
 @router.post("/api/worlds/{world_id}/join")
@@ -235,6 +258,25 @@ def fork_world(world_id: str, body: dict | None, request: Request):
                      (new_world_id, user_id))
         conn.execute("INSERT INTO fork_records(parent_world_id, child_world_id, forked_by) VALUES (?,?,?)",
                      (world_id, new_world_id, user_id))
+        # v4.0：Fork 复制「文件引用清单」，不复制 blob；私有父世界只对成员复制
+        try:
+            from app.world_library import recompute_manifest
+            readable = parent["visibility"] == "public" or conn.execute(
+                "SELECT id FROM world_members WHERE world_id=? AND user_id=?",
+                (world_id, user_id)).fetchone()
+            if readable:
+                conn.execute(
+                    """INSERT OR IGNORE INTO world_file_refs(world_id, file_id, added_by, note)
+                       SELECT ?, file_id, ?, note FROM world_file_refs WHERE world_id=?""",
+                    (new_world_id, user_id, world_id))
+            conn.execute(
+                """INSERT OR IGNORE INTO world_library_settings
+                   (world_id, tenant_id, kind, is_default_library, auto_include_new_files, root_path)
+                   VALUES (?,?, 'fork', 0, 0, '/')""",
+                (new_world_id, tenant_id))
+            recompute_manifest(conn, new_world_id)
+        except Exception:
+            pass  # 059 未应用
         try:
             conn.execute("UPDATE world_catalog SET forked_count=forked_count+1, updated_at=datetime('now') "
                          "WHERE world_id=?", (world_id,))

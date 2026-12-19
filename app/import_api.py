@@ -21,4 +21,7 @@ def import_directory(body: dict):
 
 @router.post("/api/files/import")
 def api_import(body: dict):
-    return import_file(body.get("path", ""), source_type=body.get("source_type", "manual"))
+    return import_file(body.get("path", ""),
+                       source_type=body.get("source_type", "manual"),
+                       tenant_id=body.get("tenant_id", "default"),
+                       world_id=body.get("world_id"))
