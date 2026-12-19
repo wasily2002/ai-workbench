@@ -11,6 +11,10 @@
 | GET | /node/peers | 邻居列表（DHT 登记 + NEIGHBOR_NODES 配置） |
 | GET | /node/fetch?cid= | 按 sha256 内容地址取 blob（ETag / X-Content-SHA256） |
 | POST | /node/announce | 邻居登记（别名 /api/dht/announce，附世界公告转发） |
+| GET | /node/world/{id}/events | P6-5 导出可验证事件链（body_json 供对端重算） |
+| GET | /node/world/{id}/verify | P6-5 本节点校验结论 + 分叉列表（仅供参考） |
+| GET | /api/worlds/{id}/ledger | 账本头指针 + 校验结论 + 分叉（成员/同租户/public 可读） |
+| GET | /api/worlds/{id}/ledger/events | 按 seq 增量导出账本事件 |
 | GET | /metrics | Prometheus 指标 |
 | GET | /api/providers/status | 服务商通道状态（provider / mode / configured / ready，9 个通道） |
 | GET | /api/tasks/status · /api/tasks/registered | 后台任务计数 / 注册表（name / target / started） |

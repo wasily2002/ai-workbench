@@ -63,12 +63,21 @@
       <small class="sub" id="k-schema-sub">schema</small></div>
   </div>
 
+  <div class="grid k4">
+    <div class="card"><h2>账本链</h2>
+      <div class="kpi" id="k-ledger">—</div>
+      <small class="sub" id="k-ledger-sub">可验证事件链 · world_events</small></div>
+    <div class="card" style="grid-column:span 3"><h2>链头</h2>
+      <div class="mono" id="k-ledger-head" style="font-size:12px;line-height:1.7;color:var(--muted)">—</div>
+      <small class="sub">逐行重算 sha256(prev_hash + body)；分叉检测看 seq 重复与多子节点</small></div>
+  </div>
+
   <!-- 世界占用 + 邻居延迟 -->
   <div class="grid k2">
     <div class="card">
       <div class="row between"><h2 style="margin:0">世界占用</h2><span class="hint" id="disk">—</span></div>
       <table style="margin-top:8px">
-        <thead><tr><th>世界</th><th>可见性</th><th class="num">文件</th><th class="num">体积</th><th>占比</th><th class="num">成员</th></tr></thead>
+        <thead><tr><th>世界</th><th>可见性</th><th class="num">文件</th><th class="num">体积</th><th class="num">成员</th><th>账本</th></tr></thead>
         <tbody id="worldRows"><tr><td colspan="6" class="hint">读取中…</td></tr></tbody>
       </table>
     </div>
@@ -209,10 +218,29 @@ function renderWorldUsage() {
         <div class="hint mono">${esc(short(w.world_id, 18))}${w.forked_from ? " · fork" : ""}</div></td>
       <td><span class="badge ${w.visibility === "public" ? "pub" : ""}">${esc(w.visibility || "private")}</span></td>
       <td class="num">${w.files}</td>
-      <td class="num mono">${fmtBytes(w.bytes)}</td>
-      <td><div class="barwrap"><i style="width:${Math.max(2, (w.bytes / max) * 100)}%"></i></div></td>
+      <td class="num mono" style="white-space:nowrap">${fmtBytes(w.bytes)}
+        <div class="barwrap" style="min-width:56px"><i style="width:${Math.max(2, (w.bytes / max) * 100)}%"></i></div></td>
       <td class="num">${w.members}</td>
+      <td>${ledgerCell(w.ledger)}</td>
     </tr>`).join("");
+  renderLedgerKpi(ws);
+}
+
+function ledgerCell(l) {
+  if (!l) return '<span class="hint">—</span>';
+  const ok = l.ok;
+  return `<span class="badge ${ok ? "pub" : ""}" style="white-space:nowrap" title="${esc(l.error || "ok")}">${ok ? "✓ 已校验" : "✗ 异常"}</span>
+    <div class="hint mono" style="white-space:nowrap">${l.events} 条 ${esc(l.head || "")}</div>`;
+}
+
+function renderLedgerKpi(ws) {
+  const total = ws.reduce((a, w) => a + ((w.ledger && w.ledger.events) || 0), 0);
+  const bad = ws.filter((w) => w.ledger && !w.ledger.ok).length;
+  $("k-ledger").textContent = bad ? `${bad} 个异常` : "全部通过";
+  $("k-ledger-sub").textContent = `${ws.length} 个世界 · ${total} 条事件`;
+  const lines = ws.slice(0, 6).map((w) =>
+    `${esc(short(w.world_id, 22))}  #${(w.ledger && w.ledger.events) || 0}  ${esc((w.ledger && w.ledger.head) || "")}`);
+  $("k-ledger-head").innerHTML = lines.length ? lines.join("<br>") : "—";
 }
 
 function renderPeers() {

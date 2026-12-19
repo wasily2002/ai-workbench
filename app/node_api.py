@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
 from app import dht_p2p
+from app.ledger import detect_forks, export_chain, verify_chain
 from app.node_auth import node_guard
 from app.db import DB_PATH, get_conn, migration_status
 
@@ -134,3 +135,29 @@ def node_fetch(cid: str, request: Request, auth: dict = Depends(node_guard)):
         headers["Access-Control-Allow-Origin"] = origin
     return FileResponse(path, media_type=row["mime"] or "application/octet-stream",
                         headers=headers, filename=None)
+
+
+# ---------------- P6-5 可验证世界账本 ----------------
+
+@router.get("/node/world/{world_id}/events")
+def node_world_events(world_id: str, since_seq: int = Query(0, ge=0),
+                      limit: int = Query(200, ge=1, le=1000),
+                      auth: dict = Depends(node_guard)):
+    """导出事件链：带 body_json，对端可自行重算 hash，不必信这里。"""
+    with get_conn() as conn:
+        if not conn.execute("SELECT 1 FROM worlds WHERE world_id=?", (world_id,)).fetchone():
+            raise HTTPException(404, "world_not_found")
+        payload = export_chain(conn, world_id, since_seq, limit)
+    payload["auth_mode"] = auth.get("mode")
+    return payload
+
+
+@router.get("/node/world/{world_id}/verify")
+def node_world_verify(world_id: str, auth: dict = Depends(node_guard)):
+    """本地校验结论，仅供参考；调用方应自己重算。"""
+    with get_conn() as conn:
+        if not conn.execute("SELECT 1 FROM worlds WHERE world_id=?", (world_id,)).fetchone():
+            raise HTTPException(404, "world_not_found")
+        v = verify_chain(conn, world_id)
+        forks = detect_forks(conn, world_id)
+    return {**v, "forks": forks, "ok": bool(v["ok"]) and not forks, "auth_mode": auth.get("mode")}

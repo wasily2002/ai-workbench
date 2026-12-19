@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Request
 
 from app.db import DB_PATH, get_conn, migration_status
+from app.ledger import detect_forks, verify_chain
 
 router = APIRouter()
 
@@ -150,6 +151,17 @@ def overview(request: Request):
     tenant = _tenant(request)
     with get_conn() as conn:
         worlds = _worlds(conn, tenant)
+        for w in worlds:
+            try:
+                v = verify_chain(conn, w["world_id"])
+                w["ledger"] = {
+                    "ok": bool(v["ok"]) and not detect_forks(conn, w["world_id"]),
+                    "events": v["count"],
+                    "error": v["error"],
+                    "head": (v["head_hash"] or "")[:12],
+                }
+            except Exception as exc:
+                w["ledger"] = {"ok": False, "events": 0, "error": f"verify_failed:{exc}", "head": ""}
         peers = _peers(conn)
         migrations = _migrations(conn)
         disk = _disk(conn)

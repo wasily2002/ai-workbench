@@ -51,21 +51,10 @@ def _world_hash(world_id, name, manifest):
 
 
 def _emit_event(conn, world_id, event_type, payload, actor):
-    """写世界事件（链式哈希：sha256(prev_hash + body)）。"""
-    prev = conn.execute(
-        "SELECT hash FROM world_events WHERE world_id=? ORDER BY id DESC LIMIT 1",
-        (world_id,)).fetchone()
-    prev_hash = prev["hash"] if prev and prev["hash"] else "0" * 64
-    body = json.dumps({
-        "world_id": world_id, "event_type": event_type,
-        "payload": payload, "actor": actor, "ts": _now(),
-    }, sort_keys=True, ensure_ascii=False)
-    h = hashlib.sha256((prev_hash + body).encode()).hexdigest()
-    conn.execute(
-        "INSERT INTO world_events(world_id, event_type, payload_json, actor, hash, prev_hash) "
-        "VALUES (?,?,?,?,?,?)",
-        (world_id, event_type, json.dumps(payload, ensure_ascii=False), actor, h, prev_hash))
-    return h
+    """写世界事件（P6-5：走可验证账本，body 可复算）。"""
+    from app.ledger import append_event
+    res = append_event(conn, world_id, event_type, payload, actor)
+    return res["hash"]
 
 
 def _manifest_of(body):
