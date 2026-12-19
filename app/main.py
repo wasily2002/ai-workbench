@@ -56,6 +56,16 @@ install_metrics(app)
 install_auth_middleware(app)
 
 
+@app.middleware("http")
+async def no_store_html(request, call_next):
+    """HTML 一律不缓存：前端改版后用户刷新即生效，避免拿到旧登录页/旧 HUD。"""
+    response = await call_next(request)
+    if request.url.path.endswith(".html") or request.url.path in ("/", "/hud", "/hud/"):
+        response.headers["Cache-Control"] = "no-store, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
+
 def _autoload_routers():
     try:
         import app as app_pkg
