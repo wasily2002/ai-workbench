@@ -58,3 +58,14 @@ def test_js_syntax(rel, tmp_path):
     shutil.copyfile(src, dst)
     r = subprocess.run(["node", "--check", str(dst)], capture_output=True)
     assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
+
+def test_wasd_axis_wired():
+    """WASD 回归：外部输入接管后，planet 必须把 InputState.axis() 传给 updateBody。"""
+    planet = open(os.path.join(ROOT, "hud", "planet.html"), encoding="utf-8").read()
+    assert "vm.input.axis()" in planet, "planet.html 没有把 axis 传给 updateBody"
+    player = open(os.path.join(ROOT, "hud", "js", "planet", "player.js"), encoding="utf-8").read()
+    assert "updateBody(dt, buildings, axis)" in player
+    assert "ext.x" in player and "ext.y" in player
+    inp = open(os.path.join(VM_DIR, "input.js"), encoding="utf-8").read()
+    for key in ("KeyW", "KeyA", "KeyS", "KeyD"):
+        assert key in inp, key

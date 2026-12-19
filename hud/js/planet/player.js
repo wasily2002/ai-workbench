@@ -118,30 +118,37 @@ export class Player {
     this.updateCamera(dt, buildings, camera);
   }
 
-  updateBody(dt, buildings) {
+  updateBody(dt, buildings, axis) {
     const k = this.keys;
-    const sprint = k.has('sprint') && this.energy > 0;
+    // 外部输入（ViewModeManager / InputState）优先：接管后本类不再监听键盘
+    const ext = axis || null;
+    const sprint = (ext ? !!ext.sprint : k.has('sprint')) && this.energy > 0;
     const accel = sprint ? 190 : 95;
     const maxSp = sprint ? 36 : 19;
 
     // 相机朝向为基准
     const fx = -Math.sin(this.camYaw), fz = -Math.cos(this.camYaw);
     const rx = -fz, rz = fx;
-    let ix = 0, iz = 0;
-    if (k.has('up')) { ix += fx; iz += fz; }
-    if (k.has('down')) { ix -= fx; iz -= fz; }
-    if (k.has('right')) { ix += rx; iz += rz; }
-    if (k.has('left')) { ix -= rx; iz -= rz; }
-    const len = Math.hypot(ix, iz);
+    let ax = 0, ay = 0;
+    if (ext) {
+      ax = ext.x || 0; ay = ext.y || 0;
+    } else {
+      if (k.has('up')) ay += 1;
+      if (k.has('down')) ay -= 1;
+      if (k.has('right')) ax += 1;
+      if (k.has('left')) ax -= 1;
+    }
+    const len = Math.hypot(ax, ay);
     if (len > 0.001) {
-      ix /= len; iz /= len;
+      const nx = ax / len, ny = ay / len;
+      const ix = fx * ny + rx * nx, iz = fz * ny + rz * nx;
       this.vel.x += ix * accel * dt;
       this.vel.z += iz * accel * dt;
     } else {
       this.vel.x *= Math.exp(-4.2 * dt);
       this.vel.z *= Math.exp(-4.2 * dt);
     }
-    if (k.has('brake')) { this.vel.x *= Math.exp(-9 * dt); this.vel.z *= Math.exp(-9 * dt); }
+    if (!ext && k.has('brake')) { this.vel.x *= Math.exp(-9 * dt); this.vel.z *= Math.exp(-9 * dt); }
 
     const sp = this.speed;
     if (sp > maxSp) { this.vel.x = this.vel.x / sp * maxSp; this.vel.z = this.vel.z / sp * maxSp; }

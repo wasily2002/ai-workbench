@@ -235,7 +235,8 @@ async function boot() {
 
   let nearestId = null;
   app3d.onFrame((dt) => {
-    player.updateBody(dt, buildings);
+    // 输入由 ViewModeManager 的 InputState 统一提供（WASD / 方向键 / 手柄）
+    player.updateBody(dt, buildings, vm.input ? vm.input.axis() : null);
     vm.update(dt);
 
     // 最近可交互建筑
