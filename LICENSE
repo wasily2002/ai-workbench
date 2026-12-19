@@ -1,0 +1,30 @@
+Copyright (c) 2026 wasily2002. All rights reserved.
+
+# 专有许可（Proprietary License）
+
+本仓库（AI Workbench）及其全部源码、文档、设计、图像与数据库结构，均为著作权人独占所有。
+
+## 允许
+
+- 为评估、评审、招标演示之目的，在线阅读仓库内容；
+- 在经著作权人书面许可后，于指定环境部署试用。
+
+## 禁止（未经书面许可）
+
+- 复制、修改、分发、再许可、公开镜像本仓库任一部分；
+- 将本项目的代码、架构设计或文档用于商业产品、SaaS 服务或对外交付；
+- 移除或篡改本许可与版权声明。
+
+## 免责
+
+本软件按“现状”提供，不提供任何明示或默示担保。技术存证（哈希、签名、时间戳）不替代法律凭证；涉及交易、发票、公证的业务须由持牌机构与律师复核。
+
+## 商用授权
+
+如需商用授权、定制开发或私有化部署，请联系仓库所有者。
+
+---
+
+Copyright (c) 2026 wasily2002. All rights reserved.
+
+All source code, documentation, designs, images and database schemas in this repository are proprietary. Evaluation and review viewing is permitted; copying, modification, distribution, sublicensing or commercial use requires prior written permission from the copyright holder. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
