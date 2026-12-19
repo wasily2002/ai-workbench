@@ -56,8 +56,14 @@ def register(body: dict, request: Request):
         uid = cur.lastrowid
         role = conn.execute("SELECT id FROM roles WHERE name='creator'").fetchone()
         if role: conn.execute("INSERT OR IGNORE INTO user_roles(user_id, role_id) VALUES (?,?)", (uid, role["id"]))
+        # D3：注册即送个人租户 + 免费套餐（30 天），失败不阻断注册本身
+        try:
+            from app.tenant import ensure_free_tenant
+            tenant_id = ensure_free_tenant(conn, uid)
+        except Exception:
+            tenant_id = None
         conn.commit()
-    return {"user_id": uid, "username": username}
+    return {"user_id": uid, "username": username, "tenant_id": tenant_id}
 
 
 @router.post("/api/auth/login")
