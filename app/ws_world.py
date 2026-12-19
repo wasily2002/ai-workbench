@@ -1,11 +1,28 @@
-"""世界房间广播（进程内）。
+"""世界实时通道：两套并存的路由。
 
-连接身份用自增序号（`client_id`）而不是 `id(ws)`：后者是内存地址，
-既不稳定也会泄漏进程内信息，前端拿到也没法用来做"谁在动"的判定。
+1. `/ws/world/{world_id}`（ws_api.py）—— 前端世界房间的"动作透传"，用下面的 WorldHub。
+   连接身份用自增序号（`client_id`）而不是 `id(ws)`：后者是内存地址，
+   既不稳定也会泄漏进程内信息，前端拿到也没法用来做"谁在动"的判定。
+2. `/ws/worlds/{world_id}`（本模块 router，阶段 A 新增）—— 事件流通道：
+   订阅 `world_events` 表，新事件按 id 游标轮询后广播；连上先回填最近 20 条。
+   事件来源是 worlds_api 写入的链式哈希事件，用于联邦/多端观察同一世界的状态。
 """
+import asyncio
 import json
+import logging
+from typing import Dict, Set
 
-from fastapi import WebSocket
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocketState
+
+from app.db import get_conn
+
+logger = logging.getLogger("workbench.ws_world")
+
+router = APIRouter()
+
+_rooms: Dict[str, Set[WebSocket]] = {}
+_cursors: Dict[str, int] = {}
 
 
 class WorldHub:
@@ -52,3 +69,102 @@ class WorldHub:
 
 
 hub = WorldHub()
+
+
+# ---------------- 阶段 A：world_events 事件流 ----------------
+
+def _room(world_id: str) -> Set[WebSocket]:
+    return _rooms.setdefault(world_id, set())
+
+
+async def broadcast(world_id: str, event: dict):
+    dead = []
+    for ws in list(_room(world_id)):
+        try:
+            if ws.client_state == WebSocketState.CONNECTED:
+                await ws.send_json(event)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        _room(world_id).discard(ws)
+
+
+async def _fanout_once():
+    with get_conn() as conn:
+        worlds = [r["world_id"] for r in conn.execute(
+            "SELECT DISTINCT world_id FROM world_events").fetchall()]
+        for world_id in worlds:
+            if world_id not in _rooms:
+                continue
+            cursor = _cursors.get(world_id, 0)
+            rows = conn.execute(
+                "SELECT id, world_id, event_type, payload_json, actor, hash, created_at "
+                "FROM world_events WHERE world_id=? AND id>? ORDER BY id ASC LIMIT 100",
+                (world_id, cursor)).fetchall()
+            for r in rows:
+                _cursors[world_id] = r["id"]
+                event = dict(r)
+                try:
+                    event["payload"] = json.loads(event.pop("payload_json") or "{}")
+                except Exception:
+                    event["payload"] = {}
+                await broadcast(world_id, {"type": "event", **event})
+                asyncio.create_task(_relay_forward(world_id, event))
+
+
+async def fanout_loop(interval: float = 1.0):
+    """轮询 world_events 新行并广播。lifespan 里注册为后台任务。"""
+    while True:
+        try:
+            await _fanout_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("ws_world fanout error")
+        await asyncio.sleep(interval)
+
+
+async def _relay_forward(world_id: str, event: dict):
+    try:
+        from app.relay import forward_world_event
+        await asyncio.to_thread(forward_world_event, world_id, event)
+    except Exception:
+        logger.debug("relay forward skipped for %s", world_id)
+
+
+@router.websocket("/ws/worlds/{world_id}")
+async def world_events_ws(websocket: WebSocket, world_id: str):
+    await websocket.accept()
+    _room(world_id).add(websocket)
+    try:
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id, event_type, payload_json, actor, hash, created_at "
+                "FROM world_events WHERE world_id=? ORDER BY id DESC LIMIT 20",
+                (world_id,)).fetchall()
+            # 回填后把游标推到当前最大 id，避免同一批事件被 fanout 再推一次
+            if rows:
+                _cursors[world_id] = max(_cursors.get(world_id, 0), rows[0]["id"])
+        for r in reversed(rows):
+            ev = dict(r)
+            try:
+                ev["payload"] = json.loads(ev.pop("payload_json") or "{}")
+            except Exception:
+                ev["payload"] = {}
+            await websocket.send_json({"type": "backfill", **ev})
+        await websocket.send_json({"type": "joined", "world_id": world_id})
+        while True:
+            msg = await websocket.receive_text()
+            if msg:
+                try:
+                    data = json.loads(msg)
+                    if data.get("type") == "ping":
+                        await websocket.send_json({"type": "pong"})
+                except Exception:
+                    pass
+    except WebSocketDisconnect:
+        pass
+    finally:
+        _room(world_id).discard(websocket)
+        if not _room(world_id):
+            _rooms.pop(world_id, None)

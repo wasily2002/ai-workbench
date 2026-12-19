@@ -99,3 +99,12 @@ def conflicts(table_name=None, limit=100):
     params.append(limit)
     with get_conn() as conn:
         return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+# 阶段 A（v2.0）：HLC 覆盖写语义实现在 app/hlc_sync.py，这里以 hlc_ 前缀转出，
+# 避免与本模块既有的 lamport `merge(table_name, pk, ...)` 同名冲突。
+from app.hlc_sync import (  # noqa: E402
+    hlc_now, hlc_compare,
+    get as hlc_get, put as hlc_put, merge as hlc_merge,
+    export_state as hlc_export_state, sync_from_remote as hlc_sync_from_remote,
+)

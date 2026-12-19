@@ -1,4 +1,5 @@
 import importlib, logging, os, pkgutil
+import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
@@ -12,6 +13,7 @@ logger = logging.getLogger("workbench")
 
 @asynccontextmanager
 async def lifespan(app):
+    fanout_task = None
     try:
         from app.tasks_boot import start_all
         await start_all()
@@ -19,8 +21,16 @@ async def lifespan(app):
     except Exception as e:
         logger.warning("tasks_boot skip: %s", e)
     try:
+        # 世界事件流 fanout（阶段 A）：轮询 world_events 广播到 /ws/worlds/{id}
+        from app.ws_world import fanout_loop
+        fanout_task = asyncio.create_task(fanout_loop())
+    except Exception as e:
+        logger.warning("ws_world fanout skip: %s", e)
+    try:
         yield
     finally:
+        if fanout_task:
+            fanout_task.cancel()
         try:
             from app.tasks_boot import stop_all
             await stop_all()
@@ -55,6 +65,14 @@ def _autoload_routers():
 
 
 _autoload_routers()
+
+# 非 *_api 命名的路由需显式挂载：世界事件流 /ws/worlds/{world_id}（阶段 A）
+try:
+    from app import ws_world
+    app.include_router(ws_world.router)
+    logger.info("router included: app.ws_world")
+except Exception as e:
+    logger.warning("ws_world router load failed: %s", e)
 
 
 @app.get("/api/health")
