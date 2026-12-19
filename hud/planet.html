@@ -92,6 +92,7 @@
   <div class="brand">AI Workbench · <b>我的星球</b></div>
   <div class="top-right">
     <span id="chipWorld" class="badge">解析世界…</span>
+    <span id="viewModeTag" class="badge">第三人称</span>
     <nav class="nav">
       <a href="/hud/index.html">驾驶舱</a>
       <a href="/hud/universe.html">星图</a>
@@ -200,6 +201,18 @@ async function boot() {
 
   const hud = new Hud({ world, worldId, files, buildings, player, stats });
   hud.setNearest(null);
+
+  // L3：view 插件或 ?mode=fps|third 决定视角（view 插件不改世界状态）
+  const _mode = new URLSearchParams(location.search).get('mode');
+  let viewMode = _mode;
+  if (!viewMode) {
+    const pls = await api.listPlugins(worldId);
+    const fps = pls.find(p => p.plugin_id === 'view_fps' && p.enabled);
+    viewMode = fps ? 'fps' : 'third';
+  }
+  if (viewMode === 'fps' || viewMode === 'third') player.setViewMode(viewMode);
+  document.getElementById('viewModeTag').textContent = player.viewMode === 'fps' ? 'FPS 视角' : '第三人称';
+
   $('loading').classList.add('hide');
 
   const sizeLabel = (sp, d) => {

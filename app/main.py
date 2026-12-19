@@ -14,6 +14,7 @@ logger = logging.getLogger("workbench")
 @asynccontextmanager
 async def lifespan(app):
     fanout_task = None
+    plugin_tick = None
     try:
         from app.tasks_boot import start_all
         await start_all()
@@ -27,8 +28,16 @@ async def lifespan(app):
     except Exception as e:
         logger.warning("ws_world fanout skip: %s", e)
     try:
+        # L3 插件运行时：sim 插件在服务端 tick（每 5s 检查到期）
+        from app.plugins import tick_loop
+        plugin_tick = asyncio.create_task(tick_loop())
+    except Exception as e:
+        logger.warning("plugin tick loop skip: %s", e)
+    try:
         yield
     finally:
+        if plugin_tick:
+            plugin_tick.cancel()
         if fanout_task:
             fanout_task.cancel()
         try:

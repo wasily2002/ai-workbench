@@ -17,6 +17,8 @@ export class Player {
     this.camYaw = 0;            // 相机在角色 +z 后方，角色朝城市中心
     this.camPitch = 0.3;
     this.camDist = 34;
+    this.viewMode = 'third';    // third | fps（由 view 插件切换）
+    this.eyeHeight = 3.4;       // view_fps 眼高
     this.dragging = false;
     this._lastX = 0; this._lastY = 0;
 
@@ -99,6 +101,13 @@ export class Player {
 
   get speed() { return Math.hypot(this.vel.x, this.vel.z); }
 
+  setViewMode(mode) {
+    this.viewMode = mode === 'fps' ? 'fps' : 'third';
+    // fps 下视线接近水平（眼高看塔楼/核心），走位仍用 WASD
+    this.camPitch = this.viewMode === 'fps' ? 0.22 : 0.3;
+    return this.viewMode;
+  }
+
   update(dt, buildings, camera) {
     const k = this.keys;
     const sprint = k.has('sprint') && this.energy > 0;
@@ -166,6 +175,20 @@ export class Player {
     else this.energy = Math.min(100, this.energy + 9 * dt);
 
     // 相机跟随
+    if (this.viewMode === 'fps') {
+      // 第一人称（view 插件 view_fps）：眼高 3.4，直接看 yaw/pitch
+      const ex = this.pos.x, ez = this.pos.z;
+      const ey = this.eyeHeight;
+      camera.position.lerp(new THREE.Vector3(ex, ey, ez), 1 - Math.pow(0.0001, dt));
+      const cp = Math.cos(this.camPitch), sp2 = Math.sin(this.camPitch);
+      camera.lookAt(
+        ex - Math.sin(this.camYaw) * cp * 10,
+        ey - sp2 * 10,
+        ez - Math.cos(this.camYaw) * cp * 10);
+      this.mesh.visible = false;
+      return;
+    }
+    this.mesh.visible = true;
     const target = new THREE.Vector3(this.pos.x, 3.8, this.pos.z);
     const cd = this.camDist;
     const cx = target.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * cd;

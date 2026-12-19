@@ -71,3 +71,10 @@ export async function askLibrary(worldId, question) {
   const j = await postJson(`/api/worlds/${encodeURIComponent(worldId)}/library/ask`, { question });
   return j || {};
 }
+
+// L3 插件：当前租户在该世界可用的插件（用于 view 插件切视角）
+export async function listPlugins(worldId) {
+  const j = await getJson(`/api/plugins?world_id=${encodeURIComponent(worldId)}`).catch(() => null);
+  return (j && Array.isArray(j.plugins)) ? j.plugins : [];
+}
+
