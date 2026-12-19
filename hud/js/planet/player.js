@@ -21,6 +21,7 @@ export class Player {
     this.eyeHeight = 3.4;       // view_fps 眼高
     this.dragging = false;
     this._lastX = 0; this._lastY = 0;
+    this.externalInput = false;   // ViewModeManager 接管输入时为 true
 
     const g = new THREE.Group();
     const body = new THREE.Mesh(
@@ -68,10 +69,12 @@ export class Player {
 
   _bind() {
     addEventListener('keydown', e => {
+      if (this.externalInput) return;
       const k = KEYMAP[e.code];
       if (k) { this.keys.add(k); e.preventDefault(); }
     });
     addEventListener('keyup', e => {
+      if (this.externalInput) return;
       const k = KEYMAP[e.code];
       if (k) { this.keys.delete(k); e.preventDefault(); }
     });
@@ -79,6 +82,7 @@ export class Player {
 
     const cvs = document.getElementById('scene');
     cvs.addEventListener('mousedown', e => {
+      if (this.externalInput) return;
       this.dragging = true; this._lastX = e.clientX; this._lastY = e.clientY;
       cvs.style.cursor = 'grabbing';
     });
@@ -94,6 +98,7 @@ export class Player {
       if (cvs) cvs.style.cursor = 'grab';
     });
     cvs.addEventListener('wheel', e => {
+      if (this.externalInput) return;
       e.preventDefault();
       this.camDist = Math.max(10, Math.min(60, this.camDist * (e.deltaY > 0 ? 1.1 : 0.9)));
     }, { passive: false });
@@ -109,6 +114,11 @@ export class Player {
   }
 
   update(dt, buildings, camera) {
+    this.updateBody(dt, buildings);
+    this.updateCamera(dt, buildings, camera);
+  }
+
+  updateBody(dt, buildings) {
     const k = this.keys;
     const sprint = k.has('sprint') && this.energy > 0;
     const accel = sprint ? 190 : 95;
@@ -174,11 +184,12 @@ export class Player {
     if (sprint && len > 0.1) this.energy = Math.max(0, this.energy - 11 * dt);
     else this.energy = Math.min(100, this.energy + 9 * dt);
 
-    // 相机跟随
+  }
+
+  /** 相机：按 viewMode 切换第一/第三人称（ViewMode 也可直接接管相机） */
+  updateCamera(dt, buildings, camera) {
     if (this.viewMode === 'fps') {
-      // 第一人称（view 插件 view_fps）：眼高 3.4，直接看 yaw/pitch
-      const ex = this.pos.x, ez = this.pos.z;
-      const ey = this.eyeHeight;
+      const ex = this.pos.x, ez = this.pos.z, ey = this.eyeHeight;
       camera.position.lerp(new THREE.Vector3(ex, ey, ez), 1 - Math.pow(0.0001, dt));
       const cp = Math.cos(this.camPitch), sp2 = Math.sin(this.camPitch);
       camera.lookAt(
@@ -194,7 +205,6 @@ export class Player {
     const cx = target.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * cd;
     const cy = target.y + Math.sin(this.camPitch) * cd + 1.2;
     const cz = target.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * cd;
-    // 相机避让：只在正上方抬高，避免被推进角色身体
     let px = cx, py = cy, pz = cz;
     for (const b of buildings) {
       const h = b.height || 20;

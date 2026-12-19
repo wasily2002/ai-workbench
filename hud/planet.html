@@ -171,6 +171,7 @@ import { createScene } from '/hud/js/planet/scene.js';
 import { buildTerrain } from '/hud/js/planet/terrain.js';
 import { buildCity } from '/hud/js/planet/city.js';
 import { Player } from '/hud/js/planet/player.js';
+import { ViewModeManager } from '/hud/js/viewmodes/index.js';
 import { Hud } from '/hud/js/planet/hud.js';
 import * as api from '/hud/js/planet/api.js';
 
@@ -202,16 +203,26 @@ async function boot() {
   const hud = new Hud({ world, worldId, files, buildings, player, stats });
   hud.setNearest(null);
 
-  // L3：view 插件或 ?mode=fps|third 决定视角（view 插件不改世界状态）
-  const _mode = new URLSearchParams(location.search).get('mode');
-  let viewMode = _mode;
-  if (!viewMode) {
-    const pls = await api.listPlugins(worldId);
-    const fps = pls.find(p => p.plugin_id === 'view_fps' && p.enabled);
-    viewMode = fps ? 'fps' : 'third';
-  }
-  if (viewMode === 'fps' || viewMode === 'third') player.setViewMode(viewMode);
-  document.getElementById('viewModeTag').textContent = player.viewMode === 'fps' ? 'FPS 视角' : '第三人称';
+  // L3/P3：ViewMode 抽象（fps|third|topdown|vr），view 插件不改世界状态
+  const modeTagEl = document.getElementById('viewModeTag');
+  const applyModeLabel = (m) => {
+    modeTagEl.textContent = ViewModeManager.label(m);
+    document.title = '我的星球 · ' + ViewModeManager.label(m);
+  };
+  const vm = new ViewModeManager({ player, camera, scene, buildings, hud, app3d, canvas: $('scene'), onChange: applyModeLabel });
+  const qMode = new URLSearchParams(location.search).get('mode');
+  const desired = qMode || 'fps';   // P3：默认 FPS，可用 ?mode=third|topdown|vr 覆盖
+  const applied = await vm.setMode(desired).catch(() => 'fps');
+  const modeTag = modeTagEl;
+  applyModeLabel(applied);
+  modeTag.title = '点击切换视角（fps → third → topdown → vr）';
+  modeTag.style.cursor = 'pointer';
+  modeTag.addEventListener('click', async () => {
+    const order = ['fps', 'third', 'topdown', 'vr'];
+    const next = order[(order.indexOf(vm.mode) + 1) % order.length];
+    const got = await vm.setMode(next).catch((e) => { $('err').style.display = 'block'; $('err').textContent = 'VR 进入失败：' + e.message; return vm.mode; });
+    applyModeLabel(got);
+  });
 
   $('loading').classList.add('hide');
 
@@ -224,7 +235,8 @@ async function boot() {
 
   let nearestId = null;
   app3d.onFrame((dt) => {
-    player.update(dt, buildings.filter(b => b.kind !== 'core' || true), camera);
+    player.updateBody(dt, buildings);
+    vm.update(dt);
 
     // 最近可交互建筑
     let best = null, bestD = Infinity;
@@ -243,6 +255,8 @@ async function boot() {
       if (near) sizeLabel(b.label, d);
     }
     hud.update(player);
+    document.body.dataset.mode = vm.mode || '';
+    document.body.dataset.cam = camera.position.toArray().map(v => Math.round(v)).join(',');
     $('coordVal').textContent = `${Math.round(player.pos.x)} , ${Math.round(player.pos.z)}`;
   });
 
@@ -250,10 +264,16 @@ async function boot() {
   window.__planet = {
     worldId, world, files, buildings, player, hud, camera, scene,
     ready: true,
+    viewmodes: vm,
     nearest: () => (nearestId ? buildings.find(b => b.id === nearestId) : null),
     teleport(x, z) { player.pos.set(x, 0, z); player.vel.set(0, 0, 0); },
   };
 }
+
+window.addEventListener('error', e => {
+  const box = document.getElementById('err');
+  if (box && e.message) { box.style.display = 'block'; box.textContent = 'JS 错误：' + e.message; }
+});
 
 boot().catch(e => {
   console.error(e);

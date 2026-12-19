@@ -94,11 +94,15 @@ export function createScene(canvas) {
   }
   addEventListener('resize', resize);
 
-  function loop() {
-    const dt = Math.min(0.05, clock.getDelta());
+  function step(dt) {
     const t = clock.elapsedTime;
     for (const fn of updates) fn(dt, t);
     stars.rotation.y = t * 0.004;
+  }
+
+  function loop() {
+    const dt = Math.min(0.05, clock.getDelta());
+    step(dt);
     renderer.render(scene, camera);
     if (running) requestAnimationFrame(loop);
   }
@@ -107,6 +111,8 @@ export function createScene(canvas) {
   return {
     renderer, scene, camera, sun,
     onFrame(fn) { updates.push(fn); },
+    step,
+    start() { if (!running) { running = true; clock.getDelta(); requestAnimationFrame(loop); } },
     stop() { running = false; },
   };
 }

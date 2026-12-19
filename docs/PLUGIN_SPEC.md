@@ -131,3 +131,23 @@ install → validate manifest → plugins 表 → grant(危险权限) → enable
 | GET | `/api/plugins/events` |
 | GET | `/api/plugins/clock` |
 | POST | `/api/worlds/{id}/tick` |
+## 8. ViewMode 抽象（P3）
+
+view 插件只换相机/输入/UI，不改世界状态。统一接口：
+
+```js
+{ name, label, enter(ctx), update(dt, ctx), exit(ctx), onInput(input, dt) }
+```
+
+| 模式 | 文件 | 行为 |
+|---|---|---|
+| `fps` | `hud/js/viewmodes/fps.js` | 眼高 3.4、fov 72、隐藏化身、pitch -0.6~1.0 |
+| `third` | `third.js` | 跟随距离 10–60、相机避让建筑、fov 58 |
+| `topdown` | `topdown.js` | 高度 60–260、拖拽旋转、以玩家为中心 |
+| `vr` | `vr.js` | `navigator.xr` immersive-vr + `renderer.xr.setSession`，`setAnimationLoop` 接管；失败回落 fps |
+
+输入统一为 `InputState`（`hud/js/viewmodes/input.js`）：键盘 WASD/Shift/Space/E、鼠标拖拽、滚轮、手柄双摇杆 + RT；`takeLook()` 消费视角增量，`axis()` 给移动向量。`Player.externalInput=true` 时关闭自带监听，避免双倍输入。
+
+入口：`hud/planet.html?mode=fps|third|topdown|vr`，默认 `fps`；顶栏徽章点击循环切换；`window.__planet.viewmodes` 暴露管理器；`body[data-mode]`、`body[data-cam]` 供自动化验收。
+
+扩展：`ViewModeManager.register(name, factory)`，view 插件（manifest `type:"view"`）在 P4 通过沙箱加载后调用同一接口；VR 不引入新引擎，继续用本地 vendored three。

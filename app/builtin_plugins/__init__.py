@@ -7,7 +7,4 @@ from app.builtin_plugins import sim_clock, view_fps
 
 BUILTINS = [sim_clock, view_fps]
 
-# sim 插件：plugin_id -> on_tick(world_id, now, config)
-SIM_HANDLERS = {
-    sim_clock.MANIFEST["plugin_id"]: sim_clock.on_tick,
-}
+# sim 插件由 app/plugin_sandbox.py 以子进程执行（P2），不再在此注册进程内 handler。
