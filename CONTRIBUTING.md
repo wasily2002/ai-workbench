@@ -60,4 +60,4 @@
 
 ## 许可
 
-提交即表示同意以仓库根 `LICENSE` 的条款授权你的贡献（当前许可状态见 `docs/LICENSE_DECISION.md`）。
+提交即表示同意以仓库根 `LICENSE`（Apache License 2.0）授权你的贡献；`LICENSE-PROPRIETARY.md` 列出的商业模块不接受外部贡献，除非另有书面约定。

@@ -1,3 +1,4 @@
+# Proprietary module - see LICENSE-PROPRIETARY.md (NOT Apache-2.0).
 """开票与红冲 API（P1-2）。INVOICE_PROVIDER=mock 时本地生成发票号与 PDF 占位。"""
 import hashlib
 import os

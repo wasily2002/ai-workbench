@@ -1,3 +1,4 @@
+# Proprietary module - see LICENSE-PROPRIETARY.md (NOT Apache-2.0).
 """配额：按套餐 `quota_json` 校验与累计用量。
 
 指标枚举（D2）：`ask` / `storage_gb` / `compute_units` / `tokens`。

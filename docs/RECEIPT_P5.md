@@ -12,7 +12,7 @@
 | 4 | `docs/VERIFIED_PLUGINS.md` | ✅ 已验证清单与收录标准 |
 | 5 | `workbench-plugin-template/` | ✅ 脚手架 + README + `validate.yml` |
 | 6 | CI | ✅ `compileall` → `check_migrations` → `wb-plugin validate` → `pytest` → 路由冒烟 |
-| 7 | `LICENSE`（核心 Apache 2.0） | ⚠️ **待用户确认**，见 `docs/LICENSE_DECISION.md` |
+| 7 | `LICENSE`（Apache-2.0）+ `LICENSE-PROPRIETARY.md`（商业模块） | ✅ 方案 B 已落地，见 `docs/LICENSE_DECISION.md` |
 | 8 | 版本兼容策略 | ✅ 见 `PLUGIN_SPEC.md` §9 与本文 §3 |
 
 ## 2. 社区闭环
@@ -32,6 +32,9 @@ CI：  compileall / migrations / wb-plugin validate / pytest / 路由冒烟
 - 事件类型新增不改变已有 payload 字段；破坏性变更需 `version` 主版本 +1；
 - 迁移只增不改：已应用 SQL 不修改，修表走新迁移。
 
-## 4. 待确认
+## 4. 许可（已确认方案 B）
 
-`LICENSE` 是否切换为 Apache 2.0（或核心 Apache + 商业模块例外）。这是唯一未落地项，属于法律/商业决策，需要你一句话确认，见 `docs/LICENSE_DECISION.md`。
+- 核心：Apache License 2.0（根 `LICENSE`）；
+- 商业模块：`app/payments*.py`、`invoices_api.py`、`orders_api.py`、`refund.py`、`settlement.py`、`quota.py`、`cross_border.py` 保留专有（`LICENSE-PROPRIETARY.md`），文件首行已加标注；
+- 插件作者自选许可，模板默认 Apache-2.0；
+- 贡献默认 Apache-2.0 授权，商业模块目录不接受外部 PR。

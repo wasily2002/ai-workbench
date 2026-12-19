@@ -1,27 +1,37 @@
-# 许可决策（待确认）
+# 许可决策（已定：方案 B）
 
-v5.0 实施单 P5 要求「LICENSE（核心 Apache 2.0）」。仓库当前 `LICENSE` 是**专有许可**（Copyright (c) 2026 wasily2002，禁止复制/分发/商用，需书面授权）。
+**结论**：核心 Apache-2.0 + 商业模块专有。2026-12-19 由仓库所有者确认「按 B」。
 
-**我没有擅自替换**，因为换许可证是不可逆的法律与商业决定，需要你确认。当前状态：
+## 生效范围
 
-| 项 | 现状 |
-|---|---|
-| `LICENSE` | 专有许可（保持原样） |
-| `CONTRIBUTING.md` | 已按 v5.0 写好，许可条款处指向本文件 |
-| 插件模板 / registry / CI | 已就绪，与许可无关，可独立使用 |
-| SPDX 标注 | 插件 manifest 用 `"license": "Apache-2.0"`（插件自身声明，不等于仓库许可） |
+| 范围 | 许可 | 文件 |
+|---|---|---|
+| 核心：`app/`（除下表）、`hud/`、`cli/`、`tests/`、`docs/`、`workbench-plugin-template/`、`workbench-registry/`、`scripts/` | Apache License 2.0 | 仓库根 `LICENSE` |
+| 商业模块：支付、发票、订单、退款、结算、配额、跨境 | 专有（All rights reserved） | `LICENSE-PROPRIETARY.md` |
 
-## 三个可选方案
+商业模块清单：
 
-1. **全仓 Apache-2.0**（v5.0 原意）：可直接用官方 Apache-2.0 全文替换 `LICENSE`，适合开源社区 + 插件市场。需要你确认「代码、文档、设计」都可对外商用与再分发。
-2. **核心 Apache-2.0 + 商用模块例外**：`app/`、`hud/`、`workbench-plugin-template/` 用 Apache-2.0，计费/多租户等商业模块保留专有（分目录放不同 LICENSE）。适合「开源生态 + 商业版」双轨。
-3. **维持专有许可**：插件系统照常运行，但不接受外部代码贡献（社区只剩文档与 issue）。
+```
+app/payments.py
+app/payments_api.py
+app/invoices_api.py
+app/orders_api.py
+app/refund.py
+app/settlement.py
+app/quota.py
+app/cross_border.py
+```
 
-## 确认方式
+每个商业模块文件首行已加标注：`# Proprietary module - see LICENSE-PROPRIETARY.md (NOT Apache-2.0).`
 
-回复一句「按方案 N 改」即可。选 1 或 2 我会：
+## 边界说明
 
-- 写入官方 Apache-2.0 全文（含版权行）；
-- 在根 `README.md` 增加 License 段落与目录级许可说明（方案 2）；
-- 更新 `CONTRIBUTING.md` 的许可引用；
-- 在 `docs/RECEIPT_P5.md` 记录变更与生效提交。
+- 插件（`workbench-plugin-template/` 派生的第三方插件）作者自选许可，模板默认 `Apache-2.0`；插件无需继承本仓库商业模块许可。
+- 通过 HTTP API 调用商业模块不构成源码再分发。
+- 混合部署（核心 Apache + 商业模块二进制）在 Apache-2.0 下允许，商业模块仍需授权。
+- 商标、品牌名不在许可范围内。
+
+## 后续动作
+
+- 贡献者 PR 默认按 Apache-2.0 授权；商业模块目录不接受外部 PR。
+- 发布发行版时，`LICENSE` 与 `LICENSE-PROPRIETARY.md` 必须同时随包分发。

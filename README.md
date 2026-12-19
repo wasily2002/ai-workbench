@@ -27,7 +27,7 @@
 - **市场**：`workbench-registry/registry.json` + `hud/market.html`，sha256 + Ed25519 验签后安装；已验证清单 `docs/VERIFIED_PLUGINS.md`。
 - **回执**：`docs/RECEIPT_5_0.md`（P1）、`docs/RECEIPT_P2.md`、`docs/RECEIPT_P3.md`、`docs/RECEIPT_P4.md`、`docs/RECEIPT_P5.md`。
 
-贡献流程见 `CONTRIBUTING.md`；许可状态见 `docs/LICENSE_DECISION.md`（待确认）。
+贡献流程见 `CONTRIBUTING.md`。许可：核心（插件运行时、HUD、CLI、模板、registry、文档、测试）为 **Apache License 2.0**；支付/发票/订单/退款/结算/配额/跨境等商业模块见 `LICENSE-PROPRIETARY.md`。
 
 ## 三、核心能力
 
@@ -160,5 +160,7 @@ HUD 驾驶舱与星图：`docs/screenshots/hud-index.png`、`docs/screenshots/hu
 
 ## 十一、许可
 
-内部评估阶段，暂未开放源码许可。如需商用授权请联系仓库所有者。
+核心（`app/` 除商业模块、`hud/`、`cli/`、`tests/`、`docs/`、`workbench-plugin-template/`、`workbench-registry/`）采用 **Apache License 2.0**，可自由使用、修改、分发与商用，保留版权与许可声明即可。
+
+商业模块（支付 / 发票 / 订单 / 退款 / 结算 / 配额 / 跨境，见 `LICENSE-PROPRIETARY.md`）保留专有权利，商用授权请联系仓库所有者。
 

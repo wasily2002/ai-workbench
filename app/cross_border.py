@@ -1,3 +1,4 @@
+# Proprietary module - see LICENSE-PROPRIETARY.md (NOT Apache-2.0).
 """跨境数据流控：默认境内处理，境外 endpoint 一律拦截。
 
 规则：

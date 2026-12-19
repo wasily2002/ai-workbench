@@ -1,3 +1,4 @@
+# Proprietary module - see LICENSE-PROPRIETARY.md (NOT Apache-2.0).
 import functools
 import time
 

@@ -1,3 +1,4 @@
+# Proprietary module - see LICENSE-PROPRIETARY.md (NOT Apache-2.0).
 import asyncio, json
 from datetime import datetime, timezone
 from app.db import get_conn
