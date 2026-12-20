@@ -2053,14 +2053,18 @@
         let a = fbm(n, u, v, 0.7, 5) * 1.35 - 0.52;
         a = clamp(a, 0, 1);
         a = Math.pow(a, 1.5);
+        // 硬门槛：fbm 的背景底噪永不为 0，平铺 200 次后会在高空叠成一层织物状网格。
+        // 掐掉低值区，让云板只剩云团本体，其余完全透明。
+        a = a < 0.26 ? 0 : (a - 0.26) / 0.74;
         const i = (y * res + x) * 4;
         img.data[i] = 255; img.data[i + 1] = 255; img.data[i + 2] = 255;
-        img.data[i + 3] = Math.round(a * 220);
+        img.data[i + 3] = Math.round(a * 228);
       }
     }
     g.putImageData(img, 0, 0);
     const tex = new THREE.CanvasTexture(c);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = Math.min(8, (renderer.capabilities && renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1) || 1);
     return tex;
   }
 
@@ -2095,15 +2099,36 @@
     return tex;
   }
 
+  // 脊状噪声：把平滑 fbm 折成「山脊」（1-|2n-1|），多倍频叠加后是连续的山脊线 + 沟谷，
+  // 不是一团团馒头丘。返回 0..1，越大越接近脊线。
+  function ridged(n, x, z, freq, oct) {
+    let a = 0, amp = 1, f = freq, sum = 0;
+    for (let i = 0; i < oct; i++) {
+      const v = fbm(n, x * f, 0, z * f, 2);
+      a += amp * (1 - Math.abs(v * 2 - 1));
+      sum += amp; amp *= 0.52; f *= 2.1;
+    }
+    return a / sum;
+  }
+
+  // 山体高度标尺：按星球半径给，2100 km 星球 ±2.3 km，地球量级封顶 4.2 km
+  function terrainRelief() {
+    return clamp(surface.R / 900, 900, 4200);
+  }
+
   // 地形基准高度（不含曲率）：城区压平到 9m，外围长出山体
   function terrainBase(x, z) {
     const r = Math.hypot(x, z);
     const nA = surface.planet ? surface.planet._nA : null;
     const nB = surface.planet ? surface.planet._nB : null;
     if (!nA) return surface.cityY;
-    // 两级山系：25 km 尺度的大山脉（决定高空看到的地平线起伏）+ 5 km 尺度的丘峰
-    const mtn = (fbm(nA, x * 0.00005, 0, z * 0.00005, 4) - 0.42) * 2200
-              + (fbm(nA, x * 0.00021, 0, z * 0.00021, 3) - 0.5) * 640;
+    const H = terrainRelief();
+    // 三级地貌：60 km 大山系（决定高处看到的地平线）+ 12 km 支脉 + 3 km 破碎丘
+    const rr = ridged(nA, x, z, 1 / 60000, 4);
+    const rm = ridged(nB, x, z, 1 / 12000, 3);
+    const rs = fbm(nB, x / 3000, 0, z / 3000, 3);
+    // 减去 1.42 是把两级脊状噪声的均值拉回 cityY 附近，否则整片星球平均抬升 600+ m、满屏积雪
+    const mtn = H * (1.55 * rr + 0.75 * rm + 0.30 * (rs - 0.5) * 2 - 1.42);
     const hill = (fbm(nB, x * 0.0032, 0, z * 0.0032, 3) - 0.5) * 52;
     let h = surface.cityY + mtn + hill;
     // 城区压平 + 到 7 km 的缓坡过渡：城市本来就该在平原上，
@@ -2120,7 +2145,7 @@
     return terrainBase(x, z) + terrainCurve(x, z);
   }
 
-  function buildPolarTerrain(tier, kind, r0, r1, radialSteps, pow) {
+  function buildPolarTerrain(tier, kind, r0, r1, radialSteps, pow, useMap) {
     const ang = tier.ang;
     const radii = [];
     // pow > 1：内圈密、外圈疏（大范围地形用二次分布，近处才有足够采样去爬山脉）
@@ -2146,18 +2171,20 @@
         const y = base + terrainCurve(x, z);
         pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
         uvs[k * 2] = x / TILE; uvs[k * 2 + 1] = z / TILE;
-        const hN = clamp((base - surface.cityY) / 2400 + 0.30, 0, 1);
+        const hN = clamp((base - surface.cityY) / (terrainRelief() * 1.5) + 0.34, 0, 1);
         const c = ramp(look.ground, hN);
         const shade = 0.86 + 0.14 * clamp(1 - r / (r1 || 1), 0, 1);
         // 大尺度植被色差：森林/干草地成片交替，中高度才不会是一整块纯绿
         const biome = surface.planet && surface.planet._nA ? fbm(surface.planet._nA, x * 0.00028, 7.5, z * 0.00028, 3) : 0.5;
         const warm = clamp((biome - 0.45) * 1.6, -1, 1);        // >0 偏干草，<0 偏深林
-        const bi = 1 + warm * 0.10;
+        // 幅度压到 0.05：第三级地形网格单元 1–5 km，色差再大就会渲染成「拼布格纹」
+        const bi = 1 + warm * 0.05;
         let cr = c[0] / 255 * shade * bi;
         let cg = c[1] / 255 * shade * (1 + warm * 0.03);
         let cb = c[2] / 255 * shade * (1 - warm * 0.12);
-        // 雪线：山体抬到 900 m 以上开始积雪，高空看才有一圈白顶
-        const snow = clamp((base - surface.cityY - 900) / 620, 0, 1);
+        // 雪线按星球起伏标尺走：约 0.34H 起积雪、0.62H 全白
+        const H = terrainRelief();
+        const snow = clamp((base - surface.cityY - H * 0.45) / (H * 0.28), 0, 1);
         if (snow > 0) {
           const sn = snow * snow;
           cr = lerp(cr, 0.92, sn); cg = lerp(cg, 0.94, sn); cb = lerp(cb, 0.96, sn);
@@ -2180,16 +2207,21 @@
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const gtex = groundTexture(256, 7001);
-    try { gtex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); } catch (_) {}
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: gtex, roughness: 0.95, metalness: 0.02 });
+    // 细节贴图只给近/中两层：1000 km 的第三级地形上，64 m 一格的贴图在高空会拍出
+    // 一层织物狀摩尔纹，比没有细节更假，所以那一层只用顶点色
+    const gtex = useMap === false ? null : groundTexture(256, 7001);
+    if (gtex) { try { gtex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); } catch (_) {} }
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: gtex || null, roughness: 0.95, metalness: 0.02 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     return mesh;
   }
 
   function buildWater(tier, color) {
-    const radial = 48, ang = 96, r1 = tier.draw;
+    // 水面是整块「海平面」圆盘，湖岸线其实是它和地形的交线：
+    // 角向段太少时，24 km 俯视下湖岸会变成折线多边形，所以按档位给到 220 段
+    const hi = tier.ang >= 160, mid = tier.ang >= 128;
+    const radial = hi ? 90 : (mid ? 64 : 48), ang = hi ? 220 : (mid ? 160 : 96), r1 = tier.draw;
     const geo = new THREE.BufferGeometry();
     const pos = [], idx = [];
     let k = 0;
@@ -2823,7 +2855,9 @@
     local.add(far);
     // 第三级：draw → 1000 km。下潜时用「带曲率的真几何」接替球体贴图，
     // 1000 km 半径 ≈ 200 km 高度时的真实地平线，边界正好落在雾里
-    const huge = buildPolarTerrain(tier, kind, tier.draw, 1000000, Math.max(30, Math.round(tier.ring * 0.5)), 2);
+    // 第三级地形的环数决定中高度（10–50 km）下的湖岸/山脊轮廓：
+    // 环太稀时湖岸是一圈折线，所以按档位给到 0.85×ring（high ≈ 78 环）
+    const huge = buildPolarTerrain(tier, kind, tier.draw, 1000000, Math.max(30, Math.round(tier.ring * 0.85)), 2, false);
     huge.frustumCulled = false;
     local.add(huge);
     surface.huge = huge;
@@ -2843,7 +2877,9 @@
       plainGeo.computeVertexNormals();
     }
     const gtexP = groundTexture(256, 8123);
-    gtexP.repeat.set(31250, 31250);
+    // 这块是 1000 km 的兜底平原：贴图若按 64 m 一格铺（31250 次平铺），
+    // 24 km 高空看下去就是一团灰噪点方块，所以按 800 m 一格铺，只取它的低频色差
+    gtexP.repeat.set(1250, 1250);
     try { gtexP.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); } catch (_) {}
     const plain = new THREE.Mesh(plainGeo,
       new THREE.MeshStandardMaterial({ color: new THREE.Color(g0[0] / 255, g0[1] / 255, g0[2] / 255), map: gtexP, roughness: 1, metalness: 0 })
@@ -2856,11 +2892,16 @@
     surface.plain = plain;
     surface.water = (tier.water && look.water) ? buildWater(tier, 0x1b4f7a) : null;
     if (surface.water) local.add(surface.water);
-    surface.buildings = buildCity(tier, kind, look, local);
-    buildStreet(tier, local);
-    buildOuterRoads(tier, local);
-    buildSprawl(tier, local);
-    buildTraffic(tier, local);
+    // 城市细节（楼/路/车/树）单独成组：4 km 以上它们是几十像素的灰噪方块，
+    // 高空段整体隐藏，交给地形顶点色和贴图去表现「城市那一小片」，和 Google Earth 的 LOD 一个思路
+    const detail = new THREE.Group();
+    local.add(detail);
+    surface.detail = detail;
+    surface.buildings = buildCity(tier, kind, look, detail);
+    buildStreet(tier, detail);
+    buildOuterRoads(tier, detail);
+    buildSprawl(tier, detail);
+    buildTraffic(tier, detail);
     // 玩家载具：停在右侧车道，走到旁边按 F 上车
     surface.car = { x: 3.6, z: 90, yaw: 0, v: 0, steer: 0 };
     surface.carMesh = carMesh(0x2f6bff);
@@ -3050,11 +3091,21 @@
     c.updateProjectionMatrix();
     // 阴影相机跟着人走：否则阴影只覆盖原点 ±260 m，路口会出现一条硬边界黑带
     const sun = surface.sunLight;
-    if (sun && sun.castShadow) {
-      sun.position.copy(c.position).add(SUN_OFFSET);
-      sun.target.position.copy(c.position);
-      sun.target.updateMatrixWorld();
+    if (sun) {
+      // 阴影只在近地有意义：飞到 4 km 以上时 520 m 的阴影相机在画面中只是一块灰噪点方框
+      const wantShadow = !!surface.tier.shadow && surface.alt < 4000;
+      if (sun.castShadow !== wantShadow) {
+        sun.castShadow = wantShadow;
+        renderer.shadowMap.enabled = wantShadow;
+        if (wantShadow) { sun.shadow.map = null; sun.shadow.needsUpdate = true; }
+      }
+      if (wantShadow) {
+        sun.position.copy(c.position).add(SUN_OFFSET);
+        sun.target.position.copy(c.position);
+        sun.target.updateMatrixWorld();
+      }
     }
+    if (surface.detail) surface.detail.visible = surface.alt < 6000;
     if (surface.sky) {
       // 天空穹顶跟随相机，并按 far 收缩：否则地面段 far=40000 会把 400km 的穹顶裁掉，天空变黑
       surface.sky.position.copy(c.position);
