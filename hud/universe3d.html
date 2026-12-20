@@ -18,6 +18,11 @@
   .brand{font-weight:700}.brand b{color:var(--cyan)}
   .top-right{display:flex;align-items:center;gap:12px}
   .badge{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid rgba(96,165,250,.3);color:#bfdbfe;background:rgba(30,64,175,.16)}
+  .badge.on{color:#a7f3d0;border-color:rgba(52,211,153,.45);background:rgba(6,78,59,.35)}
+  .badge.off{color:#fecaca;border-color:rgba(248,113,113,.45);background:rgba(69,10,10,.38)}
+  .badge.wait{color:#fde68a;border-color:rgba(251,191,36,.4);background:rgba(69,45,5,.32)}
+  .lodtip{position:absolute;right:218px;bottom:16px;width:262px;padding:10px 13px;font-size:11.5px;line-height:1.7;color:var(--muted)}
+  .lodtip b{color:#bfdbfe;font-weight:600}
   .nav a{color:var(--muted);text-decoration:none;margin-left:8px;padding:6px 9px;border-radius:8px;font-size:12.5px}
   .nav a:hover{color:#fff}
   .nav a.active{color:#fff;background:rgba(59,130,246,.24);border:1px solid rgba(96,165,250,.35)}
@@ -77,6 +82,7 @@
   <div class="brand">AI Workbench · <b>宇宙 3D</b></div>
   <div class="top-right">
     <span id="counts" class="badge">加载中…</span>
+    <span id="engineBadge" class="badge wait">引擎 · 探测中</span>
     <span id="online" class="badge">在线 1</span>
     <nav class="nav">
       <a href="/hud/index.html">驾驶舱</a>
@@ -133,6 +139,12 @@
     <canvas id="radar"></canvas>
     <div class="radar-label">星域雷达</div>
   </div>
+  <div class="lodtip panel">
+    <b>观测模式</b><br>
+    远距：只读取链上快照（引擎发布图）<br>
+    近距：接入引擎数据库，切换实时渲染<br>
+    引擎离线：始终停留在链上快照
+  </div>
   <div class="crosshair"></div>
 </div>
 <div class="flash" id="flash"></div>
@@ -174,6 +186,9 @@
   let targets = [];           // {id,kind,name,x,z,r,mesh,label,data,discovered,isDefault,...}
   let byId = new Map();
   let lockId = null, hoverId = null;
+  // 引擎在线状态：远处只能看链上快照，靠近且引擎在线才接入实时渲染
+  const engineState = { online: null, checkedAt: 0, probing: false, lastError: '', latency: 0 };
+  const CHAIN_SNAPSHOT_SIZE = 256;
   let defaultWorldId = null;
   let worldIdForChannel = null;
   let stats = { scanned: 0, collected: 0, warps: 0, kills: 0, deaths: 0, distance: 0 };
@@ -493,6 +508,10 @@
         job.cloudMat.map = tex.cloudTex;
         job.cloudMat.needsUpdate = true;
       }
+      if (job.chain && tex.map.image) {
+        job.chain.material.map = bakeChainSnapshot(tex.map.image, job.seed, job.kind);
+        job.chain.material.needsUpdate = true;
+      }
     } catch (err) {
       console.warn('planet texture failed', job.kind, err);
     }
@@ -501,6 +520,166 @@
   function startPlanetPump() {
     if (planetPumpTimer || !planetJobs.length) return;
     planetPumpTimer = setTimeout(pumpPlanetJobs, 120);
+  }
+
+  // ---------- 链上快照：远处看到的「引擎对外发布的图片」 ----------
+  // 把等距柱状贴图做正交投影，烘焙成一张带边框与链信息的方形快照（相当于上链的那张图）
+  const chainTexCache = new Map();
+  function chainRecord(seedStr) {
+    const h = hashSeed('chain:' + seedStr);
+    const block = 1000000 + (h % 8999991);
+    const tx = (h.toString(16) + hashSeed('tx' + seedStr).toString(16)).padEnd(16, '0').slice(0, 16);
+    const snapAt = new Date(Date.UTC(2026, 11, 20) - (h % 86400000 * 3));
+    return { block, tx, snapAt: snapAt.toISOString().slice(0, 19).replace('T', ' ') };
+  }
+  function bakeChainSnapshot(srcCanvas, seedStr, kind) {
+    const key = seedStr + ':' + kind;
+    if (chainTexCache.has(key)) return chainTexCache.get(key);
+    const S = CHAIN_SNAPSHOT_SIZE, C = S / 2;
+    const sw = srcCanvas.width, sh = srcCanvas.height;
+    const sctx = srcCanvas.getContext('2d');
+    const src = sctx.getImageData(0, 0, sw, sh).data;
+    const out = document.createElement('canvas');
+    out.width = out.height = S;
+    const g = out.getContext('2d');
+    const img = g.createImageData(S, S);
+    const d = img.data;
+    for (let y = 0; y < S; y++) {
+      const ny = -((y + 0.5) / S * 2 - 1);
+      for (let x = 0; x < S; x++) {
+        const nx = (x + 0.5) / S * 2 - 1;
+        const rr = nx * nx + ny * ny;
+        const i4 = (y * S + x) * 4;
+        if (rr > 1) { d[i4 + 3] = 0; continue; }
+        const nz = Math.sqrt(1 - rr);
+        const lon = Math.atan2(nz, nx);                 // 球面经度
+        const th = Math.acos(Math.max(-1, Math.min(1, ny)));
+        const su = Math.min(sw - 1, Math.max(0, Math.round(((lon + Math.PI) / (Math.PI * 2)) * (sw - 1))));
+        const sv = Math.min(sh - 1, Math.max(0, Math.round((th / Math.PI) * (sh - 1))));
+        const s4 = (sv * sw + su) * 4;
+        // 链上快照是「发布图」：压暗、去饱和一点，看起来是静态图而不是实时渲染
+        const lum = (src[s4] * 0.3 + src[s4 + 1] * 0.5 + src[s4 + 2] * 0.2);
+        d[i4] = src[s4] * 0.78 + lum * 0.14;
+        d[i4 + 1] = src[s4 + 1] * 0.78 + lum * 0.14;
+        d[i4 + 2] = src[s4 + 2] * 0.78 + lum * 0.12;
+        d[i4 + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    // 边框 + 角标：明确的「图片」观感
+    g.strokeStyle = 'rgba(120,170,255,0.55)';
+    g.lineWidth = 2;
+    g.beginPath(); g.arc(C, C, C - 3, 0, Math.PI * 2); g.stroke();
+    const rec = chainRecord(seedStr);
+    g.fillStyle = 'rgba(4,10,22,0.78)';
+    g.fillRect(0, S - 26, S, 26);
+    g.strokeStyle = 'rgba(120,170,255,0.5)';
+    g.lineWidth = 1;
+    g.strokeRect(0.5, S - 25.5, S - 1, 25);
+    g.font = '600 13px "Noto Sans SC", system-ui, sans-serif';
+    g.fillStyle = '#9dc0ff';
+    g.textBaseline = 'middle';
+    g.fillText('⛓ CHAIN · #' + rec.block, 8, S - 13);
+    const tex = new THREE.CanvasTexture(out);
+    chainTexCache.set(key, tex);
+    return tex;
+  }
+  function chainSprite(R, seedStr) {
+    // 先给一张占位图（还没算出贴图时也有「图片」观感），贴图算好后替换
+    const S = CHAIN_SNAPSHOT_SIZE;
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, S, S);
+    const rg = g.createRadialGradient(S / 2, S / 2, 4, S / 2, S / 2, S / 2 - 4);
+    rg.addColorStop(0, 'rgba(96,140,200,0.55)');
+    rg.addColorStop(0.7, 'rgba(30,58,110,0.45)');
+    rg.addColorStop(1, 'rgba(8,16,32,0.15)');
+    g.fillStyle = rg;
+    g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 4, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = 'rgba(120,170,255,0.5)'; g.lineWidth = 2;
+    g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 3, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = 'rgba(4,10,22,0.8)'; g.fillRect(0, S - 26, S, 26);
+    g.font = '600 13px "Noto Sans SC", system-ui, sans-serif';
+    g.fillStyle = '#9dc0ff'; g.textBaseline = 'middle';
+    g.fillText('⛓ CHAIN · 读取中', 8, S - 13);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: new THREE.CanvasTexture(c), color: 0xffffff, transparent: true, depthWrite: false, opacity: 0.95,
+    }));
+    sp.scale.set(R * 2.55, R * 2.55, 1);
+    sp.userData.seed = seedStr;
+    sp.userData.size = R;
+    return sp;
+  }
+
+  // 链上快照 ↔ 引擎实时 的档位切换
+  function setPlanetLod(tg, lod) {
+    if (!tg || tg.kind !== 'world' || tg.lod === lod) return;
+    const live = lod === 'engine';
+    tg.lod = lod;
+    tg.chain.visible = !live;
+    tg.mesh.visible = live;
+    if (tg.clouds) tg.clouds.visible = live && engineState.online !== false;
+    if (tg.atmo) tg.atmo.visible = live;
+    if (tg.ringMesh) tg.ringMesh.visible = live;
+    if (live && !tg.lodAnnounced) {
+      tg.lodAnnounced = true;
+      toast(`已接入引擎数据库 · ${tg.name}`);
+      addEvent('接入', `${tg.name} 进入近距，切换为引擎实时渲染`);
+    }
+    if (lockId === tg.id) renderDetail(tg);
+  }
+  function updatePlanetLods() {
+    if (engineState.online !== true && !engineState.probing && Date.now() - engineState.checkedAt > 30000) probeEngine(false);
+    for (const tg of targets) {
+      if (tg.kind !== 'world') continue;
+      const d = camera.position.distanceTo(tg.group.position);
+      const enter = tg.r * 14, exit = tg.r * 19;
+      const want = tg.lod === 'engine' ? (d > exit ? 'chain' : 'engine') : (d < enter ? 'engine' : 'chain');
+      let real = want;
+      if (want === 'engine' && engineState.online === false) real = 'chain';
+      if (want === 'engine' && engineState.online === null) probeEngine(false);
+      if (real !== tg.lod) setPlanetLod(tg, real);
+    }
+    // 引擎掉线时，正在实时渲染的星体回落到链上快照
+    if (engineState.online === false) {
+      for (const tg of targets) {
+        if (tg.kind === 'world' && tg.lod === 'engine') setPlanetLod(tg, 'chain');
+      }
+    }
+  }
+
+  // ---------- 引擎在线探测 ----------
+  async function probeEngine(force) {
+    const now = Date.now();
+    if (!force && engineState.probing) return engineState.online;
+    if (!force && engineState.online !== null && now - engineState.checkedAt < 30000) return engineState.online;
+    engineState.probing = true;
+    const t0 = performance.now();
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3000);
+      const r = await fetch('/api/worlds?limit=1', { headers: authHeaders(false), signal: ctrl.signal });
+      clearTimeout(timer);
+      engineState.online = r.ok;
+      engineState.lastError = r.ok ? '' : 'HTTP ' + r.status;
+    } catch (err) {
+      engineState.online = false;
+      engineState.lastError = 'unreachable';
+    }
+    engineState.probing = false;
+    engineState.checkedAt = Date.now();
+    engineState.latency = Math.round(performance.now() - t0);
+    updateEngineBadge();
+    return engineState.online;
+  }
+  function updateEngineBadge() {
+    const el = $('engineBadge');
+    if (!el) return;
+    const on = engineState.online;
+    el.className = 'badge ' + (on === null ? 'wait' : on ? 'on' : 'off');
+    el.textContent = on === null ? '引擎 · 探测中' : on ? `引擎 · 在线 ${engineState.latency}ms` : '引擎 · 离线';
+    el.title = on === false ? `引擎离线，星体只显示链上快照（${engineState.lastError || 'unreachable'}）` : '引擎在线，靠近星体会接入实时渲染';
   }
 
   // ---------- 星空 / 星云 ----------
@@ -673,12 +852,21 @@
       }
       // 贴图按帧队列生成，避免一次性阻塞主线程（首屏先给基础色，随后逐颗细化）
       planetJobs.push({ mat, cloudMat, kind, seed: (w.world_id || w.name || 'w') + ':' + i });
-      // 大气
       const atmo = atmosphereMesh(R, look.atmo);
       group.add(atmo);
       // 行星环（气态巨行星）
       let ringMesh = null;
       if (look.ring) { ringMesh = planetRing(R, w.world_id || String(i)); group.add(ringMesh); }
+      // 默认先进入「链上快照」档位：远处只是一张上链图片，靠近且引擎在线才切到实时渲染
+      const chain = chainSprite(R, (w.world_id || w.name || 'w') + ':' + i);
+      chain.position.set(0, 0, 0);
+      mesh.visible = false;
+      if (clouds) clouds.visible = false;
+      atmo.visible = false;
+      if (ringMesh) ringMesh.visible = false;
+      group.add(chain);
+      // 贴图按帧队列生成，避免一次性阻塞主线程（首屏先给基础色，随后逐颗细化）
+      planetJobs.push({ mat, cloudMat, chain, kind, seed: (w.world_id || w.name || 'w') + ':' + i });
       scene.add(group);
       // 轨道参考线：细、暗，不再抢星球视觉
       const orbit = new THREE.Mesh(
@@ -693,7 +881,7 @@
       scene.add(label);
       const t = { id: 'w:' + w.world_id, kind: 'world', name: w.name, x, z, r: R, mesh, label, group,
                   clouds, atmo, atmoMat: atmo.material, ringMesh, spin: 0.05 + (hs % 40) / 900,
-                  planetKind: kind,
+                  planetKind: kind, chain, lod: 'chain', chainSeed: (w.world_id || w.name || 'w') + ':' + i,
                   data: w, isDefault, public: pub, discovered: true, baseY: 0 };
       targets.push(t); byId.set(t.id, t);
       mesh.userData.targetId = t.id;
@@ -770,6 +958,7 @@
     addEvent('系统', `3D 宇宙加载完成：${worldsArr.length} 星体 / ${targets.filter(t => t.kind === 'node').length} 空间站 / ${targets.filter(t => t.kind === 'file').length} 碎片`);
     toast('3D 宇宙已就绪');
     startPlanetPump();
+    probeEngine(true);
   }
   function addEdge(a, b, color, strong) {
     const mid = new THREE.Vector3((a.x + b.x) / 2 + (b.z - a.z) * 0.12, 12, (a.z + b.z) / 2 - (b.x - a.x) * 0.12);
@@ -924,6 +1113,7 @@
     shipGroup.position.set(ship.x, 2, ship.z);
     shipGroup.rotation.y = ship.heading;
     updateCamera(dt);
+    updatePlanetLods();
     // 星球缓慢自转（真实太空里行星不会呼吸缩放）/ 碎片旋转 / 空间站自转
     for (const tg of targets) {
       if (tg.kind === 'world') {
@@ -1103,7 +1293,10 @@
       <div class="kv"><span>坐标</span><b>${Math.round(t.x)} , ${Math.round(t.z)}</b></div>
       <div class="kv"><span>距我</span><b>${Math.round(dist2(ship, t))} u</b></div>
       ${t.kind === 'world' ? `<div class="kv"><span>world_id</span><b>${esc(d.world_id || '')}</b></div>
-        <div class="kv"><span>成员</span><b>${d.members ?? 0}</b></div>` : ''}
+        <div class="kv"><span>成员</span><b>${d.members ?? 0}</b></div>
+        <div class="kv"><span>数据来源</span><b>${t.lod === 'engine' ? '引擎实时渲染' : (engineState.online === false ? '仅链上快照（引擎离线）' : '链上快照 · 待接入')}</b></div>
+        <div class="kv"><span>链上块高</span><b>#${chainRecord(t.chainSeed).block}</b></div>
+        <div class="kv"><span>快照时间</span><b>${chainRecord(t.chainSeed).snapAt}</b></div>` : ''}
       ${t.kind === 'node' ? `<div class="kv"><span>endpoint</span><b>${esc(d.endpoint || '—')}</b></div>` : ''}
       ${t.kind === 'file' ? `<div class="kv"><span>file_id</span><b>${esc(d.id ?? '')}</b></div>` : ''}
       <div style="display:flex;gap:6px;margin-top:9px;flex-wrap:wrap">
@@ -1396,7 +1589,11 @@
     window.__uni3d.ready = true;
   })();
   // 暴露只读调试句柄，便于自动化验收
-  window.__uni3d = { ship, cam, targets: () => targets, enemies, stats: () => stats, missions: () => missions, save: saveState, lock: (id) => lockTarget(byId.get(id)), others: () => otherShips.size, frames: () => frameCount, elapsed: () => elapsed, interact, scan: doScan, warp: warpToLocked, fire, keys, scene, camera, planetTextures, planetRing, atmosphereMesh, PLANET_LOOK, THREE, debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; } };
+  window.__uni3d = { ship, cam, targets: () => targets, enemies, stats: () => stats, missions: () => missions, save: saveState, lock: (id) => lockTarget(byId.get(id)), others: () => otherShips.size, frames: () => frameCount, elapsed: () => elapsed, interact, scan: doScan, warp: warpToLocked, fire, keys, scene, camera, planetTextures, planetRing, atmosphereMesh, PLANET_LOOK, THREE, chainRecord,
+                 engine: () => ({ online: engineState.online, latency: engineState.latency, error: engineState.lastError }),
+                 forceEngine: (v) => { engineState.online = v; engineState.checkedAt = Date.now(); updateEngineBadge(); },
+                 lods: () => targets.filter(t => t.kind === 'world').map(t => t.name + '→' + t.lod),
+                 probe: (f) => probeEngine(f), debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; } };
 })();
 </script>
 </body>
