@@ -44,7 +44,8 @@ aside a:hover{background:#101d36;color:#fff}
 aside a.active{background:var(--nav-active);color:var(--nav-active-ink);font-weight:600;border-left-color:var(--primary)}
 aside .cnt{font-size:11px;color:var(--nav-muted);font-variant-numeric:tabular-nums}
 aside a.active .cnt{color:#a9c2ff}
-aside .ico{display:none;width:18px;text-align:center}
+aside .ico{display:none;width:18px;height:18px;flex:0 0 18px;stroke:currentColor;fill:none;
+  stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 aside a.active .ico{color:#8fb4ff}
 /* 收起态：只留图标（窄栏），再点一次 ⊕ 展开 */
 body.nav-mini aside{width:var(--nav-w-min);flex-basis:var(--nav-w-min);padding:12px 6px}
@@ -151,15 +152,15 @@ footer{position:fixed;bottom:0;left:0;right:0;background:#0b1324;color:#8b9bb8;b
 </header>
 <div class="layout">
   <aside id="nav">
-    <a data-view="home"><span class="ico">⌂</span><span class="lbl">首页</span> <span class="cnt" id="cnt-files"></span></a>
-    <a data-view="files"><span class="ico">▤</span><span class="lbl">文件</span> <span class="cnt" id="cnt-files2"></span></a>
-    <a data-view="search"><span class="ico">⌕</span><span class="lbl">搜索 / AI</span></a>
-    <a data-view="inbox"><span class="ico">✉</span><span class="lbl">收件箱</span> <span class="cnt" id="cnt-inbox"></span></a>
-    <a data-view="worlds"><span class="ico">◎</span><span class="lbl">世界</span> <span class="cnt" id="cnt-worlds"></span></a>
-    <a data-view="tickets"><span class="ico">⚑</span><span class="lbl">工单</span> <span class="cnt" id="cnt-tickets"></span></a>
-    <a data-view="compliance"><span class="ico">✓</span><span class="lbl">合规</span></a>
-    <a data-view="billing"><span class="ico">◫</span><span class="lbl">用量 / 计费</span></a>
-    <a data-view="settings"><span class="ico">⚙</span><span class="lbl">设置</span></a>
+    <a data-view="home"><svg class="ico" viewBox="0 0 24 24"><path d="M3 10.6 12 3.5l9 7.1"/><path d="M5.5 10v9.5h13V10"/></svg><span class="lbl">首页</span> <span class="cnt" id="cnt-files"></span></a>
+    <a data-view="files"><svg class="ico" viewBox="0 0 24 24"><rect x="3.2" y="4.5" width="17.6" height="15" rx="2"/><path d="M3.2 9.5h17.6M3.2 14.5h17.6"/></svg><span class="lbl">文件</span> <span class="cnt" id="cnt-files2"></span></a>
+    <a data-view="search"><svg class="ico" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.6"/><path d="M15.8 15.8 21 21"/></svg><span class="lbl">搜索 / AI</span></a>
+    <a data-view="inbox"><svg class="ico" viewBox="0 0 24 24"><path d="M3 12.5h5l1.6 3h4.8l1.6-3h5"/><path d="M5.4 5.5h13.2L21 12.5v6.5H3v-6.5z"/></svg><span class="lbl">收件箱</span> <span class="cnt" id="cnt-inbox"></span></a>
+    <a data-view="worlds"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M3.6 12h16.8"/><path d="M12 3.6c2.4 2.3 3.7 5.3 3.7 8.4s-1.3 6.1-3.7 8.4c-2.4-2.3-3.7-5.3-3.7-8.4S9.6 5.9 12 3.6z"/></svg><span class="lbl">世界</span> <span class="cnt" id="cnt-worlds"></span></a>
+    <a data-view="tickets"><svg class="ico" viewBox="0 0 24 24"><path d="M6.5 3.5v17"/><path d="M6.5 4.5h11l-1.6 4 1.6 4h-11z"/></svg><span class="lbl">工单</span> <span class="cnt" id="cnt-tickets"></span></a>
+    <a data-view="compliance"><svg class="ico" viewBox="0 0 24 24"><path d="M4.5 12.5 9.5 17.5 19.5 6.5"/></svg><span class="lbl">合规</span></a>
+    <a data-view="billing"><svg class="ico" viewBox="0 0 24 24"><rect x="3.2" y="5.5" width="17.6" height="13" rx="2"/><path d="M3.2 10h17.6"/><path d="M7 14.5h4"/></svg><span class="lbl">用量 / 计费</span></a>
+    <a data-view="settings"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.2v2.6M12 18.2v2.6M3.2 12h2.6M18.2 12h2.6M5.9 5.9l1.8 1.8M16.3 16.3l1.8 1.8M18.1 5.9l-1.8 1.8M7.7 16.3l-1.8 1.8"/></svg><span class="lbl">设置</span></a>
   </aside>
   <main id="main"><div class="card">加载中…</div></main>
 </div>

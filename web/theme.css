@@ -1,0 +1,62 @@
+/* AI Workbench 统一外壳主题（v5.1）
+ *
+ * 工作台(app.html)、状态页(status.html)、后台(admin.html)、登录页(login.html)
+ * 共用同一套设计令牌：深空蓝黑外壳 + 冷光蓝强调，无渐变遮罩、无投影。
+ * 页面自己的 <style> 先加载，本文件后加载，用于把配色与基础组件统一到一套。
+ * 只放"跨页一致"的东西，页面特有的布局不进这里。
+ */
+:root{
+  --bg:#f2f5fb; --card:#fff; --ink:#0b1428; --muted:#64748b; --line:#e3e9f5;
+  --primary:#2f6bff; --primary-soft:#eaf1ff; --ok:#10b981; --warn:#f59e0b; --bad:#ef4444;
+  --nav-bg:#0b1324; --nav-line:#1b2842; --nav-ink:#c3d0e8; --nav-muted:#7d8dab;
+  --nav-active:#13244a; --nav-active-ink:#8fb4ff;
+  --deep:#0b1324; --deep2:#0f1b31;
+}
+
+html{ -webkit-text-size-adjust:100% }
+body{
+  font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  color:var(--ink); font-size:14px; -webkit-font-smoothing:antialiased;
+}
+
+/* ---- 顶栏：所有二级页统一成深空蓝黑 ---- */
+header{background:var(--nav-bg);color:#fff;border-bottom:1px solid var(--nav-line);
+  box-shadow:inset 0 -2px 0 -1px rgba(47,107,255,.55)}
+header strong,header h1{color:#fff;letter-spacing:.3px}
+header a{color:#8fb4ff;text-decoration:none}
+header a:hover{color:#fff;text-decoration:underline}
+
+/* ---- 卡片 / 指标 / 表格 ---- */
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px}
+.card h2{font-size:12px;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);font-weight:600}
+.kpi{border:1px solid var(--line);border-radius:10px;background:#fff}
+.kpi .num{color:var(--primary);font-variant-numeric:tabular-nums}
+.kpi .lbl{color:var(--muted)}
+
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:#5b6b86;font-size:11.5px;font-weight:600;letter-spacing:.5px;text-transform:uppercase;background:#f7f9fe}
+tr:hover td{background:#f7faff}
+
+/* ---- 表单控件 ---- */
+input,textarea,select{border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font:inherit}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--primary)}
+button{font:inherit;border-radius:8px;cursor:pointer}
+
+/* ---- 状态点 / 标签 ---- */
+.dot,#status-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#4b5a76}
+.dot.ok,#status-dot.ok{background:var(--ok)}
+.dot.bad,#status-dot.bad{background:var(--bad)}
+.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;
+  border:1px solid var(--line);color:var(--muted);background:#f8fafc}
+
+/* ---- 代码块 ---- */
+pre{background:#0b1324;color:#dfe8f8;border-radius:10px;border:1px solid var(--nav-line)}
+code{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Consolas,monospace}
+.muted{color:var(--muted)}
+.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
+
+/* ---- 移动端：窄屏下顶栏换行不挤压 ---- */
+@media (max-width:640px){
+  header{flex-wrap:wrap;gap:8px}
+}
