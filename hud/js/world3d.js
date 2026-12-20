@@ -708,6 +708,10 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     if (!locked && running && !reading) showPause(true);
     crossEl.style.opacity = locked ? '1' : '.35';
   });
+  // 浏览器可能在 Esc 主动解锁后的冷却期内拒绝重新锁定
+  document.addEventListener('pointerlockerror', () => {
+    if (running && menuState === 'none') toast('鼠标未能锁定：点一下画面继续');
+  });
   document.addEventListener('mousemove', (e) => {
     if (!locked || paused || reading) return;
     const s = 0.0022 * cfg.sens;
