@@ -194,7 +194,7 @@
     <div class="srow"><b id="surfPlanet">—</b><span class="badge on" id="surfTier">地表</span></div>
     <div class="srow"><span class="k">高度</span><b id="surfAlt">—</b><span class="k">速度</span><b id="surfSpd">—</b></div>
     <div class="snote" id="surfTierNote">—</div>
-    <div class="snote">WASD 移动 · Shift 疾跑 · 空格 跳 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道</div>
+    <div class="snote" id="surfHint">WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道</div>
   </div>
 </div>
 <div class="flash" id="flash"></div>
@@ -1763,7 +1763,11 @@
   };
   addEventListener('keydown', e => {
     if (surface.active) {
-      if (e.code === 'Escape') { exitSurface(); e.preventDefault(); return; }
+      if (e.code === 'Escape') {
+        if (surface.driving) { toggleDrive(false); e.preventDefault(); return; }
+        exitSurface(); e.preventDefault(); return;
+      }
+      if (e.code === 'KeyF' && surface.mode === 'ground') { toggleDrive(); e.preventDefault(); return; }
       if (e.code === 'Space') { surface.jump = true; surface.grounded && (surface.vy = 5.4, surface.grounded = false); e.preventDefault(); return; }
       const sk = KEYMAP[e.code];
       if (sk) { keys.add(sk); e.preventDefault(); }
@@ -1909,11 +1913,11 @@
   // 单位：米。地面用极坐标地形（内圈 0.5–300m 细分、外圈 300–24km 等比），
   // 顶点按曲率 d²/2R 下压，所以地平线与远处沉降是真实星球几何，而不是贴图假象。
   const SURFACE_TIERS = {
-    low:  { key: 'low',  label: '低', ang: 96,  radial: 28, ring: 56, tex: 256,  buildings: 60,  trees: 180,
+    low:  { key: 'low',  label: '低', ang: 96,  radial: 28, ring: 56, tex: 256,  buildings: 130, trees: 260,
             clouds: 1, water: false, shadow: false, draw: 9000,  fog: 1 / 5200, desc: '低配：省电/集显，仅近景与少量建筑' },
-    mid:  { key: 'mid',  label: '中', ang: 128, radial: 36, ring: 72, tex: 512,  buildings: 170, trees: 420,
+    mid:  { key: 'mid',  label: '中', ang: 128, radial: 36, ring: 72, tex: 512,  buildings: 280, trees: 560,
             clouds: 2, water: true,  shadow: false, draw: 16000, fog: 1 / 7600, desc: '中配：地形起伏 + 水面 + 街区' },
-    high: { key: 'high', label: '高', ang: 160, radial: 44, ring: 92, tex: 1024, buildings: 320, trees: 900,
+    high: { key: 'high', label: '高', ang: 160, radial: 44, ring: 92, tex: 1024, buildings: 480, trees: 1100,
             clouds: 3, water: true,  shadow: true,  draw: 24000, fog: 1 / 9800, desc: '高配：全街区 + 树 + 阴影 + 远山' },
   };
   const SURFACE_ORDER = ['low', 'mid', 'high'];
@@ -1936,6 +1940,7 @@
     buildings: [], globe: null, globeAtmo: null, globeClouds: null, local: null,
     sky: null, water: null, clouds: [], sunLight: null, tierNote: '', frameMs: 0,
     walk: 4.2, run: 9.2, eye: 1.7, cityY: 9, cityR: 560,
+    driving: false, car: null, carMesh: null, traffic: [], trafficBody: null, trafficTop: null,
   };
   const CITY_ROAD_STEP = 120;
 
@@ -2233,24 +2238,35 @@
       cells.push([cx, cz]);
     }
     let bi = 0;
-    for (let i = 0; i < tier.buildings; i++) {
-      const cell = cells[Math.floor(srnd() * cells.length)] || [0, 0];
-      const hw = 6 + srnd() * 14, hd = 6 + srnd() * 14;
-      const h = 10 + Math.pow(srnd(), 1.6) * 62;
-      // 抖动上限保证楼体不压到道路（半格 60 − 路肩余量 16）
-      const jx = Math.max(0, CITY_ROAD_STEP * 0.5 - 16 - hw);
-      const jz = Math.max(0, CITY_ROAD_STEP * 0.5 - 16 - hd);
-      const x = cell[0] + (srnd() - 0.5) * 2 * jx;
-      const z = cell[1] + (srnd() - 0.5) * 2 * jz;
+    // 每个街区切成 3×3 的地块，每块最多一栋楼：楼与楼不重叠，也不会压到 60 m 网格上的道路
+    const spots = [];
+    for (const [cx, cz] of cells) {
+      for (const ox of [-18, 0, 18]) for (const oz of [-18, 0, 18]) {
+        spots.push([cx + ox, cz + oz]);
+      }
+    }
+    for (let i = spots.length - 1; i > 0; i--) {
+      const j = Math.floor(srnd() * (i + 1));
+      [spots[i], spots[j]] = [spots[j], spots[i]];
+    }
+    for (const [sx0, sz0] of spots) {
+      if (bi >= tier.buildings) break;
+      const hw = 4.5 + srnd() * 3.5, hd = 4.5 + srnd() * 3.5;
+      // 中心区更高（CBD），外圈矮一些
+      const dense = clamp(1 - Math.hypot(sx0, sz0) / surface.cityR, 0, 1);
+      const h = 9 + Math.pow(srnd(), 1.5) * (26 + dense * 62);
+      const x = sx0 + (srnd() - 0.5) * 3;
+      const z = sz0 + (srnd() - 0.5) * 3;
       // 出生点附近留空（0, 96 周围 46m）
-      if (Math.hypot(x - 0, z - 96) < 46) continue;
+      if (Math.hypot(x, z - 96) < 46) continue;
       const base = terrainBase(x, z);
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), srnd() > 0.85 ? Math.PI / 2 : 0);
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), srnd() > 0.86 ? Math.PI / 2 : 0);
       m.compose(new THREE.Vector3(x, base + h / 2, z), q, new THREE.Vector3(hw * 2, h, hd * 2));
       inst.setMatrixAt(bi, m);
       m.compose(new THREE.Vector3(x, base + h + 0.15, z), q, new THREE.Vector3(hw * 2 + 0.8, 0.4, hd * 2 + 0.8));
       roofs.setMatrixAt(bi, m);
       buildings.push({ x, z, hw, hd, h });
+      bi++;
     }
     inst.count = bi;
     roofs.count = bi;
@@ -2324,6 +2340,104 @@
     }
     return buildings;
   }
+
+  // ---------- 载具 ----------
+  function carMesh(colorHex) {
+    const g = new THREE.Group();
+    const paint = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.36, metalness: 0.08 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x8fa9bd, roughness: 0.35, metalness: 0.1,
+                                                   emissive: 0x2b3d4c, emissiveIntensity: 0.55 });
+    const tyre = new THREE.MeshStandardMaterial({ color: 0x14171b, roughness: 0.95 });
+    const head = new THREE.MeshStandardMaterial({ color: 0xfff6dc, emissive: 0xffe9b0, emissiveIntensity: 1.2 });
+    const tail = new THREE.MeshStandardMaterial({ color: 0x7a1420, emissive: 0xc0202e, emissiveIntensity: 1.1 });
+    const trim = new THREE.MeshStandardMaterial({ color: 0x22272e, roughness: 0.8 });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.68, 4.4), paint);
+    body.position.y = 0.72; g.add(body);
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.22, 4.0), trim);
+    skirt.position.y = 0.4; g.add(skirt);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.46, 1.95), glass);
+    cab.position.set(0, 1.26, -0.12); g.add(cab);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.12, 1.86), paint);
+    roof.position.set(0, 1.55, -0.12); g.add(roof);
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.14, 1.2), paint);
+    hood.position.set(0, 1.1, 1.5); g.add(hood);
+    const trunk = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.14, 0.9), paint);
+    trunk.position.set(0, 1.1, -1.7); g.add(trunk);
+
+    const wGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12);
+    for (const [wx, wz] of [[-0.9, 1.35], [0.9, 1.35], [-0.9, -1.4], [0.9, -1.4]]) {
+      const w = new THREE.Mesh(wGeo, tyre);
+      w.rotation.z = Math.PI / 2;
+      w.position.set(wx, 0.36, wz);
+      g.add(w);
+    }
+    // 车头朝 -Z（与 yaw=0 的前进方向一致）
+    for (const lx of [-0.62, 0.62]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.08), head);
+      hl.position.set(lx, 0.82, -2.21); g.add(hl);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.08), tail);
+      tl.position.set(lx, 0.84, 2.21); g.add(tl);
+    }
+    return g;
+  }
+
+  // 车流：沿道路格网循环行驶的实例化车体（只有车身 + 车顶，够看且省算力）
+  function buildTraffic(tier, group) {
+    const n = { low: 14, mid: 32, high: 54 }[tier.key] || 14;
+    const bodyGeo = new THREE.BoxGeometry(1.9, 0.8, 4.4);
+    const topGeo = new THREE.BoxGeometry(1.6, 0.55, 2.1);
+    const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.4 });
+    const topMat = new THREE.MeshStandardMaterial({ color: 0x18222e, roughness: 0.25, metalness: 0.5 });
+    const body = new THREE.InstancedMesh(bodyGeo, bodyMat, n);
+    const top = new THREE.InstancedMesh(topGeo, topMat, n);
+    body.frustumCulled = false; top.frustumCulled = false;
+    const palette = [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x1f2937, 0xb98a2a, 0x2f7d5a];
+    const col = new THREE.Color();
+    const roads = [-3, -2, -1, 0, 1, 2, 3];
+    surface.traffic = [];
+    for (let i = 0; i < n; i++) {
+      const alongZ = srnd() < 0.5;
+      const road = roads[Math.floor(srnd() * roads.length)] * CITY_ROAD_STEP;
+      const dir = srnd() < 0.5 ? 1 : -1;
+      // 右侧通行：沿 +Z 走右车道 = x 偏 +3.5
+      const lane = (alongZ ? (dir > 0 ? 3.5 : -3.5) : (dir > 0 ? -3.5 : 3.5));
+      surface.traffic.push({
+        alongZ, road, lane, dir,
+        t: (srnd() - 0.5) * 2 * surface.cityR * 0.92,
+        v: 9 + srnd() * 8,
+      });
+      body.setColorAt(i, col.setHex(palette[Math.floor(srnd() * palette.length)]));
+    }
+    if (body.instanceColor) body.instanceColor.needsUpdate = true;
+    group.add(body); group.add(top);
+    surface.trafficBody = body; surface.trafficTop = top;
+  }
+
+  function stepTraffic(dt) {
+    const body = surface.trafficBody, top = surface.trafficTop;
+    if (!body) return;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v3 = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    const lim = surface.cityR * 0.95;
+    for (let i = 0; i < surface.traffic.length; i++) {
+      const c = surface.traffic[i];
+      c.t += c.v * c.dir * dt;
+      if (c.t > lim) c.t = -lim;
+      if (c.t < -lim) c.t = lim;
+      const x = c.alongZ ? c.road + c.lane : c.t;
+      const z = c.alongZ ? c.t : c.road + c.lane;
+      const yaw = c.alongZ ? (c.dir > 0 ? Math.PI : 0) : (c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      const y = groundY(x, z) + 0.42;
+      m.compose(v3.set(x, y, z), q, one);
+      body.setMatrixAt(i, m);
+      m.compose(v3.set(x, y + 0.66, z), q, one);
+      top.setMatrixAt(i, m);
+    }
+    body.instanceMatrix.needsUpdate = true;
+    top.instanceMatrix.needsUpdate = true;
+  }
+
 
   function buildSurfaceScene(t, tier) {
     const kind = (t.planetKind && SURFACE_KINDS[t.planetKind]) ? t.planetKind : 'earth';
@@ -2410,6 +2524,12 @@
     surface.water = (tier.water && look.water) ? buildWater(tier, 0x1b4f7a) : null;
     if (surface.water) local.add(surface.water);
     surface.buildings = buildCity(tier, kind, look, local);
+    buildTraffic(tier, local);
+    // 玩家载具：停在右侧车道，走到旁边按 F 上车
+    surface.car = { x: 3.6, z: 90, yaw: 0, v: 0, steer: 0 };
+    surface.carMesh = carMesh(0x2f6bff);
+    surface.carMesh.position.set(surface.car.x, groundY(surface.car.x, surface.car.z), surface.car.z);
+    local.add(surface.carMesh);
     // 云层（地面仰望）
     for (let i = 0; i < tier.clouds; i++) {
       const cTex = cloudTexture(tier.tex >= 512 ? 256 : 128, 1234 + i * 77);
@@ -2481,6 +2601,33 @@
     } catch (_) {}
   }
 
+  function toggleDrive(on) {
+    if (!surface.active || surface.mode !== 'ground' || !surface.car) return;
+    const want = (on === undefined) ? !surface.driving : !!on;
+    if (want === surface.driving) return;
+    if (want) {
+      const gap = Math.hypot(surface.car.x - surface.px, surface.car.z - surface.pz);
+      if (gap > 9) { toast('走到车旁再按 F 上车'); return; }
+      surface.driving = true;
+      surface.car.v = 0;
+      surface.px = surface.car.x; surface.pz = surface.car.z;
+      keys.clear();
+      addEvent('载具', '已上车 · WASD 驾驶');
+    } else {
+      surface.driving = false;
+      surface.car.v = 0;
+      const lx = Math.cos(surface.car.yaw), lz = -Math.sin(surface.car.yaw);
+      surface.px = surface.car.x + lx * 2.6;
+      surface.pz = surface.car.z + lz * 2.6;
+      surface.py = groundY(surface.px, surface.pz) + surface.eye;
+      keys.clear();
+    }
+    const hint = $('surfHint');
+    if (hint) hint.textContent = surface.driving
+      ? 'WASD 驾驶 · Shift 加速 · 空格/↓ 刹车 · F 下车 · Esc 回轨道'
+      : 'WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道';
+  }
+
   function exitSurface() {
     if (!surface.active) return;
     surface.active = false;
@@ -2501,6 +2648,8 @@
     }
     surface.scene = null; surface.camera = null; surface.local = null; surface.globe = null;
     surface.clouds = []; surface.buildings = [];
+    surface.driving = false; surface.car = null; surface.carMesh = null;
+    surface.traffic = []; surface.trafficBody = null; surface.trafficTop = null;
     addEvent('离地', '返回轨道视角');
     toast('已返回轨道视角');
   }
@@ -2509,9 +2658,19 @@
     const c = surface.camera;
     if (!c) return;
     if (surface.mode === 'ground') {
-      c.position.set(surface.px, surface.py, surface.pz);
-      c.rotation.set(surface.pitch, surface.yaw, 0, 'YXZ');
-      c.fov = keys.has('boost') ? 74 : 68;
+      if (surface.driving && surface.car) {
+        const car = surface.car;
+        const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw);
+        const back = 8.6 + Math.min(7, Math.abs(car.v) * 0.14);
+        const gy = groundY(car.x, car.z);
+        c.position.set(car.x - fx * back, gy + 3.3, car.z - fz * back);
+        c.lookAt(car.x + fx * 8, gy + 1.15, car.z + fz * 8);
+        c.fov = 64 + Math.min(13, Math.abs(car.v) * 0.42);
+      } else {
+        c.position.set(surface.px, surface.py, surface.pz);
+        c.rotation.set(surface.pitch, surface.yaw, 0, 'YXZ');
+        c.fov = keys.has('boost') ? 74 : 68;
+      }
       // 地面段收紧深度范围：否则 near/far 跨 8e6 时，3cm 的路面会被地形 z-fighting 吃掉
       c.near = 0.3;
       c.far = Math.max(40000, surface.tier.draw * 2);
@@ -2542,6 +2701,57 @@
       }
     }
     return [nx, nz];
+  }
+
+  function collideRadius(nx, nz, rad) {
+    for (const b of surface.buildings) {
+      const dx = nx - b.x, dz = nz - b.z;
+      const ex = b.hw + rad, ez = b.hd + rad;
+      if (Math.abs(dx) < ex && Math.abs(dz) < ez) {
+        const ox = ex - Math.abs(dx), oz = ez - Math.abs(dz);
+        if (ox < oz) nx = b.x + Math.sign(dx || 1) * ex;
+        else nz = b.z + Math.sign(dz || 1) * ez;
+      }
+    }
+    return [nx, nz];
+  }
+
+  // 载具街机物理：油门/刹车/转向随车速变化，撞楼则回弹
+  function stepCar(dt) {
+    const car = surface.car;
+    if (!car) return;
+    const th = keys.has('up') ? 1 : 0;
+    const br = keys.has('down') ? 1 : 0;
+    const st = (keys.has('left') ? 1 : 0) - (keys.has('right') ? 1 : 0);
+    const boost = keys.has('boost') ? 1 : 0;
+    const maxV = 30 + boost * 14;
+
+    if (th) car.v += 8 * (0.6 + 0.4 * boost) * dt;
+    if (br) car.v -= (car.v > 0.8 ? 14 : 5) * dt;
+    car.v -= car.v * Math.abs(car.v) * 0.0016 * dt;          // 风阻
+    car.v -= Math.sign(car.v) * 1.2 * dt;                    // 滚阻
+    if (!th && !br) car.v *= Math.max(0, 1 - 0.5 * dt);      // 松踏板自然减速
+    car.v = clamp(car.v, -9, maxV);
+    if (Math.abs(car.v) < 0.05) car.v = 0;
+
+    const yawRate = st * 1.55 * clamp(Math.abs(car.v) / 6, 0, 1) * (car.v < 0 ? -1 : 1);
+    car.yaw += yawRate * dt;
+
+    const nx = car.x + (-Math.sin(car.yaw)) * car.v * dt;
+    const nz = car.z + (-Math.cos(car.yaw)) * car.v * dt;
+    const [cx, cz] = collideRadius(nx, nz, 1.1);
+    if (Math.abs(cx - nx) > 1e-4 || Math.abs(cz - nz) > 1e-4) car.v *= -0.22;   // 撞墙回弹
+    const r = Math.hypot(cx, cz), lim = surface.cityR + 60;
+    car.x = r > lim ? cx * lim / r : cx;
+    car.z = r > lim ? cz * lim / r : cz;
+    if (r > lim) car.v = 0;
+
+    surface.px = car.x; surface.pz = car.z; surface.py = groundY(car.x, car.z) + surface.eye;
+    surface.yaw = car.yaw;
+    if (surface.carMesh) {
+      surface.carMesh.position.set(car.x, groundY(car.x, car.z), car.z);
+      surface.carMesh.rotation.y = car.yaw;
+    }
   }
 
   function stepSurface(dt) {
@@ -2597,6 +2807,9 @@
     }
     if (surface.mode !== 'ground') return;
 
+    if (surface.driving) { stepCar(dt); applySurfaceCamera(); stepTraffic(dt); return; }
+    stepTraffic(dt);
+
     // 第一人称移动：视角朝向 + 侧移，Shift 疾跑，空格跳
     let f = 0, s = 0;
     if (keys.has('up')) f += 1;
@@ -2640,7 +2853,10 @@
     $('surfAlt').textContent = ground
       ? `海拔 ${(surface.py - surface.cityY).toFixed(1)} m`
       : surface.alt > 1000 ? `${(surface.alt / 1000).toFixed(1)} km` : `${surface.alt.toFixed(0)} m`;
-    const spd = ground ? (keys.has('boost') ? surface.run : surface.walk) * (keys.has('up') ? 1 : 0) : 0;
+    const spd = ground
+      ? (surface.driving && surface.car ? Math.abs(surface.car.v)
+        : (keys.has('boost') ? surface.run : surface.walk) * (keys.has('up') ? 1 : 0))
+      : 0;
     $('surfSpd').textContent = ground ? `${(spd * 3.6).toFixed(0)} km/h` : `下落 ${(surface.alt / 1000).toFixed(0)} km`;
     $('surfTierNote').textContent = `${surface.tierNote} · 星体算力 ${t.load ? t.load.tris.toLocaleString('en-US') + ' 面' : '—'} · 设备 ${deviceTier()} 档`;
   }
@@ -2665,7 +2881,10 @@
                  enterSurface, exitSurface, surfScene: () => surface.scene,
                  setSurfaceTier: (k) => { surface.tierOverride = (k && SURFACE_TIERS[k]) ? k : null; },
                  freezeAlt: (a) => { surface.frozenAlt = (a == null ? null : a); },
-                 view: (p, y) => { if (p != null) surface.pitch = p; if (y != null) surface.yaw = y; }, surface: () => ({ active: surface.active, mode: surface.mode, tier: surface.tier && surface.tier.key, alt: surface.alt, px: surface.px, py: surface.py, pz: surface.pz, grounded: surface.grounded, buildings: surface.buildings.length, deviceTier: deviceTier(), planetTier: surface.planet ? planetTier(surface.planet) : null }),
+                 view: (p, y) => { if (p != null) surface.pitch = p; if (y != null) surface.yaw = y; },
+                 driving: () => surface.driving,
+                 drive: (on) => { if (on && surface.car) { surface.px = surface.car.x; surface.pz = surface.car.z; } toggleDrive(on); },
+                 car: () => (surface.car ? { x: +surface.car.x.toFixed(1), z: +surface.car.z.toFixed(1), yaw: +surface.car.yaw.toFixed(2), v: +surface.car.v.toFixed(2), driving: surface.driving, traffic: surface.traffic.length } : null), surface: () => ({ active: surface.active, mode: surface.mode, tier: surface.tier && surface.tier.key, alt: surface.alt, px: surface.px, py: surface.py, pz: surface.pz, grounded: surface.grounded, buildings: surface.buildings.length, deviceTier: deviceTier(), planetTier: surface.planet ? planetTier(surface.planet) : null }),
                  forceEngine: (v) => { engineState.online = v; engineState.checkedAt = Date.now(); updateEngineBadge(); },
                  lods: () => targets.filter(t => t.kind === 'world').map(t => t.name + '→' + t.lod),
                  probe: (f) => probeEngine(f), debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; } };
