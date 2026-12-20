@@ -2079,8 +2079,8 @@
         const u = x / res, v = y / res;
         const big = fbm(n1, u * 4, v * 4, 0.7, 4);
         const fine = fbm(n2, u * 22, v * 22, 0.6, 3);
-        const b = 0.80 + 0.16 * big + 0.10 * (fine - 0.5) * 2;
-        const tint = (big - 0.5) * 0.10;
+        const b = 0.90 + 0.07 * big + 0.05 * (fine - 0.5) * 2;
+        const tint = (big - 0.5) * 0.06;
         const i = (y * res + x) * 4;
         img.data[i] = Math.round(clamp(b - tint * 0.6, 0, 1) * 255);
         img.data[i + 1] = Math.round(clamp(b + tint * 0.5, 0, 1) * 255);
@@ -2149,7 +2149,20 @@
         const hN = clamp((base - surface.cityY) / 2400 + 0.30, 0, 1);
         const c = ramp(look.ground, hN);
         const shade = 0.86 + 0.14 * clamp(1 - r / (r1 || 1), 0, 1);
-        col[k * 3] = c[0] / 255 * shade; col[k * 3 + 1] = c[1] / 255 * shade; col[k * 3 + 2] = c[2] / 255 * shade;
+        // 大尺度植被色差：森林/干草地成片交替，中高度才不会是一整块纯绿
+        const biome = surface.planet && surface.planet._nA ? fbm(surface.planet._nA, x * 0.00028, 7.5, z * 0.00028, 3) : 0.5;
+        const warm = clamp((biome - 0.45) * 1.6, -1, 1);        // >0 偏干草，<0 偏深林
+        const bi = 1 + warm * 0.10;
+        let cr = c[0] / 255 * shade * bi;
+        let cg = c[1] / 255 * shade * (1 + warm * 0.03);
+        let cb = c[2] / 255 * shade * (1 - warm * 0.12);
+        // 雪线：山体抬到 900 m 以上开始积雪，高空看才有一圈白顶
+        const snow = clamp((base - surface.cityY - 900) / 620, 0, 1);
+        if (snow > 0) {
+          const sn = snow * snow;
+          cr = lerp(cr, 0.92, sn); cg = lerp(cg, 0.94, sn); cb = lerp(cb, 0.96, sn);
+        }
+        col[k * 3] = cr; col[k * 3 + 1] = cg; col[k * 3 + 2] = cb;
         k++;
       }
     }
@@ -3269,7 +3282,8 @@
                  probe: (f) => probeEngine(f), debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; },
                  groundProbe: (pts) => pts.map(([x, z]) => +groundY(x, z).toFixed(1)),
                  outerRoads: () => (surface.outerRoads ? { v: surface.outerRoads.geometry.attributes.position.count, i: surface.outerRoads.geometry.index.count, vis: surface.outerRoads.visible, y: surface.outerRoads.position.y } : null),
-                 sprawl: () => (surface.sprawl ? surface.sprawl.count : null) };
+                 sprawl: () => (surface.sprawl ? surface.sprawl.count : null),
+                 hide: (name, v) => { const m = surface[name]; if (m) m.visible = (v !== false); return !!m; } };
 })();
 </script>
 </body>
