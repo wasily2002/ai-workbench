@@ -134,6 +134,19 @@
   #reader .rnav button{background:#101c33;border:1px solid #2b3d5f;color:#cfe0ff;border-radius:9px;
     padding:8px 16px;font:inherit;cursor:pointer}
   #reader .rnav button:hover{border-color:var(--primary);color:#fff}
+  /* 拖动翻页：手指光标 + 页角提示 */
+  #reader.on #book{cursor:none;touch-action:none;user-select:none;-webkit-user-select:none}
+  #hand{position:fixed;left:0;top:0;width:76px;height:86px;pointer-events:none;z-index:60;opacity:0;
+    transition:opacity .16s ease, transform .06s linear;will-change:transform;
+    filter:drop-shadow(0 8px 12px rgba(0,0,0,.45))}
+  #hand.on{opacity:.96}
+  #hand svg{width:100%;height:100%;display:block}
+  #hand.grab{filter:drop-shadow(0 4px 6px rgba(0,0,0,.5))}
+  .grab-tip{position:absolute;bottom:12px;font-size:11.5px;color:#7d8fb0;letter-spacing:.3px;
+    opacity:0;transition:opacity .2s}
+  #book:hover .grab-tip{opacity:1}
+  .grab-tip.l{left:16px}
+  .grab-tip.r{right:16px}
 
   .wtoast{position:fixed;left:50%;bottom:52px;transform:translateX(-50%);z-index:50;
     background:#0d1830;border:1px solid #2b3d5f;border-left:3px solid var(--primary);
@@ -270,6 +283,8 @@
       <div class="page left" id="page-left"></div>
       <div class="page right" id="page-right"></div>
       <div class="spine"></div>
+      <div class="grab-tip l">拖动翻回上一开</div>
+      <div class="grab-tip r">拖动翻到下一开</div>
     </div>
     <div class="rnav">
       <button id="read-prev">← 上一页</button>
@@ -277,6 +292,17 @@
       <button id="read-next">下一页 →</button>
     </div>
   </div>
+</div>
+
+<!-- 翻页的手 -->
+<div id="hand" aria-hidden="true">
+  <svg viewBox="0 0 120 132" xmlns="http://www.w3.org/2000/svg">
+    <g fill="#f6ecdc" stroke="#a89277" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M38 122c-9-4-15-11-18-20L13 78c-2-6 1-10 6-11 4-1 7 1 9 5l5 9V40c0-5 3-8 7-8s7 3 7 8v26l2-1V26c0-5 3-8 7-8s7 3 7 8v39l2-1V32c0-5 3-8 7-8s7 3 7 8v37l2-1V46c0-5 3-8 7-8s7 3 7 8v42c0 14-5 25-15 32-6 4-13 6-20 5z"/>
+      <path d="M30 66c4-3 10-2 13 2" fill="none"/>
+      <path d="M32 88c6-3 13-2 18 3" fill="none" opacity=".55"/>
+    </g>
+  </svg>
 </div>
 
 <script src="/static/vendor/three.min.js"></script>

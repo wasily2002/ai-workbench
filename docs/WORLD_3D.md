@@ -72,6 +72,14 @@
 - 翻页用 `requestAnimationFrame` 手工补间（`rotateY` 0→-180°，560ms，ease-in-out），不依赖 CSS transition——某些合成器环境会直接跳到终点，实测会"瞬翻"。
 - 翻页时叠加一层纸面明暗遮罩（`sin(π·p)`），并有双峰包络的纸质翻页声（WebAudio 带通噪声 + 双峰增益）。
 
+### 鼠标拖动翻页 + 手部动作
+
+- 在页面**下半部分**按下左键即可抓住纸页：右半页向左拖 = 往后翻，左半页向右拖 = 往前翻（上半页留给选正文，不抓）。
+- 纸页跟手实时转：`p = 位移 / (0.52 × 书宽)`，`leafAt(leaf, dir, p)` 直接把 `rotateY` 设到 `-180·p`，明暗遮罩同步 `sin(π·p)·0.45`；松手时 `p ≥ 0.3` 就接着补间到 1 并落页，否则回弹到 0 并 `renderSpread(false)` 还原。
+- 拖动时先把**翻过去后该露出的那页**用 `prerenderUnder(dir)` 垫在下面，所以纸页抬起来就能看到新页，不会出现空白块；拖动中 `#book` 关闭文字选区（`user-select:none` + `pointerdown.preventDefault()`）。
+- 手部动作是一个跟着鼠标走的 SVG 手（`#hand`，`pointer-events:none`）：进入阅读器淡入，抓住纸页时旋转 -14°、放大 1.1 并加阴影，松手复原；`#reader.on #book` 隐藏系统光标，交互时只剩这只手。
+- 键盘 `←` `→` / `A` `D`、底部「上一页 / 下一页」走同一套 `buildLeaf → prerenderUnder → animateLeaf → commitLeaf`，拖动与按钮共用状态机，`reader.busy` 互斥。
+
 ## 四、声音（全部实时合成，无音频素材）
 
 `Audio` 对象基于 WebAudio：`step(run)` 脚步（带通噪声 900/1200Hz）、`jump()` 240→420Hz、`land()` 380Hz 低通噪声、`pick()` 三角波双音、`drop()` 420→200Hz、`page(dir)` 翻页、`click()` 界面点击。音量由设置里的 0–1 滑杆控制。

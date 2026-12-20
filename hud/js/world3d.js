@@ -912,7 +912,7 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     const total = Math.max(1, reader.pages.length * 2 - 1);
     if (withHeader) {
       $('read-title').textContent = reader.data ? reader.data.title : '';
-      $('read-meta').textContent = `第 ${reader.idx + 1} / ${Math.max(1, reader.pages.length)} 开 · ← → 翻页 · Esc 合上`;
+      $('read-meta').textContent = `第 ${reader.idx + 1} / ${Math.max(1, reader.pages.length)} 开 · 拖动页角翻页 · ← → · Esc 合上`;
     }
     $('page-left').innerHTML = pageHtml(sp.left, reader.idx * 2, total);
     $('page-right').innerHTML = pageHtml(sp.right, reader.idx * 2 + 1, total);
@@ -936,47 +936,71 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     Audio.click();
   }
 
-  async function turn(dir) {
-    if (reader.busy) return;
+  // 造一页可翻的“纸”：正面是翻走的页，背面是翻过来的页
+  function buildLeaf(dir) {
     const nextIdx = reader.idx + dir;
-    if (nextIdx < 0 || nextIdx >= reader.pages.length) return;
-    reader.busy = true;
     const cur = reader.pages[reader.idx];
     const nxt = reader.pages[nextIdx];
     const total = Math.max(1, reader.pages.length * 2 - 1);
     const leaf = document.createElement('div');
     leaf.className = 'leaf ' + (dir > 0 ? 'next' : 'prev');
-    // 正面：翻走的那一页；背面：翻过来的新一页
     const front = dir > 0 ? pageHtml(cur.right, reader.idx * 2 + 1, total)
       : pageHtml(cur.left, reader.idx * 2, total);
     const back = dir > 0 ? pageHtml(nxt.left, nextIdx * 2, total)
       : pageHtml(nxt.right, nextIdx * 2 + 1, total);
     leaf.innerHTML = `<div class="face front">${front}</div><div class="face back">${back}</div>
       <div class="leaf-shade"></div>`;
-    $('book').appendChild(leaf);
-    // 用 rAF 手工补间（不依赖 CSS transition：某些环境下合成器会直接跳到终点）
-    const DUR = 560;
     leaf.style.transition = 'none';
     leaf.style.transform = `rotateY(${dir > 0 ? 0 : -180}deg)`;
-    Audio.page(dir);
-    const t0 = performance.now();
-    await new Promise((done) => {
+    $('book').appendChild(leaf);
+    return leaf;
+  }
+
+  function leafAt(leaf, dir, p) {
+    const ang = dir > 0 ? -180 * p : -180 + 180 * p;
+    leaf.style.transform = `rotateY(${ang}deg)`;
+    const s = leaf.querySelector('.leaf-shade');
+    if (s) s.style.opacity = String(Math.sin(Math.PI * Math.min(1, p)) * 0.45);
+  }
+
+  // 翻页时先把目标页垫在下面，叶子盖住它，松手前就能看到新页
+  function prerenderUnder(dir) {
+    const nxt = reader.pages[reader.idx + dir];
+    if (!nxt) return;
+    const total = Math.max(1, reader.pages.length * 2 - 1);
+    if (dir > 0) $('page-right').innerHTML = pageHtml(nxt.right, (reader.idx + dir) * 2 + 1, total);
+    else $('page-left').innerHTML = pageHtml(nxt.left, (reader.idx + dir) * 2, total);
+  }
+
+  function commitLeaf(leaf, dir) {
+    reader.idx += dir;
+    renderSpread(true);
+    leaf.remove();
+  }
+
+  function animateLeaf(leaf, dir, from, to, dur) {
+    return new Promise((done) => {
+      const t0 = performance.now();
       const ease = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
       const step = () => {
-        const p = Math.min(1, (performance.now() - t0) / DUR);
-        const ang = dir > 0 ? -180 * ease(p) : -180 + 180 * ease(p);
-        leaf.style.transform = `rotateY(${ang}deg)`;
-        // 纸张翻起时的明暗：越接近垂直越暗
-        const shade = Math.sin(Math.PI * p) * 0.45;
-        const s = leaf.querySelector('.leaf-shade');
-        if (s) s.style.opacity = String(shade);
+        const p = Math.min(1, (performance.now() - t0) / dur);
+        leafAt(leaf, dir, from + (to - from) * ease(p));
         if (p < 1) requestAnimationFrame(step); else done();
       };
       requestAnimationFrame(step);
     });
-    reader.idx = nextIdx;
-    renderSpread(true);
-    leaf.remove();
+  }
+
+  async function turn(dir) {
+    if (reader.busy) return;
+    const nextIdx = reader.idx + dir;
+    if (nextIdx < 0 || nextIdx >= reader.pages.length) return;
+    reader.busy = true;
+    const leaf = buildLeaf(dir);
+    prerenderUnder(dir);
+    Audio.page(dir);
+    await animateLeaf(leaf, dir, 0, 1, 560);
+    commitLeaf(leaf, dir);
     reader.busy = false;
   }
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -984,6 +1008,68 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
   $('read-prev').onclick = () => turn(-1);
   $('read-next').onclick = () => turn(1);
   $('read-close').onclick = () => closeReader();
+
+  // ------------------------------------------------- 拖动翻页（带手部动作）
+  const handEl = $('hand');
+  const drag = { on: false, dir: 0, leaf: null, x0: 0, p: 0, cover: null };
+
+  function moveHand(x, y) {
+    handEl.style.transform = `translate(${x - 14}px, ${y - 10}px) rotate(${drag.on ? -14 : -6}deg) scale(${drag.on ? 1.1 : 1})`;
+  }
+  function showHand(on) { handEl.classList.toggle('on', !!on); }
+
+  $('book').addEventListener('pointerdown', (e) => {
+    if (reader.busy || !reading) return;
+    e.preventDefault();   // 拖的是纸，不要触发文字选区
+    const r = $('book').getBoundingClientRect();
+    const fy = (e.clientY - r.top) / r.height;
+    const fx = (e.clientX - r.left) / r.width;
+    if (fy < 0.45) return;                      // 上半页不抓，避免误触正文
+    const dir = fx > 0.5 ? 1 : -1;
+    if (reader.idx + dir < 0 || reader.idx + dir >= reader.pages.length) return;
+    drag.on = true; drag.dir = dir; drag.x0 = e.clientX; drag.p = 0;
+    drag.leaf = buildLeaf(dir);
+    prerenderUnder(dir);   // 被翻走的页下面先垫上新页，避免出现空白块
+    reader.busy = true;
+    leafAt(drag.leaf, dir, 0);
+    $('book').setPointerCapture(e.pointerId);
+    showHand(true); handEl.classList.add('grab');
+    moveHand(e.clientX, e.clientY);
+    Audio.click();
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!reading) return;
+    moveHand(e.clientX, e.clientY);
+    if (!drag.on || !drag.leaf) return;
+    const r = $('book').getBoundingClientRect();
+    const span = Math.max(160, r.width * 0.52);
+    const raw = drag.dir > 0 ? (drag.x0 - e.clientX) : (e.clientX - drag.x0);
+    drag.p = Math.max(0, Math.min(1, raw / span));
+    leafAt(drag.leaf, drag.dir, drag.p);
+  });
+
+  async function endDrag() {
+    if (!drag.on) return;
+    const { leaf, dir, p } = drag;
+    drag.on = false; drag.leaf = null; drag.p = 0;
+    handEl.classList.remove('grab');
+    if (p >= 0.3) {
+      Audio.page(dir);
+      await animateLeaf(leaf, dir, p, 1, 180 + (1 - p) * 260);
+      commitLeaf(leaf, dir);
+    } else {
+      await animateLeaf(leaf, dir, p, 0, 160 + p * 200);
+      leaf.remove();
+      renderSpread(false);   // 取消：还原成当前这一开
+    }
+    reader.busy = false;
+  }
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+
+  $('reader').addEventListener('pointerleave', () => { if (!drag.on) showHand(false); });
+  $('reader').addEventListener('pointerenter', () => { if (reading) showHand(true); });
 
   window.addEventListener('keydown', (e) => {
     if (!reading) return;
