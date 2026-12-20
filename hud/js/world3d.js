@@ -18,7 +18,7 @@
     keys: {
       forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD',
       jump: 'Space', crouch: 'KeyC', sprint: 'ShiftLeft',
-      interact: 'KeyE', drop: 'KeyF', settings: 'Escape',
+      interact: 'KeyE', drop: 'KeyF', settings: 'Escape', view: 'KeyV',
     },
     sens: 1.0,          // 鼠标灵敏度倍数
     fov: 78,            // 视野
@@ -26,11 +26,12 @@
     shadows: true,      // 阴影
     volume: 0.7,        // 音量
     invertY: false,
+    view: 'first',      // first | third（第一人称 / 第三人称）
   };
   const KEY_LABELS = {
     forward: '前进', back: '后退', left: '左移', right: '右移', jump: '跳跃',
     crouch: '蹲下（按住）', sprint: '奔跑（按住）', interact: '交互 / 拿起',
-    drop: '放下 / 放回', settings: '设置 / 暂停',
+    drop: '放下 / 放回', settings: '设置 / 暂停', view: '切换视角',
   };
   const SKEY = 'wb_world_settings';
   let cfg = loadSettings();
@@ -694,6 +695,11 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
       if (active() && held) putBack();
       return;
     }
+    if (!e.repeat && e.code === cfg.keys.view) {
+      e.preventDefault();
+      toggleView();
+      return;
+    }
     if ([cfg.keys.jump, cfg.keys.crouch].includes(e.code)) e.preventDefault();
   });
   window.addEventListener('keyup', (e) => { keys[e.code] = false; });
@@ -727,9 +733,17 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
   let held = null;      // {data, mesh(手持)}
   let reading = false;
 
+  // 交互射线统一从玩家眼位发出（第三人称相机在后，用相机射线会先打到后脑/墙面）
+  function eyeRay() {
+    const cp = Math.cos(player.pitch);
+    ray.ray.origin.set(player.pos.x, player.pos.y + player.eye, player.pos.z);
+    ray.ray.direction.set(-Math.sin(player.yaw) * cp, Math.sin(player.pitch), -Math.cos(player.yaw) * cp).normalize();
+    return ray;
+  }
+
   function updateHover() {
     if (!active()) { setHint(''); hovered = null; return; }
-    ray.setFromCamera({ x: 0, y: 0 }, camera);
+    eyeRay();
     const meshes = interactables.filter((it) => it.mesh.visible).map((it) => it.mesh);
     const hits = ray.intersectObjects(meshes, true);
     hovered = null;
@@ -762,6 +776,8 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     heldGroup.clear();
     const m = makeBookMesh(item.data, 0.22, 0.30, 0.05, true);
     heldGroup.add(m);
+    avatarBook.clear();
+    avatarBook.add(makeBookMesh(item.data, 0.22, 0.30, 0.05, true));
     heldGroup.visible = true;
     Audio.pick();
     updateHold();
@@ -773,6 +789,8 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     held = null;
     heldGroup.visible = false;
     heldGroup.clear();
+    avatarBook.visible = false;
+    avatarBook.clear();
     Audio.drop();
     updateHold();
   }
@@ -780,6 +798,68 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
   function updateHold() {
     holdEl.style.opacity = held ? '1' : '0';
     holdEl.textContent = held ? `手持《${held.data.title}》 · 左键阅读 · ${keyName(cfg.keys.drop)} 放回` : '';
+  }
+
+  // ---------------------------------------------------------------- 第三人称外观（身体 + 手持书）
+  const avatar = new THREE.Group();
+  avatar.visible = false;
+  scene.add(avatar);
+  const avatarBody = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 0.26, 1.02, 16),
+    new THREE.MeshStandardMaterial({ color: 0x24406f, roughness: 0.72, metalness: 0.08 }),
+  );
+  avatarBody.position.y = 0.86; avatarBody.castShadow = true;
+  avatar.add(avatarBody);
+  const avatarShoulders = new THREE.Mesh(
+    new THREE.BoxGeometry(0.62, 0.16, 0.28),
+    new THREE.MeshStandardMaterial({ color: 0x2f4f8f, roughness: 0.7, metalness: 0.1 }),
+  );
+  avatarShoulders.position.y = 1.34; avatarShoulders.castShadow = true;
+  avatar.add(avatarShoulders);
+  const avatarLegL = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.1, 0.09, 0.72, 10),
+    new THREE.MeshStandardMaterial({ color: 0x1b2c4a, roughness: 0.85 }),
+  );
+  avatarLegL.position.set(-0.13, 0.36, 0); avatarLegL.castShadow = true;
+  avatar.add(avatarLegL);
+  const avatarLegR = avatarLegL.clone();
+  avatarLegR.position.x = 0.13;
+  avatar.add(avatarLegR);
+  const avatarHead = new THREE.Mesh(
+    new THREE.SphereGeometry(0.19, 20, 16),
+    new THREE.MeshStandardMaterial({ color: 0xd8c8b4, roughness: 0.8 }),
+  );
+  avatarHead.position.y = 1.56; avatarHead.castShadow = true;
+  avatar.add(avatarHead);
+  const avatarVisor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.2, 0.05, 0.04),
+    new THREE.MeshStandardMaterial({ color: 0x2f6bff, emissive: 0x2f6bff, emissiveIntensity: 1.2 }),
+  );
+  avatarVisor.position.set(0, 1.57, -0.18);
+  avatar.add(avatarVisor);
+  const avatarBook = new THREE.Group();
+  avatarBook.position.set(0.26, 0.95, -0.22);
+  avatarBook.rotation.set(0.1, -0.35, 0.12);
+  avatarBook.visible = false;
+  avatar.add(avatarBook);
+
+  function toggleView(next) {
+    const mode = next || (cfg.view === 'third' ? 'first' : 'third');
+    cfg.view = mode; saveSettings();
+    Audio.click(); syncSettingsUI();
+    toast(mode === 'third'
+      ? `第三人称视角 · 再按 ${keyName(cfg.keys.view)} 切回第一人称`
+      : '第一人称视角');
+  }
+
+  // 第三人称相机避墙：点是否落在碰撞盒里
+  function blockedAt(x, y, z, r) {
+    for (const c of colliders) {
+      if (y < c.minY - 0.1 || y > c.maxY + 0.1) continue;
+      if (x + r <= c.minX || x - r >= c.maxX || z + r <= c.minZ || z - r >= c.maxZ) continue;
+      return true;
+    }
+    return false;
   }
 
   // 左键：拿着书就打开阅读
@@ -945,6 +1025,7 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     $('s-vol-val').textContent = Math.round(cfg.volume * 100) + '%';
     $('s-shadow').checked = !!cfg.shadows;
     $('s-invert').checked = !!cfg.invertY;
+    $('s-third').checked = cfg.view === 'third';
     const box = $('keys');
     box.innerHTML = Object.keys(KEY_LABELS).map((a) =>
       `<div class="krow"><span>${KEY_LABELS[a]}</span>
@@ -997,6 +1078,7 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
   };
   $('s-invert').onchange = (e) => { cfg.invertY = e.target.checked; saveSettings(); };
+  $('s-third').onchange = (e) => toggleView(e.target.checked ? 'third' : 'first');
   $('s-reset').onclick = () => {
     cfg = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
     saveSettings(); syncSettingsUI(); applyRenderScale();
@@ -1065,8 +1147,8 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     ix /= len; iz /= len;
     // 把输入转到世界方向
     const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
-    const wx = ix * cos - iz * sin;
-    const wz = ix * sin + iz * cos;
+    const wx = ix * cos + iz * sin;
+    const wz = -ix * sin + iz * cos;
     const accel = player.onGround ? 46 : 12;
     player.vel.x += (wx * speed - player.vel.x) * Math.min(1, accel * dt / speed || 0);
     player.vel.z += (wz * speed - player.vel.z) * Math.min(1, accel * dt / speed || 0);
@@ -1115,8 +1197,41 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
 
     // 相机
     player.height = box.h; player.eye = box.eye;
-    camera.position.set(player.pos.x, player.pos.y + player.eye, player.pos.z);
+    const third = cfg.view === 'third' && !reading;
+    if (third) {
+      const head = new THREE.Vector3(player.pos.x, player.pos.y + box.eye, player.pos.z);
+      const cp = Math.cos(player.pitch);
+      const dir = new THREE.Vector3(-Math.sin(player.yaw) * cp, Math.sin(player.pitch), -Math.cos(player.yaw) * cp);
+      const back = player.crouch ? 2.4 : 3.4;
+      let dist = back;
+      const probe = new THREE.Vector3();
+      for (let d = 0.7; d <= back; d += 0.15) {
+        probe.copy(head).addScaledVector(dir, -d);
+        if (probe.y < 0.4) { dist = d; break; }
+        if (blockedAt(probe.x, probe.y, probe.z, 0.22)) { dist = Math.max(0.7, d - 0.3); break; }
+        dist = d;
+      }
+      camera.position.copy(head).addScaledVector(dir, -dist);
+      // 过肩偏移：向右上轻推，身体不挡准星
+      camera.position.x += Math.cos(player.yaw) * 0.42;
+      camera.position.z -= Math.sin(player.yaw) * 0.42;
+      camera.position.y = Math.max(0.4, camera.position.y + 0.12);
+    } else {
+      camera.position.set(player.pos.x, player.pos.y + player.eye, player.pos.z);
+    }
     camera.rotation.set(player.pitch, player.yaw, 0);
+
+    // 第三人称可见身体与手持书
+    avatar.visible = third && running;
+    if (avatar.visible) {
+      avatar.position.copy(player.pos);
+      avatar.rotation.y = player.yaw;
+      avatar.scale.y = player.crouch ? 0.82 : 1;
+      avatarBook.visible = !!held;
+      heldGroup.visible = false;
+    } else if (held && !reading) {
+      heldGroup.visible = true;
+    }
 
     // 手持书轻微跟随呼吸
     if (heldGroup.visible) {
@@ -1192,6 +1307,7 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
         pos: [player.pos.x, player.pos.y, player.pos.z],
         yaw: player.yaw, pitch: player.pitch,
         locked, reading, paused, running, forceActive, menuState,
+        view: cfg.view, avatar: avatar.visible,
         eye: player.eye, crouch: player.crouch,
         camY: +camera.position.y.toFixed(3),
         hint: hintEl.textContent,
