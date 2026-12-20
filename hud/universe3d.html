@@ -196,10 +196,12 @@
   scene.fog = new THREE.FogExp2(0x02040a, 0.00016);
   const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.5, 12000);
   camera.position.set(0, 60, 140);
-  scene.add(new THREE.AmbientLight(0x8899cc, 0.9));
-  const keyLight = new THREE.DirectionalLight(0xffffff, 0.9);
-  keyLight.position.set(300, 500, 200);
+  // 真实太空：只有一个太阳（平行光）+ 极弱环境散射，行星靠晨昏线出体积
+  scene.add(new THREE.AmbientLight(0x2a3a55, 0.55));
+  const keyLight = new THREE.DirectionalLight(0xfff4e2, 2.1);
+  keyLight.position.set(0.78, 0.42, 0.46).normalize().multiplyScalar(3000);
   scene.add(keyLight);
+  const SUN_DIR = keyLight.position.clone().normalize();
 
   const objects = [];        // 可 raycast
   const edges = [];          // 可视连线
@@ -245,24 +247,304 @@
     return sp;
   }
 
+  // ---------- 行星外观：程序化贴图 + 大气边缘光 + 云层 + 行星环 ----------
+  function hashSeed(str) {
+    let h = 2166136261 >>> 0;
+    const s = String(str || 'seed');
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    return h >>> 0;
+  }
+  function vnoiseFor(seed) {
+    const h3 = (i, j, k) => {
+      let n = (Math.imul(i, 374761393) + Math.imul(j, 668265263) + Math.imul(k, 1442695041) + seed) | 0;
+      n = Math.imul(n ^ (n >>> 13), 1274126177) | 0;
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    };
+    const lerp = (a, b, x) => a + (b - a) * x;
+    return function (x, y, z) {
+      const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+      const xf = x - xi, yf = y - yi, zf = z - zi;
+      const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), w = zf * zf * (3 - 2 * zf);
+      const c00 = lerp(h3(xi, yi, zi), h3(xi + 1, yi, zi), u);
+      const c10 = lerp(h3(xi, yi + 1, zi), h3(xi + 1, yi + 1, zi), u);
+      const c01 = lerp(h3(xi, yi, zi + 1), h3(xi + 1, yi, zi + 1), u);
+      const c11 = lerp(h3(xi, yi + 1, zi + 1), h3(xi + 1, yi + 1, zi + 1), u);
+      return lerp(lerp(c00, c10, v), lerp(c01, c11, v), w);
+    };
+  }
+  function fbm(noise, x, y, z, oct, lac, gain) {
+    let a = 0.5, f = 1, sum = 0, norm = 0;
+    for (let i = 0; i < (oct || 4); i++) {
+      sum += a * noise(x * f, y * f, z * f);
+      norm += a; a *= (gain || 0.5); f *= (lac || 2.07);
+    }
+    return sum / norm;
+  }
+  const mix = (a, b, k) => a + (b - a) * k;
+  function ramp(stops, v) {
+    v = Math.max(0, Math.min(1, v));
+    for (let i = 0; i < stops.length - 1; i++) {
+      const p0 = stops[i][0], c0 = stops[i][1], p1 = stops[i + 1][0], c1 = stops[i + 1][1];
+      if (v <= p1) {
+        const k = (v - p0) / Math.max(1e-6, p1 - p0);
+        return [mix(c0[0], c1[0], k), mix(c0[1], c1[1], k), mix(c0[2], c1[2], k)];
+      }
+    }
+    return stops[stops.length - 1][1];
+  }
+
+  const PLANET_LOOK = {
+    earth:    { atmo: 0x5fa8ff, clouds: true,  ring: false },
+    ocean:    { atmo: 0x7ec8ff, clouds: true,  ring: false },
+    desert:   { atmo: 0xe0a578, clouds: false, ring: false },
+    ice:      { atmo: 0xa9c9ff, clouds: false, ring: false },
+    gas:      { atmo: 0xf0e2c4, clouds: false, ring: true  },
+    volcanic: { atmo: 0xff8a5c, clouds: false, ring: false },
+  };
+
+  const planetTexCache = new Map();
+  function planetTextures(kind, seedStr) {
+    const key = kind + ':' + seedStr;
+    if (planetTexCache.has(key)) return planetTexCache.get(key);
+    const W = 512, H = 256;
+    const seed = hashSeed(key);
+    const noise = vnoiseFor(seed);
+    const n2 = vnoiseFor(seed ^ 0x9e3779b9);
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const bv = document.createElement('canvas'); bv.width = W; bv.height = H;
+    const g = cv.getContext('2d'), gb = bv.getContext('2d');
+    const img = g.createImageData(W, H), bimg = gb.createImageData(W, H);
+    const d = img.data, bd = bimg.data;
+    const wantsClouds = PLANET_LOOK[kind] ? PLANET_LOOK[kind].clouds : false;
+    const cvc = wantsClouds ? document.createElement('canvas') : null;
+    if (cvc) { cvc.width = W; cvc.height = H; }
+    const gcl = cvc ? cvc.getContext('2d') : null;
+    const cimg = cvc ? gcl.createImageData(W, H) : null;
+    const cd = cimg ? cimg.data : null;
+    const landStop = [[0, [50, 74, 44]], [0.22, [76, 100, 54]], [0.45, [106, 114, 66]],
+                      [0.68, [138, 130, 102]], [0.88, [178, 172, 158]], [1, [228, 232, 238]]];
+    const gasStop = [[0, [96, 74, 52]], [0.28, [176, 148, 108]], [0.5, [214, 196, 160]],
+                     [0.68, [150, 116, 84]], [0.86, [196, 178, 150]], [1, [120, 96, 74]]];
+    const rockStop = [[0, [56, 30, 22]], [0.35, [120, 62, 40]], [0.6, [166, 96, 62]],
+                      [0.8, [196, 138, 96]], [1, [226, 190, 152]]];
+    const volStop = [[0, [24, 16, 16]], [0.4, [70, 34, 28]], [0.62, [122, 52, 34]],
+                     [0.8, [180, 78, 40]], [1, [240, 150, 70]]];
+    const iceStop = [[0, [120, 150, 180]], [0.4, [196, 216, 232]], [0.7, [230, 240, 248]], [1, [255, 255, 255]]];
+
+    for (let y = 0; y < H; y++) {
+      const lat = (y + 0.5) / H;
+      const th = lat * Math.PI;
+      const sy = Math.cos(th), sr = Math.sin(th);
+      for (let x = 0; x < W; x++) {
+        const lon = (x + 0.5) / W * Math.PI * 2;
+        const sx = sr * Math.cos(lon), sz = sr * Math.sin(lon);
+        let col, h;
+        if (kind === 'gas') {
+          const warp = fbm(noise, sx * 2.4, sy * 2.4, sz * 2.4, 4) - 0.5;
+          const bands = Math.sin(lat * Math.PI * 15 + warp * 5.2) * 0.5 + 0.5;
+          const fine = fbm(n2, sx * 9, sy * 9, sz * 9, 3);
+          h = bands * 0.7 + fine * 0.3;
+          col = ramp(gasStop, h);
+        } else if (kind === 'ice') {
+          const ridge = Math.abs(fbm(noise, sx * 5, sy * 5, sz * 5, 5) - 0.5) * 2;
+          h = 1 - ridge;
+          col = ramp(iceStop, 0.35 + h * 0.65);
+          const crack = Math.pow(ridge, 3) * 0.55;
+          col = [mix(col[0], 40, crack), mix(col[1], 66, crack), mix(col[2], 96, crack)];
+        } else if (kind === 'desert') {
+          const base = fbm(noise, sx * 2.6, sy * 2.6, sz * 2.6, 5);
+          const dune = fbm(n2, sx * 14, sy * 14, sz * 14, 3);
+          h = base * 0.8 + dune * 0.2;
+          col = ramp(rockStop, h);
+          const cap = Math.max(0, (Math.abs(lat - 0.5) - 0.40) / 0.1);
+          if (cap > 0) col = [mix(col[0], 226, cap), mix(col[1], 232, cap), mix(col[2], 240, cap)];
+        } else if (kind === 'volcanic') {
+          const base = fbm(noise, sx * 3.2, sy * 3.2, sz * 3.2, 5);
+          const veins = Math.pow(1 - Math.abs(fbm(n2, sx * 7, sy * 7, sz * 7, 4) - 0.5) * 2, 6);
+          h = base;
+          col = ramp(volStop, base);
+          if (veins > 0.18) {
+            const k = Math.min(1, (veins - 0.18) * 2.2);
+            col = [mix(col[0], 255, k), mix(col[1], 150, k), mix(col[2], 60, k)];
+          }
+        } else {
+          const base = fbm(noise, sx * 2.2, sy * 2.2, sz * 2.2, 5);
+          const detail = fbm(n2, sx * 8, sy * 8, sz * 8, 4);
+          h = base * 0.82 + detail * 0.18;
+          const seaLevel = kind === 'ocean' ? 0.60 : 0.52;
+          // 极区：随纬度过渡到冰盖（含噪声边缘）
+          const polarRaw = (Math.abs(lat - 0.5) - 0.395) / 0.075;
+          const polar = Math.max(0, Math.min(1, polarRaw + (detail - 0.5) * 0.9));
+          if (polar > 0.02 && h > seaLevel - 0.09) {
+            col = [mix(198, 246, polar), mix(214, 249, polar), mix(226, 253, polar)];
+          } else if (h < seaLevel) {
+            // 海洋：按深度变暗，浅海偏青
+            const k = Math.max(0, h / seaLevel);
+            const deep = 1 - Math.pow(k, 0.65);
+            col = [mix(18, 40, k) - deep * 8, mix(58, 96, k) - deep * 12, mix(96, 138, k) - deep * 10];
+          } else if (h < 1e-6) {
+            col = [150, 134, 100];
+          } else {
+            col = ramp(landStop, (h - seaLevel) / (1 - seaLevel));
+          }
+        }
+        const i4 = (y * W + x) * 4;
+        d[i4] = col[0]; d[i4 + 1] = col[1]; d[i4 + 2] = col[2]; d[i4 + 3] = 255;
+        const bump = kind === 'gas' ? 128 : Math.max(0, Math.min(255, h * 255));
+        bd[i4] = bd[i4 + 1] = bd[i4 + 2] = bump; bd[i4 + 3] = 255;
+        if (cd) {
+          const cl = fbm(n2, sx * 3.1 + 11, sy * 5.2, sz * 3.1, 4);
+          const a = Math.max(0, (cl - 0.585) / 0.26);
+          cd[i4] = 250; cd[i4 + 1] = 252; cd[i4 + 2] = 255; cd[i4 + 3] = Math.min(255, Math.pow(a, 1.15) * 205);
+        }
+      }
+    }
+    g.putImageData(img, 0, 0);
+    gb.putImageData(bimg, 0, 0);
+    const map = new THREE.CanvasTexture(cv);
+    const bump = new THREE.CanvasTexture(bv);
+    let cloudTex = null;
+    if (cvc) { gcl.putImageData(cimg, 0, 0); cloudTex = new THREE.CanvasTexture(cvc); }
+    const out = { map, bump, cloudTex };
+    planetTexCache.set(key, out);
+    return out;
+  }
+
+  // 大气边缘光：fresnel 只在向阳侧亮
+  function atmosphereMesh(R, colorHex) {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(colorHex) },
+        uSun: { value: SUN_DIR.clone() },
+        uPow: { value: 3.4 },
+        uStrength: { value: 1.15 },
+      },
+      vertexShader: [
+        'varying vec3 vN; varying vec3 vV;',
+        'void main() {',
+        '  vec4 wp = modelMatrix * vec4(position, 1.0);',
+        '  vN = normalize(mat3(modelMatrix) * normal);',
+        '  vV = normalize(cameraPosition - wp.xyz);',
+        '  gl_Position = projectionMatrix * viewMatrix * wp;',
+        '}',
+      ].join('\n'),
+      fragmentShader: [
+        'uniform vec3 uColor; uniform vec3 uSun; uniform float uPow; uniform float uStrength;',
+        'varying vec3 vN; varying vec3 vV;',
+        'void main() {',
+        '  float rim = pow(1.0 - max(dot(normalize(vN), normalize(vV)), 0.0), uPow);',
+        '  float lit = smoothstep(-0.35, 0.55, dot(normalize(vN), normalize(uSun)));',
+        '  gl_FragColor = vec4(uColor, rim * lit * uStrength);',
+        '}',
+      ].join('\n'),
+      transparent: true, blending: THREE.AdditiveBlending, side: THREE.BackSide, depthWrite: false,
+    });
+    return new THREE.Mesh(new THREE.SphereGeometry(R * 1.045, 48, 32), mat);
+  }
+
+  function planetRing(R, seedStr) {
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 8;
+    const g = c.getContext('2d');
+    const noise = vnoiseFor(hashSeed('ring' + seedStr));
+    for (let x = 0; x < 512; x++) {
+      const v = fbm(noise, x * 0.06, 0.5, 0.5, 3);
+      const a = Math.max(0, Math.min(1, (v - 0.42) * 1.9)) * 0.85;
+      const shade = 196 + v * 40;
+      g.fillStyle = 'rgba(' + (shade | 0) + ',' + ((shade * 0.93) | 0) + ',' + ((shade * 0.8) | 0) + ',' + a.toFixed(3) + ')';
+      g.fillRect(x, 0, 1, 8);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    const inner = R * 1.35, outer = R * 2.35;
+    const geo = new THREE.RingGeometry(inner, outer, 128, 8);
+    // RingGeometry 默认 uv 会让贴图变成放射条纹，这里按半径重写 uv，让环纹沿径向分布
+    const pos = geo.attributes.position, uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const rr = Math.hypot(pos.getX(i), pos.getY(i));
+      uv.setXY(i, (rr - inner) / (outer - inner), 0.5);
+    }
+    uv.needsUpdate = true;
+    const ring = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false, opacity: 0.85 }),
+    );
+    ring.rotation.x = Math.PI / 2 - 0.32;
+    return ring;
+  }
+
+  // 行星贴图按帧队列生成（每帧一颗，首屏不卡顿）
+  const planetJobs = [];
+  let planetPumpTimer = null;
+  function pumpPlanetJobs() {
+    planetPumpTimer = null;
+    const job = planetJobs.shift();
+    if (!job) return;
+    try {
+      const tex = planetTextures(job.kind, job.seed);
+      job.mat.map = tex.map;
+      job.mat.bumpMap = tex.bump;
+      // 复用高度图当粗糙度图：海洋/低地更亮（阳光有反射），陆地/山地漫反射
+      job.mat.roughnessMap = tex.bump;
+      job.mat.roughness = 1.0;
+      job.mat.metalness = 0.02;
+      job.mat.color.setRGB(1, 1, 1);
+      job.mat.needsUpdate = true;
+      if (job.cloudMat && tex.cloudTex) {
+        job.cloudMat.map = tex.cloudTex;
+        job.cloudMat.needsUpdate = true;
+      }
+    } catch (err) {
+      console.warn('planet texture failed', job.kind, err);
+    }
+    if (planetJobs.length) planetPumpTimer = setTimeout(pumpPlanetJobs, 60);
+  }
+  function startPlanetPump() {
+    if (planetPumpTimer || !planetJobs.length) return;
+    planetPumpTimer = setTimeout(pumpPlanetJobs, 120);
+  }
+
   // ---------- 星空 / 星云 ----------
   function buildStarfield() {
-    const n = 3600, pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) {
-      const r = 2200 + Math.random() * 4200;
-      const th = Math.random() * TAU, ph = Math.acos(2 * Math.random() - 1);
-      pos[i * 3] = r * Math.sin(ph) * Math.cos(th);
-      pos[i * 3 + 1] = r * Math.cos(ph) * 0.7;
-      pos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
-      const b = 0.55 + Math.random() * 0.45;
-      col[i * 3] = b * 0.82; col[i * 3 + 1] = b * 0.92; col[i * 3 + 2] = b;
+    // 恒星色温：O/B 蓝白 → A 白 → G 黄白 → K 橙 → M 红
+    function starColor(k) {
+      if (k < 0.06) return [1.0, 0.62, 0.44];
+      if (k < 0.20) return [1.0, 0.80, 0.58];
+      if (k < 0.48) return [1.0, 0.96, 0.90];
+      if (k < 0.76) return [0.86, 0.92, 1.0];
+      return [0.66, 0.78, 1.0];
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    scene.add(new THREE.Points(geo, new THREE.PointsMaterial({
-      size: 7, sizeAttenuation: true, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false, fog: false,
-    })));
+    const GA = 0.42;   // 银河面倾角
+    function place(i, pos, col, hallRatio) {
+      const r = 2600 + Math.random() * 5200;
+      let ux, uy, uz;
+      if (Math.random() < hallRatio) {
+        const a = Math.random() * TAU;
+        ux = Math.cos(a); uz = Math.sin(a);
+        uy = (Math.random() + Math.random() + Math.random() - 1.5) * 0.14;   // 银河带：压扁
+      } else {
+        const th = Math.random() * TAU, ph = Math.acos(2 * Math.random() - 1);
+        ux = Math.sin(ph) * Math.cos(th); uy = Math.cos(ph); uz = Math.sin(ph) * Math.sin(th);
+      }
+      const cy = Math.cos(GA), sy = Math.sin(GA);
+      const ry = uy * cy - uz * sy, rz = uy * sy + uz * cy;
+      pos[i * 3] = ux * r; pos[i * 3 + 1] = ry * r; pos[i * 3 + 2] = rz * r;
+      const c = starColor(Math.random());
+      const b = 0.32 + Math.pow(Math.random(), 2.4) * 0.68;
+      col[i * 3] = c[0] * b; col[i * 3 + 1] = c[1] * b; col[i * 3 + 2] = c[2] * b;
+    }
+    function layer(n, size, opacity, hallRatio) {
+      const pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) place(i, pos, col, hallRatio);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      scene.add(new THREE.Points(geo, new THREE.PointsMaterial({
+        size, sizeAttenuation: true, vertexColors: true, transparent: true,
+        opacity, depthWrite: false, fog: false, blending: THREE.AdditiveBlending,
+      })));
+    }
+    layer(5200, 10, 0.85, 0.5);    // 背景暗星
+    layer(420, 26, 0.95, 0.42);    // 少量亮星
     // 星云：大尺度半透明球
     const neb = [
       { x: -1400, y: 200, z: -900, r: 900, c: 0x1d4ed8, o: 0.07 },
@@ -274,7 +556,7 @@
     const nebTeal = makeHaloTexture('120,220,235');
     for (const [i, n2] of neb.entries()) {
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: [nebTex, nebViolet, nebTeal][i % 3], transparent: true, opacity: n2.o * 3.2,
+        map: [nebTex, nebViolet, nebTeal][i % 3], transparent: true, opacity: n2.o * 1.5,
         depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
       }));
       sp.position.set(n2.x, n2.y, n2.z);
@@ -325,10 +607,12 @@
   }
   function clearUniverse() {
     for (const t of targets) {
-      if (t.mesh) { scene.remove(t.mesh); }
+      if (t.group) { scene.remove(t.group); } else if (t.mesh) { scene.remove(t.mesh); }
       if (t.label) { scene.remove(t.label); }
     }
     for (const e of edges) scene.remove(e.line);
+    planetJobs.length = 0;
+    if (planetPumpTimer) { clearTimeout(planetPumpTimer); planetPumpTimer = null; }
     targets = []; byId = new Map(); edges.length = 0; objects.length = 0;
     for (const en of enemies) scene.remove(en.mesh);
     enemies.length = 0;
@@ -357,36 +641,60 @@
       const ring = 420 + (i % 3) * 210;
       const pub = (w.visibility || 'private') === 'public';
       const isDefault = !!defaultWorldId && w.world_id === defaultWorldId;
-      const R = pub ? 26 : 18;
+      const R = pub ? 30 : 21;
       const x = Math.cos(ang) * ring, z = Math.sin(ang) * ring;
+      // 星球类型：默认世界地球样、公开世界冰/海洋、私有世界岩/气/火山
+      const hs = hashSeed(w.world_id || w.name || String(i));
+      let kind;
+      if (isDefault) kind = 'earth';
+      else if (pub) kind = (hs % 3 === 0) ? 'ocean' : ((hs % 3 === 1) ? 'earth' : 'ice');
+      else kind = ['desert', 'ice', 'gas', 'volcanic'][hs % 4];
+      const look = PLANET_LOOK[kind];
       const mat = new THREE.MeshStandardMaterial({
-        color: isDefault ? 0xfcd34d : (pub ? 0x38bdf8 : 0x64748b),
-        emissive: isDefault ? 0xd97706 : (pub ? 0x0ea5e9 : 0x334155),
-        emissiveIntensity: isDefault ? 0.85 : (pub ? 1.25 : 0.75), roughness: 0.35, metalness: 0.15,
+        color: new THREE.Color().setRGB(0.30, 0.33, 0.32),
+        bumpScale: kind === 'gas' ? 0.25 : 0.9,
+        roughness: kind === 'gas' ? 0.85 : (kind === 'volcanic' || kind === 'desert' ? 0.97 : 0.82),
+        metalness: 0.0,
       });
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(R, 32, 24), mat);
-      mesh.position.set(x, 0, z);
-      scene.add(mesh);
-      const halo = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: makeHaloTexture(isDefault ? '251,191,36' : (pub ? '56,189,248' : '148,163,184')), transparent: true,
-        opacity: pub ? 0.85 : 0.45, depthWrite: false, blending: THREE.AdditiveBlending,
-      }));
-      halo.scale.set(R * 7, R * 7, 1);
-      halo.position.copy(mesh.position);
-      scene.add(halo);
-      // 轨道环
-      const ringMesh = new THREE.Mesh(
-        new THREE.RingGeometry(R * 1.7, R * 1.78, 96),
-        new THREE.MeshBasicMaterial({ color: isDefault ? 0xfbbf24 : (pub ? 0x38bdf8 : 0x94a3b8), transparent: true, opacity: isDefault ? 0.9 : 0.5, side: THREE.DoubleSide })
+      const group = new THREE.Group();
+      group.position.set(x, 0, z);
+      group.rotation.z = (hs % 100) / 100 * 0.42 - 0.21;   // 轴倾角（作用于整颗星，自转沿倾斜轴）
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(R, 64, 48), mat);
+      group.add(mesh);
+      // 云层（贴图后续填充）
+      let clouds = null, cloudMat = null;
+      if (look.clouds) {
+        cloudMat = new THREE.MeshStandardMaterial({
+          color: 0xffffff, transparent: true, opacity: 0.9,
+          depthWrite: false, roughness: 1, metalness: 0,
+        });
+        clouds = new THREE.Mesh(new THREE.SphereGeometry(R * 1.015, 48, 32), cloudMat);
+        group.add(clouds);
+      }
+      // 贴图按帧队列生成，避免一次性阻塞主线程（首屏先给基础色，随后逐颗细化）
+      planetJobs.push({ mat, cloudMat, kind, seed: (w.world_id || w.name || 'w') + ':' + i });
+      // 大气
+      const atmo = atmosphereMesh(R, look.atmo);
+      group.add(atmo);
+      // 行星环（气态巨行星）
+      let ringMesh = null;
+      if (look.ring) { ringMesh = planetRing(R, w.world_id || String(i)); group.add(ringMesh); }
+      scene.add(group);
+      // 轨道参考线：细、暗，不再抢星球视觉
+      const orbit = new THREE.Mesh(
+        new THREE.RingGeometry(ring - 0.6, ring + 0.6, 160),
+        new THREE.MeshBasicMaterial({ color: 0x24385c, transparent: true, opacity: 0.35, side: THREE.DoubleSide }),
       );
-      ringMesh.rotation.x = Math.PI / 2.2;
-      ringMesh.position.copy(mesh.position);
-      scene.add(ringMesh);
+      orbit.rotation.x = Math.PI / 2;
+      orbit.position.set(0, 0, 0);
+      scene.add(orbit);
       const label = makeLabel(isDefault ? `★ ${w.name} · 我的星球` : w.name, isDefault ? '#fde68a' : '#dbeafe');
       label.position.set(x, R + 20, z);
       scene.add(label);
-      const t = { id: 'w:' + w.world_id, kind: 'world', name: w.name, x, z, r: R, mesh, label,
-                  data: w, isDefault, public: pub, discovered: true, baseY: 0, ringMesh };
+      const t = { id: 'w:' + w.world_id, kind: 'world', name: w.name, x, z, r: R, mesh, label, group,
+                  clouds, atmo, atmoMat: atmo.material, ringMesh, spin: 0.05 + (hs % 40) / 900,
+                  planetKind: kind,
+                  data: w, isDefault, public: pub, discovered: true, baseY: 0 };
       targets.push(t); byId.set(t.id, t);
       mesh.userData.targetId = t.id;
       objects.push(mesh);
@@ -461,6 +769,7 @@
     $('counts').textContent = `${worldsArr.length} 星体 · ${targets.filter(t => t.kind === 'node').length} 空间站 · ${targets.filter(t => t.kind === 'file').length} 碎片`;
     addEvent('系统', `3D 宇宙加载完成：${worldsArr.length} 星体 / ${targets.filter(t => t.kind === 'node').length} 空间站 / ${targets.filter(t => t.kind === 'file').length} 碎片`);
     toast('3D 宇宙已就绪');
+    startPlanetPump();
   }
   function addEdge(a, b, color, strong) {
     const mid = new THREE.Vector3((a.x + b.x) / 2 + (b.z - a.z) * 0.12, 12, (a.z + b.z) / 2 - (b.x - a.x) * 0.12);
@@ -615,12 +924,13 @@
     shipGroup.position.set(ship.x, 2, ship.z);
     shipGroup.rotation.y = ship.heading;
     updateCamera(dt);
-    // 星球呼吸 / 碎片旋转 / 空间站自转
+    // 星球缓慢自转（真实太空里行星不会呼吸缩放）/ 碎片旋转 / 空间站自转
     for (const tg of targets) {
       if (tg.kind === 'world') {
-        const s = 1 + Math.sin(elapsed * 1.4 + tg.x * 0.01) * 0.015;
-        tg.mesh.scale.setScalar(s);
-        if (tg.ringMesh) tg.ringMesh.rotation.z += dt * 0.15;
+        tg.mesh.rotation.y += dt * (tg.spin || 0.05);
+        if (tg.clouds) tg.clouds.rotation.y += dt * (tg.spin || 0.05) * 1.35;
+        if (tg.atmo) tg.atmo.rotation.y = tg.mesh.rotation.y;
+        if (tg.ringMesh) tg.ringMesh.rotation.z += dt * 0.03;
       } else if (tg.kind === 'file') {
         tg.mesh.rotation.y += dt * 0.9; tg.mesh.rotation.x += dt * 0.4;
         tg.mesh.position.y = 6 + Math.sin(elapsed * 1.8 + tg.x) * 3;
@@ -1086,7 +1396,7 @@
     window.__uni3d.ready = true;
   })();
   // 暴露只读调试句柄，便于自动化验收
-  window.__uni3d = { ship, cam, targets: () => targets, enemies, stats: () => stats, missions: () => missions, save: saveState, lock: (id) => lockTarget(byId.get(id)), others: () => otherShips.size, frames: () => frameCount, elapsed: () => elapsed, interact, scan: doScan, warp: warpToLocked, fire, keys, debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; } };
+  window.__uni3d = { ship, cam, targets: () => targets, enemies, stats: () => stats, missions: () => missions, save: saveState, lock: (id) => lockTarget(byId.get(id)), others: () => otherShips.size, frames: () => frameCount, elapsed: () => elapsed, interact, scan: doScan, warp: warpToLocked, fire, keys, scene, camera, planetTextures, planetRing, atmosphereMesh, PLANET_LOOK, THREE, debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; } };
 })();
 </script>
 </body>
