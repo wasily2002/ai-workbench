@@ -47,6 +47,16 @@
   .preset small{display:block;color:var(--muted);font-size:11px;margin-top:3px;line-height:1.5}
   .range{flex:1;accent-color:#2f6bff;height:4px}
   .cfgnote{margin:10px 0 0;font-size:11px;color:var(--muted);line-height:1.65}
+  .surfhud{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);width:min(620px,86vw);z-index:22;
+    padding:9px 14px;border:1px solid var(--border);border-radius:12px;background:rgba(6,12,24,.82);
+    backdrop-filter:blur(8px);pointer-events:none;display:none;font-size:12px}
+  .surfhud.on{display:block}
+  .surfhud .srow{display:flex;align-items:center;gap:10px;padding:2px 0}
+  .surfhud .srow b:first-child{color:#e0f2fe}
+  .surfhud .snote{color:var(--muted);font-size:11px;line-height:1.6;margin-top:3px}
+  body.surface-mode .status,body.surface-mode .detail,body.surface-mode .events,
+  body.surface-mode .missions,body.surface-mode .lockbar,body.surface-mode .actionbar,
+  body.surface-mode .hint,body.surface-mode .lodtip,body.surface-mode .radar-wrap{display:none}
   .detail{position:absolute;top:250px;left:16px;width:300px;max-height:50vh;overflow:auto;padding:11px 14px}
   .kv{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:12px;border-bottom:1px dashed rgba(96,165,250,.10)}
   .kv span{color:var(--muted)}.kv b{text-align:right;word-break:break-word}
@@ -79,6 +89,8 @@
     border:1px solid rgba(96,165,250,.4);font-size:12px;opacity:0;transition:.2s;pointer-events:none;z-index:40}
   .toast.show{opacity:1}
   .flash{position:fixed;inset:0;background:#e0f2fe;opacity:0;pointer-events:none;z-index:30;transition:opacity .18s}
+  .surfveil{position:fixed;inset:0;pointer-events:none;z-index:11;opacity:0;background-color:#e8f2fb;
+    background-repeat:repeat;background-position:0 0}
   .crosshair{position:fixed;left:50%;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;pointer-events:none;z-index:12;opacity:.45}
   .crosshair:before,.crosshair:after{content:"";position:absolute;background:#7dd3fc}
   .crosshair:before{left:7px;top:0;width:2px;height:16px}
@@ -176,6 +188,14 @@
     引擎离线：始终停留在链上快照
   </div>
   <div class="crosshair"></div>
+  <div class="surfveil" id="surfVeil"></div>
+
+  <div class="surfhud" id="surfHud">
+    <div class="srow"><b id="surfPlanet">—</b><span class="badge on" id="surfTier">地表</span></div>
+    <div class="srow"><span class="k">高度</span><b id="surfAlt">—</b><span class="k">速度</span><b id="surfSpd">—</b></div>
+    <div class="snote" id="surfTierNote">—</div>
+    <div class="snote">WASD 移动 · Shift 疾跑 · 空格 跳 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道</div>
+  </div>
 </div>
 <div class="flash" id="flash"></div>
 <div class="dmg" id="dmg"></div>
@@ -1304,6 +1324,16 @@
     const dt = Math.min(0.05, (t - last) / 1000);
     last = t; elapsed += dt; frameCount++;
     if (window.__uni3d) window.__uni3d.lastDt = dt;
+    if (surface.active) {
+      stepSurface(dt);
+      renderer.render(surface.scene, surface.camera);
+      hudT += dt;
+      if (hudT > 0.1) { hudT = 0; updateSurfaceHud(); }
+      saveTimer += dt;
+      if (saveTimer > 6 && dirty) { saveTimer = 0; saveState(); }
+      requestAnimationFrame(frame);
+      return;
+    }
     stepPhysics(dt);
     stepEnemies(dt);
     shipGroup.position.set(ship.x, 2, ship.z);
@@ -1511,11 +1541,13 @@
       ${t.kind === 'file' ? `<div class="kv"><span>file_id</span><b>${esc(d.id ?? '')}</b></div>` : ''}
       <div style="display:flex;gap:6px;margin-top:9px;flex-wrap:wrap">
         ${t.isDefault ? '<button data-act="library">★ 进入图书馆</button>' : ''}
+        ${t.kind === 'world' ? `<button data-act="land">${t.planetKind === 'gas' ? '气态星体不可着陆' : '下潜着陆'}</button>` : ''}
         <button data-act="interact">交互</button><button data-act="warp">曲速</button><button data-act="release">解除</button>
       </div>`;
     $('detailBody').querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
       const a = b.dataset.act;
       if (a === 'interact') interact();
+      else if (a === 'land') enterSurface(t);
       else if (a === 'warp') warpToLocked();
       else if (a === 'library') location.href = `/hud/${t.data.isDefault ? 'planet' : 'world'}.html?world_id=${encodeURIComponent(t.data.world_id)}`;
       else { lockId = null; $('lockBar').classList.remove('show'); $('detailBody').className = 'muted'; $('detailBody').textContent = '点击星体或空间站锁定目标。'; }
@@ -1525,9 +1557,9 @@
     const t = lockId ? byId.get(lockId) : null;
     if (!t) { toast('先锁定一个目标'); return; }
     if (t.kind === 'world') {
-      if (t.isDefault) { location.href = `/hud/planet.html?world_id=${encodeURIComponent(t.data.world_id)}`; return; }
-      addEvent('接入', `已接入世界 ${t.name}`);
-      toast(`接入 ${t.name}`);
+      // E = 下潜进入地表（Google Earth 式），图书馆走详情面板的独立按钮
+      enterSurface(t);
+      return;
     } else if (t.kind === 'node') {
       addEvent('握手', `与空间站 ${t.name} 握手成功`);
       toast(`握手 ${t.name}`);
@@ -1730,6 +1762,13 @@
     ShiftLeft: 'boost', ShiftRight: 'boost', Space: 'brake',
   };
   addEventListener('keydown', e => {
+    if (surface.active) {
+      if (e.code === 'Escape') { exitSurface(); e.preventDefault(); return; }
+      if (e.code === 'Space') { surface.jump = true; surface.grounded && (surface.vy = 5.4, surface.grounded = false); e.preventDefault(); return; }
+      const sk = KEYMAP[e.code];
+      if (sk) { keys.add(sk); e.preventDefault(); }
+      return;
+    }
     // 设置面板打开时只响应关闭键，避免面板里按 WASD 把船开走
     const modalOpen = $('shipModal').classList.contains('on');
     if (modalOpen) {
@@ -1750,9 +1789,21 @@
     if (k) { keys.delete(k); e.preventDefault(); }
   });
   canvas.addEventListener('mousedown', e => {
+    if (surface.active) { dragging = true; dragMoved = true; lastX = e.clientX; lastY = e.clientY; return; }
     dragging = true; dragMoved = false; lastX = e.clientX; lastY = e.clientY;
   });
   addEventListener('mousemove', e => {
+    if (surface.active) {
+      const locked = document.pointerLockElement === canvas;
+      if (locked) {
+        surface.yaw -= e.movementX * 0.0022;
+        surface.pitch = clamp(surface.pitch - e.movementY * 0.0022, -1.3, 1.15);
+      } else if (dragging) {
+        surface.yaw -= e.movementX * 0.0022;
+        surface.pitch = clamp(surface.pitch - e.movementY * 0.0022, -1.3, 1.15);
+      }
+      return;
+    }
     if (dragging) {
       const dx = e.clientX - lastX, dy = e.clientY - lastY;
       if (Math.abs(dx) + Math.abs(dy) > 3) {
@@ -1768,6 +1819,7 @@
     canvas.style.cursor = hit ? 'pointer' : 'grab';
   });
   addEventListener('mouseup', e => {
+    if (surface.active) { dragging = false; return; }
     if (dragging && !dragMoved) {
       const hit = pick(e.clientX, e.clientY);
       if (hit && hit.isDefault) { location.href = `/hud/planet.html?world_id=${encodeURIComponent(hit.data.world_id)}`; return; }
@@ -1777,12 +1829,17 @@
   });
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
+    if (surface.active) { surface.camera.fov = clamp(surface.camera.fov + (e.deltaY > 0 ? 3 : -3), 35, 85); surface.camera.updateProjectionMatrix(); return; }
     cam.dist = clamp(cam.dist * (e.deltaY < 0 ? 0.9 : 1.1), 45, 600);
   }, { passive: false });
   addEventListener('resize', () => {
     renderer.setSize(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
+    if (surface.camera) {
+      surface.camera.aspect = innerWidth / innerHeight;
+      surface.camera.updateProjectionMatrix();
+    }
   });
   addEventListener('blur', () => keys.clear());
   addEventListener('beforeunload', () => { if (dirty) saveState(); });
@@ -1848,6 +1905,747 @@
     refreshShipPanel();
   };
 
+  // ================= 地表模式：Google Earth 式下潜 → 第一人称地面 =================
+  // 单位：米。地面用极坐标地形（内圈 0.5–300m 细分、外圈 300–24km 等比），
+  // 顶点按曲率 d²/2R 下压，所以地平线与远处沉降是真实星球几何，而不是贴图假象。
+  const SURFACE_TIERS = {
+    low:  { key: 'low',  label: '低', ang: 96,  radial: 28, ring: 56, tex: 256,  buildings: 60,  trees: 180,
+            clouds: 1, water: false, shadow: false, draw: 9000,  fog: 1 / 5200, desc: '低配：省电/集显，仅近景与少量建筑' },
+    mid:  { key: 'mid',  label: '中', ang: 128, radial: 36, ring: 72, tex: 512,  buildings: 170, trees: 420,
+            clouds: 2, water: true,  shadow: false, draw: 16000, fog: 1 / 7600, desc: '中配：地形起伏 + 水面 + 街区' },
+    high: { key: 'high', label: '高', ang: 160, radial: 44, ring: 92, tex: 1024, buildings: 320, trees: 900,
+            clouds: 3, water: true,  shadow: true,  draw: 24000, fog: 1 / 9800, desc: '高配：全街区 + 树 + 阴影 + 远山' },
+  };
+  const SURFACE_ORDER = ['low', 'mid', 'high'];
+  const SURFACE_KINDS = {
+    earth:    { ground: [[0, [58, 78, 46]], [0.45, [92, 108, 62]], [0.75, [124, 116, 92]], [1, [176, 170, 158]]],
+                sky: 0x2f6fb5, horizon: 0xcfe3f5, water: true, city: true, sun: 0xfff0d4 },
+    ocean:    { ground: [[0, [74, 96, 70]], [0.5, [104, 118, 76]], [1, [168, 160, 132]]],
+                sky: 0x2b6aa8, horizon: 0xd2e6f6, water: true, city: true, sun: 0xfff2da },
+    ice:      { ground: [[0, [148, 170, 190]], [0.5, [206, 220, 232]], [1, [244, 249, 255]]],
+                sky: 0x3f6f92, horizon: 0xdfeaf4, water: false, city: false, sun: 0xeaf4ff },
+    desert:   { ground: [[0, [122, 92, 60]], [0.5, [186, 152, 104]], [1, [226, 198, 156]]],
+                sky: 0x8a6a44, horizon: 0xf0dcc0, water: false, city: true, sun: 0xffe6b8 },
+    volcanic: { ground: [[0, [30, 24, 22]], [0.5, [72, 42, 34]], [0.8, [128, 62, 40]], [1, [186, 96, 56]]],
+                sky: 0x3a1c18, horizon: 0x8a4a30, water: false, city: false, sun: 0xffb27a },
+  };
+  const surface = {
+    active: false, mode: 'idle', tier: null, tierOverride: null, planet: null,
+    scene: null, camera: null, R: 2100000, t: 0, alt: 0, yaw: 0, pitch: 0,
+    px: 0, pz: 0, py: 1.7, vy: 0, grounded: true, jump: false,
+    buildings: [], globe: null, globeAtmo: null, globeClouds: null, local: null,
+    sky: null, water: null, clouds: [], sunLight: null, tierNote: '', frameMs: 0,
+    walk: 4.2, run: 9.2, eye: 1.7, cityY: 9, cityR: 560,
+  };
+  const CITY_ROAD_STEP = 120;
+
+  function deviceTier() {
+    let score = 0;
+    try {
+      const cores = navigator.hardwareConcurrency || 4;
+      const maxTex = (renderer.capabilities && renderer.capabilities.maxTextureSize) || 2048;
+      if (cores >= 8) score++;
+      if (cores >= 16) score++;
+      if (maxTex >= 4096) score++;
+      if (maxTex >= 8192) score++;
+      if ((devicePixelRatio || 1) > 2) score--;
+      if (maxTex && maxTex < 4096) score -= 2;
+    } catch (_) {}
+    return score >= 3 ? 'high' : score >= 1 ? 'mid' : 'low';
+  }
+  function planetTier(t) {
+    // 引擎提供者声明的星体越大 → 允许的地表算力越高；小星体只给低档，省算力
+    const km = (t && t.radiusKm) || 2100;
+    const tris = (t && t.load && t.load.tris) || 0;
+    if (km >= 5000 || tris >= 40000) return 'high';
+    if (km >= 2500 || tris >= 20000) return 'mid';
+    return 'low';
+  }
+  function resolveSurfaceTier(t) {
+    if (surface.tierOverride) return surface.tierOverride;
+    const d = SURFACE_ORDER.indexOf(deviceTier());
+    const p = SURFACE_ORDER.indexOf(planetTier(t));
+    return SURFACE_ORDER[Math.max(0, Math.min(d, p))];
+  }
+
+  let surfRnd = 1;
+  const srnd = () => (surfRnd = (Math.imul(surfRnd, 1664525) + 1013904223) >>> 0) / 4294967296;
+
+  function roadTexture(res) {
+    const c = document.createElement('canvas');
+    c.width = c.height = res;
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, res, res);          // 透明底：街区缝隙露出地形（草地/沙地）
+    const roadW = Math.round(res * 0.17);
+    const mid = res / 2;
+    // 十字路：一块瓦片 = 一个街区，拼起来就是 120m 网格
+    g.fillStyle = '#2b2f36';
+    g.fillRect(0, mid - roadW / 2, res, roadW);
+    g.fillRect(mid - roadW / 2, 0, roadW, res);
+    // 人行道
+    g.fillStyle = '#767c85';
+    const sw = Math.round(res * 0.022);
+    g.fillRect(0, mid - roadW / 2 - sw, res, sw);
+    g.fillRect(0, mid + roadW / 2, res, sw);
+    g.fillRect(mid - roadW / 2 - sw, 0, sw, res);
+    g.fillRect(mid + roadW / 2, 0, sw, res);
+    // 车道虚线（黄/白）
+    const dash = Math.round(res * 0.06);
+    for (let x = 0; x < res; x += dash * 2) {
+      g.fillStyle = 'rgba(228,198,112,0.95)';
+      g.fillRect(x, mid - 1, dash, 2);
+      g.fillRect(mid - 1, x, 2, dash);
+    }
+    // 中心路口的斑马线
+    g.fillStyle = 'rgba(232,238,246,0.85)';
+    const zebra = roadW * 0.34;
+    for (let k = -2; k <= 2; k++) {
+      g.fillRect(mid + k * 7 - 2, mid - zebra / 2, 3, zebra);
+      g.fillRect(mid - zebra / 2, mid + k * 7 - 2, zebra, 3);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = Math.min(4, renderer.capabilities.maxAnisotropy || 1);
+    return tex;
+  }
+  function windowTexture() {
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 128;
+    const g = c.getContext('2d');
+    g.fillStyle = '#8b919a';
+    g.fillRect(0, 0, 64, 128);
+    for (let y = 6; y < 128; y += 12) {
+      for (let x = 5; x < 64; x += 12) {
+        const lit = srnd() > 0.62;
+        g.fillStyle = lit ? 'rgba(247,214,152,0.72)' : 'rgba(52,60,72,0.95)';
+        g.fillRect(x, y, 9, 7);
+      }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
+  function cloudTexture(res, seed) {
+    const c = document.createElement('canvas');
+    c.width = c.height = res;
+    const g = c.getContext('2d');
+    const img = g.createImageData(res, res);
+    const n = vnoiseFor(seed);
+    for (let y = 0; y < res; y++) {
+      for (let x = 0; x < res; x++) {
+        const u = x / res * 3.2, v = y / res * 3.2;
+        let a = fbm(n, u, v, 0.7, 5) * 1.35 - 0.52;
+        a = clamp(a, 0, 1);
+        a = Math.pow(a, 1.5);
+        const i = (y * res + x) * 4;
+        img.data[i] = 255; img.data[i + 1] = 255; img.data[i + 2] = 255;
+        img.data[i + 3] = Math.round(a * 220);
+      }
+    }
+    g.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
+
+  // 地形基准高度（不含曲率）：城区压平到 9m，外围长出山体
+  function terrainBase(x, z) {
+    const r = Math.hypot(x, z);
+    const nA = surface.planet ? surface.planet._nA : null;
+    const nB = surface.planet ? surface.planet._nB : null;
+    if (!nA) return surface.cityY;
+    const mtn = (fbm(nA, x * 0.00016, 0, z * 0.00016, 4) - 0.42) * 520;
+    const hill = (fbm(nB, x * 0.0032, 0, z * 0.0032, 3) - 0.5) * 16;
+    let h = surface.cityY + mtn + hill;
+    const flat = clamp(1 - (r - surface.cityR * 0.72) / (surface.cityR * 0.9), 0, 1);
+    h = lerp(h, surface.cityY, flat);
+    return h;
+  }
+  function terrainCurve(x, z) {
+    const r2 = x * x + z * z;
+    return -r2 / (2 * surface.R);
+  }
+  function groundY(x, z) {
+    return terrainBase(x, z) + terrainCurve(x, z);
+  }
+
+  function buildPolarTerrain(tier, kind, r0, r1, radialSteps) {
+    const ang = tier.ang;
+    const radii = [];
+    for (let i = 0; i <= radialSteps; i++) radii.push(r0 * Math.pow(r1 / r0, i / radialSteps));
+    const verts = (radialSteps + 1) * ang;
+    const pos = new Float32Array(verts * 3);
+    const col = new Float32Array(verts * 3);
+    const idx = [];
+    const look = SURFACE_KINDS[kind] || SURFACE_KINDS.earth;
+    let k = 0;
+    for (let i = 0; i <= radialSteps; i++) {
+      const r = radii[i];
+      for (let j = 0; j < ang; j++) {
+        const th = j / ang * TAU;
+        const x = Math.cos(th) * r, z = Math.sin(th) * r;
+        const base = terrainBase(x, z);
+        const y = base + terrainCurve(x, z);
+        pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
+        const hN = clamp((base - surface.cityY) / 260 + 0.5, 0, 1);
+        const c = ramp(look.ground, hN);
+        const shade = 0.86 + 0.14 * clamp(1 - r / (r1 || 1), 0, 1);
+        col[k * 3] = c[0] / 255 * shade; col[k * 3 + 1] = c[1] / 255 * shade; col[k * 3 + 2] = c[2] / 255 * shade;
+        k++;
+      }
+    }
+    for (let i = 0; i < radialSteps; i++) {
+      for (let j = 0; j < ang; j++) {
+        const a = i * ang + j, b = i * ang + (j + 1) % ang;
+        const c = (i + 1) * ang + j, d = (i + 1) * ang + (j + 1) % ang;
+        // 逆时针绕序 → 法线朝上（顺手修正了整片地形背光发黑）
+        idx.push(a, b, c, b, d, c);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.02 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+
+  function buildWater(tier, color) {
+    const radial = 48, ang = 96, r1 = tier.draw;
+    const geo = new THREE.BufferGeometry();
+    const pos = [], idx = [];
+    let k = 0;
+    for (let i = 0; i <= radial; i++) {
+      const r = 0.5 * Math.pow(r1 / 0.5, i / radial);
+      for (let j = 0; j < ang; j++) {
+        const th = j / ang * TAU;
+        const x = Math.cos(th) * r, z = Math.sin(th) * r;
+        pos.push(x, terrainCurve(x, z) + 0.35, z); k++;
+      }
+    }
+    for (let i = 0; i < radial; i++) {
+      for (let j = 0; j < ang; j++) {
+        const a = i * ang + j, b = i * ang + (j + 1) % ang;
+        const c = (i + 1) * ang + j, d = (i + 1) * ang + (j + 1) % ang;
+        idx.push(a, b, c, b, d, c);
+      }
+    }
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: 0x1b4f7a, roughness: 0.12, metalness: 0.45,
+                                                 transparent: true, opacity: 0.92 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+
+  function buildSky(kind) {
+    const look = SURFACE_KINDS[kind] || SURFACE_KINDS.earth;
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        top: { value: new THREE.Color(look.sky) },
+        horizon: { value: new THREE.Color(look.horizon) },
+        sunDir: { value: new THREE.Vector3(-0.42, 0.34, -0.84).normalize() },
+        sunCol: { value: new THREE.Color(look.sun) },
+      },
+      vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: [
+        'uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunCol;',
+        'varying vec3 vDir;',
+        'void main(){',
+        '  float h = clamp(vDir.y, -1.0, 1.0);',
+        '  float t = pow(clamp(h, 0.0, 1.0), 0.55);',
+        '  vec3 col = mix(horizon, top, t);',
+        '  float d = max(dot(normalize(vDir), normalize(sunDir)), 0.0);',
+        '  col += sunCol * pow(d, 900.0) * 1.1;',
+        '  col += sunCol * pow(d, 24.0) * 0.10;',
+        '  col = mix(col, horizon * 0.7, clamp(-h * 3.0, 0.0, 1.0));',
+        '  gl_FragColor = vec4(col, 1.0);',
+        '}'].join('\n'),
+      side: THREE.BackSide, depthWrite: false, fog: false,
+    });
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(400000, 32, 20), mat);
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+
+  function buildCity(tier, kind, look, group) {
+    const buildings = [];
+    if (!look.city) return buildings;
+    // 街道用真实几何（三个人行/路面/中线 InstancedMesh），不用 alpha 贴图：
+    // 远处不会因为 mipmap 与 alphaTest 把整条街吃掉，也不需要额外贴图显存。
+    const N = 21, L = 2400;
+    const mkRoad = (color, y, count, rough) => {
+      const geo = new THREE.PlaneGeometry(1, 1);
+      geo.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0.03 });
+      const inst = new THREE.InstancedMesh(geo, mat, count);
+      inst.frustumCulled = false;
+      inst.receiveShadow = !!tier.shadow;
+      group.add(inst);
+      return inst;
+    };
+    const walk = mkRoad(0x555a62, surface.cityY + 0.20, N * 2, 0.95);
+    const road = mkRoad(0x272b31, surface.cityY + 0.34, N * 2, 0.88);
+    const line = mkRoad(0xbfa05a, surface.cityY + 0.40, N * 2, 0.7);
+    const mm = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    let ri = 0;
+    for (const dir of [0, Math.PI / 2]) {
+      qq.setFromAxisAngle(up, dir);
+      for (let i = 0; i < N; i++) {
+        const off = (i - (N - 1) / 2) * CITY_ROAD_STEP;
+        const px = dir === 0 ? off : 0, pz = dir === 0 ? 0 : off;
+        mm.compose(new THREE.Vector3(px, surface.cityY + 0.20, pz), qq, new THREE.Vector3(19, 1, L));
+        walk.setMatrixAt(ri, mm);
+        mm.compose(new THREE.Vector3(px, surface.cityY + 0.34, pz), qq, new THREE.Vector3(14, 1, L));
+        road.setMatrixAt(ri, mm);
+        mm.compose(new THREE.Vector3(px, surface.cityY + 0.40, pz), qq, new THREE.Vector3(0.3, 1, L));
+        line.setMatrixAt(ri, mm);
+        ri++;
+      }
+    }
+    walk.instanceMatrix.needsUpdate = true;
+    road.instanceMatrix.needsUpdate = true;
+    line.instanceMatrix.needsUpdate = true;
+
+    const wTex = windowTexture();
+    const bodyGeo = new THREE.BoxGeometry(1, 1, 1);
+    const bodyMat = new THREE.MeshStandardMaterial({ map: wTex, emissiveMap: wTex, emissive: 0x1c1810,
+                                                     emissiveIntensity: 0.30, roughness: 0.8, metalness: 0.08 });
+    const inst = new THREE.InstancedMesh(bodyGeo, bodyMat, tier.buildings);
+    inst.frustumCulled = false;
+    // 屋顶薄板：盖住带窗贴图的箱体顶面
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x3d434c, roughness: 0.92, metalness: 0.05 });
+    const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), roofMat, tier.buildings);
+    roofs.frustumCulled = false;
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const cells = [];
+    for (let gx = -4; gx <= 4; gx++) for (let gz = -4; gz <= 4; gz++) {
+      // 格心放在道路网格的“街区”中央（道路在 120 的整数倍处）
+      const cx = gx * CITY_ROAD_STEP + CITY_ROAD_STEP * 0.5;
+      const cz = gz * CITY_ROAD_STEP + CITY_ROAD_STEP * 0.5;
+      if (Math.hypot(cx, cz) > surface.cityR) continue;
+      cells.push([cx, cz]);
+    }
+    let bi = 0;
+    for (let i = 0; i < tier.buildings; i++) {
+      const cell = cells[Math.floor(srnd() * cells.length)] || [0, 0];
+      const hw = 6 + srnd() * 14, hd = 6 + srnd() * 14;
+      const h = 10 + Math.pow(srnd(), 1.6) * 62;
+      // 抖动上限保证楼体不压到道路（半格 60 − 路肩余量 16）
+      const jx = Math.max(0, CITY_ROAD_STEP * 0.5 - 16 - hw);
+      const jz = Math.max(0, CITY_ROAD_STEP * 0.5 - 16 - hd);
+      const x = cell[0] + (srnd() - 0.5) * 2 * jx;
+      const z = cell[1] + (srnd() - 0.5) * 2 * jz;
+      // 出生点附近留空（0, 96 周围 46m）
+      if (Math.hypot(x - 0, z - 96) < 46) continue;
+      const base = terrainBase(x, z);
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), srnd() > 0.85 ? Math.PI / 2 : 0);
+      m.compose(new THREE.Vector3(x, base + h / 2, z), q, new THREE.Vector3(hw * 2, h, hd * 2));
+      inst.setMatrixAt(bi, m);
+      m.compose(new THREE.Vector3(x, base + h + 0.15, z), q, new THREE.Vector3(hw * 2 + 0.8, 0.4, hd * 2 + 0.8));
+      roofs.setMatrixAt(bi, m);
+      buildings.push({ x, z, hw, hd, h });
+    }
+    inst.count = bi;
+    roofs.count = bi;
+    if (tier.shadow) { inst.castShadow = true; inst.receiveShadow = true; roofs.castShadow = true; }
+    inst.instanceMatrix.needsUpdate = true;
+    roofs.instanceMatrix.needsUpdate = true;
+    group.add(inst);
+    group.add(roofs);
+
+    // 树（只种在街区内部，避开道路与楼体）
+    if (tier.trees > 0) {
+      const treeGeo = new THREE.ConeGeometry(2.2, 7, 6);
+      const treeMat = new THREE.MeshStandardMaterial({ color: 0x33502c, roughness: 0.95 });
+      const trees = new THREE.InstancedMesh(treeGeo, treeMat, tier.trees);
+      trees.frustumCulled = false;
+      let ti = 0, guard = 0;
+      while (ti < tier.trees && guard < tier.trees * 12) {
+        guard++;
+        let x, z;
+        if (srnd() < 0.62 && cells.length) {
+          const cell = cells[Math.floor(srnd() * cells.length)];
+          const jj = CITY_ROAD_STEP * 0.5 - 18;
+          x = cell[0] + (srnd() - 0.5) * 2 * jj;
+          z = cell[1] + (srnd() - 0.5) * 2 * jj;
+        } else {
+          const r = surface.cityR + srnd() * surface.cityR * 0.9;
+          const th = srnd() * TAU;
+          x = Math.cos(th) * r; z = Math.sin(th) * r;
+        }
+        if (Math.hypot(x - 0, z - 96) < 26) continue;
+        let hit = false;
+        for (let b = 0; b < buildings.length; b++) {
+          const bb = buildings[b];
+          if (Math.abs(x - bb.x) < bb.hw + 4 && Math.abs(z - bb.z) < bb.hd + 4) { hit = true; break; }
+        }
+        if (hit) continue;
+        const s = 0.8 + srnd() * 0.75;
+        m.compose(new THREE.Vector3(x, terrainBase(x, z) + 3.5 * s, z), q.identity(), new THREE.Vector3(s, s, s));
+        trees.setMatrixAt(ti++, m);
+      }
+      trees.count = ti;
+      trees.instanceMatrix.needsUpdate = true;
+      group.add(trees);
+    }
+    // 停放车辆（给街道一点“活着”的城市感）
+    const carN = Math.round(tier.buildings * 0.22);
+    if (carN > 0) {
+      const carGeo = new THREE.BoxGeometry(1.9, 1.35, 4.4);
+      const carMat = new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.35 });
+      const cars = new THREE.InstancedMesh(carGeo, carMat, carN);
+      cars.frustumCulled = false;
+      const palette = [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x1f2937, 0xb98a2a];
+      const cq = new THREE.Quaternion(), cv = new THREE.Vector3(), col = new THREE.Color();
+      const roadIdx = [-3, -2, -1, 1, 2, 3];
+      for (let i = 0; i < carN; i++) {
+        const alongZ = srnd() < 0.5;
+        const rl = roadIdx[Math.floor(srnd() * roadIdx.length)] * CITY_ROAD_STEP;
+        const side = (srnd() < 0.5 ? -1 : 1) * (2.6 + srnd() * 1.4);
+        const t2 = (srnd() - 0.5) * 2 * surface.cityR * 0.9;
+        const x = alongZ ? rl + side : t2;
+        const z = alongZ ? t2 : rl + side;
+        if (Math.hypot(x - 0, z - 96) < 10) { cars.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); continue; }
+        cq.setFromAxisAngle(new THREE.Vector3(0, 1, 0), (alongZ ? 0 : Math.PI / 2) + (srnd() > 0.8 ? Math.PI : 0));
+        m.compose(cv.set(x, surface.cityY + 0.68, z), cq, new THREE.Vector3(1, 1, 1));
+        cars.setMatrixAt(i, m);
+        cars.setColorAt(i, col.setHex(palette[Math.floor(srnd() * palette.length)]));
+      }
+      cars.instanceMatrix.needsUpdate = true;
+      if (cars.instanceColor) cars.instanceColor.needsUpdate = true;
+      group.add(cars);
+    }
+    return buildings;
+  }
+
+  function buildSurfaceScene(t, tier) {
+    const kind = (t.planetKind && SURFACE_KINDS[t.planetKind]) ? t.planetKind : 'earth';
+    const look = SURFACE_KINDS[kind];
+    const R = surface.R;
+    const scene2 = new THREE.Scene();
+    scene2.fog = new THREE.FogExp2(new THREE.Color(look.horizon).getHex(), tier.fog);
+    const cam2 = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.1, Math.max(8e6, R * 4));
+
+    const hemi = new THREE.HemisphereLight(0xa9c6e8, 0x3a3324, 0.68);
+    scene2.add(hemi);
+    const sun = new THREE.DirectionalLight(look.sun, 1.65);
+    sun.position.set(-0.42, 0.34, -0.84).normalize().multiplyScalar(4000);
+    scene2.add(sun);
+    surface.sunLight = sun;
+    if (tier.shadow) {
+      renderer.shadowMap.enabled = true;
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(1024, 1024);
+      sun.shadow.bias = -0.0006;
+      sun.shadow.normalBias = 1.2;
+      const sc = sun.shadow.camera;
+      sc.left = -260; sc.right = 260; sc.top = 260; sc.bottom = -260; sc.near = 10; sc.far = 4000;
+      sc.updateProjectionMatrix();
+    } else {
+      renderer.shadowMap.enabled = false;
+    }
+
+    const sky = buildSky(kind);
+    scene2.add(sky);
+    surface.sky = sky;
+
+    // 星球本体（高空段）：真球 + 大气 + 云，贴图复用轨道视图的程序化贴图
+    const globeGroup = new THREE.Group();
+    globeGroup.position.set(0, -R, 0);
+    const tex = planetTextures(kind, t.chainSeed || t.name || 'surface', Math.max(1024, tier.tex * 2));
+    const gMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.02 });
+    if (tex.map) { gMat.map = tex.map; gMat.bumpMap = tex.bump; gMat.bumpScale = 0.35; }
+    const globe = new THREE.Mesh(new THREE.SphereGeometry(R, 96, 64), gMat);
+    globeGroup.add(globe);
+    const atmo = atmosphereMesh(R * 0.9588, look.horizon);   // 外扩 1.045 后 ≈ 地表上方 0.2%
+    atmo.visible = false;   // 只有远离地表时才显示大气壳（近处会糊成大团光）
+    globeGroup.add(atmo);
+    let gClouds = null;
+    if (tex.cloudTex) {
+      gClouds = new THREE.Mesh(new THREE.SphereGeometry(R * 1.004, 64, 40),
+        new THREE.MeshStandardMaterial({ map: tex.cloudTex, transparent: true, opacity: 0.34,
+                                         depthWrite: false, roughness: 1 }));
+      globeGroup.add(gClouds);
+    }
+    // 星空背景（高空段可见）
+    const starGeo = new THREE.BufferGeometry();
+    const sp = [];
+    for (let i = 0; i < 1200; i++) {
+      const u = srnd() * TAU, v = Math.acos(2 * srnd() - 1), rr = 3.2e6;
+      sp.push(Math.sin(v) * Math.cos(u) * rr, Math.cos(v) * rr, Math.sin(v) * Math.sin(u) * rr);
+    }
+    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+    globeGroup.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 2400, sizeAttenuation: true })));
+    scene2.add(globeGroup);
+    surface.globe = globeGroup; surface.globeAtmo = atmo; surface.globeClouds = gClouds;
+
+    // 地表（低空段）
+    const local = new THREE.Group();
+    local.visible = false;
+    const near = buildPolarTerrain(tier, kind, 0.6, 300, tier.radial);
+    near.material.vertexColors = true;
+    local.add(near);
+    const far = buildPolarTerrain(tier, kind, 300, tier.draw, tier.ring);
+    local.add(far);
+    if (tier.shadow) { near.receiveShadow = true; far.receiveShadow = true; }
+    // 远景平原：把地形一直铺到雾里，避免 0.5–4 km 高度出现整屏空白
+    const g0 = (look.ground && look.ground[0] && look.ground[0][1]) || [92, 108, 62];
+    const plain = new THREE.Mesh(
+      new THREE.CircleGeometry(300000, 96),
+      new THREE.MeshStandardMaterial({ color: new THREE.Color(g0[0] / 255, g0[1] / 255, g0[2] / 255), roughness: 1, metalness: 0 })
+    );
+    plain.rotation.x = -Math.PI / 2;
+    plain.position.y = surface.cityY - 6;
+    plain.frustumCulled = false;
+    if (tier.shadow) plain.receiveShadow = true;
+    local.add(plain);
+    surface.plain = plain;
+    surface.water = (tier.water && look.water) ? buildWater(tier, 0x1b4f7a) : null;
+    if (surface.water) local.add(surface.water);
+    surface.buildings = buildCity(tier, kind, look, local);
+    // 云层（地面仰望）
+    for (let i = 0; i < tier.clouds; i++) {
+      const cTex = cloudTexture(tier.tex >= 512 ? 256 : 128, 1234 + i * 77);
+      cTex.repeat.set(3, 3);
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(90000, 90000),
+        new THREE.MeshBasicMaterial({ map: cTex, transparent: true, opacity: 0.42 - i * 0.06,
+                                      depthWrite: false, fog: false, side: THREE.DoubleSide }));
+      plane.rotation.x = -Math.PI / 2;
+      plane.position.set(0, 5200 + i * 1400, 0);
+      plane.frustumCulled = false;
+      local.add(plane);
+      surface.clouds.push(plane);
+    }
+    scene2.add(local);
+    surface.local = local;
+
+    surface.scene = scene2;
+    surface.camera = cam2;
+    surface.tierNote = `${SURFACE_TIERS[tier.key].label}（${SURFACE_TIERS[tier.key].desc}）`;
+  }
+
+  function prepareVeil() {
+    const v = $('surfVeil');
+    if (!v) return;
+    if (!v.dataset.ready) {
+      const tex = cloudTexture(512, 4242);
+      try { v.style.backgroundImage = `url(${tex.image.toDataURL()})`; } catch (_) {}
+      v.style.backgroundSize = '120% 120%';
+      v.dataset.ready = '1';
+    }
+  }
+
+  function setSurfaceMode(on) {
+    document.body.classList.toggle('surface-mode', on);
+    const hud = $('surfHud');
+    if (hud) hud.classList.toggle('on', on);
+  }
+
+  function enterSurface(t) {
+    if (!t || t.kind !== 'world') { toast('先锁定一颗星体'); return; }
+    if (t.planetKind === 'gas') { toast('气态巨行星无法着陆，仅可轨道观测'); return; }
+    if (surface.active) return;
+    surface.planet = t;
+    surface.R = Math.max(50000, (t.radiusKm || 2100) * 1000);
+    const seed = hashSeed(t.chainSeed || t.name || 'surface');
+    t._nA = vnoiseFor(seed);
+    t._nB = vnoiseFor(seed ^ 0x9e3779b9);
+    surface.tier = SURFACE_TIERS[resolveSurfaceTier(t)];
+    surface.mode = 'descent';
+    surface.t = 0;
+    surface.t0 = performance.now();
+    surface.alt = Math.max(160000, surface.R * 0.28);
+    surface.yaw = 0; surface.pitch = -1.25;
+    surface.px = 0; surface.pz = 0; surface.py = surface.cityY + surface.eye; surface.vy = 0;
+    surface.grounded = true;
+    surfRnd = seed || 1;
+    buildSurfaceScene(t, surface.tier);
+    prepareVeil();
+    surface.active = true;
+    keys.clear();
+    setSurfaceMode(true);
+    lockId = null;
+    $('lockBar')?.classList.remove('show');
+    addEvent('着陆', `进入 ${t.name} · 地表档位 ${surface.tier.label}（${t.radiusKm.toLocaleString('en-US')} km）`);
+    toast(`进入 ${t.name} 大气层 · ${surface.tier.label}配`);
+    try {
+      const p = canvas.requestPointerLock && canvas.requestPointerLock();
+      if (p && p.catch) p.catch(() => {});
+    } catch (_) {}
+  }
+
+  function exitSurface() {
+    if (!surface.active) return;
+    surface.active = false;
+    surface.mode = 'idle';
+    setSurfaceMode(false);
+    keys.clear();
+    try { document.exitPointerLock && document.exitPointerLock(); } catch (_) {}
+    renderer.shadowMap.enabled = false;
+    const s2 = surface.scene;
+    if (s2) {
+      s2.traverse(o => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          mats.forEach(mm => { if (mm.map && mm.map !== null) mm.map.dispose?.(); mm.dispose?.(); });
+        }
+      });
+    }
+    surface.scene = null; surface.camera = null; surface.local = null; surface.globe = null;
+    surface.clouds = []; surface.buildings = [];
+    addEvent('离地', '返回轨道视角');
+    toast('已返回轨道视角');
+  }
+
+  function applySurfaceCamera() {
+    const c = surface.camera;
+    if (!c) return;
+    if (surface.mode === 'ground') {
+      c.position.set(surface.px, surface.py, surface.pz);
+      c.rotation.set(surface.pitch, surface.yaw, 0, 'YXZ');
+      c.fov = keys.has('boost') ? 74 : 68;
+      // 地面段收紧深度范围：否则 near/far 跨 8e6 时，3cm 的路面会被地形 z-fighting 吃掉
+      c.near = 0.3;
+      c.far = Math.max(40000, surface.tier.draw * 2);
+    } else {
+      c.position.set(0, surface.alt, 0);
+      c.rotation.set(surface.pitch, surface.yaw, 0, 'YXZ');
+      c.fov = 58;
+      c.near = 5;
+      c.far = Math.max(8e6, surface.R * 4);
+    }
+    c.updateProjectionMatrix();
+    if (surface.sky) {
+      // 天空穹顶跟随相机，并按 far 收缩：否则地面段 far=40000 会把 400km 的穹顶裁掉，天空变黑
+      surface.sky.position.copy(c.position);
+      surface.sky.scale.setScalar(Math.min(1, (c.far * 0.8) / 400000));
+    }
+  }
+
+  function collideBuildings(nx, nz) {
+    const rad = 0.45;
+    for (const b of surface.buildings) {
+      const dx = nx - b.x, dz = nz - b.z;
+      const ex = b.hw + rad, ez = b.hd + rad;
+      if (Math.abs(dx) < ex && Math.abs(dz) < ez) {
+        const ox = ex - Math.abs(dx), oz = ez - Math.abs(dz);
+        if (ox < oz) nx = b.x + Math.sign(dx || 1) * ex;
+        else nz = b.z + Math.sign(dz || 1) * ez;
+      }
+    }
+    return [nx, nz];
+  }
+
+  function stepSurface(dt) {
+    const tier = surface.tier;
+    if (surface.mode === 'descent') {
+      surface.t += dt;
+      const DUR = surface.descendSec || 8.5;
+      // 用真实时钟推进下潜，帧率低也不会拖成慢动作
+      const k = clamp((performance.now() - (surface.t0 || 0)) / (DUR * 1000), 0, 1);
+      const from = Math.max(45000, surface.R * 0.02), to = 6;
+      surface.alt = (surface.frozenAlt != null) ? surface.frozenAlt
+        : from * Math.pow(to / from, Math.pow(k, 0.82));
+      surface.pitch = lerp(-1.25, -0.05, clamp(k * 1.35, 0, 1));
+      const globeOn = surface.alt > 15000;
+      if (surface.globe) surface.globe.visible = globeOn;
+      if (surface.globeAtmo) surface.globeAtmo.visible = surface.alt > 250000;
+      if (surface.local) surface.local.visible = surface.alt < 16000;
+      if (surface.scene) {
+        // 雾随高度走：高空要看清整颗球（极稀），越接近地面越厚，模拟穿大气
+        const dens = 1 / Math.max(12 * surface.alt, surface.tier.draw * 1.2);
+        surface.scene.fog.density = dens;
+      }
+      if (surface.globeClouds) surface.globeClouds.rotation.y += dt * 0.02;
+      // 云层掩护：4.0–2.2 km 扎进云里，0.7–0.2 km 穿出云底，遮住地形 LOD 切换的接缝
+      const veil = $('surfVeil');
+      if (veil) {
+        const a = surface.alt;
+        let o = 0;
+        if (a > 30000) o = 0;
+        else if (a > 16000) o = (30000 - a) / 14000 * 0.92;
+        else if (a > 1200) o = 0.92;
+        else if (a > 300) o = 0.25 + (a - 300) / 900 * 0.55;
+        else if (a > 120) o = (a - 120) / 180 * 0.25;
+        else o = 0;
+        veil.style.opacity = clamp(o, 0, 1).toFixed(3);
+        veil.style.backgroundPosition = `${((performance.now() * 0.02) % 100).toFixed(1)}% ${((performance.now() * 0.007) % 100).toFixed(1)}%`;
+      }
+      if (k >= 1 && surface.frozenAlt == null) {
+        surface.mode = 'ground';
+        surface.px = 0; surface.pz = 96;
+        surface.py = terrainBase(0, 96) + surface.eye;
+        surface.alt = surface.py;
+        surface.pitch = -0.03;
+        surface.yaw = 0;          // 面朝 -Z，沿街望向城市
+        if (surface.globe) surface.globe.visible = false;
+        if (surface.local) surface.local.visible = true;
+        if (surface.scene) surface.scene.fog.density = tier.fog;
+        const veil0 = $('surfVeil'); if (veil0) veil0.style.opacity = '0';
+        addEvent('落地', `已抵达 ${surface.planet.name} 地表`);
+      }
+      applySurfaceCamera();
+      return;
+    }
+    if (surface.mode !== 'ground') return;
+
+    // 第一人称移动：视角朝向 + 侧移，Shift 疾跑，空格跳
+    let f = 0, s = 0;
+    if (keys.has('up')) f += 1;
+    if (keys.has('down')) f -= 1;
+    if (keys.has('left')) s -= 1;
+    if (keys.has('right')) s += 1;
+    const spd = keys.has('boost') ? surface.run : surface.walk;
+    const norm = (f && s) ? Math.SQRT1_2 : 1;
+    const sy = Math.sin(surface.yaw), cy = Math.cos(surface.yaw);
+    let nx = surface.px + (-sy * f + cy * s) * spd * norm * dt;
+    let nz = surface.pz + (-cy * f - sy * s) * spd * norm * dt;
+    [nx, nz] = collideBuildings(nx, nz);
+    const r = Math.hypot(nx, nz);
+    if (r > surface.cityR + 60) { const kk = (surface.cityR + 60) / r; nx *= kk; nz *= kk; }
+    surface.px = nx; surface.pz = nz;
+
+    const gy = groundY(nx, nz) + surface.eye;
+    if (surface.jump && surface.grounded) { surface.vy = 5.4; surface.grounded = false; surface.jump = false; }
+    if (!surface.grounded) {
+      surface.vy -= 18 * dt;
+      surface.py += surface.vy * dt;
+      if (surface.py <= gy) { surface.py = gy; surface.vy = 0; surface.grounded = true; }
+    } else {
+      surface.py = gy;
+    }
+    surface.jump = false;
+    applySurfaceCamera();
+    // 云缓慢漂移
+    for (const [i, c] of surface.clouds.entries()) {
+      c.position.x = Math.sin(elapsed * 0.01 + i) * 400;
+      c.position.z = Math.cos(elapsed * 0.008 + i) * 300;
+    }
+  }
+
+  function updateSurfaceHud() {
+    if (!surface.active) return;
+    const t = surface.planet;
+    const ground = surface.mode === 'ground';
+    $('surfPlanet').textContent = ground ? `★ ${t.name} · 地表` : `${t.name} · 下潜中`;
+    $('surfTier').textContent = `地表 ${surface.tier.label} 档`;
+    $('surfAlt').textContent = ground
+      ? `海拔 ${(surface.py - surface.cityY).toFixed(1)} m`
+      : surface.alt > 1000 ? `${(surface.alt / 1000).toFixed(1)} km` : `${surface.alt.toFixed(0)} m`;
+    const spd = ground ? (keys.has('boost') ? surface.run : surface.walk) * (keys.has('up') ? 1 : 0) : 0;
+    $('surfSpd').textContent = ground ? `${(spd * 3.6).toFixed(0)} km/h` : `下落 ${(surface.alt / 1000).toFixed(0)} km`;
+    $('surfTierNote').textContent = `${surface.tierNote} · 星体算力 ${t.load ? t.load.tris.toLocaleString('en-US') + ' 面' : '—'} · 设备 ${deviceTier()} 档`;
+  }
+
+
   // ---------- 启动 ----------
   buildStarfield();
   buildShip();
@@ -1864,6 +2662,10 @@
                  reload: () => loadUniverse(),
                  shipProfile, shipStats, setShipPreset: (k) => { if (SHIP_PRESETS[k]) { shipProfile.preset = k; applyShipProfile(true); renderShipPresets(); refreshShipPanel(); } },
                  toggleShipModal,
+                 enterSurface, exitSurface, surfScene: () => surface.scene,
+                 setSurfaceTier: (k) => { surface.tierOverride = (k && SURFACE_TIERS[k]) ? k : null; },
+                 freezeAlt: (a) => { surface.frozenAlt = (a == null ? null : a); },
+                 view: (p, y) => { if (p != null) surface.pitch = p; if (y != null) surface.yaw = y; }, surface: () => ({ active: surface.active, mode: surface.mode, tier: surface.tier && surface.tier.key, alt: surface.alt, px: surface.px, py: surface.py, pz: surface.pz, grounded: surface.grounded, buildings: surface.buildings.length, deviceTier: deviceTier(), planetTier: surface.planet ? planetTier(surface.planet) : null }),
                  forceEngine: (v) => { engineState.online = v; engineState.checkedAt = Date.now(); updateEngineBadge(); },
                  lods: () => targets.filter(t => t.kind === 'world').map(t => t.name + '→' + t.lod),
                  probe: (f) => probeEngine(f), debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; } };

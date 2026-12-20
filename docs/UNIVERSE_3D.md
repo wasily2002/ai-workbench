@@ -140,6 +140,44 @@ Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8010/api/worlds/<wid>/plan
 
 无头验收：`__uni3d.shipStats()` 查当前型号推导值，`__uni3d.setShipPreset('hauler')` 切型号，`__uni3d.reload()` 重建宇宙（可在 `fetch` 上打补丁注入不同半径的世界做对比截图）。
 
+## 地表模式：从轨道一路落到街道（2026-12-20）
+
+从轨道「下潜着陆」进入，落点在第一人称城市街区（截图 `docs/screenshots/universe3d-surface-high.png`、`universe3d-surface-air.png`）。
+
+### 下潜时间线（`surface.mode = 'descent'`，8.5 秒，真实时钟推进）
+
+| 高度（场景单位≈米） | 画面来源 | 说明 |
+| --- | --- | --- |
+| 45000 → 15000 | 星球真球（`globeGroup`） | 半径 = `radius_km × 1000` 米，与本地地形同一物理量纲；贴图 ≥1024、云壳 0.34 不透明度、大气壳只在 250 km 以上出现（否则近距糊成白团） |
+| 30000 → 12000 | 云层掩护（`#surfVeil`）渐显 | 云纹来自 `cloudTexture()` 生成的 dataURL，随下潜缓慢横移；遮挡 LOD 接缝 |
+| 16000 → 0 | 本地地形（`local`） | 极坐标地形两层（0.6–300 m / 300 m–`draw`）+ 远景平原（半径 300 km，颜色取该地貌最低色阶）；雾密度 `1/max(12×alt, draw×1.2)` |
+| 1200 → 120 | 云层掩护渐隐 | 穿出云底，直接看到街道 |
+| 落地 | `surface.mode = 'ground'` | 落点 (0, 96)，面朝 -Z 沿街，海拔 1.7 m |
+
+### 地表档位（按算力分档渲染）
+
+`resolveSurfaceTier()` 取「设备档 ∩ 星体算力档」的较低者：设备档看 `hardwareConcurrency / maxTextureSize / DPR`，星体档看 `radius_km`（≥2500 mid、≥5000 high）与 `load.tris`（≥20000 mid、≥40000 high）。
+
+| 档 | 地形角向×径向 | 小区环数 | 贴图 | 建筑 | 树 | 车 | 水面 | 阴影 | 雾 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| low（省电/集显） | 96 × 28 | 56 | 384 | 60 | 180 | 18 | 关 | 关 | 1/900 |
+| mid | 128 × 36 | 72 | 512 | 170 | 420 | 40 | 开 | 关 | 1/1400 |
+| high | 160 × 44 | 92 | 768 | 320 | 900 | 70 | 开 | 1024 正交 ±260 | 1/2200 |
+
+HUD 第三行写明当前档位、星体算力（面数）与设备档，用户能一眼看到「为什么画面是这样」。强制档位：`__uni3d.setSurfaceTier('high')`。
+
+### 街区与交互
+
+- 街道是**真几何**（三个 `InstancedMesh`：人行道 19 m / 路面 14 m / 中线 0.3 m），格网 `CITY_ROAD_STEP = 120 m`；楼体抖动上限预留 16 m 路肩，不会压到路面。路面比地形高 0.20–0.40 m 且彼此分层，避免 `near=0.3 / far=40000` 下的 z-fighting。
+- 楼体是带窗贴图的箱体 + 独立屋顶薄板（否则仰视正常、俯视时屋顶全是窗户）；只有 high 档开阴影，且 `bias = -0.0006 / normalBias = 1.2`。
+- 行走：WASD 4.2 m/s、Shift 9.2 m/s、空格跳（vy 5.4、重力 18）、圆-矩形推出式楼体碰撞、活动范围限制在 `cityR + 60`。
+- 退出：`Esc` 释放指针锁、销毁地表场景（几何/贴图全 dispose），回到轨道视角。
+
+### 调试句柄新增
+
+`enterSurface(t)` / `exitSurface()` / `surface()`（含 `px/py/pz/grounded`）/ `setSurfaceTier(k)` / `freezeAlt(a)` / `view(pitch, yaw)` / `surfScene()`。
+`freezeAlt` 冻结下潜高度用于截图，`freezeAlt(null)` 恢复。
+
 ## 性能
 
 贴图不是加载时一次性生成，而是**按帧队列**（`planetJobs`，每 60ms 一颗）：首屏先出现基础色球体，随后逐颗细化，避免主线程长时间卡死。
