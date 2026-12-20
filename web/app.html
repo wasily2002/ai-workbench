@@ -66,6 +66,9 @@ textarea{min-height:76px;resize:vertical}
 button{padding:8px 14px;background:var(--primary);color:#fff;border:none;border-radius:7px;cursor:pointer;font:inherit;white-space:nowrap}
 button:hover{filter:brightness(1.06)}
 button.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+a.w-link{display:inline-block;padding:8px 14px;border-radius:7px;background:var(--primary);color:#fff;
+  text-decoration:none;font-size:13px;white-space:nowrap}
+a.w-link:hover{background:#245ae0}
 button.danger{background:#fff;color:var(--bad);border:1px solid #fecaca}
 button:disabled{opacity:.5;cursor:not-allowed}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
@@ -627,7 +630,8 @@ VIEWS.worlds = async (main) => {
     main.innerHTML = `
       <div class="card">
         <div class="row between"><h2 style="margin:0">世界（${worlds.length}）</h2>
-          <div class="row"><input id="w-name" placeholder="新世界名称" style="width:200px"><button id="w-create">创建</button></div>
+          <div class="row"><a class="w-link" href="/hud/world3d.html" target="_blank" rel="noopener">进入三维世界</a>
+          <input id="w-name" placeholder="新世界名称" style="width:200px"><button id="w-create">创建</button></div>
         </div>
         <div class="muted" style="margin:8px 0">世界是一份可发布、可 Fork 的内容单元；发布后出现在公共目录，成员动作以事件链记录。</div>
         ${worlds.length ? `<table><thead><tr><th>名称</th><th>可见性</th><th>成员</th><th>Fork 自</th><th>创建</th><th style="width:280px">操作</th></tr></thead><tbody>

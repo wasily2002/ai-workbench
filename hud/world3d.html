@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>世界 · AI Workbench</title>
+<style>
+  :root{
+    --nav-bg:#0b1324; --line:#1b2842; --ink:#dbe7ff; --muted:#8397b8;
+    --primary:#2f6bff; --paper:#f4ecd8; --paper2:#e9dfc6; --paper-ink:#2a2118;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#05080f;color:var(--ink);
+    font:14px/1.55 "Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  #scene{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+  .layer{position:fixed;inset:0;pointer-events:none;z-index:5}
+
+  /* ---- HUD ---- */
+  #hud{opacity:0;transition:opacity .4s}
+  #hud.ready{opacity:1}
+  #cross{position:fixed;left:50%;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;opacity:.35;transition:opacity .2s}
+  #cross::before,#cross::after{content:"";position:absolute;background:#cfe0ff}
+  #cross::before{left:7px;top:0;width:2px;height:16px;opacity:.7}
+  #cross::after{top:7px;left:0;height:2px;width:16px;opacity:.7}
+  #stat{position:fixed;left:14px;top:12px;font-size:12px;color:#9db1d1;background:rgba(8,14,26,.62);
+    border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-variant-numeric:tabular-nums}
+  #hint{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);font-size:13px;color:#dbe7ff;
+    background:rgba(8,14,26,.72);border:1px solid #24365a;border-radius:999px;padding:7px 16px;
+    opacity:0;transition:opacity .18s;white-space:nowrap}
+  #hold{position:fixed;right:16px;bottom:26px;font-size:12px;color:#a9c2ff;background:rgba(8,14,26,.62);
+    border:1px solid var(--line);border-radius:8px;padding:6px 10px;opacity:0;transition:opacity .2s}
+  #legend{position:fixed;left:14px;bottom:26px;font-size:11.5px;color:#7d92b4;line-height:1.9;
+    background:rgba(8,14,26,.5);border:1px solid var(--line);border-radius:8px;padding:7px 11px}
+  #legend b{color:#bcd4ff;font-weight:600}
+
+  /* ---- 覆盖层通用 ---- */
+  .ov{position:fixed;inset:0;display:none;z-index:20;background:rgba(4,8,16,.78);
+    align-items:center;justify-content:center;padding:24px}
+  .ov.on{display:flex}
+  .panel{width:min(520px,100%);background:#0b1424;border:1px solid var(--line);border-radius:14px;padding:22px 22px 18px}
+  .panel h2{margin:0 0 6px;font-size:17px}
+  .panel p.lead{margin:0 0 16px;color:var(--muted);font-size:12.5px}
+  .panel.wide{width:min(680px,100%);max-height:min(86vh,760px);overflow:auto}
+  .kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border:1px solid #2b3d5f;
+    border-radius:5px;background:#101c33;color:#cfe0ff;font-size:12px;font-family:ui-monospace,Consolas,monospace}
+  .btn{padding:9px 16px;border-radius:9px;border:1px solid var(--primary);background:var(--primary);color:#fff;
+    font:inherit;font-weight:600;cursor:pointer}
+  .btn.ghost{background:transparent;color:#cfe0ff;border-color:#2b3d5f}
+  .btn:hover{filter:brightness(1.08)}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .row.end{justify-content:flex-end}
+  .hintline{font-size:12px;color:var(--muted);margin-top:10px}
+
+  /* ---- 开始页 ---- */
+  #start .panel{width:min(620px,100%)}
+  #start h1{margin:0 0 4px;font-size:22px;letter-spacing:.5px}
+  #start h1 span{color:#8fb4ff}
+  .keys{display:grid;grid-template-columns:repeat(2,1fr);gap:8px 18px;margin:14px 0 18px;font-size:12.5px;color:#b9cae8}
+  .keys div{display:flex;gap:8px;align-items:center}
+
+  /* ---- 设置 ---- */
+  .srow{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px dashed #1b2842}
+  .srow > label{flex:0 0 108px;font-size:12.5px;color:#a9bcdb}
+  .srow input[type=range]{flex:1;accent-color:var(--primary);min-width:120px}
+  .srow .val{font-size:12px;color:#dbe7ff;width:58px;text-align:right;font-variant-numeric:tabular-nums}
+  .presets{display:flex;gap:8px;margin:6px 0 12px}
+  .presets button{flex:1;padding:8px;border-radius:8px;border:1px solid #2b3d5f;background:#101c33;color:#cfe0ff;
+    font:inherit;font-size:12.5px;cursor:pointer}
+  .presets button:hover{border-color:var(--primary)}
+  #res-info{font-size:11.5px;color:var(--muted);margin-top:6px}
+  .krow{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px dashed #16233c;font-size:12.5px}
+  .kbtn{min-width:96px;padding:4px 10px;border-radius:7px;border:1px solid #2b3d5f;background:#101c33;color:#cfe0ff;
+    font:inherit;font-size:12.5px;cursor:pointer}
+  .kbtn.listening{border-color:#f59e0b;color:#fbbf24}
+  .switch{display:flex;align-items:center;gap:8px;font-size:12.5px;color:#a9bcdb}
+  .switch input{accent-color:var(--primary)}
+
+  /* ---- 阅读器：摊开的书 + 真实翻页 ---- */
+  #reader{z-index:30;background:rgba(3,6,12,.86);backdrop-filter:blur(2px);perspective:2200px}
+  #reader .bookwrap{display:flex;flex-direction:column;align-items:center;gap:14px}
+  #reader .rtop{display:flex;align-items:center;gap:14px;color:#cfe0ff;font-size:13px}
+  #read-title{font-weight:600}
+  #read-meta{color:#8799b8;font-size:12px}
+  #book{position:relative;width:min(1040px,94vw);height:min(660px,74vh);display:flex;
+    transform-style:preserve-3d;transform:rotateX(6deg);filter:drop-shadow(0 24px 40px rgba(0,0,0,.55))}
+  .page{flex:1;background:linear-gradient(180deg,var(--paper),var(--paper2));color:var(--paper-ink);
+    padding:30px 34px 26px;position:relative;overflow:hidden;display:flex;flex-direction:column}
+  .page.left{border-radius:6px 0 0 6px;border-right:1px solid #cdbf9f;
+    box-shadow:inset -14px 0 22px -18px rgba(60,40,10,.55)}
+  .page.right{border-radius:0 6px 6px 0;
+    box-shadow:inset 14px 0 22px -18px rgba(60,40,10,.55)}
+  .page.left{background:linear-gradient(90deg,#efe6d0,var(--paper))}
+  .page.right{background:linear-gradient(270deg,#efe6d0,var(--paper))}
+  .pg-body{flex:1;font-size:14.5px;line-height:1.95;font-family:"Noto Serif SC","Songti SC",serif;overflow:hidden}
+  .pg-body h4{margin:0 0 8px;font-size:15px;letter-spacing:.4px;color:#3a2c1c}
+  .pg-body p{margin:0 0 9px;text-align:justify;text-indent:2em}
+  .pg-empty{color:#8a7f68;text-align:center;margin-top:40px!important;text-indent:0!important}
+  .pg-no{position:absolute;bottom:10px;font-size:11px;color:#8b7f66;letter-spacing:.5px}
+  .page.left .pg-no{left:34px}
+  .page.right .pg-no{right:34px}
+  #book .spine{position:absolute;left:50%;top:0;width:10px;height:100%;transform:translateX(-50%);
+    background:linear-gradient(90deg,rgba(90,70,40,.28),rgba(255,255,255,.05),rgba(90,70,40,.28));pointer-events:none}
+  .leaf{position:absolute;top:0;width:50%;height:100%;transform-style:preserve-3d;
+    transition:transform .54s cubic-bezier(.45,.05,.25,1);pointer-events:none;z-index:4}
+  .leaf .face{position:absolute;inset:0;backface-visibility:hidden;overflow:hidden;
+    display:flex;flex-direction:column;padding:30px 34px 26px;
+    background:linear-gradient(180deg,var(--paper),var(--paper2));color:var(--paper-ink)}
+  .leaf .face .pg-body{font-size:14.5px;line-height:1.95;font-family:"Noto Serif SC","Songti SC",serif}
+  .leaf .face.back{transform:rotateY(180deg)}
+  .leaf-shade{position:absolute;inset:0;opacity:0;pointer-events:none;
+    background:linear-gradient(90deg,rgba(50,35,10,.55),rgba(50,35,10,.05) 60%)}
+  .leaf.next{right:0;transform-origin:left center;border-radius:0 6px 6px 0}
+  .leaf.next .face.front{border-radius:0 6px 6px 0}
+  .leaf.next .face.back{border-radius:6px 0 0 6px}
+  .leaf.next.turn{transform:rotateY(-180deg)}
+  .leaf.prev{left:0;transform-origin:right center;transform:rotateY(-180deg);border-radius:6px 0 0 6px}
+  .leaf.prev .face.front{border-radius:6px 0 0 6px}
+  .leaf.prev .face.back{border-radius:0 6px 6px 0}
+  .leaf.prev.turn{transform:rotateY(0deg)}
+  #reader .rnav{display:flex;gap:10px;align-items:center}
+  #reader .rnav button{background:#101c33;border:1px solid #2b3d5f;color:#cfe0ff;border-radius:9px;
+    padding:8px 16px;font:inherit;cursor:pointer}
+  #reader .rnav button:hover{border-color:var(--primary);color:#fff}
+
+  .wtoast{position:fixed;left:50%;bottom:52px;transform:translateX(-50%);z-index:50;
+    background:#0d1830;border:1px solid #2b3d5f;border-left:3px solid var(--primary);
+    padding:9px 15px;border-radius:9px;font-size:13px;color:#dbe7ff;animation:tin .2s ease}
+  @keyframes tin{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
+  @media (max-width:760px){
+    #book{height:min(560px,70vh)}
+    .page,.leaf .face{padding:18px 18px 16px}
+    .pg-body,.leaf .face .pg-body{font-size:13px;line-height:1.8}
+    #legend{display:none}
+  }
+</style>
+</head>
+<body>
+
+<canvas id="scene"></canvas>
+
+<div class="layer" id="hud">
+  <div id="cross"></div>
+  <div id="stat">—</div>
+  <div id="hint"></div>
+  <div id="hold"></div>
+  <div id="legend">
+    <b>WASD</b> 走动 · <b>Shift</b> 奔跑 · <b>空格</b> 跳跃<br>
+    <b>C</b> 蹲下 · <b>E</b> 拿起 / 交互 · <b>F</b> 放回<br>
+    <b>左键</b> 打开书 · <b>Esc</b> 设置 / 暂停
+  </div>
+</div>
+
+<!-- 开始 -->
+<div class="ov on" id="start">
+  <div class="panel">
+    <h1>世界 · <span>可走动</span></h1>
+    <p class="lead">第一人称漫游：能走进建筑物，图书馆里的书可以拿下来翻开。</p>
+    <div class="keys">
+      <div><span class="kbd">W</span><span class="kbd">A</span><span class="kbd">S</span><span class="kbd">D</span> 移动</div>
+      <div><span class="kbd">空格</span> 跳跃</div>
+      <div><span class="kbd">Shift</span> 奔跑</div>
+      <div><span class="kbd">C</span> 蹲下（按住）</div>
+      <div><span class="kbd">E</span> 拿起书 / 交互</div>
+      <div><span class="kbd">F</span> 放回书架</div>
+      <div><span class="kbd">左键</span> 打开手里的书</div>
+      <div><span class="kbd">Esc</span> 设置 / 暂停</div>
+    </div>
+    <div class="row">
+      <button class="btn" id="btn-start">进入世界</button>
+      <button class="btn ghost" id="btn-open-settings-start">先看设置</button>
+      <span class="hintline">建议戴耳机：脚步、跳跃、翻页都是实时合成的</span>
+    </div>
+    <div class="hintline">渲染分辨率与键位都在 Esc → 设置里，选择会记住。</div>
+  </div>
+</div>
+
+<!-- 暂停 / 设置 -->
+<div class="ov" id="pause">
+  <div class="panel">
+    <div id="pause-main">
+      <h2>已暂停</h2>
+      <p class="lead">鼠标已释放。继续会重新锁定视角。</p>
+      <div class="row">
+        <button class="btn" id="btn-resume">继续</button>
+        <button class="btn ghost" id="btn-open-settings">设置</button>
+        <a class="btn ghost" href="/static/app.html" style="text-decoration:none;display:inline-flex;align-items:center">返回工作台</a>
+      </div>
+    </div>
+    <div id="pause-settings" style="display:none">
+      <h2>设置</h2>
+      <p class="lead">画质、手感、声音、键位，改完立即生效并记住。</p>
+
+      <div class="presets">
+        <button id="preset-low">流畅</button>
+        <button id="preset-mid">标准</button>
+        <button id="preset-high">精细</button>
+      </div>
+
+      <div class="srow"><label>渲染精细度</label>
+        <input type="range" id="s-scale" min="0.5" max="2" step="0.1" value="1">
+        <span class="val" id="s-scale-val">1.00×</span></div>
+      <div id="res-info">—</div>
+
+      <div class="srow"><label>视野 FOV</label>
+        <input type="range" id="s-fov" min="60" max="110" step="1" value="78">
+        <span class="val" id="s-fov-val">78°</span></div>
+      <div class="srow"><label>鼠标灵敏度</label>
+        <input type="range" id="s-sens" min="0.3" max="2.5" step="0.05" value="1">
+        <span class="val" id="s-sens-val">1.00×</span></div>
+      <div class="srow"><label>音量</label>
+        <input type="range" id="s-vol" min="0" max="1" step="0.05" value="0.7">
+        <span class="val" id="s-vol-val">70%</span></div>
+      <div class="srow"><label>阴影</label>
+        <label class="switch"><input type="checkbox" id="s-shadow" checked> 开启实时阴影（关闭可提帧）</label></div>
+      <div class="srow"><label>鼠标 Y 轴</label>
+        <label class="switch"><input type="checkbox" id="s-invert"> 反转（飞行模拟习惯）</label></div>
+
+      <div style="margin-top:14px"><b style="font-size:13px">键位</b>
+        <div id="keys" style="margin-top:6px"></div>
+      </div>
+
+      <div class="row end" style="margin-top:16px">
+        <button class="btn ghost" id="s-reset">恢复默认</button>
+        <button class="btn ghost" id="btn-back">返回</button>
+        <button class="btn" id="set-close">好了</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 阅读器 -->
+<div class="ov" id="reader" aria-hidden="true">
+  <div class="bookwrap">
+    <div class="rtop">
+      <span id="read-title">书</span>
+      <span id="read-meta"></span>
+    </div>
+    <div id="book">
+      <div class="page left" id="page-left"></div>
+      <div class="page right" id="page-right"></div>
+      <div class="spine"></div>
+    </div>
+    <div class="rnav">
+      <button id="read-prev">← 上一页</button>
+      <button id="read-close">合上（Esc）</button>
+      <button id="read-next">下一页 →</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/vendor/three.min.js"></script>
+<script src="/hud/js/world3d.js"></script>
+</body>
+</html>

@@ -1,0 +1,82 @@
+# 三维世界（第一人称漫游 + 图书馆阅读）
+
+页面：`/hud/world3d.html` · 脚本：`/hud/js/world3d.js` · 渲染：本地 `three.min.js`（`/static/vendor/`，UMD 全局 `THREE`）
+
+工作台「世界」视图右上角的 **进入三维世界** 按钮即入口（新窗口打开）。该页是纯静态页，不调用后端 API、不需要 token。
+
+## 一、操作方式（CS / 迷你世界一类）
+
+| 动作 | 默认键 | 说明 |
+| --- | --- | --- |
+| 前进 / 后退 / 左移 / 右移 | `W` `S` `A` `D` | 相对视角移动，速度按地面/空中加速度渐进 |
+| 跳跃 | `Space` | 起跳初速 7.0、重力 22，落到脚下最高可站面 |
+| 蹲下 | `C` | 眼高 1.62 → 1.02，移速降到 2.1，不可跳跃 |
+| 冲刺 | `Shift` | 移速 4.3 → 7.2 |
+| 拿起 / 交互 | `E` | 准星命中 3.4m 内的书即可拿起 |
+| 放回 | `F` | 手持书放回原位（回到书架层位） |
+| 打开阅读 | 鼠标左键 | 手持书时打开双页阅读器 |
+| 翻页 | `←` `→` 或 `A` `D` | 阅读器内翻页，带纸张翻转动效与翻页声 |
+| 合上 / 暂停 | `Esc` | 阅读中合上书；漫游中打开暂停面板（继续 / 设置 / 返回工作台） |
+
+进入页面后先点 **进入世界**，浏览器会请求指针锁（Pointer Lock）；按 `Esc` 退出锁定即进入暂停面板。
+
+键位全部可改：暂停 → 设置 → 逐项点按后按下新键即可重绑，写入 `localStorage.wb_world_settings`。
+
+## 二、世界内容
+
+- 120×120 地面 + 网格光带 + 24×24 广场，广场有灯柱、长椅、集装箱、中央方尖碑与 `AI WORKBENCH` 招牌。
+- **图书馆**（`0, 12`，18×14×4.6，门洞 3.0m，有屋顶）：左右靠墙各 3 组书架（每组 3 层），共 108 本书；阅读台 + 两把椅子 + 摊开的书 + 台灯；室内 4 盏暖光。
+- **议事厅**（`-16, 6`）与 **工坊**（`16, 6`）：9×8×3.8，均有门洞、屋顶与室内家具，可走进去。
+- 六本书的真实正文：合规清单·玩具出口、MES 数据模型、会议纪要 12-20、报价规则说明、世界账本白皮书、节点接口约定。
+
+碰撞体为 AABB 数组（`colliders`），`box()` 造盒子时自动登记；玩家分轴推离，台阶容差 0.35m，所以门口台阶可以直接走上去。书架整组额外加了挡人盒，避免钻进书里。
+
+## 三、翻书（真实感）
+
+- 正文字数按 170 字/页切分；书翻开时第 1 页在**右侧**（recto），左侧是环衬空白，和真书一致。
+- 翻页用 `requestAnimationFrame` 手工补间（`rotateY` 0→-180°，560ms，ease-in-out），不依赖 CSS transition——某些合成器环境会直接跳到终点，实测会"瞬翻"。
+- 翻页时叠加一层纸面明暗遮罩（`sin(π·p)`），并有双峰包络的纸质翻页声（WebAudio 带通噪声 + 双峰增益）。
+
+## 四、声音（全部实时合成，无音频素材）
+
+`Audio` 对象基于 WebAudio：`step(run)` 脚步（带通噪声 900/1200Hz）、`jump()` 240→420Hz、`land()` 380Hz 低通噪声、`pick()` 三角波双音、`drop()` 420→200Hz、`page(dir)` 翻页、`click()` 界面点击。音量由设置里的 0–1 滑杆控制。
+
+## 五、画质 / 分辨率
+
+- 渲染像素 = `devicePixelRatio × renderScale`，上限 2（防高 DPI 手机爆显存）。
+- `renderScale` 0.5–2.0 滑杆，实时显示当前实际渲染像素数；三档预设：**流畅** 0.6（关阴影）/ **标准** 1.0 / **精细** 1.6。
+- FOV 60–110、灵敏度 0.3–2.5、阴影开关、Y 轴反转、音量，均即时生效并持久化。
+
+## 六、验收与调试
+
+页面暴露 `window.__WBWORLD__`：
+
+```js
+__WBWORLD__.start()                        // 跳过开始页进入世界
+__WBWORLD__.teleport(x, z, yawDeg, pitchDeg)
+__WBWORLD__.openBookAt(i)                  // 直接拿第 i 本并打开
+__WBWORLD__.turn(1)                        // 翻一页（返回 Promise）
+__WBWORLD__.state()                        // pos/yaw/eye/held/reading/fps/hint...
+__WBWORLD__.force(true)                    // 无头环境拿不到指针锁时解除输入门控
+__WBWORLD__.probe()                        // 准星射线命中情况
+```
+
+无头验收命令（`%TEMP%\` 下脚本，Chrome 需 `--enable-unsafe-swiftshader`）：
+
+```powershell
+node "$env:TEMP\shot_world3d.mjs" "C:\Program Files\Google\Chrome\Application\chrome.exe" 9505 out1.png out2.png out3.png out4.png
+node "$env:TEMP\check_controls.mjs" "C:\Program Files\Google\Chrome\Application\chrome.exe" 9515   # 走/蹲/跳/拿/读/放
+node "$env:TEMP\check_jump.mjs"     "C:\Program Files\Google\Chrome\Application\chrome.exe" 9525   # 跳跃抛物线落地
+```
+
+实测（headless + swiftshader，软件渲染约 20fps；真实 GPU 会更高）：
+
+- 前进/冲刺位移随按键发生；蹲下 `eye=1.02`；跳跃 y 轨迹 `0.85 → 0.91（顶点）→ 0.68 → 0.22 → 0`，正常落地。
+- 准星对准书架提示「按 E 拿起《…》」，`E` 后 `held` 有值，左键 `reading=true`，`Esc` 合上，`F` 后 `held=null`。
+- 翻页中段 `getComputedStyle(.leaf).transform` 为中间值（`m11≈-0.68`），确认是补间而非瞬跳。
+
+## 七、已知限制
+
+- 移动端触屏摇杆未做（当前仅键鼠）。
+- 取书 / 还书尚未写入世界账本事件（账本已有 `ai_organize` 等事件类型）。
+- 无头软渲染 20fps 是 CPU 光栅化结果，非真机帧率。
