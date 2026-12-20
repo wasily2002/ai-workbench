@@ -47,7 +47,36 @@
 - 链上快照是把等距柱状贴图做正交投影烘焙（256×256），再压暗去饱和，确保「看起来是图，不是渲染」。
 - 调试：`__uni3d.engine()` 查在线状态，`__uni3d.lods()` 查每颗星当前档位，`__uni3d.forceEngine(false)` 模拟离线。
 
+## 链上快照落库（迁移 067 + `app/chain_snapshots_api.py`）
 
+前面那张「上链的图」不只是前端临时烘焙，服务端有对应记录，保证**可校验、可重放、离线可读**：
+
+- 表 `chain_snapshots(world_id PK, block, sha256, snapshot_at, spec_json, published_by, created_at)`
+- `spec` 是**确定性渲染描述符**：`{version, world_id, kind, seed, size, projection}`；客户端拿描述符重放即可得到同一张图
+- `sha256` 是描述符规范化 JSON 的 SHA-256 —— 用于校验与缓存键（对描述符的摘要，不是对 PNG 字节的摘要）
+- 发布时追加世界账本事件 `chain_snapshot_published`（块高、sha256、spec），与既有可验证账本串起来
+- 读接口匿名可用；引擎彻底离线时前端按**同一套公式**本地派生，块高与在线时一致
+
+确定性约定（前后端必须同步改）：
+
+```
+hash  = FNV-1a32("chain:" + world_id)
+block = 1000000 + hash % 8999991
+snapshot_at = 2026-12-20T00:00:00Z - (hash % 259200) 秒
+kind  = 默认图书馆→earth；公开→[ocean,earth,ice][FNV1a(world_id)%3]；私有→[desert,ice,gas,volcanic][%4]
+```
+
+客户端优先采用**已发布**的 `spec.kind`（发布过的世界以链上为准），未发布才本地派生，避免两边类型打架。
+
+验收：
+
+```powershell
+$h=@{Authorization="Bearer <token>"}
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8010/api/worlds/<wid>/chain_snapshot" -Headers $h
+Invoke-RestMethod "http://127.0.0.1:8010/api/chain_snapshots?limit=500"
+```
+
+## 性能
 
 贴图不是加载时一次性生成，而是**按帧队列**（`planetJobs`，每 60ms 一颗）：首屏先出现基础色球体，随后逐颗细化，避免主线程长时间卡死。
 单颗 512×256 贴图在无头 SwiftShader 下约 330ms，真实 GPU 机器更快。

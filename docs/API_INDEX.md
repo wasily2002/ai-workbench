@@ -71,6 +71,9 @@
 | GET | /api/stream/webrtc/capability · POST /offer | WebRTC 能力/协商 |
 | WS | /ws/world/{world_id} | 世界实时通道（join / leave / state 广播；`?token=` 或 `?session=` 校验） |
 | GET | /api/ws/rooms | 当前房间与在线连接数 |
+| GET | /api/chain_snapshots | 已发布的链上快照（星体发布图，匿名可读，`limit`≤1000，按块高倒序） |
+| GET | /api/worlds/{id}/chain_snapshot | 单个世界的链上快照；未发布 404 并返回 `derived` 描述符供客户端兜底 |
+| POST | /api/worlds/{id}/chain_snapshot | 发布/刷新快照（需登录），写 `chain_snapshots` + 世界账本 `chain_snapshot_published` |
 
 ## 账号与治理
 | 方法 | 路径 | 说明 |

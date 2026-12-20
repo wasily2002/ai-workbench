@@ -36,7 +36,7 @@
   .bar i{display:block;height:100%;transition:width .12s linear;background:linear-gradient(90deg,#38bdf8,#22d3ee)}
   .bar.hull i{background:linear-gradient(90deg,#34d399,#10b981)}
   .panel h4{margin:0 0 8px;font-size:12.5px;color:#93c5fd;font-weight:600}
-  .detail{position:absolute;top:250px;left:16px;width:288px;max-height:34vh;overflow:auto;padding:11px 14px}
+  .detail{position:absolute;top:250px;left:16px;width:300px;max-height:46vh;overflow:auto;padding:11px 14px}
   .kv{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:12px;border-bottom:1px dashed rgba(96,165,250,.10)}
   .kv span{color:var(--muted)}.kv b{text-align:right;word-break:break-all}
   .muted{color:var(--muted)}
@@ -509,7 +509,7 @@
         job.cloudMat.needsUpdate = true;
       }
       if (job.chain && tex.map.image) {
-        job.chain.material.map = bakeChainSnapshot(tex.map.image, job.seed, job.kind);
+        job.chain.material.map = bakeChainSnapshot(tex.map.image, job.worldId, job.kind);
         job.chain.material.needsUpdate = true;
       }
     } catch (err) {
@@ -525,15 +525,43 @@
   // ---------- 链上快照：远处看到的「引擎对外发布的图片」 ----------
   // 把等距柱状贴图做正交投影，烘焙成一张带边框与链信息的方形快照（相当于上链的那张图）
   const chainTexCache = new Map();
-  function chainRecord(seedStr) {
-    const h = hashSeed('chain:' + seedStr);
-    const block = 1000000 + (h % 8999991);
-    const tx = (h.toString(16) + hashSeed('tx' + seedStr).toString(16)).padEnd(16, '0').slice(0, 16);
-    const snapAt = new Date(Date.UTC(2026, 11, 20) - (h % 86400000 * 3));
-    return { block, tx, snapAt: snapAt.toISOString().slice(0, 19).replace('T', ' ') };
+  // 已发布的链上快照（/api/chain_snapshots）；取不到时按同一确定性规则本地派生，保证离线也能看
+  const chainIndex = new Map();
+  let chainIndexLoaded = false;
+  async function loadChainIndex() {
+    const res = await fetchJson(['/api/chain_snapshots?limit=500']);
+    const items = Array.isArray(res) ? res : ((res && res.items) || []);
+    for (const it of items) {
+      if (it && it.world_id) chainIndex.set(it.world_id, it);
+    }
+    chainIndexLoaded = true;
+    return chainIndex.size;
   }
-  function bakeChainSnapshot(srcCanvas, seedStr, kind) {
-    const key = seedStr + ':' + kind;
+  function localChainRecord(worldId) {
+    const h = hashSeed('chain:' + worldId);
+    const block = 1000000 + (h % 8999991);
+    const snapAt = new Date(Date.UTC(2026, 11, 20) - (h % 259200) * 1000);
+    const p = (n) => String(n).padStart(2, '0');
+    return {
+      world_id: worldId,
+      block,
+      sha256: '',
+      snapshot_at: `${snapAt.getUTCFullYear()}-${p(snapAt.getUTCMonth() + 1)}-${p(snapAt.getUTCDate())} ` +
+                   `${p(snapAt.getUTCHours())}:${p(snapAt.getUTCMinutes())}:${p(snapAt.getUTCSeconds())}`,
+      source: 'derived',
+    };
+  }
+  function chainRecord(worldId) {
+    const rec = chainIndex.get(worldId);
+    if (rec) return { ...rec, source: 'published' };
+    return localChainRecord(worldId);
+  }
+  function chainRecordLegacy(seedStr) {
+    // 兼容旧调用：无 world_id 时按 seed 派生
+    return localChainRecord(seedStr);
+  }
+  function bakeChainSnapshot(srcCanvas, worldId, kind) {
+    const key = worldId + ':' + kind;
     if (chainTexCache.has(key)) return chainTexCache.get(key);
     const S = CHAIN_SNAPSHOT_SIZE, C = S / 2;
     const sw = srcCanvas.width, sh = srcCanvas.height;
@@ -570,7 +598,7 @@
     g.strokeStyle = 'rgba(120,170,255,0.55)';
     g.lineWidth = 2;
     g.beginPath(); g.arc(C, C, C - 3, 0, Math.PI * 2); g.stroke();
-    const rec = chainRecord(seedStr);
+    const rec = chainRecord(worldId);
     g.fillStyle = 'rgba(4,10,22,0.78)';
     g.fillRect(0, S - 26, S, 26);
     g.strokeStyle = 'rgba(120,170,255,0.5)';
@@ -805,6 +833,9 @@
       fetchJson('/api/library/default'),
     ]);
     defaultWorldId = (def && def.world_id) || null;
+    // 先取已发布的链上快照索引；取不到就用同一套确定性规则本地派生（离线可读）
+    const snapCount = await loadChainIndex();
+    if (snapCount) addEvent('链上', `读到 ${snapCount} 条已发布快照`);
     const files = defaultWorldId
       ? (await fetchJson(`/api/worlds/${encodeURIComponent(defaultWorldId)}/library/files?limit=40`)) || []
       : (await fetchJson('/api/files/list?limit=40')) || [];
@@ -820,12 +851,16 @@
       const ring = 420 + (i % 3) * 210;
       const pub = (w.visibility || 'private') === 'public';
       const isDefault = !!defaultWorldId && w.world_id === defaultWorldId;
+      const wid = w.world_id || w.name || ('w' + i);
       const R = pub ? 30 : 21;
       const x = Math.cos(ang) * ring, z = Math.sin(ang) * ring;
-      // 星球类型：默认世界地球样、公开世界冰/海洋、私有世界岩/气/火山
-      const hs = hashSeed(w.world_id || w.name || String(i));
+      // 星球类型：优先采用「链上快照描述符」里声明的类型（发布过的世界以链上为准），
+      // 未发布时按默认世界地球样、公开世界冰/海、私有世界四选一本地派生
+      const hs = hashSeed(wid);
+      const published = chainIndex.get(wid);
       let kind;
-      if (isDefault) kind = 'earth';
+      if (published && published.spec && PLANET_LOOK[published.spec.kind]) kind = published.spec.kind;
+      else if (isDefault) kind = 'earth';
       else if (pub) kind = (hs % 3 === 0) ? 'ocean' : ((hs % 3 === 1) ? 'earth' : 'ice');
       else kind = ['desert', 'ice', 'gas', 'volcanic'][hs % 4];
       const look = PLANET_LOOK[kind];
@@ -858,7 +893,7 @@
       let ringMesh = null;
       if (look.ring) { ringMesh = planetRing(R, w.world_id || String(i)); group.add(ringMesh); }
       // 默认先进入「链上快照」档位：远处只是一张上链图片，靠近且引擎在线才切到实时渲染
-      const chain = chainSprite(R, (w.world_id || w.name || 'w') + ':' + i);
+      const chain = chainSprite(R, wid);
       chain.position.set(0, 0, 0);
       mesh.visible = false;
       if (clouds) clouds.visible = false;
@@ -866,7 +901,7 @@
       if (ringMesh) ringMesh.visible = false;
       group.add(chain);
       // 贴图按帧队列生成，避免一次性阻塞主线程（首屏先给基础色，随后逐颗细化）
-      planetJobs.push({ mat, cloudMat, chain, kind, seed: (w.world_id || w.name || 'w') + ':' + i });
+      planetJobs.push({ mat, cloudMat, chain, kind, seed: wid, worldId: wid });
       scene.add(group);
       // 轨道参考线：细、暗，不再抢星球视觉
       const orbit = new THREE.Mesh(
@@ -881,7 +916,7 @@
       scene.add(label);
       const t = { id: 'w:' + w.world_id, kind: 'world', name: w.name, x, z, r: R, mesh, label, group,
                   clouds, atmo, atmoMat: atmo.material, ringMesh, spin: 0.05 + (hs % 40) / 900,
-                  planetKind: kind, chain, lod: 'chain', chainSeed: (w.world_id || w.name || 'w') + ':' + i,
+                  planetKind: kind, chain, lod: 'chain', chainSeed: wid,
                   data: w, isDefault, public: pub, discovered: true, baseY: 0 };
       targets.push(t); byId.set(t.id, t);
       mesh.userData.targetId = t.id;
@@ -1296,7 +1331,9 @@
         <div class="kv"><span>成员</span><b>${d.members ?? 0}</b></div>
         <div class="kv"><span>数据来源</span><b>${t.lod === 'engine' ? '引擎实时渲染' : (engineState.online === false ? '仅链上快照（引擎离线）' : '链上快照 · 待接入')}</b></div>
         <div class="kv"><span>链上块高</span><b>#${chainRecord(t.chainSeed).block}</b></div>
-        <div class="kv"><span>快照时间</span><b>${chainRecord(t.chainSeed).snapAt}</b></div>` : ''}
+        <div class="kv"><span>快照时间</span><b>${chainRecord(t.chainSeed).snapshot_at}</b></div>
+        <div class="kv"><span>归档</span><b>${chainRecord(t.chainSeed).source === 'published' ? '已发布（可校验）' : '本地派生'}</b></div>
+        <div class="kv"><span>sha256</span><b>${(chainRecord(t.chainSeed).sha256 || '—').slice(0, 16)}</b></div>` : ''}
       ${t.kind === 'node' ? `<div class="kv"><span>endpoint</span><b>${esc(d.endpoint || '—')}</b></div>` : ''}
       ${t.kind === 'file' ? `<div class="kv"><span>file_id</span><b>${esc(d.id ?? '')}</b></div>` : ''}
       <div style="display:flex;gap:6px;margin-top:9px;flex-wrap:wrap">
