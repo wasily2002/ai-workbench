@@ -1324,6 +1324,7 @@
     const dt = Math.min(0.05, (t - last) / 1000);
     last = t; elapsed += dt; frameCount++;
     if (window.__uni3d) window.__uni3d.lastDt = dt;
+    perfPush(dt);
     if (surface.active) {
       stepSurface(dt);
       renderer.render(surface.scene, surface.camera);
@@ -2247,7 +2248,7 @@
   // 看上去就是「放射状明暗条纹」。直角网格的三角面大小一致，不存在极坐标奇点。
   // 它铺满整个可视范围（不从某个半径开始），画在中近景地形「下面」，
   // 靠 polygonOffset 后退 → 中近景边缘之外自然由它接着，没有一圈接缝。
-  function buildGridTerrain(kind, extent, cells) {
+  function buildGridTerrain(kind, extent, cells, offsetFactor) {
     const n = cells + 1, step = extent * 2 / cells;
     const verts = n * n;
     const pos = new Float32Array(verts * 3);
@@ -2289,7 +2290,7 @@
     if (gtex) { gtex.wrapS = gtex.wrapT = THREE.RepeatWrapping; gtex.repeat.set(1, 1);
       try { gtex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); } catch (_) {} }
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: gtex || null, roughness: 0.96, metalness: 0.02,
-                                                 polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
+                                                 polygonOffset: true, polygonOffsetFactor: offsetFactor || 2, polygonOffsetUnits: offsetFactor || 2 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     mesh.userData.cells = cells;
@@ -2297,25 +2298,21 @@
     return mesh;
   }
 
-  // 按高度换级：低空只要几十公里、高空要一千多公里，格距跟着高度走（算力越紧格距越大）
-  function disposeMesh(mesh) {
-    try { if (mesh.geometry) mesh.geometry.dispose(); } catch (_) {}
-    try { if (mesh.material) mesh.material.dispose(); } catch (_) {}
-  }
-
-  function ensureGridTerrain(alt) {
-    const parent = surface.local || surface.scene;
-    if (!parent) return;
-    const want = clamp(alt * 12, 24000, 1000000);        // 覆盖范围随高度放大（45 km ≈ 540 km，够到地平线）
-    const cur = surface.huge && surface.huge.userData.extent ? surface.huge.userData.extent : 0;
-    if (cur && Math.abs(Math.log(want / cur)) < Math.log(1.6)) return;   // 还在同一级，不重建
-    // 格距跟着算力走：high 256²（45 km 时约 4 km 一格），mid/low 192²
-    const cells = surface.tierObj ? (surface.tierObj.ang >= 160 ? 256 : (surface.tierObj.ang >= 128 ? 192 : 160)) : 160;
-    if (surface.huge) { parent.remove(surface.huge); disposeMesh(surface.huge); }
-    const mesh = buildGridTerrain(surface.kind || 'earth', want, cells);
-    parent.add(mesh);
-    surface.huge = mesh;
-    surface.hugeLevel = Math.round(want);
+  // 远景地形做成「两层固定网格」，进场时各建一次，之后不再随高度重建。
+  // 之前按高度换级（alt×12，跨 1.6 倍重建）在实测里单次重建 740–1240 ms，
+  // 下潜过程中会明显卡一下；改成两层静态网格后整个下潜零重建。
+  //   内层 150 km / 160²（≈940 m 一格）—— 接住 24 km 之外的近中景
+  //   外层 1000 km / 160²（≈6.2 km 一格）—— 一直铺到 200 km 高度的地平线
+  // 两层都用 polygonOffset 往后退，中近景地形（near/far，0.6 m–24 km）画在最上面。
+  function buildGridLayers(kind, tier) {
+    const g = new THREE.Group();
+    const cells = tier.ang >= 160 ? 160 : (tier.ang >= 128 ? 144 : 128);
+    const tBuild = performance.now();
+    g.add(buildGridTerrain(kind, 150000, cells, 2));
+    g.add(buildGridTerrain(kind, 1000000, cells, 4));
+    g.userData.cells = cells;
+    g.userData.buildMs = +(performance.now() - tBuild).toFixed(1);
+    return g;
   }
 
   function buildWater(tier, color) {
@@ -2955,12 +2952,12 @@
     local.add(near);
     const far = buildPolarTerrain(tier, kind, 300, tier.draw, tier.ring);
     local.add(far);
-    // 第三级（远景）：改成直角均匀网格，按高度换级（见 ensureGridTerrain）。
+    // 第三级（远景）：两层静态直角网格，进场建一次（见 buildGridLayers）。
     // 原来是 24 km → 1000 km 的极坐标圆盘：100 km 外一圈只有 160 个角向顶点，
     // 斜面上法线一格格跳，就是那圈「放射状明暗条纹」；直角网格没有极坐标奇点。
     surface.kind = kind;
     surface.tierObj = tier;
-    const huge = buildGridTerrain(kind, clamp(45000 * 12, 24000, 1000000), tier.ang >= 160 ? 256 : 192);
+    const huge = buildGridLayers(kind, tier);
     local.add(huge);
     surface.huge = huge;
     if (tier.shadow) { near.receiveShadow = true; far.receiveShadow = true; }
@@ -3384,8 +3381,7 @@
         surface.scene.fog.density = dens;
       }
       if (surface.globeClouds) surface.globeClouds.rotation.y += dt * 0.02;
-      // 远景直角地形按高度换级（只在跨档时重建一次，不会每帧重算）
-      if (localOn) ensureGridTerrain(surface.alt);
+      // 远景网格是进场时建好的静态两层，下潜过程不再重建（见 buildGridLayers）
       // 云层掩护：只在 8.0–1.2 km 轻轻压一层，遮住地形 LOD 接缝；不再整屏刷白
       const veil = $('surfVeil');
       if (veil) {
@@ -3466,7 +3462,32 @@
         : (keys.has('boost') ? surface.run : surface.walk) * (keys.has('up') ? 1 : 0))
       : 0;
     $('surfSpd').textContent = ground ? `${(spd * 3.6).toFixed(0)} km/h` : `下落 ${(surface.alt / 1000).toFixed(0)} km`;
-    $('surfTierNote').textContent = `${surface.tierNote} · 星体算力 ${t.load ? t.load.tris.toLocaleString('en-US') + ' 面' : '—'} · 设备 ${deviceTier()} 档`;
+    $('surfTierNote').textContent = `${surface.tierNote} · 星体算力 ${t.load ? t.load.tris.toLocaleString('en-US') + ' 面' : '—'} · 设备 ${deviceTier()} 档`
+      + ` · ${perfSnapshot().fps.toFixed(0)} fps / ${(perfSnapshot().tris / 1000).toFixed(0)}k 面`;
+  }
+
+  // 帧时/绘制调用采样：只保留最近 120 帧，HUD 与验收脚本读同一份数据
+  const perfBuf = [];
+  function perfPush(dt) {
+    perfBuf.push(dt);
+    if (perfBuf.length > 120) perfBuf.shift();
+  }
+  function perfSnapshot() {
+    const n = perfBuf.length;
+    const sum = perfBuf.reduce((a, b) => a + b, 0);
+    const avg = n ? sum / n : 0;
+    const sorted = perfBuf.slice().sort((a, b) => a - b);
+    return {
+      fps: avg > 0 ? 1 / avg : 0,
+      frameMs: +(avg * 1000).toFixed(2),
+      p95ms: n ? +(sorted[Math.min(n - 1, Math.floor(n * 0.95))] * 1000).toFixed(2) : 0,
+      frames: n,
+      calls: renderer.info.render.calls,
+      tris: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+      rebuilds: (surface.hugeBuilds || []).slice(),
+    };
   }
 
 
@@ -3514,7 +3535,8 @@
                    const ok = await ensureHeightfield(t, surface.tier, 30000);
                    return { ok, hf: { res: HF.res, span: HF.span, relief: HF.relief, seed: HF.seed, worldId: HF.worldId } };
                  },
-                 hfAt: (x, z) => { const v = hfSample(x, z); return v === null ? null : +v.toFixed(1); } };
+                 hfAt: (x, z) => { const v = hfSample(x, z); return v === null ? null : +v.toFixed(1); },
+                 perf: () => perfSnapshot() };
 })();
 </script>
 </body>
