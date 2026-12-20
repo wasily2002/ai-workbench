@@ -74,6 +74,8 @@
 | GET | /api/chain_snapshots | 已发布的链上快照（星体发布图，匿名可读，`limit`≤1000，按块高倒序） |
 | GET | /api/worlds/{id}/chain_snapshot | 单个世界的链上快照；未发布 404 并返回 `derived` 描述符供客户端兜底 |
 | POST | /api/worlds/{id}/chain_snapshot | 发布/刷新快照（需登录），写 `chain_snapshots` + 世界账本 `chain_snapshot_published` |
+| GET | /api/worlds | 世界列表；每项含派生字段 `radius_km`（来自 `manifest.planet.radius_km`，缺省私有 2100 / 公开 3000）与 `radius_source`（`manifest`/`default`） |
+| POST | /api/worlds/{id}/planet | 引擎提供者设置星体参数（`radius_km` 50–200000，可选 `gravity_ms2`/`atmosphere`/`ring`/`name`）；需 owner，写 `manifest.planet` + 账本 `planet_configured` |
 
 ## 账号与治理
 | 方法 | 路径 | 说明 |

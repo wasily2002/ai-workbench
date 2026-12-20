@@ -36,9 +36,20 @@
   .bar i{display:block;height:100%;transition:width .12s linear;background:linear-gradient(90deg,#38bdf8,#22d3ee)}
   .bar.hull i{background:linear-gradient(90deg,#34d399,#10b981)}
   .panel h4{margin:0 0 8px;font-size:12.5px;color:#93c5fd;font-weight:600}
-  .detail{position:absolute;top:250px;left:16px;width:300px;max-height:46vh;overflow:auto;padding:11px 14px}
+  .modal{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;background:rgba(4,9,20,.68)}
+  .modal.on{display:flex}
+  .modal .panel{width:440px;padding:16px 18px}
+  .modal .panel h4{font-size:13px}
+  .presets{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 12px}
+  .preset{cursor:pointer;border:1px solid rgba(96,165,250,.28);border-radius:10px;padding:8px 10px;
+    background:rgba(15,27,48,.72);color:#dbeafe;font-size:12.5px;text-align:left;font-family:inherit}
+  .preset.on{border-color:#2f6bff;background:rgba(47,107,255,.24)}
+  .preset small{display:block;color:var(--muted);font-size:11px;margin-top:3px;line-height:1.5}
+  .range{flex:1;accent-color:#2f6bff;height:4px}
+  .cfgnote{margin:10px 0 0;font-size:11px;color:var(--muted);line-height:1.65}
+  .detail{position:absolute;top:250px;left:16px;width:300px;max-height:50vh;overflow:auto;padding:11px 14px}
   .kv{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:12px;border-bottom:1px dashed rgba(96,165,250,.10)}
-  .kv span{color:var(--muted)}.kv b{text-align:right;word-break:break-all}
+  .kv span{color:var(--muted)}.kv b{text-align:right;word-break:break-word}
   .muted{color:var(--muted)}
   .missions{position:absolute;bottom:16px;left:16px;width:300px;padding:11px 14px}
   .mission{display:flex;align-items:center;gap:8px;font-size:12px;padding:3px 0}
@@ -54,7 +65,7 @@
   .radar-wrap{position:absolute;bottom:16px;right:16px;width:186px;padding:8px}
   #radar{width:170px;height:170px;display:block}
   .radar-label{font-size:10px;color:var(--muted);text-align:center;letter-spacing:1px}
-  .hint{position:absolute;bottom:16px;left:330px;right:220px;padding:7px 12px;font-size:11px;color:var(--muted);pointer-events:none;text-align:center}
+  .hint{position:absolute;bottom:58px;left:330px;right:220px;padding:6px 12px;font-size:11px;color:var(--muted);pointer-events:none;text-align:center}
   .hint b{color:#bfdbfe}
   .lockbar{position:absolute;bottom:64px;left:50%;transform:translateX(-50%);display:none;align-items:center;gap:10px;padding:6px 14px;border-radius:999px;
     background:rgba(6,12,26,.86);border:1px solid rgba(96,165,250,.35);font-size:12px;pointer-events:auto}
@@ -127,13 +138,32 @@
 
   <div class="actionbar">
     <button id="btnReload">重新加载</button>
+    <button id="btnShip">宇航器 <kbd>P</kbd></button>
     <button id="btnCamera">视角归位 <kbd>H</kbd></button>
     <button id="btnScan">扫描 <kbd>R</kbd></button>
     <button id="btnWarp">曲速 <kbd>F</kbd></button>
     <button id="btnInteract">交互 <kbd>E</kbd></button>
   </div>
 
-  <div class="hint panel"><b>WASD</b> 推进 · <b>Shift</b> 加力 · <b>空格</b> 刹车 · 拖拽转视角 · 滚轮缩放 · <b>R</b> 扫描 · <b>X</b> 开火</div>
+  <div class="modal" id="shipModal">
+    <div class="panel">
+      <h4>宇航器 · 选择型号与调校</h4>
+      <div class="presets" id="shipPresets"></div>
+      <div class="row"><span class="k">载货</span><input id="shipCargo" class="range" type="range" min="0" max="100" step="5" value="0"><span class="muted" id="shipCargoV">0%</span></div>
+      <div class="row"><span class="k">推进调校</span><input id="shipTrim" class="range" type="range" min="50" max="160" step="5" value="100"><span class="muted" id="shipTrimV">100%</span></div>
+      <div class="kv"><span>干质量</span><b id="shipMass">—</b></div>
+      <div class="kv"><span>额定推力</span><b id="shipThrust">—</b></div>
+      <div class="kv"><span>加速度</span><b id="shipAccel">—</b></div>
+      <div class="kv"><span>结构极限速度</span><b id="shipCapLabel">—</b></div>
+      <div class="kv"><span>转向率</span><b id="shipTurn">—</b></div>
+      <p class="cfgnote">物理量按工程单位计算：推力 N / 质量 kg，1 场景单位 = 100 km，时间压缩 900×（1 秒真实 ≈ 15 分钟仿真）。加速、转向都按牛顿力学积分，太空里没有空气阻力，只有结构极限速度；载货越满总质量越大、加速越慢，撞上星体会按法向速度扣船体。</p>
+      <div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px">
+        <button id="shipClose">关闭 <kbd>Esc</kbd></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="hint panel"><b>WASD</b> 推进 · <b>Shift</b> 加力 · <b>空格</b> 刹车 · 拖拽转视角 · 滚轮缩放 · <b>P</b> 宇航器 · <b>R</b> 扫描 · <b>X</b> 开火</div>
 
   <div class="radar-wrap panel">
     <canvas id="radar"></canvas>
@@ -181,6 +211,52 @@
   // ---------- 状态 ----------
   const STATE_VERSION = 1;
   const ship = { x: 0, y: 0, z: 0, vx: 0, vz: 0, heading: 0, energy: 100, hull: 100 };
+
+  // ---------- 物理尺度 ----------
+  // 1 场景单位 = 100 km；时间压缩 900×（深空巡航，1 秒真实 ≈ 15 分钟仿真）。
+  // 所以：v(km/s) = v(u/s) × 100 / 900；a(u/s²) = a(m/s²) × 900² / 1e5 = a × 8.1
+  const KM_PER_U = 100;
+  const TIME_SCALE = 900;
+  const U_PER_KMS = KM_PER_U / TIME_SCALE;                  // 1 km/s = 0.111 u/s
+  const A_SCALE = (TIME_SCALE * TIME_SCALE) / (KM_PER_U * 1000);
+  const toKms = (u) => u * KM_PER_U / TIME_SCALE;
+  const kmsOf = (uPerS) => uPerS * KM_PER_U / TIME_SCALE;
+  const uOfKms = (kms) => kms * TIME_SCALE / KM_PER_U;
+
+  // 宇航器预设：质量/推力/结构极限都是工程量，观感与手感由 PHYS 推导，不写死速度
+  const SHIP_PRESETS = {
+    shuttle: { title: '穿梭机 Pip', mass: 3200, thrust: 2400, maxKms: 12, hull: 55, len: 6, agility: 1.5, color: 0xa78bfa,
+               note: '极轻、灵巧，抗撞最差' },
+    scout:   { title: '侦察机 Kestrel', mass: 9500, thrust: 6000, maxKms: 15, hull: 70, len: 9, agility: 1.15, color: 0x38bdf8,
+               note: '快、加速猛，适合长途侦察' },
+    cruiser: { title: '巡洋舰 Vector', mass: 28000, thrust: 11200, maxKms: 11, hull: 90, len: 13, agility: 0.75, color: 0x22d3ee,
+               note: '均衡，抗撞击与加速都够用' },
+    hauler:  { title: '货运船 Mule', mass: 62000, thrust: 9300, maxKms: 7, hull: 100, len: 16, agility: 0.42, color: 0xfbbf24,
+               note: '重、慢，但最抗撞' },
+  };
+  // 用户自定义：预设 + 载货（增加质量）+ 推进器调校
+  const shipProfile = { preset: 'cruiser', cargo: 0, trim: 1, view: 0 };
+  (function loadShipProfile() {
+    try {
+      const raw = localStorage.getItem('wb_ship_profile');
+      if (raw) Object.assign(shipProfile, JSON.parse(raw) || {});
+      if (!SHIP_PRESETS[shipProfile.preset]) shipProfile.preset = 'cruiser';
+    } catch (_) { /* 忽略脏数据 */ }
+  })();
+  function shipStats() {
+    const p = SHIP_PRESETS[shipProfile.preset] || SHIP_PRESETS.cruiser;
+    const mass = p.mass * (1 + Math.max(0, Math.min(1, shipProfile.cargo)) * 0.6);
+    const thrust = p.thrust * Math.max(0.5, Math.min(1.6, shipProfile.trim));
+    const accelMs = thrust / mass;
+    const accelU = accelMs * A_SCALE;
+    const capU = uOfKms(p.maxKms);
+    const turnMax = 1.7 * p.agility;
+    const turnAcc = 5.5 * p.agility;
+    return { ...p, mass, thrust, accelMs, accelU, capU, maxKms: p.maxKms, turnMax, turnAcc };
+  }
+  function saveShipProfile() {
+    try { localStorage.setItem('wb_ship_profile', JSON.stringify(shipProfile)); } catch (_) {}
+  }
   const cam = { yaw: Math.PI, pitch: 0.52, dist: 300 };
   const keys = new Set();
   let targets = [];           // {id,kind,name,x,z,r,mesh,label,data,discovered,isDefault,...}
@@ -318,11 +394,11 @@
   };
 
   const planetTexCache = new Map();
-  function planetTextures(kind, seedStr) {
-    const key = kind + ':' + seedStr;
+  function planetTextures(kind, seedStr, res) {
+    const W = Math.max(128, Math.min(1024, Math.round(res || 512))), H = Math.round(W / 2);
+    const key = kind + ':' + seedStr + ':' + W;
     if (planetTexCache.has(key)) return planetTexCache.get(key);
-    const W = 512, H = 256;
-    const seed = hashSeed(key);
+    const seed = hashSeed(kind + ':' + seedStr);
     const noise = vnoiseFor(seed);
     const n2 = vnoiseFor(seed ^ 0x9e3779b9);
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
@@ -495,7 +571,7 @@
     const job = planetJobs.shift();
     if (!job) return;
     try {
-      const tex = planetTextures(job.kind, job.seed);
+      const tex = planetTextures(job.kind, job.seed, job.res);
       job.mat.map = tex.map;
       job.mat.bumpMap = tex.bump;
       // 复用高度图当粗糙度图：海洋/低地更亮（阳光有反射），陆地/山地漫反射
@@ -773,29 +849,53 @@
   }
 
   // ---------- 飞船 ----------
+  // 按型号重建：外形、长度、涂装都随 SETTINGS 里的预设变化（长度单位 = 1 场景单位 = 100 km 显示尺度）
   function buildShip() {
-    const body = new THREE.Mesh(
-      new THREE.ConeGeometry(2.2, 9, 4),
-      new THREE.MeshStandardMaterial({ color: 0xdbeafe, emissive: 0x1e40af, emissiveIntensity: 0.7, metalness: 0.4, roughness: 0.4 })
-    );
-    body.rotation.x = Math.PI / 2;   // 机头指向 +Z
-    body.rotation.y = Math.PI / 4;
+    while (shipGroup.children.length) shipGroup.remove(shipGroup.children[0]);
+    const st = shipStats();
+    const L = st.len;
+    const hullColor = new THREE.Color(st.color).lerp(new THREE.Color(0xdbeafe), 0.55);
+    const hullMat = new THREE.MeshStandardMaterial({ color: hullColor, emissive: st.color, emissiveIntensity: 0.35,
+                                                     metalness: 0.55, roughness: 0.38 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: st.color, emissive: st.color, emissiveIntensity: 0.85 });
+    let body;
+    if (shipProfile.preset === 'hauler') {
+      body = new THREE.Mesh(new THREE.BoxGeometry(L * 0.42, L * 0.34, L), hullMat);
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(L * 0.62, L * 0.22, L * 0.36), trimMat);
+      pod.position.z = -L * 0.26;
+      shipGroup.add(pod);
+    } else if (shipProfile.preset === 'cruiser') {
+      body = new THREE.Mesh(new THREE.CylinderGeometry(L * 0.19, L * 0.24, L, 6), hullMat);
+      body.rotation.x = Math.PI / 2;
+    } else {
+      body = new THREE.Mesh(new THREE.ConeGeometry(L * 0.25, L, 4), hullMat);
+      body.rotation.x = Math.PI / 2;   // 机头指向 +Z
+      body.rotation.y = Math.PI / 4;
+    }
     shipGroup.add(body);
-    const wing = new THREE.Mesh(
-      new THREE.BoxGeometry(12, 0.5, 3),
-      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0369a1, emissiveIntensity: 0.8 })
-    );
-    wing.position.z = -1.5;
+    // 翼/推进舱：给出明确的朝向感
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(L * 1.25, L * 0.06, L * 0.32), trimMat);
+    wing.position.z = -L * 0.18;
     shipGroup.add(wing);
+    // 主发动机尾焰（加力时更亮，由 frame 里调 opacity）
+    const flame = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: makeHaloTexture('120,200,255'), transparent: true, opacity: 0.35, depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }));
+    flame.scale.set(L * 1.6, L * 1.6, 1);
+    flame.position.z = -L * 0.62;
+    shipGroup.add(flame);
+    shipGroup.userData.flame = flame;
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({
       map: makeHaloTexture('56,189,248'), transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending,
     }));
-    halo.scale.set(26, 26, 1);
+    halo.scale.set(L * 2.2, L * 2.2, 1);
     shipGroup.add(halo);
     const me = makeLabel('我', '#e0f2fe');
-    me.position.y = 8;
+    me.position.y = L * 0.9;
     me.scale.multiplyScalar(0.7);
     shipGroup.add(me);
+    shipGroup.userData.len = L;
   }
 
   // ---------- 宇宙构建 ----------
@@ -848,11 +948,21 @@
     // 世界 → 星球
     (worlds || []).forEach((w, i) => {
       const ang = (i / Math.max((worlds || []).length, 1)) * TAU + 0.3;
-      const ring = 420 + (i % 3) * 210;
       const pub = (w.visibility || 'private') === 'public';
       const isDefault = !!defaultWorldId && w.world_id === defaultWorldId;
       const wid = w.world_id || w.name || ('w' + i);
-      const R = pub ? 30 : 21;
+      // 半径由引擎提供者声明（manifest.planet.radius_km，服务端已解析并兜底），
+      // 场景单位 = 100 km；越大的星体给越高的几何/贴图精度，也就越吃算力。
+      const radiusKm = Number(w.radius_km) || (pub ? 3000 : 2100);
+      const R = Math.max(4, radiusKm / KM_PER_U);
+      const segs = Math.round(clamp(24 + R * 2.2, 24, 192));
+      const segsV = Math.round(clamp(segs * 0.72, 16, 128));
+      const texRes = Math.round(clamp(256 + R * 8, 256, 1024) / 64) * 64;
+      const load = { radiusKm, segs, segsV, texRes,
+                     tris: segs * segsV * 2, texPx: texRes * (texRes / 2) };
+      // 轨道间距随星体半径放大，避免大星体互相穿插
+      const spread = Math.max(1, R / 21);
+      const ring = (420 + (i % 3) * 210) * spread;
       const x = Math.cos(ang) * ring, z = Math.sin(ang) * ring;
       // 星球类型：优先采用「链上快照描述符」里声明的类型（发布过的世界以链上为准），
       // 未发布时按默认世界地球样、公开世界冰/海、私有世界四选一本地派生
@@ -873,7 +983,7 @@
       const group = new THREE.Group();
       group.position.set(x, 0, z);
       group.rotation.z = (hs % 100) / 100 * 0.42 - 0.21;   // 轴倾角（作用于整颗星，自转沿倾斜轴）
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(R, 64, 48), mat);
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(R, segs, segsV), mat);
       group.add(mesh);
       // 云层（贴图后续填充）
       let clouds = null, cloudMat = null;
@@ -882,11 +992,11 @@
           color: 0xffffff, transparent: true, opacity: 0.9,
           depthWrite: false, roughness: 1, metalness: 0,
         });
-        clouds = new THREE.Mesh(new THREE.SphereGeometry(R * 1.015, 48, 32), cloudMat);
+        clouds = new THREE.Mesh(new THREE.SphereGeometry(R * 1.015, Math.max(24, Math.round(segs * 0.75)),
+                                                         Math.max(16, Math.round(segsV * 0.75))), cloudMat);
         group.add(clouds);
       }
       // 贴图按帧队列生成，避免一次性阻塞主线程（首屏先给基础色，随后逐颗细化）
-      planetJobs.push({ mat, cloudMat, kind, seed: (w.world_id || w.name || 'w') + ':' + i });
       const atmo = atmosphereMesh(R, look.atmo);
       group.add(atmo);
       // 行星环（气态巨行星）
@@ -901,7 +1011,7 @@
       if (ringMesh) ringMesh.visible = false;
       group.add(chain);
       // 贴图按帧队列生成，避免一次性阻塞主线程（首屏先给基础色，随后逐颗细化）
-      planetJobs.push({ mat, cloudMat, chain, kind, seed: wid, worldId: wid });
+      planetJobs.push({ mat, cloudMat, chain, kind, seed: wid, worldId: wid, res: texRes });
       scene.add(group);
       // 轨道参考线：细、暗，不再抢星球视觉
       const orbit = new THREE.Mesh(
@@ -915,6 +1025,7 @@
       label.position.set(x, R + 20, z);
       scene.add(label);
       const t = { id: 'w:' + w.world_id, kind: 'world', name: w.name, x, z, r: R, mesh, label, group,
+                  load, radiusKm,
                   clouds, atmo, atmoMat: atmo.material, ringMesh, spin: 0.05 + (hs % 40) / 900,
                   planetKind: kind, chain, lod: 'chain', chainSeed: wid,
                   data: w, isDefault, public: pub, discovered: true, baseY: 0 };
@@ -1039,25 +1150,75 @@
   let hudT = 0, netT = 0, elapsed = 0;
   const tmpV = new THREE.Vector3();
 
+  // 碰撞：星体 / 空间站都是实体，撞上去按法向速度反弹并扣结构强度
+  const REST = 0.28;
+  let lastHitAt = -99;
+  function collideShip() {
+    const st = shipStats();
+    const shipR = st.len * 0.45;
+    for (const t of targets) {
+      if (t.kind !== 'world' && t.kind !== 'node') continue;
+      const rad = t.r + shipR;
+      const dx = ship.x - t.x, dz = ship.z - t.z;
+      const d = Math.hypot(dx, dz);
+      if (d >= rad) continue;
+      const nx = d > 1e-6 ? dx / d : 1, nz = d > 1e-6 ? dz / d : 0;
+      ship.x = t.x + nx * rad;
+      ship.z = t.z + nz * rad;
+      const vn = ship.vx * nx + ship.vz * nz;
+      if (vn >= 0) continue;
+      const impact = -vn;                       // u/s
+      ship.vx -= (1 + REST) * vn * nx;
+      ship.vz -= (1 + REST) * vn * nz;
+      const impactKms = toKms(impact);
+      if (impactKms > 0.05) {
+        const dmg = Math.min(95, Math.pow(impactKms, 2) * 3.5 * (70 / Math.max(40, st.hull)));
+        damageShip(dmg);
+        if (elapsed - lastHitAt > 1.2) {
+          lastHitAt = elapsed;
+          toast(`撞击 ${t.name} · ${impactKms.toFixed(1)} km/s · 结构 -${dmg.toFixed(0)}`);
+          addEvent('碰撞', `与 ${t.name} 接触，法向速度 ${impactKms.toFixed(1)} km/s`);
+        }
+      }
+    }
+  }
+
   function stepPhysics(dt) {
+    const st = shipStats();
     const boost = keys.has('boost') && ship.energy > 0;
-    const power = boost ? 250 : 100;
-    if (keys.has('left')) ship.heading -= 2.4 * dt;
-    if (keys.has('right')) ship.heading += 2.4 * dt;
+    // 转向：角加速度 + 角速度上限（有惯性，不瞬时转向）
+    const targetTurn = keys.has('left') ? -st.turnMax : keys.has('right') ? st.turnMax : 0;
+    ship.turn = ship.turn || 0;
+    const dTurn = st.turnAcc * dt;
+    ship.turn += Math.max(-dTurn, Math.min(dTurn, targetTurn - ship.turn));
+    ship.heading += ship.turn * dt;
+
+    // 平移：牛顿式，无阻力；加力时推力 ×1.7
     let thrusting = false;
     if (keys.has('up') || keys.has('down')) {
-      const dir = keys.has('up') ? 1 : -0.5;
-      const fx = Math.sin(ship.heading), fz = Math.cos(ship.heading);
-      ship.vx += fx * power * dir * dt;
-      ship.vz += fz * power * dir * dt;
+      const dir = keys.has('up') ? 1 : -0.75;
+      const a = st.accelU * (keys.has('up') && boost ? 1.7 : 1) * dir;
+      ship.vx += Math.sin(ship.heading) * a * dt;
+      ship.vz += Math.cos(ship.heading) * a * dt;
       thrusting = dir > 0;
     }
-    if (keys.has('brake')) { ship.vx *= 0.90; ship.vz *= 0.90; }
-    ship.vx *= 0.995; ship.vz *= 0.995;
+    // 反推（空格）：沿速度反向施加推力，真正的制动而不是"乘 0.9"
+    if (keys.has('brake')) {
+      const sp = Math.hypot(ship.vx, ship.vz);
+      if (sp > 1e-4) {
+        const k = Math.min(sp, st.accelU * 1.3 * dt);
+        ship.vx -= ship.vx / sp * k;
+        ship.vz -= ship.vz / sp * k;
+      }
+    }
+    // 结构限速（不是空气阻力，超过就自动收油）
     const sp = Math.hypot(ship.vx, ship.vz);
-    const maxSp = boost ? 500 : 290;
-    if (sp > maxSp) { ship.vx = ship.vx / sp * maxSp; ship.vz = ship.vz / sp * maxSp; }
+    const cap = st.capU * (boost ? 1.5 : 1);
+    if (sp > cap) { ship.vx = ship.vx / sp * cap; ship.vz = ship.vz / sp * cap; }
+
     ship.x += ship.vx * dt; ship.z += ship.vz * dt;
+    collideShip();
+
     const rr = Math.hypot(ship.x, ship.z);
     if (rr > 2600) {
       const k = 2600 / rr;
@@ -1065,9 +1226,9 @@
       if (elapsed - (stepPhysics.lastWarn || -99) > 4) { stepPhysics.lastWarn = elapsed; addEvent('边界', '已达星域边界，自动回压'); }
     }
     stats.distance += sp * dt;
-    if (boost && thrusting) ship.energy = clamp(ship.energy - 15 * dt, 0, 100);
-    else if (!boost) ship.energy = clamp(ship.energy + 7 * dt, 0, 100);
-    if (ship.hull < 100) ship.hull = clamp(ship.hull + 2.2 * dt, 0, 100);
+    if (thrusting) ship.energy = clamp(ship.energy - (boost ? 14 : 6) * dt, 0, 100);
+    else ship.energy = clamp(ship.energy + 4.5 * dt, 0, 100);
+    if (ship.hull < 100) ship.hull = clamp(ship.hull + 1.6 * dt, 0, 100);
     dirty = true;
   }
   function stepEnemies(dt) {
@@ -1203,16 +1364,26 @@
   }
 
   // ---------- HUD ----------
+  function fmtDist(km) {
+    if (km >= 1e8) return `${(km / 1e8).toFixed(2)} 亿 km`;
+    if (km >= 1e4) return `${(km / 1e4).toFixed(1)} 万 km`;
+    return `${Math.round(km).toLocaleString('en-US')} km`;
+  }
   function updateHud() {
-    $('hudCoord').textContent = `${Math.round(ship.x)} , ${Math.round(ship.z)}`;
-    $('hudSpeed').textContent = `${Math.round(Math.hypot(ship.vx, ship.vz))} u/s`;
+    $('hudCoord').textContent = `${Math.round(ship.x * KM_PER_U).toLocaleString('en-US')} , ${Math.round(ship.z * KM_PER_U).toLocaleString('en-US')}`;
+    const kms = kmsOf(Math.hypot(ship.vx, ship.vz));
+    $('hudSpeed').textContent = `${kms.toFixed(2)} km/s`;
     $('hudEnergy').style.width = ship.energy.toFixed(0) + '%';
     $('hudHull').style.width = ship.hull.toFixed(0) + '%';
     $('hudScan').textContent = scan.cooldown > 0 ? `冷却 ${scan.cooldown.toFixed(1)}s` : '就绪';
     $('hudKills').firstChild.nodeValue = `${stats.kills} · `;
     if (lockId) {
       const t = byId.get(lockId);
-      if (t) $('lockDist').textContent = `${Math.round(dist2(ship, t))}u`;
+      if (t) {
+        const km = dist2(ship, t) * KM_PER_U;
+        const gap = Math.max(0, dist2(ship, t) - t.r) * KM_PER_U;   // 到表面距离
+        $('lockDist').textContent = `${fmtDist(km)}（表面 ${fmtDist(gap)}）`;
+      }
     }
   }
   function renderMissions() {
@@ -1325,9 +1496,11 @@
     $('detailBody').innerHTML = `
       <div class="kv"><span>类型</span><b>${t.kind === 'world' ? (t.public ? '星体 · 公开' : '星体 · 私有') : t.kind === 'node' ? '空间站' : '数据碎片'}</b></div>
       <div class="kv"><span>名称</span><b>${esc(t.name)}</b></div>
-      <div class="kv"><span>坐标</span><b>${Math.round(t.x)} , ${Math.round(t.z)}</b></div>
-      <div class="kv"><span>距我</span><b>${Math.round(dist2(ship, t))} u</b></div>
-      ${t.kind === 'world' ? `<div class="kv"><span>world_id</span><b>${esc(d.world_id || '')}</b></div>
+      <div class="kv"><span>坐标</span><b>${(t.x * KM_PER_U).toLocaleString('en-US')} , ${(t.z * KM_PER_U).toLocaleString('en-US')} km</b></div>
+      <div class="kv"><span>距我</span><b>${fmtDist(dist2(ship, t) * KM_PER_U)}</b></div>
+      ${t.kind === 'world' ? `<div class="kv"><span>世界半径</span><b>${(t.radiusKm || 0).toLocaleString('en-US')} km</b></div>
+        <div class="kv"><span>算力（引擎方）</span><b>${t.load ? `${t.load.tris.toLocaleString('en-US')} 面 · ${t.load.texRes}×${t.load.texRes / 2}` : '—'}</b></div>
+        <div class="kv"><span>world_id</span><b>${esc(d.world_id || '')}</b></div>
         <div class="kv"><span>成员</span><b>${d.members ?? 0}</b></div>
         <div class="kv"><span>数据来源</span><b>${t.lod === 'engine' ? '引擎实时渲染' : (engineState.online === false ? '仅链上快照（引擎离线）' : '链上快照 · 待接入')}</b></div>
         <div class="kv"><span>链上块高</span><b>#${chainRecord(t.chainSeed).block}</b></div>
@@ -1557,6 +1730,12 @@
     ShiftLeft: 'boost', ShiftRight: 'boost', Space: 'brake',
   };
   addEventListener('keydown', e => {
+    // 设置面板打开时只响应关闭键，避免面板里按 WASD 把船开走
+    const modalOpen = $('shipModal').classList.contains('on');
+    if (modalOpen) {
+      if (e.code === 'Escape' || e.code === 'KeyP') { toggleShipModal(false); e.preventDefault(); }
+      return;
+    }
     const k = KEYMAP[e.code];
     if (k) { keys.add(k); e.preventDefault(); }
     if (e.code === 'KeyE') interact();
@@ -1564,6 +1743,7 @@
     else if (e.code === 'KeyR') doScan();
     else if (e.code === 'KeyX') fire();
     else if (e.code === 'KeyH') { cam.yaw = ship.heading + Math.PI; cam.pitch = 0.52; cam.dist = 300; toast('视角归位'); }
+    else if (e.code === 'KeyP') toggleShipModal();
   });
   addEventListener('keyup', e => {
     const k = KEYMAP[e.code];
@@ -1615,6 +1795,59 @@
   $('btnWarp').onclick = warpToLocked;
   $('btnInteract').onclick = interact;
 
+  // ---------- 宇航器面板 ----------
+  function renderShipPresets() {
+    const box = $('shipPresets');
+    box.innerHTML = Object.entries(SHIP_PRESETS).map(([key, p]) => `
+      <button class="preset ${key === shipProfile.preset ? 'on' : ''}" data-preset="${key}">
+        ${esc(p.title)}<small>${esc(p.note)}</small>
+      </button>`).join('');
+    box.querySelectorAll('[data-preset]').forEach(el => {
+      el.onclick = () => {
+        shipProfile.preset = el.dataset.preset;
+        applyShipProfile(true);
+        renderShipPresets();
+        refreshShipPanel();
+      };
+    });
+  }
+  function refreshShipPanel() {
+    const st = shipStats();
+    $('shipMass').textContent = `${(st.mass / 1000).toFixed(2)} t`;
+    $('shipThrust').textContent = `${(st.thrust / 1000).toFixed(1)} kN`;
+    $('shipAccel').textContent = `${st.accelMs.toFixed(2)} m/s²（${st.accelU.toFixed(1)} u/s²）`;
+    $('shipCapLabel').textContent = `${st.maxKms} km/s`;
+    $('shipTurn').textContent = `${st.turnMax.toFixed(2)} rad/s`;
+    $('shipCargo').value = String(Math.round(shipProfile.cargo * 100));
+    $('shipCargoV').textContent = `${Math.round(shipProfile.cargo * 100)}%`;
+    $('shipTrim').value = String(Math.round(shipProfile.trim * 100));
+    $('shipTrimV').textContent = `${Math.round(shipProfile.trim * 100)}%`;
+  }
+  function applyShipProfile(rebuild) {
+    saveShipProfile();
+    if (rebuild) buildShip();
+  }
+  function toggleShipModal(force) {
+    const el = $('shipModal');
+    const on = force === undefined ? !el.classList.contains('on') : !!force;
+    el.classList.toggle('on', on);
+    if (on) { renderShipPresets(); refreshShipPanel(); }
+    keys.clear();
+  }
+  $('btnShip').onclick = () => toggleShipModal();
+  $('shipClose').onclick = () => toggleShipModal(false);
+  $('shipModal').onclick = (e) => { if (e.target === $('shipModal')) toggleShipModal(false); };
+  $('shipCargo').oninput = (e) => {
+    shipProfile.cargo = Number(e.target.value) / 100;
+    applyShipProfile(false);
+    refreshShipPanel();
+  };
+  $('shipTrim').oninput = (e) => {
+    shipProfile.trim = Number(e.target.value) / 100;
+    applyShipProfile(false);
+    refreshShipPanel();
+  };
+
   // ---------- 启动 ----------
   buildStarfield();
   buildShip();
@@ -1628,6 +1861,9 @@
   // 暴露只读调试句柄，便于自动化验收
   window.__uni3d = { ship, cam, targets: () => targets, enemies, stats: () => stats, missions: () => missions, save: saveState, lock: (id) => lockTarget(byId.get(id)), others: () => otherShips.size, frames: () => frameCount, elapsed: () => elapsed, interact, scan: doScan, warp: warpToLocked, fire, keys, scene, camera, planetTextures, planetRing, atmosphereMesh, PLANET_LOOK, THREE, chainRecord,
                  engine: () => ({ online: engineState.online, latency: engineState.latency, error: engineState.lastError }),
+                 reload: () => loadUniverse(),
+                 shipProfile, shipStats, setShipPreset: (k) => { if (SHIP_PRESETS[k]) { shipProfile.preset = k; applyShipProfile(true); renderShipPresets(); refreshShipPanel(); } },
+                 toggleShipModal,
                  forceEngine: (v) => { engineState.online = v; engineState.checkedAt = Date.now(); updateEngineBadge(); },
                  lods: () => targets.filter(t => t.kind === 'world').map(t => t.name + '→' + t.lod),
                  probe: (f) => probeEngine(f), debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; } };

@@ -105,7 +105,7 @@ def create_world(body: dict, request: Request):
 @router.get("/api/worlds")
 def list_worlds(visibility: str = None, limit: int = 50):
     sql = """SELECT w.rowid AS id, w.world_id, w.name, w.manifest_hash, w.visibility, w.tenant_id,
-                    w.forked_from, w.parent_world_id, w.created_at,
+                    w.forked_from, w.parent_world_id, w.created_at, w.manifest_json,
                     COALESCE(s.kind, 'community') AS kind,
                     COALESCE(s.is_default_library, 0) AS is_default_library,
                     (SELECT COUNT(*) FROM world_members m WHERE m.world_id=w.world_id) AS members
@@ -120,10 +120,11 @@ def list_worlds(visibility: str = None, limit: int = 50):
     params.append(limit)
     with get_conn() as conn:
         try:
-            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+            rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+            return [_with_planet_spec(r) for r in rows]
         except Exception:  # 059 未应用：退回不带 library 字段的旧查询
             legacy = """SELECT w.rowid AS id, w.world_id, w.name, w.manifest_hash, w.visibility,
-                               w.tenant_id, w.forked_from, w.parent_world_id, w.created_at,
+                               w.tenant_id, w.forked_from, w.parent_world_id, w.created_at, w.manifest_json,
                                (SELECT COUNT(*) FROM world_members m WHERE m.world_id=w.world_id) AS members
                         FROM worlds w WHERE 1=1"""
             lp = []
@@ -132,7 +133,91 @@ def list_worlds(visibility: str = None, limit: int = 50):
                 lp.append(visibility)
             legacy += " ORDER BY w.created_at DESC, w.world_id DESC LIMIT ?"
             lp.append(limit)
-            return [dict(r) for r in conn.execute(legacy, lp).fetchall()]
+            return [_with_planet_spec(dict(r)) for r in conn.execute(legacy, lp).fetchall()]
+
+
+# 星体默认尺寸（km）：治理端没写 manifest.planet 时按可见性给默认值。
+DEFAULT_RADIUS_KM = {"private": 2100, "public": 3000}
+MIN_RADIUS_KM, MAX_RADIUS_KM = 50, 200000
+
+
+def _planet_spec(row: dict) -> dict:
+    """从 manifest 里读引擎提供者声明的星体尺寸，缺省按可见性兜底。
+
+    约定：`{"planet": {"radius_km": 6371, "gravity": 9.8, "atmosphere": true}}`
+    """
+    vis = row.get("visibility") or "private"
+    radius = DEFAULT_RADIUS_KM.get(vis, 2100)
+    source = "default"
+    raw = row.get("manifest_json")
+    if raw:
+        try:
+            manifest = json.loads(raw) if isinstance(raw, str) else (raw or {})
+            planet = (manifest or {}).get("planet") or {}
+            val = planet.get("radius_km")
+            if val is not None:
+                radius = max(MIN_RADIUS_KM, min(MAX_RADIUS_KM, float(val)))
+                source = "manifest"
+        except Exception:
+            pass
+    return radius, source
+
+
+def _with_planet_spec(row: dict) -> dict:
+    radius, source = _planet_spec(row)
+    row.pop("manifest_json", None)
+    row["radius_km"] = radius
+    row["radius_source"] = source
+    return row
+
+
+@router.post("/api/worlds/{world_id}/planet")
+def set_planet(world_id: str, body: dict, request: Request):
+    """引擎提供者设置自己世界的星体物理参数（半径/重力/大气）。
+
+    半径写进 manifest.planet.radius_km，前端据此决定星球尺寸与算力档位：
+    体积越大，几何分段与贴图分辨率越高，需要的算力越多。
+    """
+    user_id = _uid(request)
+    if not user_id:
+        raise HTTPException(401, "login_required")
+    body = body or {}
+    radius = body.get("radius_km")
+    if radius is None:
+        raise HTTPException(400, "radius_km_required")
+    try:
+        radius = float(radius)
+    except Exception:
+        raise HTTPException(400, "radius_km_invalid")
+    if not (MIN_RADIUS_KM <= radius <= MAX_RADIUS_KM):
+        raise HTTPException(400, f"radius_out_of_range({MIN_RADIUS_KM}..{MAX_RADIUS_KM})")
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM worlds WHERE world_id=?", (world_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "world_not_found")
+        owner = conn.execute(
+            "SELECT 1 FROM world_members WHERE world_id=? AND user_id=? AND role='owner'",
+            (world_id, user_id)).fetchone()
+        if not owner and row["created_by"] != user_id:
+            raise HTTPException(403, "owner_required")
+        try:
+            manifest = json.loads(row["manifest_json"] or "{}")
+        except Exception:
+            manifest = {}
+        planet = dict(manifest.get("planet") or {})
+        planet["radius_km"] = round(radius, 3)
+        for key in ("gravity_ms2", "atmosphere", "ring", "name"):
+            if key in body:
+                planet[key] = body[key]
+        manifest["planet"] = planet
+        manifest_hash = _world_hash(world_id, row["name"], manifest)
+        conn.execute("UPDATE worlds SET manifest_json=?, manifest_hash=?, updated_at=datetime('now') "
+                     "WHERE world_id=?", (json.dumps(manifest, ensure_ascii=False), manifest_hash, world_id))
+        _emit_event(conn, world_id, "planet_configured",
+                    {"radius_km": planet["radius_km"], "manifest_hash": manifest_hash}, user_id)
+        conn.commit()
+    return {"world_id": world_id, "planet": planet, "radius_km": planet["radius_km"],
+            "manifest_hash": manifest_hash}
 
 
 @router.get("/api/worlds/catalog")

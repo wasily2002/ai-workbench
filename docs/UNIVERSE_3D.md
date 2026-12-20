@@ -76,6 +76,70 @@ Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8010/api/worlds/<wid>/chai
 Invoke-RestMethod "http://127.0.0.1:8010/api/chain_snapshots?limit=500"
 ```
 
+## 宇航器与真实物理（2026-12-20）
+
+尺度约定（整个场景共用，前后端同源）：
+
+| 量 | 约定 |
+| --- | --- |
+| 长度 | **1 场景单位 = 100 km**（`KM_PER_U = 100`） |
+| 时间 | 压缩 **900×**（`TIME_SCALE = 900`，1 秒真实 ≈ 15 分钟仿真） |
+| 速度显示 | `km/s = u/s × 100 / 900`；HUD 与目标距离一律用 km / 万 km |
+| 加速度换算 | `a(u/s²) = a(m/s²) × 900² / 1e5 = a × 8.1` |
+
+### 四种默认型号（可自定义）
+
+| 型号 | 干质量 | 额定推力 | 加速度 | 结构极限 | 转向率 | 定位 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 穿梭机 Pip | 3.2 t | 2.4 kN | 0.75 m/s²（6.1 u/s²） | 12 km/s | 1.5× | 极轻、灵巧，抗撞最差 |
+| 侦察机 Kestrel | 9.5 t | 6.0 kN | 0.63 m/s²（5.1 u/s²） | 15 km/s | 1.15× | 快、加速猛，长途侦察 |
+| 巡洋舰 Vector（默认） | 28 t | 11.2 kN | 0.40 m/s²（3.2 u/s²） | 11 km/s | 0.75× | 均衡 |
+| 货运船 Mule | 62 t | 9.3 kN | 0.15 m/s²（1.2 u/s²） | 7 km/s | 0.42× | 重、慢，最抗撞 |
+
+- 面板：动作条「宇航器 `P`」打开（居中弹层、**无滚动条**、Esc 关闭，打开时屏蔽 WASD 防止误开船）。
+- 自定义：型号 + 载货滑杆（0–100%，总质量最多 ×1.6）+ 推进调校（50–160% 推力），存 `localStorage.wb_ship_profile`，改型号即刻重建网格（锥体/六棱柱/箱体三种外形 + 涂装）。
+- 面板实时显示干质量、推力、加速度、结构极限、转向率，物理数值由 `thrust / mass` 推导，不写死手感。
+
+### 物理改造（旧实现是伪造值）
+
+| 项 | 旧 | 新 |
+| --- | --- | --- |
+| 平移 | `power=100/250` 直接加速度，`vx *= 0.995` 空气阻尼 | 牛顿式 `a = F/m` 积分，**太空无阻力**，松开推进保持惯性 |
+| 限速 | 硬截断 `maxSp 290/500` | 「结构极限速度」= 型号参数，超出自动收油；加力 ×1.5 |
+| 刹车 | `v *= 0.9` | 反推：沿速度反向施加 `1.3×` 推力，刹停即止 |
+| 转向 | 按 `2.4 rad/s` 瞬时转 | 角加速度积分到 `turnMax`，有惯性与惯性滑行 |
+| 碰撞 | 无（旧代码只对平面方块做过 `blockedAt`） | 球-球：星体 `R + 船长×0.45`、空间站 `r`；推出到表面、法向反弹系数 0.28、按法向速度平方扣船体 `min(95, (km/s)²×3.5×(70/hull))`，撞毁回港 |
+
+HUD：坐标与距离换算成 km，速度显示 `km/s`，锁定条给出「距我（表面距）」。
+
+### 星球尺寸由引擎提供者设置
+
+- 数据源：`worlds.manifest_json → planet.radius_km`；`GET /api/worlds` 已回传派生字段 `radius_km` / `radius_source`。
+- 缺省：私有 2100 km、公开 3000 km（正好等于现有 21 / 30 视觉半径，保持原有观感）。
+- 设置入口：`POST /api/worlds/{id}/planet`（owner），写入 `manifest.planet` 并追加账本事件 `planet_configured`，`manifest_hash` 同步重算。
+- **体积越大越吃算力**（`hud/universe3d.html` 里由半径推导，详情面板展示实际预算）：
+
+| 量 | 公式（`R = radius_km / 100`） | 2100 km | 6371 km |
+| --- | --- | --- | --- |
+| 经向分段 | `clamp(24 + R×2.2, 24, 192)` | 70 | 164 |
+| 纬向分段 | `clamp(segs×0.72, 16, 128)` | 50 | 118 |
+| 三角面 | `segs × segsV × 2` | 7,000 | 38,704 |
+| 贴图分辨率 | `clamp(256 + R×8, 256, 1024)` → 64 对齐 | 448×224 | 768×384 |
+| 轨道间距 | `(420 + i%3×210) × max(1, R/21)` | 420 起 | ×3.03 外扩，避免大星体互穿 |
+
+云层球分段随主球缩放，贴图仍走 `planetJobs` 队列（`planetTextures(kind, seed, res)`，缓存键含分辨率），大星体不会在首屏一次性阻塞。
+
+验收：
+
+```powershell
+# 列表现已带半径
+Invoke-RestMethod "http://127.0.0.1:8010/api/worlds?limit=5" | Select world_id,radius_km,radius_source
+# owner 设置半径（6371 = 地球量级）
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8010/api/worlds/<wid>/planet" -Headers @{Authorization="Bearer <token>"} -ContentType 'application/json' -Body '{"radius_km":6371}'
+```
+
+无头验收：`__uni3d.shipStats()` 查当前型号推导值，`__uni3d.setShipPreset('hauler')` 切型号，`__uni3d.reload()` 重建宇宙（可在 `fetch` 上打补丁注入不同半径的世界做对比截图）。
+
 ## 性能
 
 贴图不是加载时一次性生成，而是**按帧队列**（`planetJobs`，每 60ms 一颗）：首屏先出现基础色球体，随后逐颗细化，避免主线程长时间卡死。
