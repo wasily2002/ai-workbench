@@ -1079,6 +1079,14 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
   };
   $('s-invert').onchange = (e) => { cfg.invertY = e.target.checked; saveSettings(); };
   $('s-third').onchange = (e) => toggleView(e.target.checked ? 'third' : 'first');
+
+  // 设置分页签：画面 / 操作 / 音频 / 键位（不滚动，一屏放得下）
+  function selectTab(name) {
+    const root = $('pause-settings');
+    root.querySelectorAll('#set-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+    root.querySelectorAll('.tabpane').forEach((p) => p.classList.toggle('on', p.dataset.pane === name));
+  }
+  $('set-tabs').querySelectorAll('button').forEach((b) => { b.onclick = () => { selectTab(b.dataset.tab); Audio.click(); }; });
   $('s-reset').onclick = () => {
     cfg = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
     saveSettings(); syncSettingsUI(); applyRenderScale();

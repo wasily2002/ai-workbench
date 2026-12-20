@@ -41,10 +41,19 @@
   .panel h2{margin:0 0 6px;font-size:17px}
   .panel p.lead{margin:0 0 16px;color:var(--muted);font-size:12.5px}
   .panel.wide{width:min(680px,100%);max-height:min(86vh,760px);overflow:auto}
-  #pause .panel{width:min(640px,100%)}
-  #pause-settings{max-height:calc(90vh - 40px);overflow:auto;padding-right:6px}
+  #pause .panel{width:min(720px,100%)}
+  #pause-settings .tabs{display:flex;gap:4px;margin:0 0 10px;border-bottom:1px solid #1b2842}
+#pause-settings .tabs button{flex:1;padding:8px 0;background:none;border:0;border-bottom:2px solid transparent;
+  color:#8ea6c9;font:inherit;font-size:13px;cursor:pointer}
+#pause-settings .tabs button:hover{color:#cfe0ff}
+#pause-settings .tabs button.on{color:#fff;border-bottom-color:var(--primary)}
+#pause-settings .tabpane{display:none}
+#pause-settings .tabpane.on{display:block;min-height:330px}
+#pause-settings .srow{padding:7px 0}
   #pause-settings .srow > label{flex:0 0 116px}
   #pause-settings .switch{flex:1}
+#keys{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}
+#keys .krow{padding:5px 0}
   .kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border:1px solid #2b3d5f;
     border-radius:5px;background:#101c33;color:#cfe0ff;font-size:12px;font-family:ui-monospace,Consolas,monospace}
   .btn{padding:9px 16px;border-radius:9px;border:1px solid var(--primary);background:var(--primary);color:#fff;
@@ -194,38 +203,54 @@
       <h2>系统设置</h2>
       <p class="lead">画质、手感、声音、键位，改完立即生效并记住 · 按 <span class="kbd">Esc</span> 回到上一级</p>
 
-      <div class="presets">
-        <button id="preset-low">流畅</button>
-        <button id="preset-mid">标准</button>
-        <button id="preset-high">精细</button>
+      <div class="tabs" id="set-tabs">
+        <button class="on" data-tab="video">画面</button>
+        <button data-tab="control">操作</button>
+        <button data-tab="audio">音频</button>
+        <button data-tab="keys">键位</button>
       </div>
 
-      <div class="srow"><label>渲染精细度</label>
-        <input type="range" id="s-scale" min="0.5" max="2" step="0.1" value="1">
-        <span class="val" id="s-scale-val">1.00×</span></div>
-      <div id="res-info">—</div>
-
-      <div class="srow"><label>视野 FOV</label>
-        <input type="range" id="s-fov" min="60" max="110" step="1" value="78">
-        <span class="val" id="s-fov-val">78°</span></div>
-      <div class="srow"><label>鼠标灵敏度</label>
-        <input type="range" id="s-sens" min="0.3" max="2.5" step="0.05" value="1">
-        <span class="val" id="s-sens-val">1.00×</span></div>
-      <div class="srow"><label>音量</label>
-        <input type="range" id="s-vol" min="0" max="1" step="0.05" value="0.7">
-        <span class="val" id="s-vol-val">70%</span></div>
-      <div class="srow"><label>阴影</label>
-        <label class="switch" title="关闭可提升帧率"><input type="checkbox" id="s-shadow" checked> 实时阴影</label></div>
-      <div class="srow"><label>鼠标 Y 轴</label>
-        <label class="switch" title="飞行模拟习惯：上推鼠标视角下移"><input type="checkbox" id="s-invert"> 反转 Y 轴</label></div>
-      <div class="srow"><label>视角</label>
-        <label class="switch" title="也可在游戏中按 V 快速切换"><input type="checkbox" id="s-third"> 第三人称（看得到人物身体）</label></div>
-
-      <div style="margin-top:14px"><b style="font-size:13px">键位</b>
-        <div id="keys" style="margin-top:6px"></div>
+      <div class="tabpane on" data-pane="video">
+        <div class="presets">
+          <button id="preset-low">流畅</button>
+          <button id="preset-mid">标准</button>
+          <button id="preset-high">精细</button>
+        </div>
+        <div class="srow"><label>渲染精细度</label>
+          <input type="range" id="s-scale" min="0.5" max="2" step="0.1" value="1">
+          <span class="val" id="s-scale-val">1.00×</span></div>
+        <div id="res-info">—</div>
+        <div class="srow"><label>视野 FOV</label>
+          <input type="range" id="s-fov" min="60" max="110" step="1" value="78">
+          <span class="val" id="s-fov-val">78°</span></div>
+        <div class="srow"><label>阴影</label>
+          <label class="switch" title="关闭可提升帧率"><input type="checkbox" id="s-shadow" checked> 实时阴影</label></div>
       </div>
 
-      <div class="row end" style="margin-top:16px">
+      <div class="tabpane" data-pane="control">
+        <div class="srow"><label>鼠标灵敏度</label>
+          <input type="range" id="s-sens" min="0.3" max="2.5" step="0.05" value="1">
+          <span class="val" id="s-sens-val">1.00×</span></div>
+        <div class="srow"><label>鼠标 Y 轴</label>
+          <label class="switch" title="飞行模拟习惯：上推鼠标视角下移"><input type="checkbox" id="s-invert"> 反转 Y 轴</label></div>
+        <div class="srow"><label>视角</label>
+          <label class="switch" title="也可在游戏中按 V 快速切换"><input type="checkbox" id="s-third"> 第三人称</label></div>
+        <p class="hintline">跳跃、蹲下、奔跑、拿书都在「键位」里改；移动速度与重力固定，保证图书馆内不会穿模。</p>
+      </div>
+
+      <div class="tabpane" data-pane="audio">
+        <div class="srow"><label>音量</label>
+          <input type="range" id="s-vol" min="0" max="1" step="0.05" value="0.7">
+          <span class="val" id="s-vol-val">70%</span></div>
+        <p class="hintline">脚步、跳跃、落地、拿起、放回、翻页与界面点击全部是 WebAudio 实时合成，不加载外部音频文件。</p>
+      </div>
+
+      <div class="tabpane" data-pane="keys">
+        <div id="keys"></div>
+        <p class="hintline">点按键后按下新键即可重绑，立即生效并记住。</p>
+      </div>
+
+      <div class="row end" style="margin-top:14px">
         <button class="btn ghost" id="s-reset">恢复默认</button>
         <button class="btn ghost" id="btn-back">返回上一级</button>
         <button class="btn" id="set-close">返回游戏</button>
