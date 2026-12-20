@@ -675,10 +675,13 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
   const keys = Object.create(null);
   let locked = false;
   let forceActive = false;  // 指针锁不可用时的兜底（自动化验收）
+  let softActive = true;
+  let unlockGuard = 0;      // 主动解锁的时间戳：短时间内忽略 pointerlockchange，避免刚回游戏又被弹回菜单    // 进入世界后键盘始终可用：Esc 退出锁定、或浏览器拒绝重新锁定时仍能走
   let running = false;
 
   function isDown(action) { return !!keys[cfg.keys[action]]; }
-  const active = () => (locked || forceActive) && !paused && !reading;
+  // 有指针锁、或已进入世界（软激活）、或调试强开，且不在菜单/阅读中
+  const active = () => (locked || softActive || forceActive) && !paused && !reading;
 
   window.addEventListener('keydown', (e) => {
     if (reading) return; // 阅读时按键交给阅读器
@@ -707,12 +710,15 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
 
   canvas.addEventListener('click', () => {
     if (reading || paused) return;
-    if (!locked) canvas.requestPointerLock();
+    if (!locked) tryLock();
   });
   document.addEventListener('pointerlockchange', () => {
     locked = document.pointerLockElement === canvas;
-    if (!locked && running && !reading) showPause(true);
     crossEl.style.opacity = locked ? '1' : '.35';
+    if (locked) { unlockGuard = 0; return; }
+    // 我们自己 exitPointerLock 引起的事件（含延迟投递）不再弹菜单
+    if (performance.now() - unlockGuard < 1200) return;
+    if (running && !reading) showPause(true);
   });
   // 浏览器可能在 Esc 主动解锁后的冷却期内拒绝重新锁定
   document.addEventListener('pointerlockerror', () => {
@@ -917,7 +923,7 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     reader.pages = paginate(data.body || '（空书）', 170);
     reader.idx = 0;
     reading = true;
-    if (document.pointerLockElement) document.exitPointerLock();
+    if (document.pointerLockElement) { unlockGuard = performance.now(); document.exitPointerLock(); }
     renderSpread(true);
     readEl.classList.add('on');
     readEl.setAttribute('aria-hidden', 'false');
@@ -997,14 +1003,29 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     $('pause-main').style.display = state === 'menu' ? '' : 'none';
     $('pause-settings').style.display = state === 'settings' ? 'block' : 'none';
     if (paused) {
-      if (document.pointerLockElement) document.exitPointerLock();
+      if (document.pointerLockElement) { unlockGuard = performance.now(); document.exitPointerLock(); }
       syncSettingsUI();
     }
   }
   function resumeGame() {
+    unlockGuard = performance.now();
     setMenu('none');
     Audio.click();
-    canvas.requestPointerLock();
+    softActive = true;
+    tryLock();
+    setTimeout(() => tryLock(true), 320);   // Esc 退出后浏览器有冷却期，静默重试
+    setTimeout(() => tryLock(true), 1100);
+    setTimeout(() => {
+      if (!locked && menuState === 'none') toast('鼠标未锁定：点一下画面继续转视角（WASD 现在就能走）');
+    }, 1700);
+  }
+  // 请求指针锁；被拒绝不抛错，靠 active() 的软激活兜底
+  function tryLock(quiet) {
+    if (document.pointerLockElement === canvas) return;
+    try {
+      const p = canvas.requestPointerLock();
+      if (p && typeof p.catch === 'function') p.catch(() => { if (!quiet) toast('鼠标未能锁定：点一下画面继续'); });
+    } catch (e) { if (!quiet) toast('鼠标未能锁定：点一下画面继续'); }
   }
   function showPause(on) { setMenu(on ? 'menu' : 'none'); }
   function togglePause() {
@@ -1107,7 +1128,8 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     Audio.init(); Audio.resume(); Audio.click();
     startEl.classList.remove('on');
     running = true;
-    canvas.requestPointerLock();
+    softActive = true;
+    tryLock();
     toast('WASD 走动 · 空格跳 · C 蹲 · E 拿书 · Esc 游戏菜单');
   };
 

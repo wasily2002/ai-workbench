@@ -32,6 +32,12 @@
 
 菜单状态由 `menuState`（`none` / `menu` / `settings`）统一驱动 `setMenu()`，`paused` 与 `active()` 的判断同步；页面加载后初始为 `none`，不会自己弹菜单。
 
+**输入可用性（走不动的主要来源）**：
+
+- `active() = (locked || softActive || forceActive) && !paused && !reading`。`softActive` 在点「进入世界」时置真，之后一直保持——浏览器因 Esc 退出锁或拒绝重新上锁时，WASD 依然能走，只有转视角需要指针锁。
+- `resumeGame()` 会立即尝试上锁，并在 320ms / 1100ms 静默重试两次（Chrome 对 Esc 退出后的重新上锁有冷却期），1.7s 后仍未锁上就提示「点一下画面继续转视角」。
+- `pointerlockchange` 里有 `unlockGuard` 守卫：我们自己调用 `exitPointerLock()`（出菜单、打开书）后 1.2s 内到达的解锁事件不再弹菜单，否则「继续游戏」会被延迟事件立刻弹回菜单，表现就是按键没反应。
+
 设置面板按现代游戏习惯分四个页签：**画面**（预设 / 渲染精细度 / 视野 / 阴影）、**操作**（灵敏度 / 反转 Y / 第三人称）、**音频**（音量）、**键位**（两列并排，11 项）。整块面板一屏放得下，**没有任何滚动条**：`.tabpane.on` 统一 330px 最小高度，四个页签切换时面板高度不变，`overflow` 保持 visible。
 
 键位全部可改：游戏菜单 → 系统设置 → 键位页签 → 逐项点按后按下新键即可重绑，写入 `localStorage.wb_world_settings`。
