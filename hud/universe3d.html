@@ -1929,7 +1929,7 @@
   // 太阳相对相机的偏移：阴影相机跟着相机走，方向保持一致
   const SUN_OFFSET = new THREE.Vector3(-0.42, 0.34, -0.84).normalize().multiplyScalar(4000);
   const SURFACE_KINDS = {
-    earth:    { ground: [[0, [58, 78, 46]], [0.45, [92, 108, 62]], [0.75, [124, 116, 92]], [1, [176, 170, 158]]],
+    earth:    { ground: [[0, [50, 74, 42]], [0.5, [78, 100, 56]], [0.82, [112, 106, 84]], [1, [158, 152, 140]]],
                 sky: 0x2f6fb5, horizon: 0xcfe3f5, water: true, city: true, sun: 0xfff0d4 },
     ocean:    { ground: [[0, [74, 96, 70]], [0.5, [104, 118, 76]], [1, [168, 160, 132]]],
                 sky: 0x2b6aa8, horizon: 0xd2e6f6, water: true, city: true, sun: 0xfff2da },
@@ -2061,17 +2061,50 @@
     return tex;
   }
 
+  // 地表细节贴图：乘在顶点色上（map × vertexColor），
+  // 让远处地形也有草地/裸土的颗粒感，而不是一块塑料板
+  const groundTexCache = {};
+  function groundTexture(res, seed) {
+    if (groundTexCache[seed]) return groundTexCache[seed];
+    const c = document.createElement('canvas');
+    c.width = c.height = res;
+    const g = c.getContext('2d');
+    const img = g.createImageData(res, res);
+    const n1 = vnoiseFor(seed), n2 = vnoiseFor(seed + 991);
+    for (let y = 0; y < res; y++) {
+      for (let x = 0; x < res; x++) {
+        const u = x / res, v = y / res;
+        const big = fbm(n1, u * 4, v * 4, 0.7, 4);
+        const fine = fbm(n2, u * 22, v * 22, 0.6, 3);
+        const b = 0.80 + 0.16 * big + 0.10 * (fine - 0.5) * 2;
+        const tint = (big - 0.5) * 0.10;
+        const i = (y * res + x) * 4;
+        img.data[i] = Math.round(clamp(b - tint * 0.6, 0, 1) * 255);
+        img.data[i + 1] = Math.round(clamp(b + tint * 0.5, 0, 1) * 255);
+        img.data[i + 2] = Math.round(clamp(b - tint * 1.1, 0, 1) * 255);
+        img.data[i + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    groundTexCache[seed] = tex;
+    return tex;
+  }
+
   // 地形基准高度（不含曲率）：城区压平到 9m，外围长出山体
   function terrainBase(x, z) {
     const r = Math.hypot(x, z);
     const nA = surface.planet ? surface.planet._nA : null;
     const nB = surface.planet ? surface.planet._nB : null;
     if (!nA) return surface.cityY;
-    const mtn = (fbm(nA, x * 0.00016, 0, z * 0.00016, 4) - 0.42) * 520;
-    const hill = (fbm(nB, x * 0.0032, 0, z * 0.0032, 3) - 0.5) * 16;
+    // 两级山系：25 km 尺度的大山脉（决定高空看到的地平线起伏）+ 5 km 尺度的丘峰
+    const mtn = (fbm(nA, x * 0.00005, 0, z * 0.00005, 4) - 0.42) * 2200
+              + (fbm(nA, x * 0.00021, 0, z * 0.00021, 3) - 0.5) * 640;
+    const hill = (fbm(nB, x * 0.0032, 0, z * 0.0032, 3) - 0.5) * 52;
     let h = surface.cityY + mtn + hill;
     // 城区整片压平：路面是 float 平面，地形只要有起伏就会把远端路面吃掉（出现放射状黑纹）
-    const flat = clamp((surface.cityR * 1.9 - r) / (surface.cityR * 0.7), 0, 1);
+    const flat = clamp((surface.cityR * 2.6 - r) / (surface.cityR * 1.6), 0, 1);
     h = lerp(h, surface.cityY, flat);
     return h;
   }
@@ -2083,15 +2116,22 @@
     return terrainBase(x, z) + terrainCurve(x, z);
   }
 
-  function buildPolarTerrain(tier, kind, r0, r1, radialSteps) {
+  function buildPolarTerrain(tier, kind, r0, r1, radialSteps, pow) {
     const ang = tier.ang;
     const radii = [];
-    for (let i = 0; i <= radialSteps; i++) radii.push(r0 * Math.pow(r1 / r0, i / radialSteps));
+    // pow > 1：内圈密、外圈疏（大范围地形用二次分布，近处才有足够采样去爬山脉）
+    const p = pow || 0;
+    for (let i = 0; i <= radialSteps; i++) {
+      const f = i / radialSteps;
+      radii.push(p > 0 ? r0 + (r1 - r0) * Math.pow(f, p) : r0 * Math.pow(r1 / r0, f));
+    }
     const verts = (radialSteps + 1) * ang;
     const pos = new Float32Array(verts * 3);
     const col = new Float32Array(verts * 3);
+    const uvs = new Float32Array(verts * 2);
     const idx = [];
     const look = SURFACE_KINDS[kind] || SURFACE_KINDS.earth;
+    const TILE = 64;   // 细节贴图一格 64 m，远距离靠 mipmap 收掉摩尔纹
     let k = 0;
     for (let i = 0; i <= radialSteps; i++) {
       const r = radii[i];
@@ -2101,7 +2141,8 @@
         const base = terrainBase(x, z);
         const y = base + terrainCurve(x, z);
         pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
-        const hN = clamp((base - surface.cityY) / 260 + 0.5, 0, 1);
+        uvs[k * 2] = x / TILE; uvs[k * 2 + 1] = z / TILE;
+        const hN = clamp((base - surface.cityY) / 2400 + 0.30, 0, 1);
         const c = ramp(look.ground, hN);
         const shade = 0.86 + 0.14 * clamp(1 - r / (r1 || 1), 0, 1);
         col[k * 3] = c[0] / 255 * shade; col[k * 3 + 1] = c[1] / 255 * shade; col[k * 3 + 2] = c[2] / 255 * shade;
@@ -2119,9 +2160,12 @@
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.02 });
+    const gtex = groundTexture(256, 7001);
+    try { gtex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); } catch (_) {}
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: gtex, roughness: 0.95, metalness: 0.02 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     return mesh;
@@ -2642,15 +2686,35 @@
     local.add(near);
     const far = buildPolarTerrain(tier, kind, 300, tier.draw, tier.ring);
     local.add(far);
+    // 第三级：draw → 1000 km。下潜时用「带曲率的真几何」接替球体贴图，
+    // 1000 km 半径 ≈ 200 km 高度时的真实地平线，边界正好落在雾里
+    const huge = buildPolarTerrain(tier, kind, tier.draw, 1000000, Math.max(30, Math.round(tier.ring * 0.5)), 2);
+    huge.frustumCulled = false;
+    local.add(huge);
+    surface.huge = huge;
     if (tier.shadow) { near.receiveShadow = true; far.receiveShadow = true; }
     // 远景平原：把地形一直铺到雾里，避免 0.5–4 km 高度出现整屏空白
+    // 顶点按 d²/2R 压下去，和高空第三级地形共用同一套曲率，否则远处会被这块平板盖住
     const g0 = (look.ground && look.ground[0] && look.ground[0][1]) || [92, 108, 62];
-    const plain = new THREE.Mesh(
-      new THREE.CircleGeometry(300000, 96),
-      new THREE.MeshStandardMaterial({ color: new THREE.Color(g0[0] / 255, g0[1] / 255, g0[2] / 255), roughness: 1, metalness: 0 })
+    const plainGeo = new THREE.CircleGeometry(1000000, 160);
+    plainGeo.rotateX(-Math.PI / 2);
+    {
+      const pa = plainGeo.attributes.position;
+      for (let i = 0; i < pa.count; i++) {
+        const x = pa.getX(i), z = pa.getZ(i);
+        pa.setY(i, -6 - (x * x + z * z) / (2 * R));
+      }
+      pa.needsUpdate = true;
+      plainGeo.computeVertexNormals();
+    }
+    const gtexP = groundTexture(256, 8123);
+    gtexP.repeat.set(31250, 31250);
+    try { gtexP.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); } catch (_) {}
+    const plain = new THREE.Mesh(plainGeo,
+      new THREE.MeshStandardMaterial({ color: new THREE.Color(g0[0] / 255, g0[1] / 255, g0[2] / 255), map: gtexP, roughness: 1, metalness: 0 })
     );
-    plain.rotation.x = -Math.PI / 2;
-    plain.position.y = surface.cityY - 6;
+    // 只当 1000 km 之外的背景兜底：必须压到山谷以下，否则平坦的它会盖住三级地形的山谷
+    plain.position.y = surface.cityY - 1400;
     plain.frustumCulled = false;
     if (tier.shadow) plain.receiveShadow = false;   // 300 km 平原不接阴影，否则整片掠射角全在自遮挡
     local.add(plain);
@@ -2668,9 +2732,10 @@
     // 云层（地面仰望）
     for (let i = 0; i < tier.clouds; i++) {
       const cTex = cloudTexture(tier.tex >= 512 ? 256 : 128, 1234 + i * 77);
-      cTex.repeat.set(3, 3);
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(90000, 90000),
-        new THREE.MeshBasicMaterial({ map: cTex, transparent: true, opacity: 0.42 - i * 0.06,
+      cTex.repeat.set(12, 12);
+      // 600 km 宽 + 12 次平铺：24 km 高空往下看不会看到云板边界，云团直径约 10 km
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(600000, 600000),
+        new THREE.MeshBasicMaterial({ map: cTex, transparent: true, opacity: 0.34 - i * 0.06,
                                       depthWrite: false, fog: false, side: THREE.DoubleSide }));
       plane.rotation.x = -Math.PI / 2;
       plane.position.set(0, 5200 + i * 1400, 0);
@@ -2723,6 +2788,9 @@
     surfRnd = seed || 1;
     buildSurfaceScene(t, surface.tier);
     prepareVeil();
+    // 场景构建是同步的，可能耗时数秒；下潜计时必须从「建完之后」重新起算，
+    // 否则一进画面就直接落到地面（8.5 s 的大气层下潜被构建时间吃掉了）
+    surface.t0 = performance.now();
     surface.active = true;
     keys.clear();
     setSurfaceMode(true);
@@ -2946,27 +3014,27 @@
       const from = Math.max(45000, surface.R * 0.02), to = 6;
       surface.alt = (surface.frozenAlt != null) ? surface.frozenAlt
         : from * Math.pow(to / from, Math.pow(k, 0.82));
-      surface.pitch = lerp(-1.25, -0.05, clamp(k * 1.35, 0, 1));
-      const globeOn = surface.alt > 15000;
-      if (surface.globe) surface.globe.visible = globeOn;
+      // 冻结高度时保留手动视角（调试/验收用），否则按时间线压平
+      if (surface.frozenAlt == null) surface.pitch = lerp(-1.25, -0.05, clamp(k * 1.35, 0, 1));
+      // 逐级交棒：200 km 起真几何地表接手，球体贴图只在更高处出场（轨道 → 200 km）
+      const localOn = surface.alt < 200000;
+      if (surface.globe) surface.globe.visible = surface.alt > 200000;
       if (surface.globeAtmo) surface.globeAtmo.visible = surface.alt > 250000;
-      if (surface.local) surface.local.visible = surface.alt < 16000;
+      if (surface.local) surface.local.visible = localOn;
       if (surface.scene) {
-        // 雾随高度走：高空要看清整颗球（极稀），越接近地面越厚，模拟穿大气
-        const dens = 1 / Math.max(12 * surface.alt, surface.tier.draw * 1.2);
+        // 雾随高度走：贴地是档位基准密度，越高越稀（45 km 约为贴地的 1/20），
+        // 这样高空能看清整颗球，同时三级地形边缘在远距离一定被雾吃掉
+        const dens = surface.tier.fog / (1 + surface.alt / 2400);
         surface.scene.fog.density = dens;
       }
       if (surface.globeClouds) surface.globeClouds.rotation.y += dt * 0.02;
-      // 云层掩护：4.0–2.2 km 扎进云里，0.7–0.2 km 穿出云底，遮住地形 LOD 切换的接缝
+      // 云层掩护：只在 8.0–1.2 km 轻轻压一层，遮住地形 LOD 接缝；不再整屏刷白
       const veil = $('surfVeil');
       if (veil) {
         const a = surface.alt;
         let o = 0;
-        if (a > 30000) o = 0;
-        else if (a > 16000) o = (30000 - a) / 14000 * 0.92;
-        else if (a > 1200) o = 0.92;
-        else if (a > 300) o = 0.25 + (a - 300) / 900 * 0.55;
-        else if (a > 120) o = (a - 120) / 180 * 0.25;
+        if (a <= 8000 && a > 1200) o = ((8000 - a) / 6800) * 0.42;
+        else if (a <= 1200 && a > 300) o = 0.42 * (a - 300) / 900;
         else o = 0;
         veil.style.opacity = clamp(o, 0, 1).toFixed(3);
         veil.style.backgroundPosition = `${((performance.now() * 0.02) % 100).toFixed(1)}% ${((performance.now() * 0.007) % 100).toFixed(1)}%`;
@@ -3075,7 +3143,8 @@
                  car: () => (surface.car ? { x: +surface.car.x.toFixed(1), z: +surface.car.z.toFixed(1), yaw: +surface.car.yaw.toFixed(2), v: +surface.car.v.toFixed(2), driving: surface.driving, traffic: surface.traffic.length } : null), surface: () => ({ active: surface.active, mode: surface.mode, tier: surface.tier && surface.tier.key, alt: surface.alt, px: surface.px, py: surface.py, pz: surface.pz, grounded: surface.grounded, buildings: surface.buildings.length, deviceTier: deviceTier(), planetTier: surface.planet ? planetTier(surface.planet) : null }),
                  forceEngine: (v) => { engineState.online = v; engineState.checkedAt = Date.now(); updateEngineBadge(); },
                  lods: () => targets.filter(t => t.kind === 'world').map(t => t.name + '→' + t.lod),
-                 probe: (f) => probeEngine(f), debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; } };
+                 probe: (f) => probeEngine(f), debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; },
+                 groundProbe: (pts) => pts.map(([x, z]) => +groundY(x, z).toFixed(1)) };
 })();
 </script>
 </body>
