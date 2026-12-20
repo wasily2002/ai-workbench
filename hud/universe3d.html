@@ -1944,7 +1944,7 @@
                 sky: 0x3a1c18, horizon: 0x8a4a30, water: false, city: false, sun: 0xffb27a },
   };
   const surface = {
-    active: false, mode: 'idle', tier: null, tierOverride: null, planet: null,
+    active: false, booting: false, mode: 'idle', tier: null, tierOverride: null, planet: null,
     scene: null, camera: null, R: 2100000, t: 0, alt: 0, yaw: 0, pitch: 0,
     px: 0, pz: 0, py: 1.7, vy: 0, grounded: true, jump: false,
     buildings: [], globe: null, globeAtmo: null, globeClouds: null, local: null,
@@ -2128,7 +2128,19 @@
     const rm = ridged(nB, x, z, 1 / 12000, 3);
     const rs = fbm(nB, x / 3000, 0, z / 3000, 3);
     // 减去 1.42 是把两级脊状噪声的均值拉回 cityY 附近，否则整片星球平均抬升 600+ m、满屏积雪
-    const mtn = H * (1.55 * rr + 0.75 * rm + 0.30 * (rs - 0.5) * 2 - 1.42);
+    const proc = H * (1.55 * rr + 0.75 * rm + 0.30 * (rs - 0.5) * 2 - 1.42);
+    // 引擎高程场负责「大尺度真实地形」（同一颗星所有人看到同一份山系），
+    // 但瓦片一格约 7.8 km，比 12 km 支脉、3 km 破碎丘还粗，直接用它会把地形抹平成一块板。
+    // 所以：宏观高度来自高程场，微观起伏仍由程序噪声补，二者相加；
+    // 靠近瓦片边界时权重降到 0，退回纯程序地形，避免和瓦片外出现断层。
+    let mtn = proc;
+    const hfp = hfSample(x, z);
+    if (hfp !== null) {
+      const edge = Math.max(Math.abs(x - HF.cx), Math.abs(z - HF.cz));
+      const w = clamp((HF.span * 0.5 - edge) / (HF.span * 0.08), 0, 1);
+      const micro = H * (0.26 * (rm - 0.5) * 2 + 0.12 * (rs - 0.5) * 2);
+      mtn = lerp(proc, hfp + micro, w);
+    }
     const hill = (fbm(nB, x * 0.0032, 0, z * 0.0032, 3) - 0.5) * 52;
     let h = surface.cityY + mtn + hill;
     // 城区压平 + 到 7 km 的缓坡过渡：城市本来就该在平原上，
@@ -2173,18 +2185,24 @@
         uvs[k * 2] = x / TILE; uvs[k * 2 + 1] = z / TILE;
         const hN = clamp((base - surface.cityY) / (terrainRelief() * 1.5) + 0.34, 0, 1);
         const c = ramp(look.ground, hN);
-        const shade = 0.86 + 0.14 * clamp(1 - r / (r1 || 1), 0, 1);
+        // 远近压暗必须用「绝对半径」而不是各自网格的 r1：
+        // 三段地形（near / far / huge）在 24 km 接缝处，用 r1 会算出 0.86 vs 1.00 的亮度跳变，
+        // 远看就是一整圈明显的圆环。统一按 1200 km 衰减后接缝才连得上。
+        const shade = 0.86 + 0.14 * clamp(1 - r / 1200000, 0, 1);
         // 大尺度植被色差：森林/干草地成片交替，中高度才不会是一整块纯绿
         const biome = surface.planet && surface.planet._nA ? fbm(surface.planet._nA, x * 0.00028, 7.5, z * 0.00028, 3) : 0.5;
-        const warm = clamp((biome - 0.45) * 1.6, -1, 1);        // >0 偏干草，<0 偏深林
+        // 第三级地形一圈只有 160 个角向顶点，色差在 100 km 外会被拉成一根根「放射条纹」，
+        // 所以植被色差按半径淡出（150 km 外不再有冷暖差异），远处统一成一个色相
+        const warm = clamp((biome - 0.45) * 1.6, -1, 1) * clamp(1 - r / 150000, 0, 1);
         // 幅度压到 0.05：第三级地形网格单元 1–5 km，色差再大就会渲染成「拼布格纹」
         const bi = 1 + warm * 0.05;
         let cr = c[0] / 255 * shade * bi;
         let cg = c[1] / 255 * shade * (1 + warm * 0.03);
         let cb = c[2] / 255 * shade * (1 - warm * 0.12);
-        // 雪线按星球起伏标尺走：约 0.34H 起积雪、0.62H 全白
+        // 雪线按星球起伏标尺走：约 0.62H 起积雪、+0.28H 全白
+        // （0.45H 太低了：高程场的山系更高，会把半张图刷成雪原）
         const H = terrainRelief();
-        const snow = clamp((base - surface.cityY - H * 0.45) / (H * 0.28), 0, 1);
+        const snow = clamp((base - surface.cityY - H * 0.62) / (H * 0.28), 0, 1);
         if (snow > 0) {
           const sn = snow * snow;
           cr = lerp(cr, 0.92, sn); cg = lerp(cg, 0.94, sn); cb = lerp(cb, 0.96, sn);
@@ -2857,7 +2875,7 @@
     // 1000 km 半径 ≈ 200 km 高度时的真实地平线，边界正好落在雾里
     // 第三级地形的环数决定中高度（10–50 km）下的湖岸/山脊轮廓：
     // 环太稀时湖岸是一圈折线，所以按档位给到 0.85×ring（high ≈ 78 环）
-    const huge = buildPolarTerrain(tier, kind, tier.draw, 1000000, Math.max(30, Math.round(tier.ring * 0.85)), 2, false);
+    const huge = buildPolarTerrain(tier, kind, tier.draw, 4000000, Math.max(30, Math.round(tier.ring * 0.85)), 2, true);
     huge.frustumCulled = false;
     local.add(huge);
     surface.huge = huge;
@@ -2865,7 +2883,7 @@
     // 远景平原：把地形一直铺到雾里，避免 0.5–4 km 高度出现整屏空白
     // 顶点按 d²/2R 压下去，和高空第三级地形共用同一套曲率，否则远处会被这块平板盖住
     const g0 = (look.ground && look.ground[0] && look.ground[0][1]) || [92, 108, 62];
-    const plainGeo = new THREE.CircleGeometry(1000000, 160);
+    const plainGeo = new THREE.CircleGeometry(4000000, 160);
     plainGeo.rotateX(-Math.PI / 2);
     {
       const pa = plainGeo.attributes.position;
@@ -2884,8 +2902,9 @@
     const plain = new THREE.Mesh(plainGeo,
       new THREE.MeshStandardMaterial({ color: new THREE.Color(g0[0] / 255, g0[1] / 255, g0[2] / 255), map: gtexP, roughness: 1, metalness: 0 })
     );
-    // 只当 1000 km 之外的背景兜底：必须压到山谷以下，否则平坦的它会盖住三级地形的山谷
-    plain.position.y = surface.cityY - 1400;
+    // 只当 1000 km 之外的背景兜底：必须压到地形最低点以下，否则平坦的它会盖住三级地形的山谷。
+    // 高程场把盆地压到 -1.42×relief（2100 km 星球 ≈ -3.3 km），所以按 relief 定深度，不能写死
+    plain.position.y = surface.cityY - Math.max(1400, terrainRelief() * 3.2);
     plain.frustumCulled = false;
     if (tier.shadow) plain.receiveShadow = false;   // 300 km 平原不接阴影，否则整片掠射角全在自遮挡
     local.add(plain);
@@ -2945,10 +2964,64 @@
     if (hud) hud.classList.toggle('on', on);
   }
 
+  // ---------- 引擎侧高程场（真实地形数据） ----------
+  // 前端自己那套 20–60 km 程序噪声只是没网时的兜底。真正的地形由引擎生成：
+  // 同一颗星球（同 seed / 同 relief）所有客户端拿到同一份高度数据，
+  // res 越大细节越多（算力越多越细），生成一次落盘缓存，之后秒回。
+  const HF = { ok: false, res: 0, span: 0, cx: 0, cz: 0, relief: 0, seed: 0, data: null, worldId: '' };
+  function hfSample(x, z) {
+    if (!HF.ok || !HF.data) return null;
+    const half = HF.span * 0.5;
+    const u = (x - HF.cx + half) / HF.span * (HF.res - 1);
+    const v = (z - HF.cz + half) / HF.span * (HF.res - 1);
+    if (u < 0 || v < 0 || u > HF.res - 1 || v > HF.res - 1) return null;
+    const i0 = Math.floor(u), j0 = Math.floor(v);
+    const i1 = Math.min(i0 + 1, HF.res - 1), j1 = Math.min(j0 + 1, HF.res - 1);
+    const fx = u - i0, fz = v - j0, d = HF.data, R = HF.res;
+    const a = d[j0 * R + i0], b = d[j0 * R + i1], c = d[j1 * R + i0], e = d[j1 * R + i1];
+    const top = a + (b - a) * fx, bot = c + (e - c) * fx;
+    const s = top + (bot - top) * fz;               // 0..65535
+    return (s / 65535 * 2 - 1) * HF.relief;
+  }
+  HF.sample = hfSample;
+  // 覆盖范围：城区往外的 1000 km（第三级地形半径），点数按档位给
+  function hfResForTier(tier) {
+    return tier.ang >= 160 ? 257 : (tier.ang >= 128 ? 193 : 129);
+  }
+  async function ensureHeightfield(t, tier, timeoutMs) {
+    HF.ok = false; HF.data = null;
+    const wid = (t.data && t.data.world_id) || t.id;
+    if (!wid) return false;
+    const relief = Math.round(clamp(surface.R / 900, 900, 4200));
+    const seed = hashSeed(t.chainSeed || t.name || 'surface');
+    const res = hfResForTier(tier);
+    const span = 2_000_000;
+    const url = `/api/worlds/${encodeURIComponent(wid)}/heightfield?span=${span}&res=${res}`
+      + `&cx=0&cz=0&relief=${relief}&seed=${seed}`;
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs || 15000) : null;
+    try {
+      const r = await fetch(url, { headers: authHeaders(false), signal: ctrl ? ctrl.signal : undefined });
+      if (!r.ok) return false;
+      const buf = await r.arrayBuffer();
+      if (buf.byteLength !== res * res * 2) return false;
+      HF.data = new Uint16Array(buf);
+      HF.res = res; HF.span = span; HF.cx = 0; HF.cz = 0; HF.relief = relief; HF.seed = seed;
+      HF.worldId = wid;
+      HF.ok = true;
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   function enterSurface(t) {
     if (!t || t.kind !== 'world') { toast('先锁定一颗星体'); return; }
     if (t.planetKind === 'gas') { toast('气态巨行星无法着陆，仅可轨道观测'); return; }
-    if (surface.active) return;
+    if (surface.active || surface.booting) return;
+    surface.booting = true;
     surface.planet = t;
     surface.R = Math.max(50000, (t.radiusKm || 2100) * 1000);
     const seed = hashSeed(t.chainSeed || t.name || 'surface');
@@ -2963,22 +3036,31 @@
     surface.px = 0; surface.pz = 0; surface.py = surface.cityY + surface.eye; surface.vy = 0;
     surface.grounded = true;
     surfRnd = seed || 1;
-    buildSurfaceScene(t, surface.tier);
-    prepareVeil();
-    // 场景构建是同步的，可能耗时数秒；下潜计时必须从「建完之后」重新起算，
-    // 否则一进画面就直接落到地面（8.5 s 的大气层下潜被构建时间吃掉了）
-    surface.t0 = performance.now();
-    surface.active = true;
-    keys.clear();
-    setSurfaceMode(true);
-    lockId = null;
-    $('lockBar')?.classList.remove('show');
-    addEvent('着陆', `进入 ${t.name} · 地表档位 ${surface.tier.label}（${t.radiusKm.toLocaleString('en-US')} km）`);
-    toast(`进入 ${t.name} 大气层 · ${surface.tier.label}配`);
-    try {
-      const p = canvas.requestPointerLock && canvas.requestPointerLock();
-      if (p && p.catch) p.catch(() => {});
-    } catch (_) {}
+    // 先拿高程场再建场景：地形、路网、楼群都按同一份高度数据摆放，
+    // 否则会出现「楼浮在半空、路插进山体」（高程场与程序噪声不是一套数据）。
+    // 首次请求由引擎现算（high 档 257² 约 6 s），之后走磁盘缓存几乎是秒回。
+    const boot = ensureHeightfield(t, surface.tier, 20000);
+    toast('正在获取地形高程场…');
+    boot.then((got) => {
+      buildSurfaceScene(t, surface.tier);
+      prepareVeil();
+      // 场景构建是同步的，可能耗时数秒；下潜计时必须从「建完之后」重新起算，
+      // 否则一进画面就直接落到地面（8.5 s 的大气层下潜被构建时间吃掉了）
+      surface.t0 = performance.now();
+      surface.active = true;
+      surface.booting = false;
+      keys.clear();
+      setSurfaceMode(true);
+      lockId = null;
+      $('lockBar')?.classList.remove('show');
+      const src = got ? '引擎高程场' : '程序地形（离线兜底）';
+      addEvent('着陆', `进入 ${t.name} · 地表档位 ${surface.tier.label}（${t.radiusKm.toLocaleString('en-US')} km · ${src}）`);
+      toast(`进入 ${t.name} 大气层 · ${surface.tier.label}配 · ${src}`);
+      try {
+        const p = canvas.requestPointerLock && canvas.requestPointerLock();
+        if (p && p.catch) p.catch(() => {});
+      } catch (_) {}
+    });
   }
 
   const CAM_MODES = ['第三人称追车', '第一人称驾驶'];
@@ -3109,7 +3191,10 @@
     if (surface.sky) {
       // 天空穹顶跟随相机，并按 far 收缩：否则地面段 far=40000 会把 400km 的穹顶裁掉，天空变黑
       surface.sky.position.copy(c.position);
-      surface.sky.scale.setScalar(Math.min(1, (c.far * 0.8) / 400000));
+      // 天空穹顶跟随相机，并按 far 缩放：地面段 far 只有 40000，必须收缩到 far 以内，
+      // 否则 400 km 的穹顶被裁掉、天空变黑；高空段 far 到 8000 km，若仍钉在 400 km，
+      // 45 km 往下看会看到一圈明显的「穹顶边界」（就是之前那张图里的大圆）。
+      surface.sky.scale.setScalar(clamp((c.far * 0.8) / 400000, 0.02, 12));
     }
   }
 
@@ -3334,7 +3419,16 @@
                  groundProbe: (pts) => pts.map(([x, z]) => +groundY(x, z).toFixed(1)),
                  outerRoads: () => (surface.outerRoads ? { v: surface.outerRoads.geometry.attributes.position.count, i: surface.outerRoads.geometry.index.count, vis: surface.outerRoads.visible, y: surface.outerRoads.position.y } : null),
                  sprawl: () => (surface.sprawl ? surface.sprawl.count : null),
-                 hide: (name, v) => { const m = surface[name]; if (m) m.visible = (v !== false); return !!m; } };
+                 hide: (name, v) => { const m = surface[name]; if (m) m.visible = (v !== false); return !!m; },
+                 hf: () => ({ ok: HF.ok, res: HF.res, span: HF.span, relief: HF.relief, seed: HF.seed, worldId: HF.worldId, bytes: HF.data ? HF.data.byteLength : 0 }),
+                 hfLoad: async () => {
+                   const t = surface.planet || targets.find(x => x.kind === 'world');
+                   if (!t) return 'no world';
+                   if (!surface.tier) { surface.R = Math.max(50000, (t.radiusKm || 2100) * 1000); surface.tier = SURFACE_TIERS[resolveSurfaceTier(t)]; }
+                   const ok = await ensureHeightfield(t, surface.tier, 30000);
+                   return { ok, hf: { res: HF.res, span: HF.span, relief: HF.relief, seed: HF.seed, worldId: HF.worldId } };
+                 },
+                 hfAt: (x, z) => { const v = hfSample(x, z); return v === null ? null : +v.toFixed(1); } };
 })();
 </script>
 </body>
