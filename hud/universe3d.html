@@ -1919,10 +1919,13 @@
   // 顶点按曲率 d²/2R 下压，所以地平线与远处沉降是真实星球几何，而不是贴图假象。
   const SURFACE_TIERS = {
     low:  { key: 'low',  label: '低', ang: 96,  radial: 28, ring: 56, tex: 256,  buildings: 130, trees: 260,
+            outerRoads: false, sprawl: 0,
             clouds: 1, water: false, shadow: false, draw: 9000,  fog: 1 / 5200, desc: '低配：省电/集显，仅近景与少量建筑' },
     mid:  { key: 'mid',  label: '中', ang: 128, radial: 36, ring: 72, tex: 512,  buildings: 280, trees: 560,
+            outerRoads: true, sprawl: 240,
             clouds: 2, water: true,  shadow: false, draw: 16000, fog: 1 / 7600, desc: '中配：地形起伏 + 水面 + 街区' },
     high: { key: 'high', label: '高', ang: 160, radial: 44, ring: 92, tex: 1024, buildings: 480, trees: 1100,
+            outerRoads: true, sprawl: 420,
             clouds: 3, water: true,  shadow: true,  draw: 24000, fog: 1 / 9800, desc: '高配：全街区 + 树 + 阴影 + 远山' },
   };
   const SURFACE_ORDER = ['low', 'mid', 'high'];
@@ -2103,8 +2106,9 @@
               + (fbm(nA, x * 0.00021, 0, z * 0.00021, 3) - 0.5) * 640;
     const hill = (fbm(nB, x * 0.0032, 0, z * 0.0032, 3) - 0.5) * 52;
     let h = surface.cityY + mtn + hill;
-    // 城区整片压平：路面是 float 平面，地形只要有起伏就会把远端路面吃掉（出现放射状黑纹）
-    const flat = clamp((surface.cityR * 2.6 - r) / (surface.cityR * 1.6), 0, 1);
+    // 城区压平 + 到 7 km 的缓坡过渡：城市本来就该在平原上，
+    // 这样郊区路网/蔓延楼群才有平地可铺，山从 7 km 外才起来
+    const flat = clamp((7200 - r) / (7200 - surface.cityR * 1.6), 0, 1);
     h = lerp(h, surface.cityY, flat);
     return h;
   }
@@ -2615,6 +2619,124 @@
     group.add(poles); group.add(heads);
   }
 
+  // 郊区路网：城区之外的主干道（每 3 km 一横一纵，铺到 12 km）
+  // 只铺在城区以外的环带里；顶点按 groundY 贴地，高处看是一片路网，不再是「孤岛城市」
+  function buildOuterRoads(tier, group) {
+    if (!tier.outerRoads) return;
+    const span = 12000, grid = 3000, halfW = 11, stepLen = 420;
+    const pos = [], idx = [];
+    let vi = 0;
+    const addStrip = (ax, az, bx, bz) => {
+      const len = Math.hypot(bx - ax, bz - az);
+      const n = Math.max(2, Math.ceil(len / stepLen));
+      const dx = (bx - ax) / n, dz = (bz - az) / n;
+      // 法向（垂直于路段），用来把一条线撑成一条 13 m 宽的路面
+      const nx = -(dz / len) * halfW, nz = (dx / len) * halfW;
+      for (let i = 0; i <= n; i++) {
+        const x = ax + dx * i, z = az + dz * i;
+        const b1 = terrainBase(x - nx, z - nz), b2 = terrainBase(x + nx, z + nz);
+        // 抬 2 m：三级地形在远处顶点很稀，插值面会高过贴地 0.4 m 的路面把路吃掉
+        const y1 = b1 + terrainCurve(x - nx, z - nz) + 2.0;
+        const y2 = b2 + terrainCurve(x + nx, z + nz) + 2.0;
+        pos.push(x - nx, y1, z - nz, x + nx, y2, z + nz);
+        if (i > 0) {
+          // 只在平原上铺路：山坡上的路会被稀疏地形网格吃掉，看着像断线，索性不进山
+          const flatOk = Math.abs(b1 - surface.cityY) < 55 && Math.abs(b2 - surface.cityY) < 55;
+          if (flatOk) {
+            const a = vi - 2, b = vi - 1, c = vi, d = vi + 1;
+            idx.push(a, c, b, b, c, d);
+          }
+        }
+        vi += 2;
+      }
+    };
+    const inner = surface.cityR * 0.92;
+    for (let g = -span; g <= span; g += grid) {
+      // 横向路
+      const inCityX = Math.abs(g) < inner;
+      let segStart = null;
+      for (let t = -span; t <= span; t += grid / 2) {
+        const bad = inCityX && Math.abs(t) < inner;
+        if (!bad && segStart == null) segStart = t;
+        if ((bad || t >= span) && segStart != null) {
+          const end = bad ? t - grid / 2 : t;
+          if (end - segStart > 200) addStrip(segStart, g, end, g);
+          segStart = null;
+        }
+      }
+      // 纵向路
+      const inCityZ = Math.abs(g) < inner;
+      segStart = null;
+      for (let t = -span; t <= span; t += grid / 2) {
+        const bad = inCityZ && Math.abs(t) < inner;
+        if (!bad && segStart == null) segStart = t;
+        if ((bad || t >= span) && segStart != null) {
+          const end = bad ? t - grid / 2 : t;
+          if (end - segStart > 200) addStrip(g, segStart, g, end);
+          segStart = null;
+        }
+      }
+    }
+    if (!idx.length) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.98, metalness: 0.0, side: THREE.DoubleSide }));
+    mesh.receiveShadow = !!tier.shadow;
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    surface.outerRoads = mesh;
+  }
+
+  // 郊区蔓延：城区外的低精度楼群（实例化灰块，无窗贴图）
+  // 目的是让 8–24 km 高空看到「城市不是一块孤岛」，而是摊开几公里的建成区
+  function buildSprawl(tier, group) {
+    const n = tier.sprawl || 0;
+    if (!n) return;
+    const geo = new THREE.BoxGeometry(1, 1, 1);
+    const mesh = new THREE.InstancedMesh(geo,
+      new THREE.MeshStandardMaterial({ color: 0x8b9099, roughness: 0.94, metalness: 0.02 }), n);
+    mesh.frustumCulled = false;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), one = new THREE.Vector3();
+    const col = new THREE.Color();
+    const inner = surface.cityR * 1.35, outer = 6200;
+    const roadGrid = 3000;
+    let i = 0, guard = 0;
+    while (i < n && guard++ < n * 30) {
+      // 沿主干道两侧成组开发：先在路肩选一个地块，再在 200 m 范围内摆 2–5 栋，
+      // 出来是「组团」而不是散落的水泥块
+      const g = Math.round((srnd() * 2 - 1) * 3) * roadGrid;
+      const along = (srnd() * 2 - 1) * 12000;
+      const side = (srnd() < 0.5 ? -1 : 1) * (55 + srnd() * 260);
+      const horizontal = srnd() < 0.5;
+      const sx = horizontal ? along : g + side;
+      const sz = horizontal ? g + side : along;
+      const r = Math.hypot(sx, sz);
+      if (r < inner || r > outer) continue;
+      const cnt = 2 + Math.floor(srnd() * 4);
+      for (let c = 0; c < cnt && i < n; c++) {
+        const ox = (srnd() - 0.5) * 210, oz = (srnd() - 0.5) * 210;
+        const x = sx + ox, z = sz + oz;
+        const w = 26 + srnd() * 54, d = 26 + srnd() * 54;
+        const h = 9 + srnd() * 34;
+        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), horizontal ? 0 : Math.PI / 2);
+        v.set(x, groundY(x, z) + h / 2 - 2, z);
+        one.set(w, h, d);
+        m.compose(v, q, one);
+        mesh.setMatrixAt(i, m);
+        const gshade = 0.52 + srnd() * 0.12;
+        mesh.setColorAt(i, col.setRGB(gshade, gshade * 1.01, gshade * 1.03));
+        i++;
+      }
+    }
+    mesh.count = i;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    group.add(mesh);
+    surface.sprawl = mesh;
+  }
+
   function buildSurfaceScene(t, tier) {
     const kind = (t.planetKind && SURFACE_KINDS[t.planetKind]) ? t.planetKind : 'earth';
     const look = SURFACE_KINDS[kind];
@@ -2723,6 +2845,8 @@
     if (surface.water) local.add(surface.water);
     surface.buildings = buildCity(tier, kind, look, local);
     buildStreet(tier, local);
+    buildOuterRoads(tier, local);
+    buildSprawl(tier, local);
     buildTraffic(tier, local);
     // 玩家载具：停在右侧车道，走到旁边按 F 上车
     surface.car = { x: 3.6, z: 90, yaw: 0, v: 0, steer: 0 };
@@ -2732,8 +2856,7 @@
     // 云层（地面仰望）
     for (let i = 0; i < tier.clouds; i++) {
       const cTex = cloudTexture(tier.tex >= 512 ? 256 : 128, 1234 + i * 77);
-      cTex.repeat.set(12, 12);
-      // 600 km 宽 + 12 次平铺：24 km 高空往下看不会看到云板边界，云团直径约 10 km
+      cTex.repeat.set(200, 200);   // 600 km / 200 = 3 km 一格，云团直径约 1–3 km，符合真实尺度
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(600000, 600000),
         new THREE.MeshBasicMaterial({ map: cTex, transparent: true, opacity: 0.34 - i * 0.06,
                                       depthWrite: false, fog: false, side: THREE.DoubleSide }));
@@ -3144,7 +3267,9 @@
                  forceEngine: (v) => { engineState.online = v; engineState.checkedAt = Date.now(); updateEngineBadge(); },
                  lods: () => targets.filter(t => t.kind === 'world').map(t => t.name + '→' + t.lod),
                  probe: (f) => probeEngine(f), debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; },
-                 groundProbe: (pts) => pts.map(([x, z]) => +groundY(x, z).toFixed(1)) };
+                 groundProbe: (pts) => pts.map(([x, z]) => +groundY(x, z).toFixed(1)),
+                 outerRoads: () => (surface.outerRoads ? { v: surface.outerRoads.geometry.attributes.position.count, i: surface.outerRoads.geometry.index.count, vis: surface.outerRoads.visible, y: surface.outerRoads.position.y } : null),
+                 sprawl: () => (surface.sprawl ? surface.sprawl.count : null) };
 })();
 </script>
 </body>
