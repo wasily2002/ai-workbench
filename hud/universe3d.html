@@ -2959,12 +2959,17 @@
     const local = new THREE.Group();
     local.visible = false;
     surface.local = local;
-    const near = buildPolarTerrain(tier, kind, 0.6, 300, tier.radial);
+    // 中近景地形：一张极坐标网格从 0.6 m 一路铺到 tier.draw（high 24 km）。
+    // 原来拆成 near(0.6–300 m) + far(300 m–24 km) 两张，两张的接缝处顶点密度不同，
+    // 24 km 那一圈就有一道阶梯状的亮度差；合成一张后接缝根本不存在。
+    // 径向用指数分布（每环固定 8% 增长）：脚下 ≈0.8 m 一格，到 24 km ≈2 km 一格，
+    // 正好和远景直角网格内层（≈1.9 km 一格）对上，两张网之间也就看不出断层。
+    const near = buildPolarTerrain(tier, kind, 0.6, tier.draw, tier.radial + tier.ring);
     near.material.vertexColors = true;
     local.add(near);
-    const far = buildPolarTerrain(tier, kind, 300, tier.draw, tier.ring);
-    local.add(far);
-    // 第三级（远景）：两层静态直角网格，进场建一次（见 buildGridLayers）。
+    surface.near = near;
+    surface.far = null;      // 已并入 near，保留字段是为了 __uni3d.hide('far') 不报错
+    // 远景：两层静态直角网格，进场建一次（见 buildGridLayers）。
     // 原来是 24 km → 1000 km 的极坐标圆盘：100 km 外一圈只有 160 个角向顶点，
     // 斜面上法线一格格跳，就是那圈「放射状明暗条纹」；直角网格没有极坐标奇点。
     surface.kind = kind;
@@ -2972,7 +2977,7 @@
     const huge = buildGridLayers(kind, tier);
     local.add(huge);
     surface.huge = huge;
-    if (tier.shadow) { near.receiveShadow = true; far.receiveShadow = true; }
+    if (tier.shadow) { near.receiveShadow = true; }
     // 远景平原：把地形一直铺到雾里，避免 0.5–4 km 高度出现整屏空白
     // 顶点按 d²/2R 压下去，和高空第三级地形共用同一套曲率，否则远处会被这块平板盖住
     const g0 = (look.ground && look.ground[0] && look.ground[0][1]) || [92, 108, 62];
