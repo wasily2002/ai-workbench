@@ -1921,6 +1921,8 @@
             clouds: 3, water: true,  shadow: true,  draw: 24000, fog: 1 / 9800, desc: '高配：全街区 + 树 + 阴影 + 远山' },
   };
   const SURFACE_ORDER = ['low', 'mid', 'high'];
+  // 太阳相对相机的偏移：阴影相机跟着相机走，方向保持一致
+  const SUN_OFFSET = new THREE.Vector3(-0.42, 0.34, -0.84).normalize().multiplyScalar(4000);
   const SURFACE_KINDS = {
     earth:    { ground: [[0, [58, 78, 46]], [0.45, [92, 108, 62]], [0.75, [124, 116, 92]], [1, [176, 170, 158]]],
                 sky: 0x2f6fb5, horizon: 0xcfe3f5, water: true, city: true, sun: 0xfff0d4 },
@@ -2201,14 +2203,16 @@
     let ri = 0;
     for (const dir of [0, Math.PI / 2]) {
       qq.setFromAxisAngle(up, dir);
+      // 东西向路面比南北向再高 4 cm：两套路面在路口必然重叠，不错层会 z-fighting 出现黑带
+      const dy = dir === 0 ? 0 : 0.04;
       for (let i = 0; i < N; i++) {
         const off = (i - (N - 1) / 2) * CITY_ROAD_STEP;
         const px = dir === 0 ? off : 0, pz = dir === 0 ? 0 : off;
-        mm.compose(new THREE.Vector3(px, surface.cityY + 0.20, pz), qq, new THREE.Vector3(19, 1, L));
+        mm.compose(new THREE.Vector3(px, surface.cityY + 0.20 + dy, pz), qq, new THREE.Vector3(19, 1, L));
         walk.setMatrixAt(ri, mm);
-        mm.compose(new THREE.Vector3(px, surface.cityY + 0.34, pz), qq, new THREE.Vector3(14, 1, L));
+        mm.compose(new THREE.Vector3(px, surface.cityY + 0.34 + dy, pz), qq, new THREE.Vector3(14, 1, L));
         road.setMatrixAt(ri, mm);
-        mm.compose(new THREE.Vector3(px, surface.cityY + 0.40, pz), qq, new THREE.Vector3(0.3, 1, L));
+        mm.compose(new THREE.Vector3(px, surface.cityY + 0.40 + dy, pz), qq, new THREE.Vector3(0.3, 1, L));
         line.setMatrixAt(ri, mm);
         ri++;
       }
@@ -2265,7 +2269,7 @@
       inst.setMatrixAt(bi, m);
       m.compose(new THREE.Vector3(x, base + h + 0.15, z), q, new THREE.Vector3(hw * 2 + 0.8, 0.4, hd * 2 + 0.8));
       roofs.setMatrixAt(bi, m);
-      buildings.push({ x, z, hw, hd, h });
+      buildings.push({ x, z, hw, hd, h, base });
       bi++;
     }
     inst.count = bi;
@@ -2275,6 +2279,31 @@
     roofs.instanceMatrix.needsUpdate = true;
     group.add(inst);
     group.add(roofs);
+
+    // 底层商铺：贴街面的门脸带 + 招牌灯带（近距离街道细节，low 档也保留）
+    if (buildings.length) {
+      const shopGeo = new THREE.BoxGeometry(1, 1, 1);
+      const shopMat = new THREE.MeshStandardMaterial({ color: 0x333a43, roughness: 0.7, metalness: 0.06,
+                                                       emissive: 0x141b24, emissiveIntensity: 0.7 });
+      const shops = new THREE.InstancedMesh(shopGeo, shopMat, buildings.length);
+      const signs = new THREE.InstancedMesh(shopGeo, new THREE.MeshBasicMaterial({}), buildings.length);
+      shops.frustumCulled = false; signs.frustumCulled = false;
+      const warm = [0xffd39a, 0xffb066, 0xfff0c4, 0x9ad6ff, 0xff9b8a];
+      const c3 = new THREE.Color();
+      for (let i = 0; i < buildings.length; i++) {
+        const b = buildings[i];
+        q.identity();
+        m.compose(new THREE.Vector3(b.x, b.base + 1.9, b.z), q, new THREE.Vector3(b.hw * 2 + 0.34, 3.8, b.hd * 2 + 0.34));
+        shops.setMatrixAt(i, m);
+        m.compose(new THREE.Vector3(b.x, b.base + 4.02, b.z), q, new THREE.Vector3(b.hw * 2 + 0.46, 0.46, b.hd * 2 + 0.46));
+        signs.setMatrixAt(i, m);
+        signs.setColorAt(i, c3.setHex(warm[Math.floor(srnd() * warm.length)]));
+      }
+      shops.instanceMatrix.needsUpdate = true;
+      signs.instanceMatrix.needsUpdate = true;
+      if (signs.instanceColor) signs.instanceColor.needsUpdate = true;
+      group.add(shops); group.add(signs);
+    }
 
     // 树（只种在街区内部，避开道路与楼体）
     if (tier.trees > 0) {
@@ -2405,7 +2434,8 @@
       surface.traffic.push({
         alongZ, road, lane, dir,
         t: (srnd() - 0.5) * 2 * surface.cityR * 0.92,
-        v: 9 + srnd() * 8,
+        v0: 9 + srnd() * 8,
+        v: 0,
       });
       body.setColorAt(i, col.setHex(palette[Math.floor(srnd() * palette.length)]));
     }
@@ -2417,10 +2447,32 @@
   function stepTraffic(dt) {
     const body = surface.trafficBody, top = surface.trafficTop;
     if (!body) return;
+    const list = surface.traffic;
+    // 跟车：同路同向按行进方向排序，车距不足就减速到前车速度，避免穿模
+    const groups = new Map();
+    for (const c of list) {
+      const k = (c.alongZ ? 'z' : 'x') + c.road + (c.dir > 0 ? '+' : '-');
+      let g = groups.get(k);
+      if (!g) { g = []; groups.set(k, g); }
+      g.push(c);
+    }
+    for (const c of list) c.v = c.v0;
+    for (const g of groups.values()) {
+      if (g.length < 2) continue;
+      g.sort((a, b) => (b.t - a.t) * b.dir);
+      for (let i = 1; i < g.length; i++) {
+        const lead = g[i - 1], me = g[i];
+        const gap = (lead.t - me.t) * me.dir;
+        if (gap < 16 && gap > -4) {
+          const k = clamp(gap / 16, 0.12, 1);
+          me.v = Math.min(me.v, lead.v * k + 1.5);
+        }
+      }
+    }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v3 = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
     const lim = surface.cityR * 0.95;
-    for (let i = 0; i < surface.traffic.length; i++) {
-      const c = surface.traffic[i];
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
       c.t += c.v * c.dir * dt;
       if (c.t > lim) c.t = -lim;
       if (c.t < -lim) c.t = lim;
@@ -2439,6 +2491,75 @@
   }
 
 
+  // 路口细节：斑马线 + 红绿灯（纯实例化，档位只改斑马线条数）
+  function buildStreet(tier, group) {
+    const step = CITY_ROAD_STEP;
+    const nodes = [];
+    for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) {
+      const x = i * step, z = j * step;
+      if (Math.hypot(x, z) > surface.cityR) continue;
+      nodes.push([x, z, i, j]);
+    }
+    if (!nodes.length) return;
+    const nStripe = tier.key === 'low' ? 4 : tier.key === 'mid' ? 5 : 6;
+    const cwGeo = new THREE.PlaneGeometry(0.55, 3.4);
+    cwGeo.rotateX(-Math.PI / 2);
+    const cw = new THREE.InstancedMesh(cwGeo,
+      new THREE.MeshStandardMaterial({ color: 0xdfe4ea, roughness: 0.92, metalness: 0.02 }),
+      nodes.length * 4 * nStripe);
+    cw.frustumCulled = false;
+    cw.receiveShadow = !!tier.shadow;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    const one = new THREE.Vector3(1, 1, 1);
+    const yCw = surface.cityY + 0.50;
+    let ci = 0;
+    for (const [X, Z] of nodes) {
+      for (const side of [-1, 1]) for (const along of [0, 1]) {
+        q.setFromAxisAngle(up, along ? Math.PI / 2 : 0);
+        for (let s = 0; s < nStripe; s++) {
+          const off = (s - (nStripe - 1) / 2) * 1.25;
+          const px = along ? X + side * 8.6 : X + off;
+          const pz = along ? Z + off : Z + side * 8.6;
+          m.compose(new THREE.Vector3(px, yCw, pz), q, one);
+          cw.setMatrixAt(ci++, m);
+        }
+      }
+    }
+    cw.count = ci;
+    cw.instanceMatrix.needsUpdate = true;
+    group.add(cw);
+
+    // 红绿灯：每个路口四角一根杆 + 一个实心亮块（Basic 材质，保证任何光线下都看得见）
+    const cap = nodes.length * 4;
+    const poleGeo = new THREE.CylinderGeometry(0.13, 0.16, 6, 8);
+    const poles = new THREE.InstancedMesh(poleGeo,
+      new THREE.MeshStandardMaterial({ color: 0x3a4048, roughness: 0.62, metalness: 0.35 }), cap);
+    const heads = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 0.78, 0.34),
+      new THREE.MeshBasicMaterial({}), cap);
+    poles.frustumCulled = false; heads.frustumCulled = false;
+    const qi = new THREE.Quaternion();
+    const col = new THREE.Color();
+    let pi = 0;
+    for (const [X, Z, i, j] of nodes) {
+      const green = ((i + j) % 2 === 0);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        const px = X + sx * 9.2, pz = Z + sz * 9.2;
+        const gy = terrainBase(px, pz);
+        m.compose(new THREE.Vector3(px, gy + 3, pz), qi, one);
+        poles.setMatrixAt(pi, m);
+        m.compose(new THREE.Vector3(px, gy + 5.25, pz), qi, one);
+        heads.setMatrixAt(pi, m);
+        heads.setColorAt(pi, col.setHex(green ? 0x2fd08a : 0xd8382f));
+        pi++;
+      }
+    }
+    poles.count = pi; heads.count = pi;
+    poles.instanceMatrix.needsUpdate = true;
+    heads.instanceMatrix.needsUpdate = true;
+    if (heads.instanceColor) heads.instanceColor.needsUpdate = true;
+    group.add(poles); group.add(heads);
+  }
+
   function buildSurfaceScene(t, tier) {
     const kind = (t.planetKind && SURFACE_KINDS[t.planetKind]) ? t.planetKind : 'earth';
     const look = SURFACE_KINDS[kind];
@@ -2452,6 +2573,7 @@
     const sun = new THREE.DirectionalLight(look.sun, 1.65);
     sun.position.set(-0.42, 0.34, -0.84).normalize().multiplyScalar(4000);
     scene2.add(sun);
+    scene2.add(sun.target);
     surface.sunLight = sun;
     if (tier.shadow) {
       renderer.shadowMap.enabled = true;
@@ -2524,6 +2646,7 @@
     surface.water = (tier.water && look.water) ? buildWater(tier, 0x1b4f7a) : null;
     if (surface.water) local.add(surface.water);
     surface.buildings = buildCity(tier, kind, look, local);
+    buildStreet(tier, local);
     buildTraffic(tier, local);
     // 玩家载具：停在右侧车道，走到旁边按 F 上车
     surface.car = { x: 3.6, z: 90, yaw: 0, v: 0, steer: 0 };
@@ -2654,8 +2777,7 @@
     toast('已返回轨道视角');
   }
 
-  function applySurfaceCamera() {
-    const c = surface.camera;
+  function applySurfaceCamera() {    const c = surface.camera;
     if (!c) return;
     if (surface.mode === 'ground') {
       if (surface.driving && surface.car) {
@@ -2682,6 +2804,13 @@
       c.far = Math.max(8e6, surface.R * 4);
     }
     c.updateProjectionMatrix();
+    // 阴影相机跟着人走：否则阴影只覆盖原点 ±260 m，路口会出现一条硬边界黑带
+    const sun = surface.sunLight;
+    if (sun && sun.castShadow) {
+      sun.position.copy(c.position).add(SUN_OFFSET);
+      sun.target.position.copy(c.position);
+      sun.target.updateMatrixWorld();
+    }
     if (surface.sky) {
       // 天空穹顶跟随相机，并按 far 收缩：否则地面段 far=40000 会把 400km 的穹顶裁掉，天空变黑
       surface.sky.position.copy(c.position);
@@ -2741,9 +2870,21 @@
     const nz = car.z + (-Math.cos(car.yaw)) * car.v * dt;
     const [cx, cz] = collideRadius(nx, nz, 1.1);
     if (Math.abs(cx - nx) > 1e-4 || Math.abs(cz - nz) > 1e-4) car.v *= -0.22;   // 撞墙回弹
-    const r = Math.hypot(cx, cz), lim = surface.cityR + 60;
-    car.x = r > lim ? cx * lim / r : cx;
-    car.z = r > lim ? cz * lim / r : cz;
+    // 与车流碰撞：车流只是视觉密度，但玩家不能直接穿过去
+    let fx = cx, fz = cz;
+    for (const c of surface.traffic) {
+      const tx = c.alongZ ? c.road + c.lane : c.t;
+      const tz = c.alongZ ? c.t : c.road + c.lane;
+      const dx = fx - tx, dz = fz - tz, d = Math.hypot(dx, dz);
+      if (d < 2.9 && d > 1e-4) {
+        fx = tx + (dx / d) * 2.9;
+        fz = tz + (dz / d) * 2.9;
+        car.v *= -0.25;
+      }
+    }
+    const r = Math.hypot(fx, fz), lim = surface.cityR + 60;
+    car.x = r > lim ? fx * lim / r : fx;
+    car.z = r > lim ? fz * lim / r : fz;
     if (r > lim) car.v = 0;
 
     surface.px = car.x; surface.pz = car.z; surface.py = groundY(car.x, car.z) + surface.eye;
@@ -2882,6 +3023,11 @@
                  setSurfaceTier: (k) => { surface.tierOverride = (k && SURFACE_TIERS[k]) ? k : null; },
                  freezeAlt: (a) => { surface.frozenAlt = (a == null ? null : a); },
                  view: (p, y) => { if (p != null) surface.pitch = p; if (y != null) surface.yaw = y; },
+                 pos: (x, z) => {
+                   if (surface.mode !== 'ground') return;
+                   if (surface.driving && surface.car) { surface.car.x = x; surface.car.z = z; }
+                   surface.px = x; surface.pz = z; surface.py = groundY(x, z) + surface.eye;
+                 },
                  driving: () => surface.driving,
                  drive: (on) => { if (on && surface.car) { surface.px = surface.car.x; surface.pz = surface.car.z; } toggleDrive(on); },
                  car: () => (surface.car ? { x: +surface.car.x.toFixed(1), z: +surface.car.z.toFixed(1), yaw: +surface.car.yaw.toFixed(2), v: +surface.car.v.toFixed(2), driving: surface.driving, traffic: surface.traffic.length } : null), surface: () => ({ active: surface.active, mode: surface.mode, tier: surface.tier && surface.tier.key, alt: surface.alt, px: surface.px, py: surface.py, pz: surface.pz, grounded: surface.grounded, buildings: surface.buildings.length, deviceTier: deviceTier(), planetTier: surface.planet ? planetTier(surface.planet) : null }),
