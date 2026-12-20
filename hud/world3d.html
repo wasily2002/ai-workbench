@@ -41,6 +41,10 @@
   .panel h2{margin:0 0 6px;font-size:17px}
   .panel p.lead{margin:0 0 16px;color:var(--muted);font-size:12.5px}
   .panel.wide{width:min(680px,100%);max-height:min(86vh,760px);overflow:auto}
+  #pause .panel{width:min(640px,100%)}
+  #pause-settings{max-height:calc(90vh - 40px);overflow:auto;padding-right:6px}
+  #pause-settings .srow > label{flex:0 0 116px}
+  #pause-settings .switch{flex:1}
   .kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border:1px solid #2b3d5f;
     border-radius:5px;background:#101c33;color:#cfe0ff;font-size:12px;font-family:ui-monospace,Consolas,monospace}
   .btn{padding:9px 16px;border-radius:9px;border:1px solid var(--primary);background:var(--primary);color:#fff;
@@ -146,7 +150,7 @@
   <div id="legend">
     <b>WASD</b> 走动 · <b>Shift</b> 奔跑 · <b>空格</b> 跳跃<br>
     <b>C</b> 蹲下 · <b>E</b> 拿起 / 交互 · <b>F</b> 放回<br>
-    <b>左键</b> 打开书 · <b>Esc</b> 设置 / 暂停
+    <b>左键</b> 打开书 · <b>Esc</b> 游戏菜单
   </div>
 </div>
 
@@ -163,7 +167,7 @@
       <div><span class="kbd">E</span> 拿起书 / 交互</div>
       <div><span class="kbd">F</span> 放回书架</div>
       <div><span class="kbd">左键</span> 打开手里的书</div>
-      <div><span class="kbd">Esc</span> 设置 / 暂停</div>
+      <div><span class="kbd">Esc</span> 游戏菜单 / 系统设置</div>
     </div>
     <div class="row">
       <button class="btn" id="btn-start">进入世界</button>
@@ -178,17 +182,17 @@
 <div class="ov" id="pause">
   <div class="panel">
     <div id="pause-main">
-      <h2>已暂停</h2>
-      <p class="lead">鼠标已释放。继续会重新锁定视角。</p>
+      <h2>游戏菜单</h2>
+      <p class="lead">鼠标已释放 · 按 <span class="kbd">Esc</span> 直接返回游戏</p>
       <div class="row">
-        <button class="btn" id="btn-resume">继续</button>
-        <button class="btn ghost" id="btn-open-settings">设置</button>
+        <button class="btn" id="btn-resume">继续游戏</button>
+        <button class="btn ghost" id="btn-open-settings">系统设置</button>
         <a class="btn ghost" href="/static/app.html" style="text-decoration:none;display:inline-flex;align-items:center">返回工作台</a>
       </div>
     </div>
     <div id="pause-settings" style="display:none">
-      <h2>设置</h2>
-      <p class="lead">画质、手感、声音、键位，改完立即生效并记住。</p>
+      <h2>系统设置</h2>
+      <p class="lead">画质、手感、声音、键位，改完立即生效并记住 · 按 <span class="kbd">Esc</span> 回到上一级</p>
 
       <div class="presets">
         <button id="preset-low">流畅</button>
@@ -211,9 +215,9 @@
         <input type="range" id="s-vol" min="0" max="1" step="0.05" value="0.7">
         <span class="val" id="s-vol-val">70%</span></div>
       <div class="srow"><label>阴影</label>
-        <label class="switch"><input type="checkbox" id="s-shadow" checked> 开启实时阴影（关闭可提帧）</label></div>
+        <label class="switch" title="关闭可提升帧率"><input type="checkbox" id="s-shadow" checked> 实时阴影</label></div>
       <div class="srow"><label>鼠标 Y 轴</label>
-        <label class="switch"><input type="checkbox" id="s-invert"> 反转（飞行模拟习惯）</label></div>
+        <label class="switch" title="飞行模拟习惯：上推鼠标视角下移"><input type="checkbox" id="s-invert"> 反转 Y 轴</label></div>
 
       <div style="margin-top:14px"><b style="font-size:13px">键位</b>
         <div id="keys" style="margin-top:6px"></div>
@@ -221,8 +225,8 @@
 
       <div class="row end" style="margin-top:16px">
         <button class="btn ghost" id="s-reset">恢复默认</button>
-        <button class="btn ghost" id="btn-back">返回</button>
-        <button class="btn" id="set-close">好了</button>
+        <button class="btn ghost" id="btn-back">返回上一级</button>
+        <button class="btn" id="set-close">返回游戏</button>
       </div>
     </div>
   </div>

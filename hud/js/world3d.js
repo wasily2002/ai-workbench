@@ -902,20 +902,32 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     else if (e.code === 'Escape') { e.preventDefault(); closeReader(); }
   });
 
-  // ---------------------------------------------------------------- 暂停 / 设置
+  // ---------------------------------------------------------------- 游戏菜单 / 系统设置（仿 CS：Esc 出菜单，再 Esc 回游戏）
   let paused = false;
+  let menuState = 'none';   // 'none' | 'menu' | 'settings'
 
-  function showPause(on) {
-    paused = !!on;
+  function setMenu(state) {
+    menuState = state;
+    paused = state !== 'none';
     pauseEl.classList.toggle('on', paused);
+    $('pause-main').style.display = state === 'menu' ? '' : 'none';
+    $('pause-settings').style.display = state === 'settings' ? 'block' : 'none';
     if (paused) {
       if (document.pointerLockElement) document.exitPointerLock();
       syncSettingsUI();
     }
   }
+  function resumeGame() {
+    setMenu('none');
+    Audio.click();
+    canvas.requestPointerLock();
+  }
+  function showPause(on) { setMenu(on ? 'menu' : 'none'); }
   function togglePause() {
     if (reading) { closeReader(); return; }
-    showPause(!paused);
+    if (menuState === 'settings') { setMenu('menu'); return; }   // 设置里按 Esc 回上一级
+    if (menuState === 'menu') { resumeGame(); return; }          // 菜单里按 Esc 回游戏
+    setMenu('menu');                                             // 游戏中按 Esc 出菜单
   }
 
   function syncSettingsUI() {
@@ -995,40 +1007,28 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     saveSettings(); syncSettingsUI(); applyRenderScale();
     renderer.shadowMap.enabled = shadow; moon.castShadow = shadow;
   }
-  $('btn-resume').onclick = () => { showPause(false); canvas.requestPointerLock(); };
-  $('set-close').onclick = () => { setPauseView(); showPause(false); canvas.requestPointerLock(); };
+  $('btn-resume').onclick = () => resumeGame();
+  $('set-close').onclick = () => resumeGame();
   $('btn-start').onclick = () => {
     Audio.init(); Audio.resume(); Audio.click();
     startEl.classList.remove('on');
     running = true;
     canvas.requestPointerLock();
-    toast('WASD 走动 · 空格跳 · C 蹲 · E 拿书');
+    toast('WASD 走动 · 空格跳 · C 蹲 · E 拿书 · Esc 游戏菜单');
   };
 
-  function setPauseView() {
-    $('pause-main').style.display = '';
-    $('pause-settings').style.display = 'none';
-  }
-  $('btn-open-settings').onclick = () => {
-    $('pause-main').style.display = 'none';
-    $('pause-settings').style.display = 'block';
-    syncSettingsUI();
-  };
-  $('btn-back').onclick = () => setPauseView();
+  // 菜单 / 设置之间的切换
+  function setPauseView() { setMenu('menu'); }
+  $('btn-open-settings').onclick = () => { setMenu('settings'); syncSettingsUI(); };
+  $('btn-back').onclick = () => setMenu('menu');
   $('btn-open-settings-start') && ($('btn-open-settings-start').onclick = () => {
     startEl.classList.remove('on');
-    showPause(true);
-    $('pause-main').style.display = 'none';
-    $('pause-settings').style.display = 'block';
-    syncSettingsUI();
+    setMenu('settings');
   });
   // 开始页的「先看设置」
   window.WBWorldOpenSettings = () => {
     startEl.classList.remove('on');
-    showPause(true);
-    $('pause-main').style.display = 'none';
-    $('pause-settings').style.display = 'block';
-    syncSettingsUI();
+    setMenu('settings');
   };
 
   function toast(msg) {
@@ -1147,7 +1147,7 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
   applyRenderScale();
   syncSettingsUI();
   $('hud').classList.add('ready');
-  setPauseView();
+  setMenu('none');
   loop();
 
   // ---------------------------------------------------------------- 调试钩子（无头截图/自测用）
@@ -1187,7 +1187,7 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
       return {
         pos: [player.pos.x, player.pos.y, player.pos.z],
         yaw: player.yaw, pitch: player.pitch,
-        locked, reading, paused, running, forceActive,
+        locked, reading, paused, running, forceActive, menuState,
         eye: player.eye, crouch: player.crouch,
         camY: +camera.position.y.toFixed(3),
         hint: hintEl.textContent,
