@@ -1768,6 +1768,7 @@
         exitSurface(); e.preventDefault(); return;
       }
       if (e.code === 'KeyF' && surface.mode === 'ground') { toggleDrive(); e.preventDefault(); return; }
+      if (e.code === 'KeyC' && surface.driving) { cycleCamMode(); e.preventDefault(); return; }
       if (e.code === 'Space') { surface.jump = true; surface.grounded && (surface.vy = 5.4, surface.grounded = false); e.preventDefault(); return; }
       const sk = KEYMAP[e.code];
       if (sk) { keys.add(sk); e.preventDefault(); }
@@ -1798,13 +1799,17 @@
   });
   addEventListener('mousemove', e => {
     if (surface.active) {
+      // 驾驶时鼠标只做「环顾偏移」，车头方向由物理决定，不会被鼠标改掉
+      const sens = surface.driving ? 0.0018 : 0.0022;
       const locked = document.pointerLockElement === canvas;
-      if (locked) {
-        surface.yaw -= e.movementX * 0.0022;
-        surface.pitch = clamp(surface.pitch - e.movementY * 0.0022, -1.3, 1.15);
-      } else if (dragging) {
-        surface.yaw -= e.movementX * 0.0022;
-        surface.pitch = clamp(surface.pitch - e.movementY * 0.0022, -1.3, 1.15);
+      if (locked || dragging) {
+        if (surface.driving) {
+          surface.lookYaw = clamp(surface.lookYaw - e.movementX * sens, -1.15, 1.15);
+          surface.pitch = clamp(surface.pitch - e.movementY * sens, -0.42, 0.5);
+        } else {
+          surface.yaw -= e.movementX * sens;
+          surface.pitch = clamp(surface.pitch - e.movementY * sens, -1.3, 1.15);
+        }
       }
       return;
     }
@@ -1943,6 +1948,7 @@
     sky: null, water: null, clouds: [], sunLight: null, tierNote: '', frameMs: 0,
     walk: 4.2, run: 9.2, eye: 1.7, cityY: 9, cityR: 560,
     driving: false, car: null, carMesh: null, traffic: [], trafficBody: null, trafficTop: null,
+    camMode: 0, lookYaw: 0,
   };
   const CITY_ROAD_STEP = 120;
 
@@ -2064,7 +2070,8 @@
     const mtn = (fbm(nA, x * 0.00016, 0, z * 0.00016, 4) - 0.42) * 520;
     const hill = (fbm(nB, x * 0.0032, 0, z * 0.0032, 3) - 0.5) * 16;
     let h = surface.cityY + mtn + hill;
-    const flat = clamp(1 - (r - surface.cityR * 0.72) / (surface.cityR * 0.9), 0, 1);
+    // 城区整片压平：路面是 float 平面，地形只要有起伏就会把远端路面吃掉（出现放射状黑纹）
+    const flat = clamp((surface.cityR * 1.9 - r) / (surface.cityR * 0.7), 0, 1);
     h = lerp(h, surface.cityY, flat);
     return h;
   }
@@ -2186,19 +2193,20 @@
     // 街道用真实几何（三个人行/路面/中线 InstancedMesh），不用 alpha 贴图：
     // 远处不会因为 mipmap 与 alphaTest 把整条街吃掉，也不需要额外贴图显存。
     const N = 21, L = 2400;
-    const mkRoad = (color, y, count, rough) => {
+    const mkRoad = (color, y, count, rough, recvShadow) => {
       const geo = new THREE.PlaneGeometry(1, 1);
       geo.rotateX(-Math.PI / 2);
       const mat = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0.03 });
       const inst = new THREE.InstancedMesh(geo, mat, count);
       inst.frustumCulled = false;
-      inst.receiveShadow = !!tier.shadow;
+      // 沥青路面不接阴影：24m×2400m 的大平面在掠射角下必然自遮挡，出一整片放射条纹
+      inst.receiveShadow = !!tier.shadow && !!recvShadow;
       group.add(inst);
       return inst;
     };
-    const walk = mkRoad(0x555a62, surface.cityY + 0.20, N * 2, 0.95);
-    const road = mkRoad(0x272b31, surface.cityY + 0.34, N * 2, 0.88);
-    const line = mkRoad(0xbfa05a, surface.cityY + 0.40, N * 2, 0.7);
+    const walk = mkRoad(0x555a62, surface.cityY + 0.20, N * 2, 0.95, false);
+    const road = mkRoad(0x272b31, surface.cityY + 0.34, N * 2, 0.88, false);
+    const line = mkRoad(0xbfa05a, surface.cityY + 0.40, N * 2, 0.7, false);
     const mm = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     let ri = 0;
     for (const dir of [0, Math.PI / 2]) {
@@ -2373,7 +2381,7 @@
   // ---------- 载具 ----------
   function carMesh(colorHex) {
     const g = new THREE.Group();
-    const paint = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.36, metalness: 0.08 });
+    const paint = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.52, metalness: 0.04 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x8fa9bd, roughness: 0.35, metalness: 0.1,
                                                    emissive: 0x2b3d4c, emissiveIntensity: 0.55 });
     const tyre = new THREE.MeshStandardMaterial({ color: 0x14171b, roughness: 0.95 });
@@ -2408,6 +2416,9 @@
       const tl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.08), tail);
       tl.position.set(lx, 0.84, 2.21); g.add(tl);
     }
+    // 车内视角要藏掉车顶与风挡内壁，否则会看到朝内的面糊满屏幕；仪表台只在车内显示
+    g.userData.roof = roof;
+    g.userData.cab = cab;
     return g;
   }
 
@@ -2579,8 +2590,9 @@
       renderer.shadowMap.enabled = true;
       sun.castShadow = true;
       sun.shadow.mapSize.set(1024, 1024);
-      sun.shadow.bias = -0.0006;
-      sun.shadow.normalBias = 1.2;
+      // 路面是超大平面，掠射角下阴影自遮挡会出放射状条纹，所以 bias 要比常规值大
+      sun.shadow.bias = -0.0018;
+      sun.shadow.normalBias = 2.6;
       const sc = sun.shadow.camera;
       sc.left = -260; sc.right = 260; sc.top = 260; sc.bottom = -260; sc.near = 10; sc.far = 4000;
       sc.updateProjectionMatrix();
@@ -2640,7 +2652,7 @@
     plain.rotation.x = -Math.PI / 2;
     plain.position.y = surface.cityY - 6;
     plain.frustumCulled = false;
-    if (tier.shadow) plain.receiveShadow = true;
+    if (tier.shadow) plain.receiveShadow = false;   // 300 km 平原不接阴影，否则整片掠射角全在自遮挡
     local.add(plain);
     surface.plain = plain;
     surface.water = (tier.water && look.water) ? buildWater(tier, 0x1b4f7a) : null;
@@ -2724,6 +2736,23 @@
     } catch (_) {}
   }
 
+  const CAM_MODES = ['第三人称追车', '第一人称驾驶'];
+  function cycleCamMode() {
+    surface.camMode = (surface.camMode + 1) % CAM_MODES.length;
+    surface.lookYaw = 0;
+    surface.pitch = 0;
+    setDriveHint();
+    toast('视角：' + CAM_MODES[surface.camMode]);
+  }
+
+  function setDriveHint() {
+    const hint = $('surfHint');
+    if (!hint) return;
+    hint.textContent = surface.driving
+      ? `WASD 驾驶 · Shift 加速 · 空格/↓ 刹车 · C 视角（${CAM_MODES[surface.camMode]}） · F 下车`
+      : 'WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道';
+  }
+
   function toggleDrive(on) {
     if (!surface.active || surface.mode !== 'ground' || !surface.car) return;
     const want = (on === undefined) ? !surface.driving : !!on;
@@ -2747,7 +2776,7 @@
     }
     const hint = $('surfHint');
     if (hint) hint.textContent = surface.driving
-      ? 'WASD 驾驶 · Shift 加速 · 空格/↓ 刹车 · F 下车 · Esc 回轨道'
+      ? 'WASD 驾驶 · Shift 加速 · 空格/↓ 刹车 · C 视角（第三人称追车） · F 下车'
       : 'WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道';
   }
 
@@ -2782,12 +2811,23 @@
     if (surface.mode === 'ground') {
       if (surface.driving && surface.car) {
         const car = surface.car;
-        const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw);
-        const back = 8.6 + Math.min(7, Math.abs(car.v) * 0.14);
         const gy = groundY(car.x, car.z);
-        c.position.set(car.x - fx * back, gy + 3.3, car.z - fz * back);
-        c.lookAt(car.x + fx * 8, gy + 1.15, car.z + fz * 8);
-        c.fov = 64 + Math.min(13, Math.abs(car.v) * 0.42);
+        const sp = Math.abs(car.v);
+        const yaw = car.yaw + surface.lookYaw;
+        const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+        if (surface.camMode === 1) {
+          // 第一人称驾驶位：没有座舱模型，按真实视高放在风挡位置，藏掉整车避免看到箱体内壁
+          if (surface.carMesh) surface.carMesh.visible = false;
+          c.position.set(car.x + fx * 0.75, gy + 1.45, car.z + fz * 0.75);
+          c.rotation.set(surface.pitch * 0.7, yaw, 0, 'YXZ');
+          c.fov = 72 + Math.min(8, sp * 0.3);
+        } else {
+          if (surface.carMesh) surface.carMesh.visible = true;
+          const back = 8.6 + Math.min(7, sp * 0.14);
+          c.position.set(car.x - fx * back, gy + 3.3, car.z - fz * back);
+          c.lookAt(car.x + fx * 8, gy + 1.15, car.z + fz * 8);
+          c.fov = 64 + Math.min(13, sp * 0.42);
+        }
       } else {
         c.position.set(surface.px, surface.py, surface.pz);
         c.rotation.set(surface.pitch, surface.yaw, 0, 'YXZ');
@@ -2888,7 +2928,8 @@
     if (r > lim) car.v = 0;
 
     surface.px = car.x; surface.pz = car.z; surface.py = groundY(car.x, car.z) + surface.eye;
-    surface.yaw = car.yaw;
+    surface.yaw = car.yaw + surface.lookYaw;
+    if (!dragging) surface.lookYaw *= Math.max(0, 1 - 2.4 * dt);   // 松手自动回正
     if (surface.carMesh) {
       surface.carMesh.position.set(car.x, groundY(car.x, car.z), car.z);
       surface.carMesh.rotation.y = car.yaw;
@@ -3029,6 +3070,7 @@
                    surface.px = x; surface.pz = z; surface.py = groundY(x, z) + surface.eye;
                  },
                  driving: () => surface.driving,
+                 camMode: () => surface.camMode,
                  drive: (on) => { if (on && surface.car) { surface.px = surface.car.x; surface.pz = surface.car.z; } toggleDrive(on); },
                  car: () => (surface.car ? { x: +surface.car.x.toFixed(1), z: +surface.car.z.toFixed(1), yaw: +surface.car.yaw.toFixed(2), v: +surface.car.v.toFixed(2), driving: surface.driving, traffic: surface.traffic.length } : null), surface: () => ({ active: surface.active, mode: surface.mode, tier: surface.tier && surface.tier.key, alt: surface.alt, px: surface.px, py: surface.py, pz: surface.pz, grounded: surface.grounded, buildings: surface.buildings.length, deviceTier: deviceTier(), planetTier: surface.planet ? planetTier(surface.planet) : null }),
                  forceEngine: (v) => { engineState.online = v; engineState.checkedAt = Date.now(); updateEngineBadge(); },
