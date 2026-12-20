@@ -313,27 +313,52 @@
       box(1.4, 0.06, 0.3, MAT.glow, lx, 4.3, lz, { solid: false, cast: false });
     });
 
-    // ---- 书架（左右各三组，靠墙）：背板 + 层板，正面敞开，书脊露出来
+    // ---- 书架：左墙 4 组、右墙 4 组、后墙通长一排、厅中两座矮架
+    // axis: 'z' = 书架长度沿 z（靠左右墙），'x' = 长度沿 x（靠后墙）；facing 指书脊朝向
     const shelves = [];
-    function shelfUnit(x, z, facing) {
-      const w = 0.42, h = 2.4, d = 3.0;
+    function shelfUnit(x, z, facing, opts) {
+      const o = opts || {};
+      const w = 0.44, d = o.d || 3.0, h = o.h || 2.4, rows = o.rows || 4, base = o.base || 0;
+      const axisX = o.axis === 'x';
+      // 统一用「长度 u / 进深 v」描述，再按 axis 映射到世界坐标
+      const B = (len, dep, hgt, mat, u, v, y, extra) => (axisX
+        ? box(len, hgt, dep, mat, x + u, y, z + v, extra || { solid: false })
+        : box(dep, hgt, len, mat, x + v, y, z + u, extra || { solid: false }));
       // 背板（靠墙那侧）
-      box(0.07, h, d, MAT.woodDark, x - facing * 0.17, h / 2, z, {});
-      // 侧板 + 顶板 + 底座
-      box(w, 0.07, 0.07, MAT.wood, x, h - 0.04, z - d / 2 + 0.04, { solid: false });
-      box(w, 0.07, 0.07, MAT.wood, x, h - 0.04, z + d / 2 - 0.04, { solid: false });
-      box(w, 0.1, d, MAT.wood, x, 0.05, z, { solid: false });
-      box(w, 0.08, d, MAT.wood, x, h, z, { solid: false });
-      // 整组书架整体挡人（避免钻进书里）
-      addCollider(x - w / 2 - 0.02, x + w / 2 + 0.02, 0, h, z - d / 2, z + d / 2);
-      for (let r = 0; r < 3; r++) {
-        const y = 0.66 + r * 0.62;
-        box(w, 0.06, d - 0.06, MAT.wood, x, y, z, { solid: false });
-        shelves.push({ x: x + facing * 0.08, y: y + 0.03, z, facing });
+      B(d, 0.06, h, MAT.woodDark, 0, -facing * 0.19, base + h / 2, {});
+      // 两侧立板
+      B(0.06, w, h, MAT.wood, -d / 2 + 0.03, 0, base + h / 2);
+      B(0.06, w, h, MAT.wood, d / 2 - 0.03, 0, base + h / 2);
+      // 踢脚 + 顶冠
+      B(d, w + 0.04, 0.14, MAT.woodDark, 0, 0, base + 0.07);
+      B(d + 0.06, w + 0.1, 0.1, MAT.wood, 0, 0, base + h - 0.05);
+      // 竖向中立板（约每 1m 一道）
+      const segs = Math.max(1, Math.round(d / 1.0));
+      for (let k = 1; k < segs; k++) {
+        B(0.05, w - 0.04, h - 0.2, MAT.wood, -d / 2 + k * d / segs, 0, base + (h - 0.2) / 2 + 0.14);
+      }
+      if (axisX) addCollider(x - d / 2, x + d / 2, 0, base + h, z - w / 2 - 0.02, z + w / 2 + 0.02);
+      else addCollider(x - w / 2 - 0.02, x + w / 2 + 0.02, 0, base + h, z - d / 2, z + d / 2);
+      const pitch = (h - 0.3) / rows;
+      for (let r = 0; r < rows; r++) {
+        const y = base + 0.16 + r * pitch;
+        B(d - 0.08, w - 0.02, 0.05, MAT.wood, 0, 0, y);
+        shelves.push({ x, z, y: y + 0.025, facing, axisX, d: d - 0.1, span: pitch });
       }
     }
-    for (let i = 0; i < 3; i++) shelfUnit(cx - halfW + 0.75, cz - 3.6 + i * 3.4, 1);
-    for (let i = 0; i < 3; i++) shelfUnit(cx + halfW - 0.75, cz - 3.6 + i * 3.4, -1);
+    // 左右墙各 4 组，通到近天花板
+    for (let i = 0; i < 4; i++) {
+      shelfUnit(cx - halfW + 0.72, cz - 5.1 + i * 3.4, 1, { h: 2.6, rows: 4, d: 3.1 });
+      shelfUnit(cx + halfW - 0.72, cz - 5.1 + i * 3.4, -1, { h: 2.6, rows: 4, d: 3.1 });
+    }
+    // 后墙通长一排（长度沿 x，书脊朝 -z 面向室内）
+    shelfUnit(cx, cz + halfD - 0.32, -1, { h: 2.9, rows: 5, d: 11.0, axis: 'x' });
+    // 厅中两座背靠背矮架（不挡视线，可绕行）
+    [[cx - 4.4, cz - 4.0], [cx + 4.4, cz - 4.0]].forEach(([x, z]) => {
+      shelfUnit(x, z, 1, { h: 1.9, rows: 3, d: 2.4 });
+      shelfUnit(x, z, -1, { h: 1.9, rows: 3, d: 2.4 });
+      box(0.52, 0.06, 2.5, MAT.woodDark, x, 1.93, z, { solid: false });
+    });
 
     // 阅读台（2.6 × 1.1，桌面 0.76）+ 两把椅子 + 摊开的书 + 台灯
     const tz = cz + 2.4;
@@ -535,32 +560,59 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
   ];
 
   const bookMeshes = [];
-  function makeBookMesh(data, w, h, d) {
+  // 几何体按尺寸缓存（几百本书共用，避免每个书柜一上来就建上千个 BufferGeometry）
+  const bookGeoCache = new Map();
+  function bookGeo(w, h, d) {
+    const k = w.toFixed(3) + '|' + h.toFixed(3) + '|' + d.toFixed(3);
+    if (!bookGeoCache.has(k)) bookGeoCache.set(k, new THREE.BoxGeometry(w, h, d));
+    return bookGeoCache.get(k);
+  }
+  const bookMatCache = new Map();
+  function bookMat(color) {
+    if (!bookMatCache.has(color)) {
+      const m = new THREE.MeshStandardMaterial({ color, roughness: 0.78 });
+      // BoxGeometry 材质顺序 px,nx,py,ny,pz,nz：顶面用书页白，像真书的切口
+      bookMatCache.set(color, [m, m, MAT.pages, m, m, m]);
+    }
+    return bookMatCache.get(color);
+  }
+  function makeBookMesh(data, w, h, d, withPages) {
     const g = new THREE.Group();
-    const coverMat = new THREE.MeshStandardMaterial({ color: data.color || 0xc0552f, roughness: 0.75 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), coverMat);
+    const body = new THREE.Mesh(bookGeo(w, h, d), bookMat(data.color || 0xc0552f));
     body.castShadow = true; body.receiveShadow = true;
     g.add(body);
-    // 书页（前后各露一点白边）
-    const pages = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, h * 0.94, d * 0.7), MAT.pages);
-    pages.position.z = d * 0.12;
-    g.add(pages);
+    if (withPages) {
+      // 书页（前后各露一点白边）
+      const pages = new THREE.Mesh(bookGeo(w * 0.96, h * 0.94, d * 0.7), MAT.pages);
+      pages.position.z = d * 0.12;
+      g.add(pages);
+    }
     g.userData.book = data;
     return g;
   }
 
-  // 把书摆上书架
+  // 把书摆上书架：每层按格子宽度排满，书脊朝过道
   (function placeBooks() {
     let idx = 0;
-    const colors = [0x8c3b2f, 0x1f3b6b, 0x2f5d3a, 0x6b4b1f, 0x3a3a44, 0x5b2f57];
+    const colors = [0x7a3b2c, 0x1b2f52, 0x24443a, 0x5a4520, 0x2e2e36, 0x4a2a46, 0x1c3f52, 0x65302a];
     shelfSpots.forEach((spot) => {
-      for (let k = 0; k < 6; k++) {
+      const d = spot.d || 2.9;
+      const n = Math.max(3, Math.floor(d / 0.34));
+      const step = d / n;
+      const bh = Math.min(0.42, (spot.span || 0.55) - 0.07);
+      for (let k = 0; k < n; k++) {
         const data = BOOK_DATA[idx % BOOK_DATA.length];
-        const b = makeBookMesh({ ...data, color: colors[idx % colors.length] }, 0.30, 0.36, 0.07);
-        const off = (k - 2.5) * 0.44;
-        b.position.set(spot.x, spot.y + 0.19, spot.z + off);
-        b.rotation.y = spot.facing > 0 ? Math.PI / 2 : -Math.PI / 2;
-        b.rotation.z = 0.015 * (k % 2 ? 1 : -1);
+        const hh = bh * (0.82 + ((idx * 37) % 13) / 13 * 0.18);   // 高度略有差异，像真的书架
+        const b = makeBookMesh({ ...data, color: colors[idx % colors.length] }, 0.29, hh, 0.075);
+        const u = -d / 2 + step * (k + 0.5);
+        if (spot.axisX) {
+          b.position.set(spot.x + u, spot.y + hh / 2 + 0.005, spot.z + spot.facing * 0.1);
+          b.rotation.y = 0;
+        } else {
+          b.position.set(spot.x + spot.facing * 0.1, spot.y + hh / 2 + 0.005, spot.z + u);
+          b.rotation.y = spot.facing > 0 ? Math.PI / 2 : -Math.PI / 2;
+        }
+        b.rotation.z = 0.012 * ((idx * 7) % 3 - 1);
         world.add(b);
         b.userData.kind = 'book';
         b.userData.home = { pos: b.position.clone(), rot: b.rotation.clone() };
@@ -704,7 +756,7 @@ GCC 玩具法规 BD-131704-01 与 G-Mark；阿英双语标签。
     held = { data: item.data, shelfMesh: item.mesh };
     item.mesh.visible = false;
     heldGroup.clear();
-    const m = makeBookMesh(item.data, 0.22, 0.30, 0.05);
+    const m = makeBookMesh(item.data, 0.22, 0.30, 0.05, true);
     heldGroup.add(m);
     heldGroup.visible = true;
     Audio.pick();
