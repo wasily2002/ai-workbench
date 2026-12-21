@@ -2713,6 +2713,194 @@
     return buildings;
   }
 
+  // ---------- 卫星城：任意经纬都有一座城（R19） ----------
+  // 主城是「以锚点为中心的圆盘」，走到城外只剩程序地形。这一层把城市变成「可流式加载的区块」：
+  // 玩家走到哪，就在最近的 480 m 吸附格上长出一座 340 m 半径的卫星城，走远后整组卸载。
+  // 种子由吸附格坐标派生 → 同一个地点反复来回，看到的永远是同一座城（不是每次不同）。
+  const AREA_R = 340;          // 卫星城半径：约 5×5 个街区
+  const AREA_TILE = 480;       // 吸附格：480 是 120（路网）的整数倍，路一定落在全局路网上
+  const AREA_KEEP = 2600;      // 离玩家超过这个距离就卸载
+  function areaRng(key) {
+    let s = (hashSeed(key) || 1) >>> 0;
+    return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
+  }
+  function disposeGroup(g) {
+    if (!g) return;
+    g.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        mats.forEach(mm => { if (mm.map) mm.map.dispose?.(); mm.dispose?.(); });
+      }
+    });
+    if (g.parent) g.parent.remove(g);
+  }
+
+  // 卫星城不在「压平的城区」里，脚下是真实山坡，所以路面按 24 m 切段、每段随地形俯仰
+  function buildCityPatch(ax, az, tier, key) {
+    const rnd = areaRng(key);
+    const group = new THREE.Group();
+    group.name = key;
+    const seg = 24;
+    const half = Math.ceil(AREA_R / CITY_ROAD_STEP) * CITY_ROAD_STEP;
+    const yawOf = (dir) => (dir === 0 ? 0 : Math.PI / 2);
+    const segs = [];
+    for (const dir of [0, 1]) {
+      for (let off = -half; off <= half; off += CITY_ROAD_STEP) {
+        const fixed = dir === 0 ? ax + off : az + off;
+        for (let s0 = -half; s0 < half; s0 += seg) {
+          const a = dir === 0 ? [fixed, az + s0] : [ax + s0, fixed];
+          const b = dir === 0 ? [fixed, az + s0 + seg] : [ax + s0 + seg, fixed];
+          segs.push([a, b, dir]);
+        }
+      }
+    }
+    const planeGeo = new THREE.PlaneGeometry(1, 1);
+    planeGeo.rotateX(-Math.PI / 2);
+    const layers = [
+      { color: 0x555a62, dy: 0.20, w: 19, rough: 0.95 },
+      { color: 0x272b31, dy: 0.34, w: 14, rough: 0.88 },
+      { color: 0xbfa05a, dy: 0.40, w: 0.3, rough: 0.7 },
+    ];
+    const mm = new THREE.Matrix4(), qq = new THREE.Quaternion(), qy = new THREE.Quaternion(),
+          qp = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), ax1 = new THREE.Vector3(1, 0, 0),
+          v3 = new THREE.Vector3(), sc = new THREE.Vector3();
+    for (const L of layers) {
+      const mat = new THREE.MeshStandardMaterial({ color: L.color, roughness: L.rough, metalness: 0.03 });
+      const inst = new THREE.InstancedMesh(planeGeo, mat, segs.length);
+      inst.frustumCulled = false;
+      inst.receiveShadow = false;
+      for (let i = 0; i < segs.length; i++) {
+        const [a, b, dir] = segs[i];
+        const ya = groundY(a[0], a[1]), yb = groundY(b[0], b[1]);
+        qy.setFromAxisAngle(up, yawOf(dir));
+        qp.setFromAxisAngle(ax1, -Math.atan2(yb - ya, seg));   // 顺着坡把路段俯仰
+        qq.copy(qy).multiply(qp);
+        v3.set((a[0] + b[0]) / 2, (ya + yb) / 2 + L.dy, (a[1] + b[1]) / 2);
+        sc.set(L.w, 1, seg * 1.04);
+        mm.compose(v3, qq, sc);
+        inst.setMatrixAt(i, mm);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      group.add(inst);
+    }
+
+    // 楼：与主城同一套「120 m 街区 → 3×3 地块」逻辑，山坡上的楼把基座往下多埋 3 m
+    const buildings = [];
+    const CELL_N = Math.ceil(AREA_R / CITY_ROAD_STEP);
+    const cells = [];
+    for (let gx = -CELL_N; gx <= CELL_N; gx++) for (let gz = -CELL_N; gz <= CELL_N; gz++) {
+      const cx = ax + gx * CITY_ROAD_STEP + CITY_ROAD_STEP * 0.5;
+      const cz = az + gz * CITY_ROAD_STEP + CITY_ROAD_STEP * 0.5;
+      if (Math.hypot(cx - ax, cz - az) > AREA_R) continue;
+      cells.push([cx, cz]);
+    }
+    const spots = [];
+    for (const [cx, cz] of cells) for (const ox of [-18, 0, 18]) for (const oz of [-18, 0, 18]) spots.push([cx + ox, cz + oz]);
+    for (let i = spots.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [spots[i], spots[j]] = [spots[j], spots[i]];
+    }
+    const nB = Math.min(Math.round(tier.buildings * 0.45), spots.length);
+    const wTex = windowTexture();
+    const bodyMat = new THREE.MeshStandardMaterial({ map: wTex, emissiveMap: wTex, emissive: 0x1c1810,
+                                                     emissiveIntensity: 0.30, roughness: 0.8, metalness: 0.08 });
+    const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bodyMat, nB);
+    const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshStandardMaterial({ color: 0x3d434c, roughness: 0.92, metalness: 0.05 }), nB);
+    inst.frustumCulled = false; roofs.frustumCulled = false;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion();
+    let bi = 0;
+    for (const [sx0, sz0] of spots) {
+      if (bi >= nB) break;
+      const hw = 4.5 + rnd() * 3.5, hd = 4.5 + rnd() * 3.5;
+      const dense = clamp(1 - Math.hypot(sx0 - ax, sz0 - az) / AREA_R, 0, 1);
+      const h = 9 + Math.pow(rnd(), 1.5) * (24 + dense * 58);
+      const x = sx0 + (rnd() - 0.5) * 3, z = sz0 + (rnd() - 0.5) * 3;
+      // 必须用 groundY（含球面曲率）：城区在 73 km 外时曲率项有 −400 多米，
+      // 只取 terrainBase 会让楼整片浮在半空（本轮踩过，表现为天上飘着一簇黑盒子）。
+      const base = groundY(x, z);
+      q.setFromAxisAngle(up, rnd() > 0.86 ? Math.PI / 2 : 0);
+      const y0 = base - 3;                                  // 坡地上把基座往下埋，避免悬空
+      m.compose(new THREE.Vector3(x, y0 + (h + 3) / 2, z), q, new THREE.Vector3(hw * 2, h + 3, hd * 2));
+      inst.setMatrixAt(bi, m);
+      m.compose(new THREE.Vector3(x, base + h + 0.15, z), q, new THREE.Vector3(hw * 2 + 0.8, 0.4, hd * 2 + 0.8));
+      roofs.setMatrixAt(bi, m);
+      buildings.push({ x, z, hw, hd, h, base, area: key });
+      bi++;
+    }
+    inst.count = bi; roofs.count = bi;
+    if (tier.shadow) { inst.castShadow = true; inst.receiveShadow = true; roofs.castShadow = true; }
+    inst.instanceMatrix.needsUpdate = true;
+    roofs.instanceMatrix.needsUpdate = true;
+    group.add(inst); group.add(roofs);
+
+    // 停放车辆：让卫星城不至于「一片空楼」
+    const carN = Math.round(bi * 0.16);
+    if (carN > 0) {
+      const cars = new THREE.InstancedMesh(new THREE.BoxGeometry(1.9, 1.35, 4.4),
+        new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.35 }), carN);
+      cars.frustumCulled = false;
+      const palette = [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x1f2937, 0xb98a2a];
+      const col = new THREE.Color(), cq = new THREE.Quaternion();
+      const roadIdx = [-2, -1, 1, 2];
+      for (let i = 0; i < carN; i++) {
+        const alongZ = rnd() < 0.5;
+        const rl = roadIdx[Math.floor(rnd() * roadIdx.length)] * CITY_ROAD_STEP;
+        const side = (rnd() < 0.5 ? -1 : 1) * (2.6 + rnd() * 1.4);
+        const t2 = (rnd() - 0.5) * 2 * AREA_R * 0.9;
+        const x = alongZ ? ax + rl + side : ax + t2;
+        const z = alongZ ? az + t2 : az + rl + side;
+        cq.setFromAxisAngle(up, (alongZ ? 0 : Math.PI / 2) + (rnd() > 0.8 ? Math.PI : 0));
+        m.compose(v3.set(x, groundY(x, z) + 0.68, z), cq, sc.set(1, 1, 1));
+        cars.setMatrixAt(i, m);
+        cars.setColorAt(i, col.setHex(palette[Math.floor(rnd() * palette.length)]));
+      }
+      cars.instanceMatrix.needsUpdate = true;
+      if (cars.instanceColor) cars.instanceColor.needsUpdate = true;
+      group.add(cars);
+    }
+    return { group, buildings };
+  }
+
+  function areaAnchor(x, z) {
+    return { ax: Math.floor(x / AREA_TILE) * AREA_TILE + AREA_TILE / 2,
+             az: Math.floor(z / AREA_TILE) * AREA_TILE + AREA_TILE / 2 };
+  }
+  function ensureArea(x, z) {
+    if (!surface.geo) return null;                       // 非地球量级星体：不假装有真实城市
+    if (Math.hypot(x, z) <= surface.cityR + 300) return null;   // 城内由主城负责
+    if (!surface.areas) surface.areas = new Map();
+    const { ax, az } = areaAnchor(x, z);
+    const key = `patch:${ax}:${az}`;
+    const hit = surface.areas.get(key);
+    if (hit) { hit.at = performance.now(); return hit; }
+    const built = buildCityPatch(ax, az, surface.tier, key);
+    const a = { key, ax, az, group: built.group, buildings: built.buildings, at: performance.now() };
+    (surface.detail || surface.scene).add(a.group);
+    surface.areas.set(key, a);
+    surface.areaBuildings = (surface.areaBuildings || []).concat(a.buildings);
+    return a;
+  }
+  let areaT = 0;
+  function updateAreas() {
+    const now = performance.now();
+    if (now - areaT < 500) return;                        // 0.5 s 一次，别每帧算
+    areaT = now;
+    const x = surface.driving && surface.car ? surface.car.x : surface.px;
+    const z = surface.driving && surface.car ? surface.car.z : surface.pz;
+    const cur = ensureArea(x, z);
+    if (!surface.areas) return;
+    for (const [k, a] of [...surface.areas]) {
+      if (Math.hypot(a.ax - x, a.az - z) < AREA_KEEP) continue;
+      disposeGroup(a.group);                              // 走远就整组释放：内存不随路程增长
+      surface.areas.delete(k);
+      surface.areaBuildings = (surface.areaBuildings || []).filter(b => b.area !== k);
+    }
+    surface.areaNear = cur ? { key: cur.key, ax: cur.ax, az: cur.az,
+                               dist: Math.round(Math.hypot(cur.ax - x, cur.az - z)) } : null;
+  }
+
   // ---------- 载具 ----------
   function carMesh(colorHex) {
     const g = new THREE.Group();
@@ -3157,15 +3345,20 @@
     const far = Math.max(40000, surface.tier.draw * 2);
     const draw = Math.min(surface.tier.draw * 90, far);   // 面数预算折算成看得清的距离
     let bt = 0, bf = 0, bd = 0;
-    for (const b of surface.buildings) {
-      bt++;
-      const h = b.h || 20, base = b.base || 0;
-      sph.center.set(b.x, base + h * 0.5, b.z);
-      sph.radius = Math.hypot(b.hw, b.hd, h * 0.5);
-      if (!fr.intersectsSphere(sph)) continue;
-      bf++;
-      if (Math.hypot(b.x - cx, b.z - cz) <= draw) bd++;
-    }
+    // 主城 + 卫星城一起统计：站在城外时「可见」不能永远是 0
+    const scan = (list) => {
+      for (const b of list) {
+        bt++;
+        const h = b.h || 20, base = b.base || 0;
+        sph.center.set(b.x, base + h * 0.5, b.z);
+        sph.radius = Math.hypot(b.hw, b.hd, h * 0.5);
+        if (!fr.intersectsSphere(sph)) continue;
+        bf++;
+        if (Math.hypot(b.x - cx, b.z - cz) <= draw) bd++;
+      }
+    };
+    scan(surface.buildings);
+    scan(surface.areaBuildings || []);
     let ct = 0, cf = 0;
     for (const c of (surface.traffic || [])) {
       ct++;
@@ -3646,6 +3839,9 @@
     local.add(detail);
     surface.detail = detail;
     surface.buildings = buildCity(tier, kind, look, detail);
+    surface.areas = new Map();
+    surface.areaBuildings = [];
+    surface.areaNear = null;
     buildLandmarks(look, detail);
     buildStreet(tier, detail);
     buildOuterRoads(tier, detail);
@@ -3867,6 +4063,7 @@
     }
     surface.scene = null; surface.camera = null; surface.local = null; surface.globe = null;
     surface.clouds = []; surface.buildings = [];
+    surface.areas = null; surface.areaBuildings = []; surface.areaNear = null;
     surface.driving = false; surface.car = null; surface.carMesh = null;
     surface.traffic = []; surface.trafficBody = null; surface.trafficTop = null;
     addEvent('离地', '返回轨道视角');
@@ -3961,11 +4158,30 @@
         else nz = b.z + Math.sign(dz || 1) * ez;
       }
     }
+    // 卫星城的楼同样挡人（只在玩家离它不远时才会被遍历到，数量有上限）
+    for (const b of (surface.areaBuildings || [])) {
+      const dx = nx - b.x, dz = nz - b.z;
+      const ex = b.hw + rad, ez = b.hd + rad;
+      if (Math.abs(dx) < ex && Math.abs(dz) < ez) {
+        const ox = ex - Math.abs(dx), oz = ez - Math.abs(dz);
+        if (ox < oz) nx = b.x + Math.sign(dx || 1) * ex;
+        else nz = b.z + Math.sign(dz || 1) * ez;
+      }
+    }
     return [nx, nz];
   }
 
   function collideRadius(nx, nz, rad) {
     for (const b of surface.buildings) {
+      const dx = nx - b.x, dz = nz - b.z;
+      const ex = b.hw + rad, ez = b.hd + rad;
+      if (Math.abs(dx) < ex && Math.abs(dz) < ez) {
+        const ox = ex - Math.abs(dx), oz = ez - Math.abs(dz);
+        if (ox < oz) nx = b.x + Math.sign(dx || 1) * ex;
+        else nz = b.z + Math.sign(dz || 1) * ez;
+      }
+    }
+    for (const b of (surface.areaBuildings || [])) {
       const dx = nx - b.x, dz = nz - b.z;
       const ex = b.hw + rad, ez = b.hd + rad;
       if (Math.abs(dx) < ex && Math.abs(dz) < ez) {
@@ -4084,6 +4300,9 @@
 
     // 时间轴回放：冻结仿真，用历史快照驱动车流、行人和相机
     if (surface.replay && surface.replay.on) { replayStep(); applySurfaceCamera(); return; }
+
+    // 卫星城流式加载/卸载：站在哪里，哪里就长出一座城
+    updateAreas();
 
     if (surface.driving) {
       stepCar(dt); applySurfaceCamera();
@@ -4247,8 +4466,11 @@
       : '';
     const repTxt = surface.replay && surface.replay.on
       ? ` · 回放 −${surface.replay.offset.toFixed(1)} s（←/→ 或 B 切人视角）` : '';
+    const areaCnt = surface.areas ? surface.areas.size : 0;
+    const areaTxt = areaCnt
+      ? ` · 卫星城 ${areaCnt} 座${surface.areaNear ? `（最近 ${surface.areaNear.dist} m）` : ''}` : '';
     $('surfTierNote').textContent = `${surface.tierNote} · 星体算力 ${t.load ? t.load.tris.toLocaleString('en-US') + ' 面' : '—'} · 设备 ${deviceTier()} 档`
-      + ` · ${perfSnapshot().fps.toFixed(0)} fps / ${(perfSnapshot().tris / 1000).toFixed(0)}k 面${visTxt}${repTxt}`;
+      + ` · ${perfSnapshot().fps.toFixed(0)} fps / ${(perfSnapshot().tris / 1000).toFixed(0)}k 面${visTxt}${repTxt}${areaTxt}`;
     // 地标名牌只在中近距离显示，并且按距离放大，保证屏幕上字号基本恒定
     if (surface.landmarks) {
       updatePlay();      const camP = surface.camera ? surface.camera.position : null;
@@ -4388,6 +4610,14 @@
                                                         span: surface.history && surface.history.length > 1
                                                           ? +((surface.history[surface.history.length - 1].t - surface.history[0].t) / 1000).toFixed(1) : 0 } : null),
                  latlon: () => { const p = localToGeo(surface.px, surface.pz); return p ? { lat: +p.lat.toFixed(5), lon: +p.lon.toFixed(5), name: surface.geo.name } : null; },
+                 areaInfo: () => ({ count: surface.areas ? surface.areas.size : 0,
+                                    keys: surface.areas ? [...surface.areas.keys()] : [],
+                                    buildings: (surface.areaBuildings || []).length,
+                                    near: surface.areaNear }),
+                 areaAt: (x, z) => { const a = ensureArea(x, z);
+                                     return a ? { key: a.key, ax: a.ax, az: a.az, buildings: a.buildings.length } : null; },
+                 areaDispose: () => { if (surface.areas) for (const [, a] of surface.areas) disposeGroup(a.group);
+                                      if (surface.areas) surface.areas.clear(); surface.areaBuildings = []; return true; },
                  anchor: () => surface.geo,
                  landmarks: () => (surface.landmarks || []).map(m => ({ name: m.name, x: m.x, z: m.z, h: m.h,
                                                                        ground: +groundY(m.x, m.z).toFixed(1) })) };
