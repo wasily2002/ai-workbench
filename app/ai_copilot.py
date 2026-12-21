@@ -1,0 +1,380 @@
+"""AI 副驾（R23）：把工作台已有的能力包成「技能」，让对话真的能干活。
+
+三层结构，和豆包那类工作台一致：
+1. **技能（skill）**：一段确定性的、可复现的能力（检索本机文件、看算力账本、发布任务单……）。
+   每个技能自己声明参数，返回 `{text, card}`；card 是给页面渲染的结构化结果。
+2. **规划（plan）**：把一句话映射成 0..n 个技能调用。这里刻意用规则而不是模型——
+   规则可测、可解释、不烧算力，而且 90% 的指令就是「查文件 / 看账本 / 定位」这几类。
+3. **回答（answer）**：模板合成一句话；打开 `deep` 时把工具结果喂给本机 GGUF 模型，
+   让模型用自己的话总结。模型不可用就退回模板，并在 meta 里标 `degraded`——
+   **宁可用模板，也不能让页面 500 或假装模型答过。**
+
+每个动作都落 `ai_actions`，助手消息落 `ai_messages.meta_json`：说了什么、做了什么、花多久，事后都能复盘。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import time
+from datetime import datetime, timezone
+
+from app import ai_local
+from app.db import get_conn
+
+SKILLS: dict[str, dict] = {}
+
+ANCHOR = {"name": "惠州", "lat": 23.1115, "lon": 114.4152}
+EARTH_R = 6371.0
+
+
+def skill(name: str, desc: str, params: str = "", icon: str = "◆", side_effect: bool = False):
+    def deco(fn):
+        SKILLS[name] = {"name": name, "desc": desc, "params": params, "icon": icon,
+                        "side_effect": side_effect, "run": fn}
+        return fn
+    return deco
+
+
+def _kv(title: str, pairs: list[tuple]) -> dict:
+    return {"type": "kv", "title": title, "items": [{"k": str(k), "v": str(v)} for k, v in pairs]}
+
+
+def _list(title: str, items: list[dict]) -> dict:
+    return {"type": "list", "title": title, "items": items}
+
+
+# ---------------- 技能 ----------------
+
+@skill("workspace.overview", "看工作台里有什么：文件、分块、世界、算力任务", "", "▤")
+def s_overview(args: dict):
+    with get_conn() as conn:
+        files = conn.execute("SELECT COUNT(*) n FROM files").fetchone()["n"]
+        chunks = conn.execute("SELECT COUNT(*) n FROM chunks").fetchone()["n"]
+        worlds = conn.execute("SELECT COUNT(*) n FROM worlds").fetchone()["n"]
+        public = conn.execute("SELECT COUNT(*) n FROM worlds WHERE visibility='public'").fetchone()["n"]
+        tasks = conn.execute("SELECT COUNT(*) n FROM compute_tasks").fetchone()["n"]
+        verified = conn.execute(
+            "SELECT COUNT(*) n FROM compute_tasks WHERE verify_state IN ('verified','sampled_ok')").fetchone()["n"]
+    text = (f"工作台里有 {files} 个文件（{chunks} 个可检索分块）、{worlds} 个世界（{public} 个公开）、"
+            f"{tasks} 个算力任务（已通过 {verified} 个）。")
+    return {"text": text, "card": _kv("工作台概览", [
+        ("文件", files), ("分块", chunks), ("世界", worlds), ("公开世界", public),
+        ("算力任务", tasks), ("已验证", verified)])}
+
+
+@skill("files.search", "在本机工作台的文件里检索（FTS）", "query", "⌕")
+def s_files_search(args: dict):
+    q = (args.get("query") or "").strip()
+    if not q:
+        return {"text": "给我一个要检索的关键词。", "card": None}
+    from app.indexer import search_fts
+    hits = search_fts(q, limit=int(args.get("limit", 5))) or []
+    if not hits:
+        return {"text": f"本机文件里没有检索到「{q}」。", "card": None}
+    items = [{"title": h.get("title") or "未命名", "sub": (h.get("chunk_text") or "")[:90].replace("\n", " "),
+              "tag": f"文件 #{h.get('file_id')}"} for h in hits[:5]]
+    return {"text": f"在 {len(hits)} 个分块里找到「{q}」，最相关的 {len(items)} 条：", "card": _list(f"检索：{q}", items)}
+
+
+@skill("world.list", "列出宇宙里的星体（世界）", "", "◍")
+def s_worlds(args: dict):
+    with get_conn() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT id, name, visibility, radius_km FROM worlds ORDER BY id LIMIT 20").fetchall()]
+    if not rows:
+        return {"text": "还没有世界。先去图书馆建一个。", "card": None}
+    items = [{"title": r["name"] or r["id"], "sub": f"{r['visibility']} · 半径 {r['radius_km']} km",
+              "tag": r["id"][:14]} for r in rows]
+    return {"text": f"宇宙里有 {len(rows)} 个世界：", "card": _list("世界", items)}
+
+
+@skill("world.locate", "经纬度换算成世界坐标（以惠州为锚点）", "lat, lon", "◎")
+def s_locate(args: dict):
+    try:
+        lat = float(args.get("lat")); lon = float(args.get("lon"))
+    except (TypeError, ValueError):
+        return {"text": "给我两个数：纬度、经度（例如 22.5431 114.0579）。", "card": None}
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return {"text": "纬度要在 -90~90、经度要在 -180~180 之间。", "card": None}
+    m_per_lat = 111_194.93
+    m_per_lon = 111_194.93 * math.cos(math.radians(ANCHOR["lat"]))
+    dx = (lon - ANCHOR["lon"]) * m_per_lon
+    dz = -(lat - ANCHOR["lat"]) * m_per_lat          # 世界 z 轴向南为正
+    km = math.hypot(dx, dz) / 1000.0
+    bearing = (math.degrees(math.atan2(dx, -dz)) + 360) % 360
+    text = (f"{lat:.4f}°N {lon:.4f}°E 相对锚点（{ANCHOR['name']}）在东 {dx:,.0f} m、"
+            f"南 {-dz:,.0f} m，直线 {km:,.1f} km，方位 {bearing:,.0f}°。")
+    return {"text": text, "card": _kv("坐标换算", [
+        ("纬度", f"{lat:.4f}"), ("经度", f"{lon:.4f}"),
+        ("世界坐标 x / z", f"{dx:,.1f} / {dz:,.1f} m"),
+        ("直线距离", f"{km:,.1f} km"), ("方位角", f"{bearing:,.0f}°")])}
+
+
+@skill("compute.stats", "算力外包账本：任务、通过率、积分池", "", "⛁")
+def s_compute_stats(args: dict):
+    from app import compute_credit
+    s = compute_credit.stats()
+    top = compute_credit.leaderboard(3)
+    text = (f"算力任务 {s['tasks']} 个，通过 {s['verified']}、驳回 {s['bad']}；"
+            f"{s['nodes']} 个志愿节点，积分池 {s['credit_pool']} 分。")
+    if top:
+        text += " 前三：" + "、".join(f"{n['node_id']} {n['credit']} 分" for n in top) + "。"
+    return {"text": text, "card": _list("积分排行", [
+        {"title": n["node_id"], "sub": f"{n['credit']} 分 · 过 {n['passed']} / 驳 {n['failed']}",
+         "tag": f"抽查 {round((n['sample_rate'] or 1) * 100)}%"} for n in top]) or None}
+
+
+@skill("compute.publish", "发布高程瓦片任务单给志愿节点（会写库）", "cx, cz, res, span", "✚", side_effect=True)
+def s_compute_publish(args: dict):
+    from app import compute_verify
+    base = {"span": float(args.get("span", 20000)), "res": int(args.get("res", 129)),
+            "relief": float(args.get("relief", 900)), "seed": int(args.get("seed", 756564796))}
+    tiles = [{"cx": float(args.get("cx", 0)), "cz": float(args.get("cz", 0))}]
+    spec = compute_verify.normalize_spec("heightfield", {**base, **tiles[0]})
+    dg = compute_verify.spec_digest(spec)
+    units = compute_verify.units_for(spec)
+    with get_conn() as conn:
+        job = conn.execute("INSERT INTO compute_jobs(dataset_id, job_type, status) "
+                           "VALUES (NULL,'outsource:heightfield','queued')").lastrowid
+        task = conn.execute(
+            "INSERT INTO compute_tasks(job_id, status, spec_json, spec_digest, units, verify_state, payload_json) "
+            "VALUES (?, 'queued', ?, ?, ?, 'unclaimed', ?)",
+            (job, compute_verify.canonical(spec), dg, units,
+             compute_verify.canonical({"job_type": "outsource:heightfield"}))).lastrowid
+        conn.commit()
+    return {"text": f"已发布任务单 #{task}（{spec['res']}² · span {spec['span']:.0f} m · {units} 分），摘要 {dg[:12]}…",
+            "card": _kv("任务单", [("任务", f"#{task}"), ("难度", f"{units} 分"),
+                                   ("spec_digest", dg[:24] + "…"), ("中心", f"({spec['cx']:.0f}, {spec['cz']:.0f})")])}
+
+
+@skill("compute.board", "看待领的任务板", "", "☰")
+def s_compute_board(args: dict):
+    with get_conn() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT id, spec_json, units FROM compute_tasks WHERE spec_json IS NOT NULL "
+            "AND verify_state='unclaimed' ORDER BY id DESC LIMIT 10").fetchall()]
+    if not rows:
+        return {"text": "任务板是空的：所有任务都已被领走或还没发布。", "card": None}
+    items = []
+    for r in rows:
+        sp = json.loads(r["spec_json"])
+        items.append({"title": f"#{r['id']} · {sp['res']}²@{int(sp['cx'])},{int(sp['cz'])}",
+                      "sub": f"span {sp['span']:.0f} m · relief {sp['relief']:.0f} · seed {sp['seed']}",
+                      "tag": f"{r['units']} 分"})
+    return {"text": f"还有 {len(rows)} 块待领。", "card": _list("任务板", items)}
+
+
+@skill("time.now", "当前时间", "", "◷")
+def s_now(args: dict):
+    now = datetime.now().astimezone()
+    return {"text": now.strftime("%Y-%m-%d %H:%M:%S %Z（周%w）").replace("周0", "周日"),
+            "card": _kv("时间", [("本地", now.strftime("%Y-%m-%d %H:%M:%S")),
+                                ("时区", now.tzname() or "local")])}
+
+
+# ---------------- 规划 ----------------
+
+_NUM = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def plan(message: str) -> list[dict]:
+    """把一句话映射成技能调用列表。顺序有讲究：先判断副作用动作，再判断只读查询。"""
+    m = message.strip()
+    low = m.lower()
+    calls: list[dict] = []
+
+    nums = [float(x) for x in _NUM.findall(m)]
+    if ("发布" in m or "外包" in m or "派单" in m) and ("瓦片" in m or "高程" in m or "任务" in m):
+        args = {}
+        if len(nums) >= 2:
+            args["cx"], args["cz"] = nums[0], nums[1]
+        calls.append({"tool": "compute.publish", "args": args})
+        return calls
+
+    if any(k in m for k in ("经纬", "定位", "坐标", "纬度", "经度")) and len(nums) >= 2:
+        lat, lon = nums[0], nums[1]
+        if lat < lon and abs(lat) <= 90 and abs(lon) <= 180:
+            calls.append({"tool": "world.locate", "args": {"lat": lat, "lon": lon}})
+            return calls
+
+    if any(k in m for k in ("算力", "积分", "志愿节点", "抽查", "通过率", "账本")):
+        calls.append({"tool": "compute.stats", "args": {}})
+        if "任务板" in m or "待领" in m:
+            calls.append({"tool": "compute.board", "args": {}})
+        return calls
+    if "任务板" in m or "待领" in m:
+        calls.append({"tool": "compute.board", "args": {}})
+        return calls
+
+    if any(k in m for k in ("世界", "星体", "图书馆", "几个星球", "星球")):
+        calls.append({"tool": "world.list", "args": {}})
+        return calls
+
+    if any(k in m for k in ("概览", "总览", "有什么", "多少", "统计", "家底")):
+        calls.append({"tool": "workspace.overview", "args": {}})
+        return calls
+
+    if any(k in m for k in ("时间", "几点", "日期", "今天")):
+        calls.append({"tool": "time.now", "args": {}})
+        return calls
+
+    # 「找/搜/查」这类：把动词与虚词剔掉，剩下的当关键词
+    if any(k in m for k in ("找", "搜", "检索", "查", "看一下", "看看")):
+        q = re.sub(r"(帮我|请|麻烦|在|本机|工作台|文件|里|中|找|搜|检索|查一下|查|看一下|看看|关于|相关的?|内容)", "",
+                   m).strip(" ，。,.!！?？")
+        calls.append({"tool": "files.search", "args": {"query": q or m}})
+        return calls
+    return calls
+
+
+SYSTEM = ("你是「AI 工作台」里的助手，说话简短、只讲事实。"
+          "下面给你已经执行过的工具结果，请用 1-2 句中文总结给用户，不要编造工具里没有的数字。")
+
+
+def run_tools(session_id: int, calls: list[dict]) -> list[dict]:
+    out = []
+    for c in calls:
+        s = SKILLS.get(c["tool"])
+        if not s:
+            out.append({"tool": c["tool"], "ok": False, "elapsed_ms": 0,
+                        "text": "没有这个技能", "card": None})
+            continue
+        t0 = time.time()
+        try:
+            r = s["run"](c.get("args") or {})
+            ok = True
+        except Exception as e:
+            r, ok = {"text": f"执行失败：{type(e).__name__}: {e}", "card": None}, False
+        ms = int((time.time() - t0) * 1000)
+        item = {"tool": c["tool"], "ok": ok, "elapsed_ms": ms,
+                "text": r.get("text", ""), "card": r.get("card")}
+        out.append(item)
+        with get_conn() as conn:
+            conn.execute("INSERT INTO ai_actions(session_id, tool, args_json, ok, result_json, elapsed_ms) "
+                         "VALUES (?,?,?,?,?,?)",
+                         (session_id, c["tool"], json.dumps(c.get("args") or {}, ensure_ascii=False),
+                          1 if ok else 0, json.dumps({"text": item["text"], "card": item["card"]},
+                                                     ensure_ascii=False), ms))
+            conn.commit()
+    return out
+
+
+def _template_answer(message: str, tools: list[dict]) -> str:
+    if not tools:
+        return ("我可以直接操作这个工作台：查本机文件（「找 报价」）、看家底（「工作台有什么」）、"
+                "列星体（「有哪些世界」）、经纬换算（「定位 22.5431 114.0579」）、"
+                "算力账本（「算力积分」）、发布任务单（「发布一块高程瓦片 0 0」）。"
+                "打开「深度思考」我会调本机 qwen2.5-1.5b 用自己的话总结。")
+    parts = [t["text"] for t in tools if t.get("text")]
+    return " ".join(parts)
+
+
+def _deep_answer(message: str, tools: list[dict], history: list[dict]) -> tuple[str, dict]:
+    ctx = "\n".join(f"- {t['tool']}: {t['text']}" for t in tools) or "（没有调用工具）"
+    msgs = [{"role": "system", "content": SYSTEM}]
+    for h in history[-4:]:
+        msgs.append({"role": h["role"], "content": (h["content"] or "")[:400]})
+    msgs.append({"role": "user", "content": f"用户说：{message}\n工具结果：\n{ctx}\n请总结。"})
+    text, info = ai_local.chat(msgs, max_tokens=160)
+    return text, info
+
+
+def respond(session_id: int, message: str, deep: bool = False) -> dict:
+    """一次完整回合：落用户消息 → 规划 → 执行 → 合成回答 → 落助手消息。"""
+    t0 = time.time()
+    calls = plan(message)
+    tools = run_tools(session_id, calls)
+    answer = _template_answer(message, tools)
+    degraded, llm = False, {}
+    if deep and calls:
+        text, info = _deep_answer(message, tools, history(session_id, limit=4))
+        llm = info
+        if text:
+            answer = text + "\n\n（本机 " + (info.get("model") or "模型") + f"，{info.get('elapsed_ms', 0)} ms）"
+        else:
+            degraded = True
+    elif deep and not calls:
+        text, info = _deep_answer(message, [], history(session_id, limit=4))
+        llm = info
+        if text:
+            answer = text
+        else:
+            degraded = True
+
+    meta = {"model": llm.get("model") if llm else None, "deep": bool(deep), "degraded": degraded,
+            "tools": [{"tool": t["tool"], "ok": t["ok"], "elapsed_ms": t["elapsed_ms"],
+                       "text": t["text"], "card": t["card"]} for t in tools],
+            "elapsed_ms": int((time.time() - t0) * 1000),
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    if llm and not llm.get("ok"):
+        meta["llm_error"] = llm.get("error", "")
+    with get_conn() as conn:
+        conn.execute("INSERT INTO ai_messages(session_id, role, content, meta_json) VALUES (?,?,?,?)",
+                     (session_id, "assistant", answer, json.dumps(meta, ensure_ascii=False)))
+        mid = conn.execute("SELECT last_insert_rowid() id").fetchone()["id"]
+        conn.execute("UPDATE ai_sessions SET updated_at=datetime('now') WHERE id=?", (session_id,))
+        conn.commit()
+    return {"role": "assistant", "id": mid, "content": answer, "meta": meta}
+
+
+# ---------------- 会话 ----------------
+
+def create_session(title: str = "") -> dict:
+    with get_conn() as conn:
+        sid = conn.execute("INSERT INTO ai_sessions(title, model) VALUES (?,?)",
+                           (title or "新对话", (ai_local.pick_model() or {}).get("name"))).lastrowid
+        conn.commit()
+        row = conn.execute("SELECT * FROM ai_sessions WHERE id=?", (sid,)).fetchone()
+    return dict(row)
+
+
+def list_sessions(limit: int = 30) -> list[dict]:
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT s.*, (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id=s.id) AS msgs "
+            "FROM ai_sessions s ORDER BY s.updated_at DESC, s.id DESC LIMIT ?", (limit,)).fetchall()]
+
+
+def history(session_id: int, limit: int = 50) -> list[dict]:
+    with get_conn() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM ai_messages WHERE session_id=? ORDER BY id DESC LIMIT ?",
+            (session_id, limit)).fetchall()]
+    rows.reverse()
+    for r in rows:
+        r["meta"] = json.loads(r["meta_json"]) if r.get("meta_json") else None
+        r.pop("meta_json", None)
+    return rows
+
+
+def add_user_message(session_id: int, text: str) -> dict:
+    with get_conn() as conn:
+        mid = conn.execute("INSERT INTO ai_messages(session_id, role, content) VALUES (?, 'user', ?)",
+                           (session_id, text)).lastrowid
+        row = conn.execute("SELECT title FROM ai_sessions WHERE id=?", (session_id,)).fetchone()
+        if row and (row["title"] in ("", "新对话")):
+            conn.execute("UPDATE ai_sessions SET title=? WHERE id=?", (text[:24], session_id))
+        conn.execute("UPDATE ai_sessions SET updated_at=datetime('now') WHERE id=?", (session_id,))
+        conn.commit()
+    return {"role": "user", "id": mid, "content": text}
+
+
+def actions(session_id: int, limit: int = 50) -> list[dict]:
+    with get_conn() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM ai_actions WHERE session_id=? ORDER BY id DESC LIMIT ?",
+            (session_id, limit)).fetchall()]
+    for r in rows:
+        try:
+            r["result"] = json.loads(r["result_json"]) if r.get("result_json") else None
+        except Exception:
+            r["result"] = None
+        r.pop("result_json", None)
+    return rows
+
+
+def skills_catalog() -> list[dict]:
+    return [{"name": s["name"], "desc": s["desc"], "params": s["params"], "icon": s["icon"],
+             "side_effect": s["side_effect"]} for s in SKILLS.values()]

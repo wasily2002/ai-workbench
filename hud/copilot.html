@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 工作台 · 副驾</title>
+<style>
+  :root{
+    --bg:#05080f; --panel:rgba(6,12,24,.92); --line:rgba(96,165,250,.22); --line2:rgba(96,165,250,.12);
+    --txt:#dbeafe; --muted:#8aa0bd; --accent:#2f6bff; --accent2:#1e40af; --ok:#34d399; --warn:#fbbf24; --bad:#f87171;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:"Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
+       font-size:14px;display:flex;flex-direction:column;overflow:hidden}
+  a{color:#93c5fd;text-decoration:none}
+  button{font:inherit;color:var(--txt);background:rgba(47,107,255,.18);border:1px solid var(--line);
+         border-radius:9px;padding:7px 14px;cursor:pointer}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.ghost{background:rgba(15,27,48,.6)}
+  button:disabled{opacity:.5;cursor:default}
+
+  header{height:52px;flex:none;display:flex;align-items:center;gap:14px;padding:0 16px;
+         border-bottom:1px solid var(--line2);background:rgba(4,8,16,.9)}
+  .brand{font-weight:700;letter-spacing:.2px}
+  .brand b{color:#60a5fa}
+  header .sp{flex:1}
+  .badge{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);
+         color:#bfdbfe;background:rgba(30,64,175,.14)}
+  .badge.ok{color:#a7f3d0;border-color:rgba(52,211,153,.45);background:rgba(6,78,59,.32)}
+  .badge.warn{color:#fde68a;border-color:rgba(251,191,36,.4);background:rgba(69,45,5,.3)}
+  nav a{padding:4px 8px;font-size:12.5px;color:var(--muted)}
+  nav a.active{color:#bfdbfe}
+
+  main{flex:1;display:flex;min-height:0}
+  aside{width:264px;flex:none;border-right:1px solid var(--line2);display:flex;flex-direction:column;
+        background:rgba(5,10,20,.6)}
+  aside .top{padding:12px}
+  aside .top button{width:100%}
+  .sessions{flex:1;overflow:auto;padding:0 8px 12px}
+  .sitem{padding:9px 10px;border-radius:9px;cursor:pointer;border:1px solid transparent}
+  .sitem:hover{background:rgba(47,107,255,.1)}
+  .sitem.on{background:rgba(47,107,255,.16);border-color:var(--line)}
+  .sitem b{display:block;font-weight:500;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sitem span{font-size:11px;color:var(--muted)}
+
+  section.chat{flex:1;display:flex;flex-direction:column;min-width:0}
+  .stream{flex:1;overflow:auto;padding:22px 0}
+  .wrap{max-width:820px;margin:0 auto;padding:0 22px}
+  .msg{display:flex;gap:11px;margin-bottom:20px;align-items:flex-start}
+  .msg.user{flex-direction:row-reverse}
+  .ava{width:28px;height:28px;flex:none;border-radius:8px;display:grid;place-items:center;font-size:12px;
+       border:1px solid var(--line);background:rgba(47,107,255,.16);color:#bfdbfe}
+  .msg.user .ava{background:rgba(148,163,184,.14);color:#cbd5e1}
+  .bubble{max-width:86%;padding:12px 14px;border-radius:12px;border:1px solid var(--line2);
+          background:var(--panel);line-height:1.72;white-space:pre-wrap;word-break:break-word}
+  .msg.user .bubble{background:rgba(30,64,175,.2);border-color:var(--line)}
+  .meta{font-size:11px;color:var(--muted);margin-top:8px}
+  .tool{margin-top:10px;border:1px solid var(--line2);border-radius:10px;overflow:hidden;
+         background:rgba(8,16,30,.8);white-space:normal}
+  .tool .th{display:flex;align-items:center;gap:8px;padding:8px 11px;font-size:12px;cursor:pointer;white-space:nowrap}
+  .tool .th .ic{color:#93c5fd}
+  .tool .th .nm{font-weight:600;color:#e0f2fe}
+  .tool .th .ms{margin-left:auto;color:var(--muted)}
+  .tool .th .st{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:#a7f3d0}
+  .tool.fail .th .st{color:#fecaca;border-color:rgba(248,113,113,.45)}
+  .tool .body{padding:0 11px 10px;font-size:12.5px;color:#c7d7ee;display:none;white-space:normal}
+  .tool.open .body{display:block}
+  .kv{display:grid;grid-template-columns:96px max-content;gap:5px 18px;margin-top:8px;white-space:normal}
+  .kv .k{color:var(--muted)}
+  .kv .v{color:#e0f2fe;font-variant-numeric:tabular-nums}
+  .lst{margin-top:8px;display:flex;flex-direction:column;gap:6px;white-space:normal}
+  .li{border:1px solid var(--line2);border-radius:8px;padding:7px 9px;background:rgba(10,18,34,.7)}
+  .li b{font-weight:600;font-size:12.5px;color:#e0f2fe}
+  .li i{display:block;font-style:normal;color:var(--muted);font-size:11.5px;margin-top:2px}
+  .li em{float:right;font-style:normal;font-size:11px;color:#93c5fd}
+
+  .composer{flex:none;border-top:1px solid var(--line2);padding:12px 0 16px;background:rgba(4,8,16,.92)}
+  .box{max-width:820px;margin:0 auto;padding:0 22px}
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:9px}
+  .chip{font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--line2);
+        color:#bfdbfe;background:rgba(30,64,175,.12);cursor:pointer}
+  .chip:hover{border-color:var(--accent)}
+  .inputrow{border:1px solid var(--line);border-radius:12px;background:rgba(8,16,30,.92);padding:9px 10px}
+  textarea{width:100%;min-height:52px;max-height:180px;resize:none;border:0;outline:none;background:transparent;
+           color:var(--txt);font:inherit;line-height:1.6}
+  .actions{display:flex;align-items:center;gap:10px;margin-top:6px}
+  .toggle{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer;user-select:none}
+  .toggle input{accent-color:var(--accent)}
+  .actions .sp{flex:1}
+  .hint{max-width:820px;margin:8px auto 0;padding:0 22px;font-size:11px;color:#5f7794}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">AI 工作台 · <b>副驾</b></div>
+  <span class="badge" id="modelBadge">模型 · 探测中</span>
+  <span class="badge" id="skillBadge">技能 · —</span>
+  <div class="sp"></div>
+  <nav>
+    <a href="/hud/index.html">驾驶舱</a>
+    <a href="/hud/universe3d.html">星图 3D</a>
+    <a href="/hud/universe.html">星图 2D</a>
+    <a href="/hud/world.html">图书馆</a>
+    <a href="/static/app.html">工作台</a>
+    <a href="/hud/copilot.html" class="active">副驾</a>
+  </nav>
+</header>
+
+<main>
+  <aside>
+    <div class="top"><button id="newChat" class="primary">＋ 新对话</button></div>
+    <div class="sessions" id="sessions"></div>
+  </aside>
+
+  <section class="chat">
+    <div class="stream" id="stream"><div class="wrap" id="empty">
+      <div class="msg"><div class="ava">AI</div><div class="bubble">我是这个工作台的副驾。可以直接替你做事：
+查本机文件、看家底、列星体、经纬换算、读算力账本、发布任务单。
+打开下面的「深度思考」，我会调本机的 qwen2.5-1.5b 用自己的话总结工具结果。</div></div>
+    </div></div>
+
+    <div class="composer"><div class="box">
+      <div class="chips" id="chips"></div>
+      <div class="inputrow">
+        <textarea id="input" placeholder="例如：工作台里有什么 / 找 报价 / 定位 22.5431 114.0579 / 算力积分"></textarea>
+        <div class="actions">
+          <label class="toggle"><input type="checkbox" id="deep"> 深度思考（本机模型）</label>
+          <div class="sp"></div>
+          <button id="send" class="primary">发送</button>
+        </div>
+      </div>
+      <div class="hint">Enter 发送 · Shift+Enter 换行 · 工具调用与耗时都会记在会话里，可复盘</div>
+    </div></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const q = new URLSearchParams(location.search);
+  if (q.get('token')) localStorage.setItem('wb_token', q.get('token'));
+  const token = () => localStorage.getItem('wb_token') || '';
+  const hdr = (json) => {
+    const h = {};
+    if (json) h['Content-Type'] = 'application/json';
+    if (token()) h['Authorization'] = 'Bearer ' + token();
+    return h;
+  };
+  const api = async (path, body) => {
+    const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: hdr(!!body),
+                                  body: body ? JSON.stringify(body) : undefined });
+    if (!r.ok) throw new Error(path + ' ' + r.status);
+    return r.json();
+  };
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  let sessionId = null;
+  const stream = $('stream');
+
+  function cardHtml(card) {
+    if (!card) return '';
+    if (card.type === 'kv') {
+      return `<div class="kv">${card.items.map(i =>
+        `<div class="k">${esc(i.k)}</div><div class="v">${esc(i.v)}</div>`).join('')}</div>`;
+    }
+    if (card.type === 'list') {
+      return `<div class="lst">${card.items.map(i =>
+        `<div class="li"><em>${esc(i.tag || '')}</em><b>${esc(i.title)}</b><i>${esc(i.sub || '')}</i></div>`).join('')}</div>`;
+    }
+    return '';
+  }
+
+  function toolHtml(t) {
+    return `<div class="tool${t.ok ? '' : ' fail'}">
+      <div class="th"><span class="ic">◆</span><span class="nm">${esc(t.tool)}</span>
+        <span class="st">${t.ok ? 'ok' : 'failed'}</span><span class="ms">${t.elapsed_ms} ms</span></div>
+      <div class="body">${esc(t.text || '')}${cardHtml(t.card)}</div>
+    </div>`;
+  }
+
+  function addMsg(role, content, meta) {
+    const el = document.createElement('div');
+    el.className = 'msg ' + role;
+    const tools = (meta && meta.tools) || [];
+    el.innerHTML = `<div class="ava">${role === 'user' ? '我' : 'AI'}</div>
+      <div class="bubble">${esc(content)}${tools.map(toolHtml).join('')}${meta && (meta.elapsed_ms != null || meta.model)
+        ? `<div class="meta">${meta.model ? esc(meta.model) + ' · ' : ''}${meta.elapsed_ms ?? 0} ms${meta.degraded ? ' · 模型未加载，已降级为工具摘要' : ''}</div>` : ''}</div>`;
+    stream.appendChild(el);
+    el.querySelectorAll('.tool .th').forEach(h => h.addEventListener('click',
+      () => h.parentElement.classList.toggle('open')));
+    stream.scrollTop = stream.scrollHeight;
+    return el;
+  }
+
+  function renderSessions(list) {
+    $('sessions').innerHTML = list.map(s =>
+      `<div class="sitem${s.id === sessionId ? ' on' : ''}" data-id="${s.id}">
+        <b>${esc(s.title || '新对话')}</b><span>${s.msgs} 条 · ${esc((s.updated_at || '').slice(5, 16))}</span></div>`).join('');
+    $('sessions').querySelectorAll('.sitem').forEach(el =>
+      el.addEventListener('click', () => openSession(Number(el.dataset.id))));
+  }
+
+  async function refreshSessions() {
+    const d = await api('/api/ai/sessions?limit=30');
+    renderSessions(d.sessions || []);
+  }
+
+  async function openSession(id) {
+    sessionId = id;
+    const d = await api('/api/ai/sessions/' + id);
+    stream.innerHTML = '<div class="wrap"></div>';
+    const wrap = stream.firstChild;
+    const target = stream;
+    for (const m of d.messages || []) {
+      const el = document.createElement('div');
+      el.className = 'msg ' + m.role;
+      const tools = (m.meta && m.meta.tools) || [];
+      el.innerHTML = `<div class="ava">${m.role === 'user' ? '我' : 'AI'}</div>
+        <div class="bubble">${esc(m.content)}${tools.map(toolHtml).join('')}${m.meta && m.meta.elapsed_ms != null
+          ? `<div class="meta">${m.meta.model ? esc(m.meta.model) + ' · ' : ''}${m.meta.elapsed_ms} ms</div>` : ''}</div>`;
+      wrap.appendChild(el);
+      el.querySelectorAll('.tool .th').forEach(h => h.addEventListener('click',
+        () => h.parentElement.classList.toggle('open')));
+    }
+    target.scrollTop = target.scrollHeight;
+    await refreshSessions();
+  }
+
+  async function newSession() {
+    const s = await api('/api/ai/sessions', {});
+    sessionId = s.id;
+    stream.innerHTML = '';
+    await refreshSessions();
+    $('input').focus();
+  }
+
+  async function send() {
+    const text = $('input').value.trim();
+    if (!text) return;
+    if (!sessionId) { const s = await api('/api/ai/sessions', {}); sessionId = s.id; }
+    $('input').value = '';
+    $('send').disabled = true;
+    const empty = $('empty'); if (empty && empty.parentElement) stream.innerHTML = '';
+    addMsg('user', text);
+    const t0 = performance.now();
+    const wait = addMsg('assistant', '正在执行…');
+    try {
+      const d = await api(`/api/ai/sessions/${sessionId}/messages`, { text, deep: $('deep').checked });
+      wait.remove();
+      addMsg('assistant', d.reply.content, d.reply.meta);
+    } catch (e) {
+      wait.remove();
+      addMsg('assistant', '调用失败：' + e.message + '（引擎可能在重启）');
+    } finally {
+      $('send').disabled = false;
+      $('input').focus();
+      refreshSessions().catch(() => {});
+      loadRuntime().catch(() => {});
+    }
+  }
+
+  async function loadRuntime() {
+    try {
+      const st = await api('/api/ai/runtime');
+      const b = $('modelBadge');
+      if (st.model) {
+        b.textContent = `${st.model.replace('.gguf', '')} · ${st.loaded ? '已加载' : '待加载'} · ${st.runtime}`;
+        b.className = 'badge ' + (st.runtime === 'missing' ? 'warn' : 'ok');
+      } else {
+        b.textContent = '本机模型 · 未找到';
+        b.className = 'badge warn';
+      }
+    } catch (_) { $('modelBadge').textContent = '模型 · 引擎离线'; }
+  }
+
+  async function loadSkills() {
+    const d = await api('/api/ai/skills');
+    $('skillBadge').textContent = `技能 · ${d.count}`;
+    const preset = ['工作台里有什么', '算力积分', '任务板还有几块', '有哪些世界', '定位 22.5431 114.0579'];
+    $('chips').innerHTML = preset.map(p => `<span class="chip">${esc(p)}</span>`).join('');
+    $('chips').querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+      $('input').value = c.textContent; $('input').focus();
+    }));
+  }
+
+  $('send').addEventListener('click', send);
+  $('newChat').addEventListener('click', newSession);
+  $('input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+  });
+
+  (async () => {
+    loadRuntime().catch(() => {});
+    loadSkills().catch(() => {});
+    try {
+      const d = await api('/api/ai/sessions?limit=1');
+      if (d.sessions && d.sessions.length) await openSession(d.sessions[0].id);
+      else await newSession();
+    } catch (e) { /* 引擎离线时页面仍可用，只是发不出 */ }
+    $('input').focus();
+  })();
+})();
+</script>
+</body>
+</html>

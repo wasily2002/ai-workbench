@@ -914,3 +914,13 @@ node $env:TEMP\uni_shot2.mjs "http://127.0.0.1:8010/hud/universe3d.html?token=<t
 ```
 
 `uni_diag.js` 把飞船移到默认星球前方并摆正机位；脚本会打印 `EVAL:` 与页面 console 异常，异常为空才算通过。
+
+## 第二十三轮：AI 副驾（2026-12-21）
+
+星图多了一个说话入口：`/hud/copilot.html`。它不是聊天框——每句话先被规划成一个技能动作
+（查工作台概览、FTS 检索文件、经纬定位、查/发算力任务单），动作落 `ai_actions` 表，
+再由本机 `qwen2.5-1.5b-instruct-q4_k_m.gguf`（`llama-cpp-python`，CPU）把工具结果改写成回答；
+没有模型时自动降级为技能模板。详见 `docs/AI_COPILOT.md`，截图 `docs/screenshots/copilot-chat.png`。
+
+星图右上导航条新增 `副驾` 入口，与 `驾驶舱 / 星图3D / 星图2D / 图书馆 / 工作台` 并列。
+
