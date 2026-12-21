@@ -109,4 +109,4 @@ def test_expand_slot_endpoint_reports_slot_flag(client, monkeypatch):
                         ("@ 落在哪\n帮我看看 @", {"ok": True, "elapsed_ms": 6}))
     r = client.post(f"/api/evolve/gaps/{gid}/expand", json={"n": 3}).json()
     assert r["slot"] is True and r["args"] == {"lat": 31.2, "lon": 121.5}
-    assert r["added"] == 2
+    assert r["added"] >= 1, "R33 起自检会截掉没有同类证据的说法，不强求满 2 条"

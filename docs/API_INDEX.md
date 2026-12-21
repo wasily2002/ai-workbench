@@ -169,4 +169,7 @@ R31 补充：
 | POST | /api/evolve/miss | {text, guess_tool?, score?} 手工记一条缺口（同一句只累计 n） |
 | POST | /api/evolve/gaps/{id}/expand | {tool?, n=3, apply=true} 先槽位化扩写（`slot:true`，参数随路由存下），失败退回纯文本并沿用原句参数（`degraded:true`）；返回 texts/added/slot/degraded/args/passes/ms |
 | POST | /api/evolve/gaps/{id}/dismiss | 丢弃这条缺口 |
+| GET | /api/evolve/gaps/{id}/triage | R33：判定该缺口是「该扩写(tool)」还是「该问人(ask)」，ask 带候选与问句 |
+| POST | /api/evolve/gaps/{id}/assign | R33：{tool} 把缺口钉到用户选定的技能，triage 转 tool |
+| POST | /api/evolve/gaps/{id}/expand | R33：自检全拒时返回 200 + ok:false + dropped[{text,score,best,why}]，缺口退回 ask |
 

@@ -141,8 +141,10 @@ def rebuild_routes() -> dict:
         for k, v in best.items():
             if v["hits"] < MIN_ROUTE_HITS:
                 continue
-            src = "demo" if v["sources"] == {"demo"} else (
-                "seed" if "demo" not in v["sources"] and "run" not in v["sources"] else "run")
+            srcs = v["sources"]
+            # 演示样本只在自己人里算 demo；出厂短语算 seed；其余（run/chat/expand）都是真样本。
+            # R33 修过一次：expand 之前被错误地归成 seed，导致"扩出来的说法"和"出厂短语"混成一锅。
+            src = "demo" if srcs == {"demo"} else ("seed" if srcs == {"seed"} else "run")
             conn.execute(
                 "INSERT INTO learned_routes(text_key, sample_text, tool, args_json, hits, weight, "
                 "source, updated_at) VALUES (?,?,?,?,?,?,?,?)",
@@ -893,19 +895,30 @@ def expand_slot(text: str, tool: str, n: int = 3) -> dict:
 
 def record_miss(text: str, guess_tool: str | None = None, score: float | None = None,
                 source: str = "chat") -> int:
-    """一句话没被任何规划器接住：进缺口清单。同一句话重复撞见只累计次数。"""
+    """一句话没被任何规划器接住：进缺口清单。同一句话重复撞见只累计次数。
+
+    R33 起顺手分级：库里没有同类说法就标成 ask（该问人归哪个技能），
+    别硬猜一个技能再对着它扩写——那是以模型的想象力给错数据扩量。
+    """
     t = (text or "").strip()
     if not t:
         return 0
     key = normalize(t)
+    tr = triage_text(t, guess_tool)
+    tool = guess_tool or tr.get("tool")
     with get_conn() as conn:
         cur = conn.execute(
-            "INSERT INTO evolve_gaps(text, text_key, guess_tool, score, source, created_at, updated_at) "
-            "VALUES (?,?,?,?,?,?,?) ON CONFLICT(text_key) DO UPDATE SET "
+            "INSERT INTO evolve_gaps(text, text_key, guess_tool, score, source, triage, "
+            "candidates_json, question, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(text_key) DO UPDATE SET "
             "n=evolve_gaps.n+1, updated_at=excluded.updated_at, "
             "score=COALESCE(excluded.score, evolve_gaps.score), "
-            "guess_tool=COALESCE(excluded.guess_tool, evolve_gaps.guess_tool)",
-            (t[:400], key, guess_tool, score, source, _now(), _now()))
+            "guess_tool=COALESCE(evolve_gaps.guess_tool, excluded.guess_tool), "
+            "triage=excluded.triage, candidates_json=excluded.candidates_json, "
+            "question=excluded.question",
+            (t[:400], key, tool, score, source, tr["triage"],
+             json.dumps(tr.get("candidates") or [], ensure_ascii=False), tr.get("question"),
+             _now(), _now()))
         gid = cur.lastrowid
         if not gid:
             row = conn.execute("SELECT id FROM evolve_gaps WHERE text_key=?", (key,)).fetchone()
@@ -918,9 +931,31 @@ def gaps(limit: int = 100, status: str = "open") -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM evolve_gaps WHERE status=? ORDER BY n DESC, id DESC LIMIT ?",
                             (status, limit)).fetchall()
+    keys = rows[0].keys() if rows else []
     return [{"id": r["id"], "text": r["text"], "guess_tool": r["guess_tool"], "score": r["score"],
              "n": r["n"], "source": r["source"], "status": r["status"],
+             "triage": (r["triage"] if "triage" in keys else "tool"),
+             "candidates": json.loads((r["candidates_json"] if "candidates_json" in keys else None) or "[]"),
+             "question": (r["question"] if "question" in keys else None),
              "expanded": json.loads(r["expanded_json"] or "[]"), "at": r["created_at"]} for r in rows]
+
+
+def assign_gap(gid: int, tool: str) -> dict:
+    """用户从候选里点了"就是它"：把缺口钉到这个技能上，triage 变 tool，可以扩写了。"""
+    if not tool:
+        return {"ok": False, "error": "need_tool"}
+    tr = triage_text(_gap_text(gid) or "", tool)
+    with get_conn() as conn:
+        conn.execute("UPDATE evolve_gaps SET guess_tool=?, triage='tool', question=NULL, updated_at=? "
+                     "WHERE id=?", (tool, _now(), gid))
+        conn.commit()
+    return {"ok": True, "id": gid, "tool": tool, "candidates": tr.get("candidates") or []}
+
+
+def _gap_text(gid: int) -> str | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT text FROM evolve_gaps WHERE id=?", (gid,)).fetchone()
+    return row["text"] if row else None
 
 
 def dismiss_gap(gid: int) -> dict:
@@ -928,6 +963,140 @@ def dismiss_gap(gid: int) -> dict:
         conn.execute("UPDATE evolve_gaps SET status='dismissed', updated_at=? WHERE id=?", (_now(), gid))
         conn.commit()
     return {"ok": True, "id": gid}
+
+
+# ---------------- 缺口分级 + 扩写自检（R33） ----------------
+# 两个都是"闸门"，目的只有一个：别拿模型的想象力给错数据扩量。
+# ① 分级：库里根本没有这句话的同类说法时，先问清是哪个技能，别硬猜一个再扩写；
+# ② 自检：扩出来的说法必须"最像自己的技能"，像别人的就丢掉。
+
+ASK_FLOOR = 0.25      # 最强候选都低于这个分：这句子库里真的没有同类说法，该问人
+SELF_MARGIN = 0.10    # 别的技能领先这么多才算"更像别人"；差一点点的算平手，宁可留着
+
+# 字面相似度有个死穴：`这栋楼有多少层` 会被 `我手上现在有多少文件多少世界` 抢走（"有多少"三个字）。
+# 所以补一张"这些词只可能属于这个技能"的表，命中一次加 0.15、最多加 0.30。
+# 这不是规则规划器——它只在分级和自检里当偏置，真正的规划仍然走规则/路由/向量。
+TOOL_HINTS: dict[str, tuple[str, ...]] = {
+    "room.list": ("楼", "层", "屋子", "房间", "几间"),
+    "room.route": ("走", "带我去", "导航", "会议室", "怎么去", "路线"),
+    "files.search": ("搜", "找", "在哪", "文件", "文档", "报价", "合同", "发票"),
+    "file.read": ("读", "念", "打开", "看一下"),
+    "file.write": ("写", "记进", "保存", "改一下"),
+    "world.list": ("星球", "世界库", "宇宙", "哪些地方"),
+    "world.locate": ("坐标", "经纬", "定位", "换算"),
+    "compute.stats": ("算力", "积分", "账本", "挣"),
+    "compute.publish": ("外包", "任务单", "发个", "瓦片", "派出去"),
+    "compute.board": ("任务板", "没人接", "挂着", "待领"),
+    "arm.pick": ("机械臂", "夹", "抓", "捏", "搬", "零件", "物块"),
+    "time.now": ("几点", "时间", "周几", "日期", "钟点"),
+    "workspace.overview": ("工作台", "概览", "总览", "资产", "多少文件"),
+}
+
+
+def _hint_bonus(text: str, tool: str) -> float:
+    hits = sum(1 for h in TOOL_HINTS.get(tool, ()) if h in text)
+    return min(0.30, 0.15 * hits)
+
+
+def tool_label(tool: str) -> str:
+    """技能的一句话说明，用来拼"你是想……还是……"的问句。"""
+    try:
+        from app import ai_copilot
+        d = (ai_copilot.SKILLS.get(tool) or {}).get("desc") or ""
+    except Exception:
+        d = ""
+    return d.split("（")[0].split("：")[0][:16] or tool
+
+
+def _lex(a: str, b: str) -> float:
+    """字面相似度：二元组余弦/骰子取大，再兜一层"汉字单字重合"。
+
+    单字这层是必须的：中文短句经常整句没有一个共同二元组（`这栋楼有多少层` vs `楼里都有哪些屋子`），
+    只数二元组会把明明同一个技能的话判成路人。数字不参与单字层，否则坐标会冒充语义。
+    """
+    # 先把数字整段剔掉：坐标里的 `0 0 0.2` 会让两句毫不相干的话因为"都是数字"显得像
+    # （实测 `握紧那个零件 0.6 …` 会被 `发个瓦片任务 100 200` 拉到 0.456）。字才是语义。
+    a = re.sub(r"[0-9.]+", " ", a)
+    b = re.sub(r"[0-9.]+", " ", b)
+    A, B = bigrams(a), bigrams(b)
+    best = max(_cos(A, B), _dice(A, B))
+    ca = {ch for ch in a if "\u4e00" <= ch <= "\u9fff"}
+    cb = {ch for ch in b if "\u4e00" <= ch <= "\u9fff"}
+    if ca and cb:
+        best = max(best, 0.8 * len(ca & cb) / len(ca | cb))
+    return best
+
+
+def _tool_scores(text: str, pool: list[dict] | None = None) -> list[dict]:
+    """这句话对每个技能的最高分 = 字面相似 + 该技能的词表偏置。
+
+    纯字面/词表是刻意的：分级发生在"库里没有这句话"的时候，索引本身就是空的，
+    再借向量只会把同一个空洞放大；而且两级闸门都要能在没有模型时复现。
+    """
+    pool = pool if pool is not None else routes(500)
+    best: dict[str, float] = {}
+    for r in pool:
+        if normalize(r["text"]) == normalize(text):
+            continue
+        s = _lex(text, r["text"])
+        if s > best.get(r["tool"], 0.0):
+            best[r["tool"]] = s
+    for tool in set(list(best) + list(TOOL_HINTS)):
+        b = _hint_bonus(text, tool)
+        if b:
+            best[tool] = min(1.0, best.get(tool, 0.0) + b)
+    out = [{"tool": t, "label": tool_label(t), "score": round(s, 4)} for t, s in best.items()]
+    out.sort(key=lambda x: -x["score"])
+    return out
+
+
+def triage_text(text: str, guess_tool: str | None = None) -> dict:
+    """该直接扩写（tool），还是先问用户归哪个技能（ask）。"""
+    sc = _tool_scores(text)
+    top = sc[0] if sc else None
+    guess = next((x for x in sc if x["tool"] == guess_tool), None) if guess_tool else None
+    cands = sc[:3]
+    if guess and guess["score"] >= ASK_FLOOR:
+        return {"triage": "tool", "tool": guess_tool, "candidates": cands,
+                "question": None, "why": "候选技能有同类说法"}
+    if top and top["score"] >= ASK_FLOOR:
+        return {"triage": "tool", "tool": top["tool"], "candidates": cands,
+                "question": None, "why": "最像的技能够得着"}
+    q = None
+    if len(cands) >= 2:
+        q = f"「{text[:24]}」这句我不确定归哪个技能——你是想「{cands[0]['label']}」还是「{cands[1]['label']}」？"
+    elif len(cands) == 1:
+        q = f"「{text[:24]}」这句是要「{cands[0]['label']}」吗？"
+    else:
+        q = f"「{text[:24]}」这句我完全没见过同类说法，能说清你要哪个技能吗？"
+    return {"triage": "ask", "tool": None, "candidates": cands, "question": q,
+            "why": "库里没有同类说法"}
+
+
+def selfcheck(texts: list[str], tool: str, pool: list[dict] | None = None) -> dict:
+    """扩出来的说法先过一遍自检：是不是最像自己的技能。
+
+    只看"更像谁"，不设绝对分——出厂短语本身分数就低（0.11–0.43），拿绝对阈会把
+    真短语一起砍掉。判据三条：自己的分够一点（≥0.05）、不比别人低（差 >0.02 才算更像别人）、
+    且不是空话。被丢掉的连分数一起返回，页面要能解释"为什么没进库"。
+    """
+    pool = pool if pool is not None else routes(500)
+    kept, dropped = [], []
+    for t in texts:
+        sc = _tool_scores(t, pool)
+        mine = next((x["score"] for x in sc if x["tool"] == tool), 0.0)
+        other = max([x["score"] for x in sc if x["tool"] != tool], default=0.0)
+        best = sc[0] if sc else None
+        if mine < 0.05 and other < 0.05:
+            dropped.append({"text": t, "score": mine, "best": best and best["tool"],
+                            "why": "没有同类证据"})
+        elif other - mine > SELF_MARGIN:
+            dropped.append({"text": t, "score": mine, "best": best and best["tool"],
+                            "why": f"更像 {best['tool']}" if best else "更像别的技能"})
+        else:
+            kept.append({"text": t, "score": round(mine, 4)})
+    return {"kept": kept, "dropped": dropped,
+            "ok": bool(kept), "tool": tool}
 
 
 _EXPAND_SYS = ("你是语料扩写器。任务：给定一个技能和用户原句，写出同一批用户可能说的、意思相近的其他说法。\n"
@@ -1005,7 +1174,8 @@ def expand_gap(gid: int, tool: str | None = None, n: int = 3, apply: bool = True
         return {"ok": False, "error": "gap_not_found"}
     tool = tool or row["guess_tool"]
     if not tool:
-        return {"ok": False, "error": "need_tool", "hint": "这条缺口没有候选技能，得先指定一个"}
+        return {"ok": False, "error": "need_tool", "hint": "这条缺口没有候选技能，得先指定一个",
+                "question": (row["question"] if "question" in row.keys() else None)}
     info = slotify(row["text"], tool)
     r = expand_slot(row["text"], tool, n)
     if not r.get("texts"):
@@ -1017,6 +1187,18 @@ def expand_gap(gid: int, tool: str | None = None, n: int = 3, apply: bool = True
             r["degraded"] = True
     if not r.get("texts"):
         return {"ok": False, "error": r.get("error") or "no_texts", "gap": gid, "tool": tool}
+    # 自检：只放行"最像自己技能"的说法。被丢掉的不入库，但要把理由带回去。
+    chk = selfcheck(r["texts"], tool)
+    by_text = {x["text"]: x for x in chk["kept"]}
+    r["texts"] = [t for t in r["texts"] if t in by_text]
+    if r.get("calls"):
+        r["calls"] = [c for c in r["calls"] if c["text"] in by_text]
+    if not r["texts"]:
+        with get_conn() as conn:
+            conn.execute("UPDATE evolve_gaps SET triage='ask', updated_at=? WHERE id=?", (_now(), gid))
+            conn.commit()
+        return {"ok": False, "error": "selfcheck_rejected", "gap": gid, "tool": tool,
+                "dropped": chk["dropped"], "question": None}
     added = 0
     if apply:
         pairs = r.get("calls") or [{"text": t, "args": None} for t in r["texts"]]
@@ -1029,7 +1211,8 @@ def expand_gap(gid: int, tool: str | None = None, n: int = 3, apply: bool = True
             conn.commit()
     return {"ok": True, "gap": gid, "tool": tool, "texts": r["texts"], "added": added,
             "slot": bool(r.get("slot")), "degraded": bool(r.get("degraded")),
-            "args": r.get("args"), "ms": r.get("ms"), "applied": bool(apply)}
+            "args": r.get("args"), "ms": r.get("ms"), "applied": bool(apply),
+            "kept": chk["kept"], "dropped": chk["dropped"]}
 
 
 # ---------------- 数据集导出（给将来的 LoRA 用） ----------------

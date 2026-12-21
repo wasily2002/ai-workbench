@@ -34,6 +34,10 @@ class ExpandBody(BaseModel):
     apply: bool = True
 
 
+class AssignBody(BaseModel):
+    tool: str
+
+
 @router.get("/stats")
 def get_stats():
     return evolve.stats()
@@ -101,7 +105,7 @@ def post_miss(b: MissBody):
 def post_expand(gid: int, b: ExpandBody):
     """让本机模型给这条缺口写同义说法，默认直接入库成路由。"""
     r = evolve.expand_gap(gid, b.tool, max(1, min(6, b.n)), b.apply)
-    if not r.get("ok"):
+    if not r.get("ok") and r.get("error") != "selfcheck_rejected":
         code = 404 if r.get("error") == "gap_not_found" else 400
         raise HTTPException(code, r.get("error") or "expand_failed")
     return r
@@ -110,6 +114,26 @@ def post_expand(gid: int, b: ExpandBody):
 @router.post("/gaps/{gid}/dismiss")
 def post_dismiss(gid: int):
     return evolve.dismiss_gap(gid)
+
+
+@router.get("/gaps/{gid}/triage")
+def get_triage(gid: int):
+    """R33：这条缺口该直接扩写，还是先问人归哪个技能。"""
+    t = evolve._gap_text(gid)
+    if t is None:
+        raise HTTPException(404, "gap_not_found")
+    return {"ok": True, "id": gid, "text": t, **evolve.triage_text(t)}
+
+
+@router.post("/gaps/{gid}/assign")
+def post_assign(gid: int, b: AssignBody):
+    """用户在候选里点了"就是它"：钉住技能，之后才能扩写。"""
+    if evolve._gap_text(gid) is None:
+        raise HTTPException(404, "gap_not_found")
+    r = evolve.assign_gap(gid, b.tool)
+    if not r.get("ok"):
+        raise HTTPException(400, r.get("error") or "assign_failed")
+    return r
 
 
 @router.post("/calibrate")

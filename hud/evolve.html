@@ -49,6 +49,12 @@
   a.dl{color:#8fb8ff;text-decoration:none;font-size:12px}
   .route i.args{font-style:normal;color:#6f8bb0;font-family:"Cascadia Mono",Consolas,monospace;
     font-size:10.5px;margin-left:6px}
+  .route b.tag{font-weight:400;font-size:10.5px;padding:1px 6px;border-radius:9px;margin-left:8px}
+  .route b.tag.ask{background:rgba(255,176,32,.16);color:#ffb020}
+  .route b.tag.ok{background:rgba(47,107,255,.16);color:#7aa2ff}
+  .ask{font-size:12px;color:#8fa6c4;margin:2px 0 8px 34px}
+  .ask button.mini.pick{margin-right:6px}
+  .ask button.mini.pick em{font-style:normal;color:#6f8bb0}
   button.mini{background:#122238;border:1px solid #1d3552;color:#9db8dc;border-radius:5px;
     font-size:11px;padding:1px 8px;cursor:pointer}
   button.mini:hover{border-color:#2f6bff;color:#cfe2ff}
@@ -118,7 +124,11 @@
       <b>R32 起带参数的说法走"槽位化"扩写</b>：先把句子里的坐标/路径抠成一个 <span class="mono">@</span>，
       模型只改说法、@ 原位保留，填回去时把参数一起存进路由——所以
       <span class="mono">arm.pick</span>「挪一下 0.35 0 0.02 0.15 0.25 0.02」这种句子扩出来能直接执行，
-      不再是把数字丢掉的一堆废话。
+      不再是把数字丢掉的一堆废话。<br>
+      <b>R33 加了两个闸门</b>：①<b>分级</b>——库里根本没有同类说法时，缺口标成<span class="mono">待确认</span>，
+      把候选技能摆出来让你点，别让模型对着猜错的技能扩写；②<b>自检</b>——扩出来的每一条都要过一遍
+      "是不是最像自己的技能"，更像别人的、或者完全没证据的直接丢掉，并写明理由。
+      宁可留一条缺口等人一句话，也不拿模型的想象力给错数据扩量。
     </p>
     <div id="gaps" class="note">读缺口…</div>
   </section>
@@ -223,13 +233,24 @@
       const d = await api('/api/evolve/gaps?limit=20');
       $('gapBadge').textContent = `缺口 ${d.gaps.length}`;
       if (!d.gaps.length) { $('gaps').textContent = '没有待处理的缺口。副驾遇到听不懂的话会自动堆到这里。'; return; }
-      $('gaps').innerHTML = d.gaps.map(g => `
+      const ask = d.gaps.filter(g => g.triage === 'ask').length;
+      $('gapBadge').textContent = `缺口 ${d.gaps.length}` + (ask ? ` · 待确认 ${ask}` : '');
+      $('gaps').innerHTML = d.gaps.map(g => {
+        const isAsk = g.triage === 'ask';
+        const chips = isAsk && (g.candidates || []).length
+          ? `<div class="ask">先确认归哪个技能：${g.candidates.map(c =>
+              `<button class="mini pick" data-assign="${g.id}" data-tool="${c.tool}"
+                 title="${c.label} · ${c.score}">${c.tool} <em>${c.score}</em></button>`).join(' ')}</div>`
+          : '';
+        return `
         <div class="route" data-gap="${g.id}">
-          <code>${g.guess_tool || '?'}</code>
-          <span>${g.text}<em style="margin-left:8px">×${g.n}</em></span>
-          <button class="mini" data-exp="${g.id}" data-tool="${g.guess_tool || ''}">扩写</button>
+          <code>${g.guess_tool || (isAsk ? '?' : '?')}</code>
+          <span>${g.text}<em style="margin-left:8px">×${g.n}</em>
+            <b class="tag ${isAsk ? 'ask' : 'ok'}">${isAsk ? '待确认' : '可扩写'}</b></span>
+          ${isAsk ? '' : `<button class="mini" data-exp="${g.id}" data-tool="${g.guess_tool || ''}">扩写</button>`}
           <button class="mini" data-dismiss="${g.id}">忽略</button>
-        </div>`).join('');
+        </div>${chips}${isAsk && !(g.candidates || []).length ? `<div class="ask">${g.question || '这句话我不知道归哪个技能。'}</div>` : ''}`;
+      }).join('');
       $('gaps').querySelectorAll('[data-exp]').forEach(btn => {
         btn.onclick = async () => {
           btn.disabled = true; btn.textContent = '扩写中…';
@@ -237,14 +258,35 @@
             const r = await api('/api/evolve/gaps/' + btn.dataset.exp + '/expand',
                                 { tool: btn.dataset.tool || null, n: 3 });
             await gaps(); await stats(); await routes();
+            if (r.ok === false) {
+              const why = (r.dropped || []).map(x => `「${x.text}」${x.why}`).join('；');
+              $('verdict').textContent = `自检全拒（${why || r.error}）——一条都没进库，` +
+                `这条缺口退回「待确认」，等你说清归哪个技能。`;
+              return;
+            }
             const how = r.slot ? '槽位化（参数随路由存下）'
               : (r.degraded ? '纯文本扩写（参数沿用原句）' : '纯文本扩写');
+            const rej = (r.dropped || []).length
+              ? `；自检拒了 ${r.dropped.length} 条（${r.dropped.map(x => `「${x.text}」${x.why}`).join('；')}）`
+              : '；自检全过';
             $('verdict').textContent = `${how}扩写「${r.tool}」：新增 ${r.added} 条路由` +
               `（${(r.texts || []).join(' / ')}）` + (r.args ? `，args=${JSON.stringify(r.args)}` : '') +
-              `，耗时 ${r.ms || '—'} ms。`;
+              `，耗时 ${r.ms || '—'} ms` + rej + `。`;
           } catch (e) {
             $('verdict').textContent = '扩写失败：' + e.message + '（缺口保留，等模型能写再试）';
             btn.disabled = false; btn.textContent = '扩写';
+          }
+        };
+      });
+      $('gaps').querySelectorAll('[data-assign]').forEach(btn => {
+        btn.onclick = async () => {
+          btn.disabled = true; btn.textContent = '记下…';
+          try {
+            await api('/api/evolve/gaps/' + btn.dataset.assign + '/assign', { tool: btn.dataset.tool });
+            await gaps();
+            $('verdict').textContent = `已把这条缺口钉到「${btn.dataset.tool}」，现在可以扩写了。`;
+          } catch (e) {
+            btn.disabled = false; $('verdict').textContent = '指定失败：' + e.message;
           }
         };
       });
