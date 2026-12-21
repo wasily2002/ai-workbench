@@ -1784,6 +1784,11 @@
       if (e.code === 'KeyF' && surface.mode === 'ground') { toggleDrive(); e.preventDefault(); return; }
       if (e.code === 'KeyC' && surface.driving) { cycleCamMode(); e.preventDefault(); return; }
       if (e.code === 'KeyE' && surface.mode === 'ground') { scanForward(); e.preventDefault(); return; }
+      if (e.code === 'KeyG' && surface.mode === 'ground' && surface.geo) {
+        const g = localToGeo(surface.px, surface.pz);
+        toast(`当前位置 ${fmtGeo(g)} · ${surface.geo.name}`);
+        e.preventDefault(); return;
+      }
       if (e.code === 'KeyT' && surface.mode === 'ground') {
         const q = surface.quest || (surface.quest = { idx: 0, t0: performance.now(), done: [], total: 0 });
         q.idx = (q.idx + 1) % (QUEST_LIST.length + 1);
@@ -2398,12 +2403,44 @@
     return mesh;
   }
 
+  // ---------- 真实经纬锚点 ----------
+  // 地表是程序生成的城市，但「站的地方」可以是真实地球坐标：把城市中心钉到某个真实
+  // 经纬度，之后所有移动都能换算回度分秒。地球量级的星体默认落在惠州，其它星体不锚定。
+  const EARTH_ANCHORS = [
+    { name: '惠州', lat: 23.1115, lon: 114.4152 },
+    { name: '深圳', lat: 22.5431, lon: 114.0579 },
+  ];
+  function earthAnchor(t, R) {
+    const km = (t && t.radiusKm) || 0;
+    if (km < 5000) return null;                      // 非地球量级：不假装是地球上的某个点
+    const a = EARTH_ANCHORS[0];
+    // 小范围等距圆柱近似：1° 纬度 = 2πR/360，1° 经度按 cos(lat) 收缩
+    const mPerLat = 2 * Math.PI * R / 360;
+    const mPerLon = mPerLat * Math.cos(a.lat * Math.PI / 180);
+    return { name: a.name, lat: a.lat, lon: a.lon, mPerLat, mPerLon };
+  }
+  function geoToLocal(lat, lon) {
+    const g = surface.geo;
+    if (!g) return null;
+    return { x: (lon - g.lon) * g.mPerLon, z: -(lat - g.lat) * g.mPerLat };
+  }
+  function localToGeo(x, z) {
+    const g = surface.geo;
+    if (!g) return null;
+    return { lat: g.lat - z / g.mPerLat, lon: g.lon + x / g.mPerLon };
+  }
+  const fmtGeo = (p) => `${Math.abs(p.lat).toFixed(4)}°${p.lat >= 0 ? 'N' : 'S'} ${Math.abs(p.lon).toFixed(4)}°${p.lon >= 0 ? 'E' : 'W'}`;
+
   function buildCity(tier, kind, look, group) {
     const buildings = [];
     if (!look.city) return buildings;
     // 街道用真实几何（三个人行/路面/中线 InstancedMesh），不用 alpha 贴图：
     // 远处不会因为 mipmap 与 alphaTest 把整条街吃掉，也不需要额外贴图显存。
-    const N = 21, L = 2400;
+    const half = Math.ceil(surface.cityR / CITY_ROAD_STEP) * CITY_ROAD_STEP;
+    const N = Math.floor(half / CITY_ROAD_STEP) * 2 + 1;
+    // 楼栋预算跟着城市面积走（面积 ∝ K²，但面上铺太满会掉帧，取 K^1.3 折中，封顶 1400）
+    const nB = Math.min(Math.round(tier.buildings * Math.pow(surface.cityScale, 1.3)), 1400);
+    const L = half * 2 + 480;
     const mkRoad = (color, y, count, rough, recvShadow) => {
       const geo = new THREE.PlaneGeometry(1, 1);
       geo.rotateX(-Math.PI / 2);
@@ -2444,16 +2481,17 @@
     const bodyGeo = new THREE.BoxGeometry(1, 1, 1);
     const bodyMat = new THREE.MeshStandardMaterial({ map: wTex, emissiveMap: wTex, emissive: 0x1c1810,
                                                      emissiveIntensity: 0.30, roughness: 0.8, metalness: 0.08 });
-    const inst = new THREE.InstancedMesh(bodyGeo, bodyMat, tier.buildings);
+    const inst = new THREE.InstancedMesh(bodyGeo, bodyMat, nB);
     inst.frustumCulled = false;
     // 屋顶薄板：盖住带窗贴图的箱体顶面
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x3d434c, roughness: 0.92, metalness: 0.05 });
-    const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), roofMat, tier.buildings);
+    const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), roofMat, nB);
     roofs.frustumCulled = false;
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const cells = [];
-    for (let gx = -4; gx <= 4; gx++) for (let gz = -4; gz <= 4; gz++) {
+    const CELL_N = Math.ceil(surface.cityR / CITY_ROAD_STEP);
+    for (let gx = -CELL_N; gx <= CELL_N; gx++) for (let gz = -CELL_N; gz <= CELL_N; gz++) {
       // 格心放在道路网格的“街区”中央（道路在 120 的整数倍处）
       const cx = gx * CITY_ROAD_STEP + CITY_ROAD_STEP * 0.5;
       const cz = gz * CITY_ROAD_STEP + CITY_ROAD_STEP * 0.5;
@@ -2473,7 +2511,7 @@
       [spots[i], spots[j]] = [spots[j], spots[i]];
     }
     for (const [sx0, sz0] of spots) {
-      if (bi >= tier.buildings) break;
+      if (bi >= nB) break;
       const hw = 4.5 + srnd() * 3.5, hd = 4.5 + srnd() * 3.5;
       // 中心区更高（CBD），外圈矮一些
       const dense = clamp(1 - Math.hypot(sx0, sz0) / surface.cityR, 0, 1);
@@ -2560,7 +2598,7 @@
       group.add(trees);
     }
     // 停放车辆（给街道一点“活着”的城市感）
-    const carN = Math.round(tier.buildings * 0.22);
+    const carN = Math.round(nB * 0.22);
     if (carN > 0) {
       const carGeo = new THREE.BoxGeometry(1.9, 1.35, 4.4);
       const carMat = new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.35 });
@@ -2635,7 +2673,8 @@
 
   // 车流：沿道路格网循环行驶的实例化车体（只有车身 + 车顶，够看且省算力）
   function buildTraffic(tier, group) {
-    const n = { low: 14, mid: 32, high: 54 }[tier.key] || 14;
+    // 车流密度跟着城市面积走：4× 街区的城市不能还是 54 辆车
+    const n = Math.round(({ low: 14, mid: 32, high: 54 }[tier.key] || 14) * Math.pow(surface.cityScale, 1.5));
     const bodyGeo = new THREE.BoxGeometry(1.9, 0.8, 4.4);
     const topGeo = new THREE.BoxGeometry(1.6, 0.55, 2.1);
     const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.4 });
@@ -2645,7 +2684,10 @@
     body.frustumCulled = false; top.frustumCulled = false;
     const palette = [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x1f2937, 0xb98a2a, 0x2f7d5a];
     const col = new THREE.Color();
-    const roads = [-3, -2, -1, 0, 1, 2, 3];
+    // 车道铺满整个城区：城市放大到 1.7× 时，车不能还只在 ±360 m 里打转
+    const RN = Math.max(3, Math.round(surface.cityR / CITY_ROAD_STEP) - 1);
+    const roads = [];
+    for (let i = -RN; i <= RN; i++) roads.push(i);
     surface.traffic = [];
     for (let i = 0; i < n; i++) {
       const alongZ = srnd() < 0.5;
@@ -2666,6 +2708,40 @@
     surface.trafficBody = body; surface.trafficTop = top;
   }
 
+  // ---------- 信号灯：真的转色，车真的停 ----------
+  // 26 s 一个周期：Z 向绿 11 s → 黄 2 s → X 向绿 11 s → 黄 2 s。
+  // 同一个路口的灯色由 (i + j) % 2 决定控制哪一向，路口之间错相位，看起来像整条街在跑。
+  const SIGNAL_CYCLE = 26;
+  function signalPhase(now) {
+    const c = ((now / 1000) % SIGNAL_CYCLE + SIGNAL_CYCLE) % SIGNAL_CYCLE;
+    if (c < 11) return { z: 'green', x: 'red', key: 'zg' };
+    if (c < 13) return { z: 'yellow', x: 'red', key: 'zy' };
+    if (c < 24) return { z: 'red', x: 'green', key: 'xg' };
+    return { z: 'red', x: 'yellow', key: 'xy' };
+  }
+  const SIG_COLORS = { green: 0x2fd08a, yellow: 0xe2a520, red: 0xd8382f };
+  function updateSignals(now) {
+    const sig = surface.signals;
+    if (!sig || !sig.heads) return;
+    const ph = signalPhase(now);
+    if (sig.phase === ph.key) return;
+    sig.phase = ph.key;
+    const col = new THREE.Color();
+    for (let i = 0; i < sig.items.length; i++) {
+      const it = sig.items[i];
+      sig.heads.setColorAt(i, col.setHex(SIG_COLORS[ph[it.axis]]));
+    }
+    if (sig.heads.instanceColor) sig.heads.instanceColor.needsUpdate = true;
+  }
+  // 车到自己这一向的下一路口还有多远（返回停车线之前的有符号距离）
+  function nextStopGap(c) {
+    const step = CITY_ROAD_STEP, stop = 9;
+    const ahead = c.dir > 0
+      ? Math.ceil((c.t + stop) / step) * step
+      : Math.floor((c.t - stop) / step) * step;
+    return (ahead - c.t) * c.dir - stop;
+  }
+
   function stepTraffic(dt) {
     const body = surface.trafficBody, top = surface.trafficTop;
     if (!body) return;
@@ -2679,6 +2755,26 @@
       g.push(c);
     }
     for (const c of list) c.v = c.v0;
+    // 红灯停：算出到停车线的距离，红灯/黄灯就在线前刹住；绿灯正常走
+    const ph = signalPhase(performance.now());
+    for (const c of list) {
+      const axis = c.alongZ ? 'z' : 'x';
+      const gap = nextStopGap(c);
+      if (ph[axis] !== 'green' && gap > -3 && gap < 45) {
+        // 线前 2.5 m 内直接刹死，不然会以 2–5 m/s 一直「蹭」过停止线
+        c.v = Math.min(c.v, gap < 6 ? 0 : Math.max(0, (gap - 6) * 0.5));
+      }
+      // 让行人/玩家：前方 6 m 内有站立的玩家，这辆车先停
+      if (surface.lastPlayerPos) {
+        const px = surface.driving && surface.car ? surface.car.x : surface.lastPlayerPos.x;
+        const pz = surface.driving && surface.car ? surface.car.z : surface.lastPlayerPos.z;
+        const cx = c.alongZ ? c.road + c.lane : c.t;
+        const cz = c.alongZ ? c.t : c.road + c.lane;
+        const ahead = (pz - cz) * c.dir * (c.alongZ ? 1 : 0) + (px - cx) * c.dir * (c.alongZ ? 0 : 1);
+        const side = Math.abs((px - cx) * (c.alongZ ? 1 : 0) + (pz - cz) * (c.alongZ ? 0 : 1));
+        if (ahead > 0 && ahead < 9 && side < 3.2) c.v = Math.min(c.v, Math.max(0, (ahead - 3) * 1.2));
+      }
+    }
     for (const g of groups.values()) {
       if (g.length < 2) continue;
       g.sort((a, b) => (b.t - a.t) * b.dir);
@@ -2713,6 +2809,65 @@
   }
 
 
+  // ---------- 行人：走人行道，红灯在路缘停住 ----------
+  function buildPeds(tier, group) {
+    const n = { low: 70, mid: 150, high: 240 }[tier.key] || 70;
+    const geo = new THREE.BoxGeometry(0.44, 1.72, 0.3);
+    geo.translate(0, 0.86, 0);
+    const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.04 });
+    const inst = new THREE.InstancedMesh(geo, mat, n);
+    inst.frustumCulled = false;
+    const palette = [0xb4634f, 0x3f4c63, 0xd8d2c6, 0x2c4034, 0x8b3f52, 0xcdb37a];
+    const col = new THREE.Color();
+    const list = [];
+    const lim = surface.cityR * 0.94;
+    for (let i = 0; i < n; i++) {
+      const alongZ = srnd() < 0.5;
+      const road = Math.round((srnd() - 0.5) * 2 * surface.cityR / CITY_ROAD_STEP) * CITY_ROAD_STEP;
+      const side = srnd() < 0.5 ? 1 : -1;
+      list.push({
+        alongZ, road, side,
+        lane: side * 6.4,               // 人行道：离路中心 6.4 m
+        dir: srnd() < 0.5 ? 1 : -1,
+        t: (srnd() - 0.5) * 2 * lim,
+        v: 1.1 + srnd() * 0.6,
+        wait: 0,
+      });
+      inst.setColorAt(i, col.setHex(palette[Math.floor(srnd() * palette.length)]));
+    }
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    group.add(inst);
+    surface.peds = list;
+    surface.pedMesh = inst;
+  }
+
+  function stepPeds(dt) {
+    const mesh = surface.pedMesh;
+    if (!mesh || !surface.peds) return;
+    const ph = signalPhase(performance.now());
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v3 = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    const lim = surface.cityR * 0.94;
+    for (let i = 0; i < surface.peds.length; i++) {
+      const p = surface.peds[i];
+      const axis = p.alongZ ? 'z' : 'x';
+      const gap = nextStopGap({ t: p.t, dir: p.dir });
+      // 自己这一向不是绿灯，且快到路口 → 停在路缘等着（这就是「红灯停」）
+      const mustWait = ph[axis] !== 'green' && gap > -2 && gap < 14;
+      const v = mustWait ? 0 : p.v;
+      p.wait = mustWait ? p.wait + dt : 0;
+      p.t += v * p.dir * dt;
+      if (p.t > lim) p.t = -lim;
+      if (p.t < -lim) p.t = lim;
+      const x = p.alongZ ? p.road + p.lane : p.t;
+      const z = p.alongZ ? p.t : p.road + p.lane;
+      const yaw = p.alongZ ? (p.dir > 0 ? 0 : Math.PI) : (p.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      m.compose(v3.set(x, groundY(x, z) + 0.2, z), q, one);
+      mesh.setMatrixAt(i, m);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
   // 路口细节：斑马线 + 红绿灯（纯实例化，档位只改斑马线条数）
   // 地标：按真实尺寸建的几个高辨识度构筑物，进地表后能认出来
   // （电视塔 468 m、双子塔 220/186 m + 148 m 连廊、环形体育场外径 300 m）
@@ -2723,10 +2878,11 @@
                                                       emissive: 0x0a1a3f, emissiveIntensity: 0.4 });
     const matDark = new THREE.MeshStandardMaterial({ color: 0x5a6472, roughness: 0.8, metalness: 0.1 });
     const baseY = (x, z) => terrainBase(x, z) + terrainCurve(x, z);
+    const K = surface.cityScale || 1;   // 城市放大倍数：地标位置跟着走，尺寸保持真实
 
     // ---- 1) 星塔：468 m 广播电视塔 ----
     {
-      const x = -430, z = -430, y0 = baseY(x, z);
+      const x = -430 * K, z = -430 * K, y0 = baseY(-430 * K, -430 * K);
       const shaft = new THREE.Mesh(new THREE.CylinderGeometry(5, 16, 468, 24, 1, true), matBody);
       shaft.position.set(x, y0 + 234, z);
       group.add(shaft);
@@ -2756,7 +2912,7 @@
 
     // ---- 2) 连廊双塔：220 m / 186 m，148 m 高空连廊 ----
     {
-      const x = 430, z = -430, y0 = baseY(x, z);
+      const x = 430 * K, z = -430 * K, y0 = baseY(430 * K, -430 * K);
       const t1 = new THREE.Mesh(new THREE.BoxGeometry(30, 220, 30), matBody);
       t1.position.set(x - 25, y0 + 110, z); t1.castShadow = true; group.add(t1);
       const t2 = new THREE.Mesh(new THREE.BoxGeometry(26, 186, 26), matBody);
@@ -2772,7 +2928,7 @@
 
     // ---- 3) 环形体育场：外径 300 m，碗形看台 42 m ----
     {
-      const x = 40, z = 1250, y0 = baseY(x, z);
+      const x = 40 * K, z = 1250 * K, y0 = baseY(40 * K, 1250 * K);
       // 看台用一圈开口圆柱近似，再压一个浅碗
       const bowl = new THREE.Mesh(new THREE.CylinderGeometry(150, 132, 42, 40, 1, true), matBody);
       bowl.position.set(x, y0 + 21, z);
@@ -2795,29 +2951,40 @@
     surface.landmarks = marks;
     // 地标也要挡人：按底座轮廓塞进碰撞列表（体育场用外圈半径近似成方块）
     if (surface.buildings) {
-      surface.buildings.push({ x: -430, z: -430, hw: 52, hd: 52 });
-      surface.buildings.push({ x: 430 - 25, z: -430, hw: 15, hd: 15 });
-      surface.buildings.push({ x: 430 + 27, z: -430, hw: 13, hd: 13 });
-      surface.buildings.push({ x: 40, z: 1250, hw: 150, hd: 150 });
+      surface.buildings.push({ x: -430 * K, z: -430 * K, hw: 52, hd: 52 });
+      surface.buildings.push({ x: (430 - 25) * K, z: -430 * K, hw: 15, hd: 15 });
+      surface.buildings.push({ x: (430 + 27) * K, z: -430 * K, hw: 13, hd: 13 });
+      surface.buildings.push({ x: 40 * K, z: 1250 * K, hw: 150, hd: 150 });
     }
     return marks;
   }
 
   // ---------- 可玩性：任务点、扫描、赛道圈速 ----------
-  const QUEST_LIST = [
+  // 这几组坐标都跟着城市倍数 K 走，星球越大任务越远、赛道越长，但一圈仍然是「跑街上」
+  const QUEST_BASE = [
     { name: '星塔基座', x: -430, z: -430, r: 60, hint: '走到 468 m 星塔脚下' },
     { name: '双子塔连廊', x: 430, z: -430, r: 42, hint: '两塔之间的连廊下方' },
     { name: '体育场看台', x: 40, z: 1250, r: 95, hint: '环形体育场外圈入口' },
     { name: '回到中央广场', x: 0, z: 0, r: 40, hint: '返回出发的广场' },
   ];
-  // 赛道：沿城市路网走的 960 × 960 m 方形环线，8 个检查点都在路口上
-  const LAP_PATH = [[0, 480], [480, 480], [480, 0], [480, -480], [0, -480], [-480, -480], [-480, 0], [-480, 480]];
+  const questList = () => {
+    const K = surface.cityScale || 1;
+    return QUEST_BASE.map(q => ({ ...q, x: q.x * K, z: q.z * K, r: q.r * Math.max(1, Math.sqrt(K)) }));
+  };
+  const QUEST_LIST = QUEST_BASE;   // 兼容旧引用：只用名字/hint
+  // 赛道基准：960 × 960 m 方形环线，半径按 K 放大并吸附到 120 m 路网
+  const lapPath = () => {
+    const K = surface.cityScale || 1;
+    const half = Math.max(480, Math.round(480 * K / CITY_ROAD_STEP) * CITY_ROAD_STEP);
+    return [[0, half], [half, half], [half, 0], [half, -half], [0, -half], [-half, -half], [-half, 0], [-half, half]];
+  };
 
   function buildCourse(group) {
     const pads = [];
     const geo = new THREE.TorusGeometry(7, 0.7, 6, 28);
-    for (let i = 0; i < LAP_PATH.length; i++) {
-      const [x, z] = LAP_PATH[i];
+    const path = lapPath();
+    for (let i = 0; i < path.length; i++) {
+      const [x, z] = path[i];
       const g = new THREE.Group();
       const ring = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffcd4d }));
       ring.rotation.x = -Math.PI / 2;
@@ -2838,7 +3005,8 @@
   function buildStreet(tier, group) {
     const step = CITY_ROAD_STEP;
     const nodes = [];
-    for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) {
+    const SN = Math.ceil(surface.cityR / step);
+    for (let i = -SN; i <= SN; i++) for (let j = -SN; j <= SN; j++) {
       const x = i * step, z = j * step;
       if (Math.hypot(x, z) > surface.cityR) continue;
       nodes.push([x, z, i, j]);
@@ -2883,8 +3051,10 @@
     const qi = new THREE.Quaternion();
     const col = new THREE.Color();
     let pi = 0;
+    const sigItems = [];
     for (const [X, Z, i, j] of nodes) {
-      const green = ((i + j) % 2 === 0);
+      // 相邻路口错相位：一半路口优先 Z 向，一半优先 X 向
+      const axis = ((i + j) % 2 === 0) ? 'z' : 'x';
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
         const px = X + sx * 9.2, pz = Z + sz * 9.2;
         const gy = terrainBase(px, pz);
@@ -2892,7 +3062,8 @@
         poles.setMatrixAt(pi, m);
         m.compose(new THREE.Vector3(px, gy + 5.25, pz), qi, one);
         heads.setMatrixAt(pi, m);
-        heads.setColorAt(pi, col.setHex(green ? 0x2fd08a : 0xd8382f));
+        heads.setColorAt(pi, col.setHex(0x2fd08a));
+        sigItems.push({ axis, X, Z });
         pi++;
       }
     }
@@ -2901,6 +3072,7 @@
     heads.instanceMatrix.needsUpdate = true;
     if (heads.instanceColor) heads.instanceColor.needsUpdate = true;
     group.add(poles); group.add(heads);
+    surface.signals = { heads, items: sigItems, phase: '' };
   }
 
   // 郊区路网：城区之外的主干道（每 3 km 一横一纵，铺到 12 km）
@@ -3005,7 +3177,10 @@
         const w = 26 + srnd() * 54, d = 26 + srnd() * 54;
         const h = 9 + srnd() * 34;
         q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), horizontal ? 0 : Math.PI / 2);
-        v.set(x, groundY(x, z) + h / 2 - 2, z);
+        // 坡地上按四角最高点落地再往下埋 2.5 m：只用中心点会让楼角悬空，远看像一堆浮块
+        const gy = Math.max(groundY(x + w / 2, z + d / 2), groundY(x - w / 2, z + d / 2),
+                            groundY(x + w / 2, z - d / 2), groundY(x - w / 2, z - d / 2), groundY(x, z));
+        v.set(x, gy + h / 2 - 2.5, z);
         one.set(w, h, d);
         m.compose(v, q, one);
         mesh.setMatrixAt(i, m);
@@ -3025,6 +3200,13 @@
     const kind = (t.planetKind && SURFACE_KINDS[t.planetKind]) ? t.planetKind : 'earth';
     const look = SURFACE_KINDS[kind];
     const R = surface.R;
+    // 街道网格、车道宽度、楼栋尺寸永远按真人尺度（120 m 街区 / 3.4 m 车道），
+    // 星球越大，城市按面积增长：半径比地球小 → 1×，地球量级 → 约 1.7×，巨型星 → 封顶 3×。
+    // 放大的是「街区数量」而不是「街区的尺寸」，走进去才不会变成娃娃屋。
+    const km = (t && t.radiusKm) || 2100;
+    surface.cityScale = clamp(Math.sqrt(km / 2100), 1, 3);
+    surface.cityR = 560 * surface.cityScale;
+    surface.geo = earthAnchor(t, R);
     const scene2 = new THREE.Scene();
     scene2.fog = new THREE.FogExp2(new THREE.Color(look.horizon).getHex(), tier.fog);
     const cam2 = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.1, Math.max(8e6, R * 4));
@@ -3149,6 +3331,7 @@
     buildOuterRoads(tier, detail);
     buildSprawl(tier, detail);
     buildTraffic(tier, detail);
+    buildPeds(tier, detail);
     buildCourse(detail);
     // 玩家载具：停在右侧车道，走到旁边按 F 上车
     surface.car = { x: 3.6, z: 90, yaw: 0, v: 0, steer: 0 };
@@ -3564,8 +3747,15 @@
     }
     if (surface.mode !== 'ground') return;
 
-    if (surface.driving) { stepCar(dt); applySurfaceCamera(); stepTraffic(dt); return; }
+    if (surface.driving) {
+      stepCar(dt); applySurfaceCamera();
+      stepTraffic(dt); stepPeds(dt); updateSignals(performance.now());
+      return;
+    }
     stepTraffic(dt);
+    stepPeds(dt);
+    updateSignals(performance.now());
+    surface.lastPlayerPos = { x: surface.px, z: surface.pz };
 
     // 第一人称移动：视角朝向 + 侧移，Shift 疾跑，空格跳
     let f = 0, s = 0;
@@ -3613,14 +3803,15 @@
     const px = surface.driving && surface.car ? surface.car.x : surface.px;
     const pz = surface.driving && surface.car ? surface.car.z : surface.pz;
     let line = '';
-    if (ground && q.idx < QUEST_LIST.length) {
-      const t = QUEST_LIST[q.idx];
+    const QL = questList();
+    if (ground && q.idx < QL.length) {
+      const t = QL[q.idx];
       const d = Math.hypot(px - t.x, pz - t.z);
       if (d < t.r) {
         q.idx++;
         q.done.push({ name: t.name, at: performance.now() - q.t0 });
         toast(`任务完成 · ${t.name}（${fmtT(q.done[q.done.length - 1].at)}）`);
-        if (q.idx >= QUEST_LIST.length) {
+        if (q.idx >= QL.length) {
           q.total = performance.now() - q.t0;
           toast(`全部任务完成 · 总用时 ${fmtT(q.total)}`);
         }
@@ -3629,7 +3820,7 @@
         const ang = Math.atan2(t.x - px, -(t.z - pz)) - surface.yaw;
         const deg = ((ang * 180 / Math.PI) % 360 + 540) % 360 - 180;
         const arrow = Math.abs(deg) < 20 ? '↑' : Math.abs(deg) > 160 ? '↓' : deg > 0 ? '→' : '←';
-        line = `任务 ${q.idx + 1}/${QUEST_LIST.length} ${arrow} ${t.name} ${d < 1000 ? d.toFixed(0) + ' m' : (d / 1000).toFixed(1) + ' km'}`;
+        line = `任务 ${q.idx + 1}/${QL.length} ${arrow} ${t.name} ${d < 1000 ? d.toFixed(0) + ' m' : (d / 1000).toFixed(1) + ' km'}`;
       }
     } else if (ground) {
       line = `任务 全部完成 · ${fmtT(q.total)}`;
@@ -3661,6 +3852,11 @@
         const cur = lap.on ? performance.now() - lap.t0 : 0;
         line += `　|　赛道 ${lap.on ? fmtT(cur) : '未开始'}${lap.best != null ? ' · 最快 ' + fmtT(lap.best) : ''} · 检查点 ${lap.idx + 1}/${lap.pads.length}`;
       }
+    }
+    // 真实经纬：地球量级星体把城市中心钉在真实坐标上，这里显示玩家当前所在
+    if (surface.geo && ground) {
+      const g = localToGeo(px, pz);
+      line += `　|　${fmtGeo(g)} · ${surface.geo.name}`;
     }
     $('surfQuest').textContent = line || '—';
   }
@@ -3789,8 +3985,8 @@
                  },
                  hfAt: (x, z) => { const v = hfSample(x, z); return v === null ? null : +v.toFixed(1); },
                  perf: () => perfSnapshot(),
-                 surfaceCam: () => (surface.camera ? { p: surface.camera.position.toArray().map(v => +v.toFixed(1)),
-                                                       r: [+surface.camera.rotation.x.toFixed(2), +surface.camera.rotation.y.toFixed(2)],
+                 surfCamObj: () => surface.camera,
+                 surfaceCam: () => (surface.camera ? { p: surface.camera.position.toArray().map(v => +v.toFixed(1)),                                                       r: [+surface.camera.rotation.x.toFixed(2), +surface.camera.rotation.y.toFixed(2)],
                                                        fov: surface.camera.fov } : null),
                  quest: () => (surface.quest ? { idx: surface.quest.idx, total: surface.quest.total,
                                                 done: surface.quest.done.map(d => d.name), list: QUEST_LIST.map(q => q.name) } : null),
@@ -3798,6 +3994,24 @@
                                              last: surface.lap.last, best: surface.lap.best,
                                              pads: surface.lap.pads.length } : null),
                  scan: scanForward,
+                 trafficRaw: () => surface.traffic.map(c => ({ az: c.alongZ, t: +c.t.toFixed(0), dir: c.dir,
+                                                                gap: +nextStopGap(c).toFixed(0), v: +c.v.toFixed(1) })),
+                 pedList: () => (surface.peds || []).slice(0, 5).map(p => ({
+                                  x: +(p.alongZ ? p.road + p.lane : p.t).toFixed(1),
+                                  z: +(p.alongZ ? p.t : p.road + p.lane).toFixed(1),
+                                  wait: +p.wait.toFixed(1), v: +p.v.toFixed(1) })),
+                 traffic: () => ({ cars: surface.traffic.length,
+                                   stopped: surface.traffic.filter(c => c.v < 0.4).length,
+                                   minV: +Math.min(...surface.traffic.map(c => c.v)).toFixed(2),
+                                   peds: surface.peds ? surface.peds.length : 0,
+                                   pedWaiting: surface.peds ? surface.peds.filter(p => p.wait > 0.3).length : 0,
+                                   phase: signalPhase(performance.now()) }),
+                 scale: () => ({ k: +surface.cityScale.toFixed(2), cityR: +surface.cityR.toFixed(0),
+                                 buildings: surface.buildings.length, peds: surface.peds ? surface.peds.length : 0,
+                                 signal: signalPhase(performance.now()) }),
+                 geo: (lat, lon) => { const p = geoToLocal(lat, lon); return p ? { x: +p.x.toFixed(1), z: +p.z.toFixed(1) } : null; },
+                 latlon: () => { const p = localToGeo(surface.px, surface.pz); return p ? { lat: +p.lat.toFixed(5), lon: +p.lon.toFixed(5), name: surface.geo.name } : null; },
+                 anchor: () => surface.geo,
                  landmarks: () => (surface.landmarks || []).map(m => ({ name: m.name, x: m.x, z: m.z, h: m.h,
                                                                        ground: +groundY(m.x, m.z).toFixed(1) })) };
 })();
