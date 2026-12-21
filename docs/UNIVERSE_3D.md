@@ -452,6 +452,62 @@ HUD 第三行常驻显示玩家当前坐标，`G` 键弹 toast。小星体不锚
 **实测**：`__uni3d.scale()` → `{k:1.74, cityR:975, buildings:991, peds:240, signal:{z:'red',x:'green'}}`；
 `__uni3d.traffic()` → `{cars:124, stopped:2, minV:0, pedWaiting:12}`。
 
+## 第十八轮：命名空间 = 空间 × 时间（可见性统计 + 时间轴回放）（2026-12-21）
+
+手写笔记里那三条——①「谁能看到」（自身空间 vs 观看者空间，限时展示）；②「加时间轴，第一帧 → 第二帧，
+可看不同时间的事物线，第一人称 / 第三人称回放」；③「不同命名空间 = 时间轴 × 空间轴」——落到这一轮就是两件事：
+**可见性统计**（谁能看到）和**时间轴回放**（不同时间的事物线）。
+
+### 1) 可见性统计：谁真的在「观看者空间」里（`visStats`）
+
+原来 HUD 只报设备档位和面数，看不出「我这一眼到底看到了多少东西」。现在每 0.5 s 做一次判定：
+
+- 用 `surface.camera` 的 `projectionMatrix × matrixWorldInverse` 构造 `THREE.Frustum`；
+- 楼用包围球（半径 `hypot(hw, hd, 高度/2)`）、车半径 2.6 m、人半径 1.1 m，做 `frustum.intersectsSphere`；
+- 同时按档位折算可视距离 `draw = min(tier.draw × 90, camera.far)`，只有落在距离内的才计入；
+- 返回 `{ draw, buildings:[在距离内, 同时也在视锥内, 总数], cars:[...], peds:[...] }`。
+
+HUD 追加一行 `可见 楼 248/580 · 车 40/74 · 人 80/150`。
+
+**实测**（high 档，站在城中心 `(-60, 420)`）：朝城市 → 楼 `529/529/991`、车 `80/124`、人 `141/240`；
+背过身 → 楼 `115/115/991`、车 `5/124`、人 `18/240`。同一场景、同一档位，数字差一个量级，
+说明「谁能看到」的判定是真的在算视锥，而不是拿总数糊弄。
+
+### 2) 时间轴：先记录，再回放（`recordHistory` / `replayStep`）
+
+- 记录：每 ≥ 0.2 s 一帧，最多 400 帧（80 s，约 2 MB）：`{ t, p:[px,py,pz,yaw,pitch],
+  cars: Float32Array(n×3), peds: Float32Array(n×3) }`。位置/朝向用 `carPose`/`pedPose` 取，
+  只存 `x/z/yaw`，不存几何。
+- 回放：`applyHistory(entry)` 只重写实例矩阵，**不动仿真状态**——所以回放期间车流、行人、信号灯都停在那一帧，
+  退出回放后从记录的实时时刻继续跑（`updateSurface` 里回放时 `replayStep(); applySurfaceCamera(); return;`）。
+- 找帧：`replayStep` 按 `t0 − offset×1000` 在历史里回退找最近帧；`scrubReplay(±d)` 拖 ±3 s；
+  `←` / `→` 拖时间，`B` 切人（第一/第三人称），`Esc` 先退回放（再按才回轨道）。
+- 第三人称要有「自己」：首次进回放时 `ensureReplayAvatar()` 建一个 1.7 m 蓝黑小人
+  （躯干 `0.52×1.15×0.34` `#2f6bff` + 头球 `0.14` `#d8b393`），按记录位姿每帧置位，退出回放隐藏。
+  相机在后 7.2 m、高 2.7 m，`lookAt` 胸口下方 0.75 m，fov 62——是「过肩」而不是无人机空镜。
+- HUD 徽章在回放时改为 `回放 第三人称` / `回放 第一人称`，附 `回放 −12.0 s（←/→ 或 B 切人视角）`。
+
+截图：`universe3d-replay-third.png`（蓝黑小人立在路口、黄线与斑马线在前，HUD「回放 第三人称 · −12.0 s」）、
+`universe3d-replay-first.png`（同一次回放切到第一人称：贴地 1.7 m 视角、看不到自己，HUD「回放 第一人称」）。
+
+**实测数据**：`historyInfo()` → `{frames:9, span:29.7}`（无头环境 22 s 走出 9 帧）；
+`replay(true)` → `{on:true, offset:10, third:true}`；`replayScrub(2)` → offset 12；`replayInfo()` → `age:12.4`。
+
+### 3) 踩坑
+
+- **帧率决定历史密度**：无头 SwiftShader 实测 `recordHistory` 只有约 0.35 次/s（`dt` 被钳到 0.05 s、仿真约 1/6 速），
+  所以历史帧稀疏、行人过街要 60–90 s。为此把进回放的门槛从 6 帧降到 3 帧。真实浏览器 60 fps 下是 5 帧/s、80 s 深度。
+- **替换相机时误删了 `else` 体**：`applySurfaceCamera` 里插分支时把 `} else {` 的三行近景逻辑删掉，
+  直接 `syntax FAIL Unexpected token 'else'`。教训：改 `applySurfaceCamera` 必须整段读再改。
+- **第三人称没 avatar 就像空镜**：第一版第三人称只有机位、没有「自己」，画面像悬浮监控；
+  加 1.7 m 小人才成「过肩」。这也印证了「第一人称回放看不到自己、第三人称必须看到自己」的语义。
+- **PowerShell `-replace` 拼 JS 会把引号转义搞坏**（`\"keydown\"` 写进文件后变非法 token，eval 报
+  `SyntaxError: Invalid or unexpected token`）。eval 脚本一律用 `Write` 直接写文件，不做字符串拼装。
+
+### 4) 调试句柄
+
+`vis()`、`historyInfo()`、`replay(on)`、`replayScrub(d)`、`replayInfo()`。
+
 ## 第十七轮：任意经纬定位 + 车让人（2026-12-21）
 
 ### 1) 输入经纬直接站过去（`gotoGeo`）
