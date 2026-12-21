@@ -2812,11 +2812,17 @@
   // ---------- 行人：走人行道，红灯在路缘停住 ----------
   function buildPeds(tier, group) {
     const n = { low: 70, mid: 150, high: 240 }[tier.key] || 70;
-    const geo = new THREE.BoxGeometry(0.44, 1.72, 0.3);
-    geo.translate(0, 0.86, 0);
+    // 躯干 + 头：1.72 m 的人形轮廓，远看是一个「人」而不是一根柱子
+    const geo = new THREE.BoxGeometry(0.42, 1.28, 0.28);
+    geo.translate(0, 0.64, 0);
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.04 });
     const inst = new THREE.InstancedMesh(geo, mat, n);
     inst.frustumCulled = false;
+    const headGeo = new THREE.SphereGeometry(0.125, 8, 6);
+    headGeo.translate(0, 1.41, 0);
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xd8b393, roughness: 0.8, metalness: 0.02 });
+    const heads = new THREE.InstancedMesh(headGeo, headMat, n);
+    heads.frustumCulled = false;
     const palette = [0xb4634f, 0x3f4c63, 0xd8d2c6, 0x2c4034, 0x8b3f52, 0xcdb37a];
     const col = new THREE.Color();
     const list = [];
@@ -2837,35 +2843,74 @@
     }
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     group.add(inst);
+    group.add(heads);
     surface.peds = list;
     surface.pedMesh = inst;
+    surface.pedHead = heads;
   }
 
   function stepPeds(dt) {
     const mesh = surface.pedMesh;
     if (!mesh || !surface.peds) return;
     const ph = signalPhase(performance.now());
+    const heads = surface.pedHead;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v3 = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    const up = new THREE.Vector3(0, 1, 0);
     const lim = surface.cityR * 0.94;
+    const clock = performance.now() / 1000;
+    // 躯干与头共用一套位姿：几何体已带偏移，头只是同一矩阵的另一个实例
+    const put = (i, x, y, z, yaw, bob) => {
+      q.setFromAxisAngle(up, yaw);
+      m.compose(v3.set(x, y + (bob || 0), z), q, one);
+      mesh.setMatrixAt(i, m);
+      if (heads) heads.setMatrixAt(i, m);
+    };
     for (let i = 0; i < surface.peds.length; i++) {
       const p = surface.peds[i];
       const axis = p.alongZ ? 'z' : 'x';
-      const gap = nextStopGap({ t: p.t, dir: p.dir });
-      // 自己这一向不是绿灯，且快到路口 → 停在路缘等着（这就是「红灯停」）
-      const mustWait = ph[axis] !== 'green' && gap > -2 && gap < 14;
-      const v = mustWait ? 0 : p.v;
-      p.wait = mustWait ? p.wait + dt : 0;
+      // 正在过街：横向从这一侧人行道走到对面，走的是斑马线存在的路口中间
+      if (p.cross) {
+        p.cross.prog += p.crossSpeed * dt;
+        const off = p.side * (6.4 - p.cross.prog);
+        const a = p.alongZ ? { x: p.road + off, z: p.cross.at } : { x: p.cross.at, z: p.road + off };
+        if (p.cross.prog >= 12.8) { p.side = -p.side; p.lane = p.side * 6.4; p.t = p.cross.at; p.cross = null; }
+        const yawC = p.alongZ ? (p.side > 0 ? -Math.PI / 2 : Math.PI / 2) : (p.side > 0 ? 0 : Math.PI);
+        put(i, a.x, groundY(a.x, a.z) + 0.02, a.z, yawC, Math.abs(Math.sin(clock * 5.2 + i)) * 0.035);
+        continue;
+      }
+      // 到路口：约 45% 的人想过街。自己这条路的车停着（本向红灯）才敢下路缘，
+      // 车还在跑就在路缘等——这就是「红灯停、绿灯行」在人身上的那一半。
+      const jc = Math.round(p.t / CITY_ROAD_STEP) * CITY_ROAD_STEP;
+      const atJunction = Math.abs(p.t - jc) < 6;
+      const wantsCross = p.wantsCross != null ? p.wantsCross : (p.wantsCross = srnd() < 0.45);
+      if (atJunction && wantsCross) {
+        if (ph[axis] === 'red') {
+          // 走自己前进方向的出口侧斑马线（路口外 8.6 m），不和横向车流抢路口中心
+          p.cross = { at: jc + p.dir * 8.6, prog: 0 };
+          p.crossSpeed = 1.35;
+          p.wait = 0;
+          continue;   // 下一帧开始按过街插值走位
+        }
+        // 车流没停：站在路缘等，不再沿街走
+        p.wait += dt;
+        const wx = p.alongZ ? p.road + p.lane : p.t;
+        const wz = p.alongZ ? p.t : p.road + p.lane;
+        // 面向马路（不去看车来的方向也是错，就朝横向路面微微偏）
+        put(i, wx, groundY(wx, wz) + 0.02, wz, p.alongZ ? 0 : Math.PI / 2, 0);
+        continue;
+      }
+      const v = p.v;
+      p.wait = 0;
       p.t += v * p.dir * dt;
       if (p.t > lim) p.t = -lim;
       if (p.t < -lim) p.t = lim;
       const x = p.alongZ ? p.road + p.lane : p.t;
       const z = p.alongZ ? p.t : p.road + p.lane;
       const yaw = p.alongZ ? (p.dir > 0 ? 0 : Math.PI) : (p.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-      m.compose(v3.set(x, groundY(x, z) + 0.2, z), q, one);
-      mesh.setMatrixAt(i, m);
+      put(i, x, groundY(x, z) + 0.02, z, yaw, Math.abs(Math.sin(clock * 5.2 + i)) * 0.035);
     }
     mesh.instanceMatrix.needsUpdate = true;
+    if (heads) heads.instanceMatrix.needsUpdate = true;
   }
 
   // 路口细节：斑马线 + 红绿灯（纯实例化，档位只改斑马线条数）
@@ -3996,15 +4041,26 @@
                  scan: scanForward,
                  trafficRaw: () => surface.traffic.map(c => ({ az: c.alongZ, t: +c.t.toFixed(0), dir: c.dir,
                                                                 gap: +nextStopGap(c).toFixed(0), v: +c.v.toFixed(1) })),
-                 pedList: () => (surface.peds || []).slice(0, 5).map(p => ({
-                                  x: +(p.alongZ ? p.road + p.lane : p.t).toFixed(1),
-                                  z: +(p.alongZ ? p.t : p.road + p.lane).toFixed(1),
-                                  wait: +p.wait.toFixed(1), v: +p.v.toFixed(1) })),
+                 pedList: (n) => (surface.peds || []).slice(0, n || 5).map(p => {
+                                  let x, z;
+                                  if (p.cross) {
+                                    const off = p.side * (6.4 - p.cross.prog);
+                                    x = p.alongZ ? p.road + off : p.cross.at;
+                                    z = p.alongZ ? p.cross.at : p.road + off;
+                                  } else {
+                                    x = p.alongZ ? p.road + p.lane : p.t;
+                                    z = p.alongZ ? p.t : p.road + p.lane;
+                                  }
+                                  return { x: +x.toFixed(1), z: +z.toFixed(1),
+                                           cross: p.cross ? +p.cross.prog.toFixed(1) : null,
+                                           wait: +p.wait.toFixed(1), v: +p.v.toFixed(1) };
+                                }),
                  traffic: () => ({ cars: surface.traffic.length,
                                    stopped: surface.traffic.filter(c => c.v < 0.4).length,
                                    minV: +Math.min(...surface.traffic.map(c => c.v)).toFixed(2),
                                    peds: surface.peds ? surface.peds.length : 0,
                                    pedWaiting: surface.peds ? surface.peds.filter(p => p.wait > 0.3).length : 0,
+                                   pedCrossing: surface.peds ? surface.peds.filter(p => !!p.cross).length : 0,
                                    phase: signalPhase(performance.now()) }),
                  scale: () => ({ k: +surface.cityScale.toFixed(2), cityR: +surface.cityR.toFixed(0),
                                  buildings: surface.buildings.length, peds: surface.peds ? surface.peds.length : 0,
