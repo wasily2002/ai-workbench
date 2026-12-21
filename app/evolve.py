@@ -746,6 +746,142 @@ def runs(limit: int = 20) -> list[dict]:
              "digest": r["dataset_digest"], "at": r["created_at"]} for r in rows]
 
 
+
+# ---------------- 缺口清单（R31） ----------------
+# 进化的瓶颈是"库里没有这种说法"，不是阈值。所以先把"没听懂的话"记下来，
+# 再让本机模型对着这些缺口写同义说法——数据自己长，人只做一次复核。
+
+def record_miss(text: str, guess_tool: str | None = None, score: float | None = None,
+                source: str = "chat") -> int:
+    """一句话没被任何规划器接住：进缺口清单。同一句话重复撞见只累计次数。"""
+    t = (text or "").strip()
+    if not t:
+        return 0
+    key = normalize(t)
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO evolve_gaps(text, text_key, guess_tool, score, source, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?) ON CONFLICT(text_key) DO UPDATE SET "
+            "n=evolve_gaps.n+1, updated_at=excluded.updated_at, "
+            "score=COALESCE(excluded.score, evolve_gaps.score), "
+            "guess_tool=COALESCE(excluded.guess_tool, evolve_gaps.guess_tool)",
+            (t[:400], key, guess_tool, score, source, _now(), _now()))
+        gid = cur.lastrowid
+        if not gid:
+            row = conn.execute("SELECT id FROM evolve_gaps WHERE text_key=?", (key,)).fetchone()
+            gid = row["id"] if row else 0
+        conn.commit()
+    return gid
+
+
+def gaps(limit: int = 100, status: str = "open") -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM evolve_gaps WHERE status=? ORDER BY n DESC, id DESC LIMIT ?",
+                            (status, limit)).fetchall()
+    return [{"id": r["id"], "text": r["text"], "guess_tool": r["guess_tool"], "score": r["score"],
+             "n": r["n"], "source": r["source"], "status": r["status"],
+             "expanded": json.loads(r["expanded_json"] or "[]"), "at": r["created_at"]} for r in rows]
+
+
+def dismiss_gap(gid: int) -> dict:
+    with get_conn() as conn:
+        conn.execute("UPDATE evolve_gaps SET status='dismissed', updated_at=? WHERE id=?", (_now(), gid))
+        conn.commit()
+    return {"ok": True, "id": gid}
+
+
+_EXPAND_SYS = ("你是语料扩写器。任务：给定一个技能和用户原句，写出同一批用户可能说的、意思相近的其他说法。\n"
+               "示范：\n技能：files.search 原句：合同放哪了\n输出：\n帮我找一份合同\n合同文件在哪\n搜一下合同\n\n"
+               "规则：每行一条；纯口语短句；不超过 14 个字；不编号、不解释、不回答问题、不加引号。")
+# 提示词是量出来的：不给示范时 1.5B 会直接"回答"用户（"找到了，就在最下面。"），
+# 给了示范才肯写同类问句；温度 0.6、上限 80 token 是"够三条又不至于跑题"的位置。
+
+
+_ANSWER_HINTS = ("找到", "就在", "已经", "没有找到", "找不到", "抱歉", "无法")
+
+
+def _clean_lines(raw: str, original: str, n: int) -> list[str]:
+    """把模型输出洗成可入库的说法。
+
+    清洗规则是打出来的：1.5B 有一半概率不去"写同类说法"，而是直接**回答**用户
+    （"供应商的报价单在哪？找来找去都找不到。"）。所以除了去编号、去重、限长，
+    还要挡掉"答案腔"——句中出现句号/感叹号、以"找到/就在/已经/抱歉"开头的一律丢。
+    """
+    out, seen = [], {normalize(original)}
+    for line in (raw or "").splitlines():
+        t = line.strip().strip("-*·•").strip()
+        t = t.lstrip("0123456789.、)） ").strip().strip("“”\"'")
+        t = t.rstrip("。！!；;，,").strip()
+        t = t.rstrip("？?").strip()
+        if not t or len(t) < 3 or len(t) > 16:
+            continue
+        if any(ch in t for ch in "。！；") or "，" in t:
+            continue
+        if any(t.startswith(h) for h in _ANSWER_HINTS):
+            continue
+        k = normalize(t)
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(t)
+        if len(out) >= n:
+            break
+    return out
+
+
+def expand(text: str, tool: str, n: int = 3) -> dict:
+    """让本机模型给这句话写 n 条同类说法。模型不可用就如实返回 empty，不编。"""
+    from app import ai_local
+    prompt = f"技能：{tool} 原句：{text}\n输出："
+    try:
+        raw, info = ai_local.chat([{"role": "system", "content": _EXPAND_SYS},
+                                   {"role": "user", "content": prompt}],
+                                  max_tokens=80, temperature=0.6)
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}", "texts": []}
+    if not info.get("ok"):
+        return {"ok": False, "error": info.get("error") or "model_failed", "texts": []}
+    texts = _clean_lines(raw, text, n)
+    tries, ms = 1, info.get("elapsed_ms")
+    while len(texts) < 2 and tries < 2:      # 一条都没洗出来就再要一次，最多两次
+        more, info2 = ai_local.chat([{"role": "system", "content": _EXPAND_SYS},
+                                     {"role": "user", "content": prompt}],
+                                    max_tokens=80, temperature=0.8)
+        tries += 1
+        ms = (ms or 0) + (info2.get("elapsed_ms") or 0)
+        before = len(texts)
+        texts = _clean_lines(raw + "\n" + more, text, n)
+        raw = raw + "\n" + more
+        if len(texts) == before and tries >= 2:
+            break
+    return {"ok": bool(texts), "texts": texts, "raw": raw, "ms": ms, "tries": tries}
+
+
+def expand_gap(gid: int, tool: str | None = None, n: int = 3, apply: bool = True) -> dict:
+    """对一个缺口扩写并（可选）直接入库成路由。tool 不给就用当时想选的那个。"""
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM evolve_gaps WHERE id=?", (gid,)).fetchone()
+    if not row:
+        return {"ok": False, "error": "gap_not_found"}
+    tool = tool or row["guess_tool"]
+    if not tool:
+        return {"ok": False, "error": "need_tool", "hint": "这条缺口没有候选技能，得先指定一个"}
+    r = expand(row["text"], tool, n)
+    if not r.get("texts"):
+        return {"ok": False, "error": r.get("error") or "no_texts", "gap": gid, "tool": tool}
+    added = 0
+    if apply:
+        for t in r["texts"]:
+            added += 1 if capture(t, tool, None, ok=True, source="expand") else 0
+        rebuild_routes()
+        with get_conn() as conn:
+            conn.execute("UPDATE evolve_gaps SET status='expanded', expanded_json=?, updated_at=? WHERE id=?",
+                         (json.dumps(r["texts"], ensure_ascii=False), _now(), gid))
+            conn.commit()
+    return {"ok": True, "gap": gid, "tool": tool, "texts": r["texts"], "added": added,
+            "ms": r.get("ms"), "applied": bool(apply)}
+
+
 # ---------------- 数据集导出（给将来的 LoRA 用） ----------------
 
 def dataset() -> list[dict]:
@@ -785,11 +921,15 @@ def stats() -> dict:
         v = conn.execute("SELECT COUNT(*) n, MAX(dim) dim, MAX(model) model FROM route_vectors").fetchone()
         last = conn.execute("SELECT baseline_json, evolved_json, vector_json, dataset_digest, created_at "
                             "FROM evolve_runs ORDER BY id DESC LIMIT 1").fetchone()
+        try:
+            g = conn.execute("SELECT COUNT(*) n FROM evolve_gaps WHERE status='open'").fetchone()["n"]
+        except Exception:
+            g = None
     return {"samples": s["n"] or 0, "samples_ok": s["ok"] or 0, "utterances": s["uniq"] or 0,
             "routes": r["n"] or 0, "vectors": v["n"] or 0, "vector_dim": v["dim"],
             "vector_model": v["model"],
             "embed_ready": embed_ready(),
-            "dataset_rows": len(dataset()),
+            "dataset_rows": len(dataset()), "gaps_open": g,
             "last_run": ({"base": json.loads(last["baseline_json"] or "{}"),
                           "evo": json.loads(last["evolved_json"] or "{}"),
                           "vec": json.loads((last["vector_json"] or "{}")),

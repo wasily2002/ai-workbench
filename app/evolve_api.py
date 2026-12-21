@@ -22,6 +22,18 @@ class EvalBody(BaseModel):
     learn: bool = True       # 跑基准前先按最新样本重建路由
 
 
+class MissBody(BaseModel):
+    text: str
+    guess_tool: str | None = None
+    score: float | None = None
+
+
+class ExpandBody(BaseModel):
+    tool: str | None = None
+    n: int = 3
+    apply: bool = True
+
+
 @router.get("/stats")
 def get_stats():
     return evolve.stats()
@@ -69,6 +81,35 @@ def get_vectors_status():
     from app import ai_local
     return {"routes": evolve.stats()["routes"], "vectors": evolve.stats()["vectors"],
             "embed": ai_local.embed_status()}
+
+
+@router.get("/gaps")
+def get_gaps(limit: int = 100, status: str = "open"):
+    """没听懂的话（R31）。这是下一批路由的原料。"""
+    return {"gaps": evolve.gaps(limit, status)}
+
+
+@router.post("/miss")
+def post_miss(b: MissBody):
+    gid = evolve.record_miss(b.text, b.guess_tool, b.score, source="manual")
+    if not gid:
+        raise HTTPException(400, "text 必填")
+    return {"ok": True, "gap_id": gid}
+
+
+@router.post("/gaps/{gid}/expand")
+def post_expand(gid: int, b: ExpandBody):
+    """让本机模型给这条缺口写同义说法，默认直接入库成路由。"""
+    r = evolve.expand_gap(gid, b.tool, max(1, min(6, b.n)), b.apply)
+    if not r.get("ok"):
+        code = 404 if r.get("error") == "gap_not_found" else 400
+        raise HTTPException(code, r.get("error") or "expand_failed")
+    return r
+
+
+@router.post("/gaps/{gid}/dismiss")
+def post_dismiss(gid: int):
+    return evolve.dismiss_gap(gid)
 
 
 @router.post("/calibrate")

@@ -104,3 +104,4 @@ Agent 侧能力已经具备（读写/编辑/搜索本机任意授权路径）。
 
 **边界（现在明确不做）**：不发币；不做跨工作台的实时同场景联机（只做瓦片/帧级外包）；不在没有物理求解器的前提下声称「真实碰撞」（当前车与人是规则驱动的运动学，碰撞只体现在「让行/停线」这类判定上）。
 | R30 | 阈值标定 + 来源标签 + 干净评测 | R29 | **已完成**（`docs/EVOLVE.md` §10：`075_evolve_calib.sql` 按工具 floor+margin、`076_route_source.sql` 路由标 run/seed/demo、`ROUTE_BANK` 26 条出厂短语 + `seed_bank()` 幂等、`vector_index(strict=True)` 干净索引、基准扩到 20 例并分 dev/test。实测 规则 8 → 字面 11 → 向量 14 → 标定 11 → 干净 12；两个否定结论（标定亏了、1.5B 重排亏了）已写入文档。测试 +7，全量 257 passed） |
+| R31 | 缺口清单驱动的覆盖度进化 | R30 | **已完成**（`docs/EVOLVE.md` §11：`077_evolve_gaps.sql` + `record_miss/gaps/expand/expand_gap`，副驾空规划自动记缺口；few-shot 提示 + 答案腔过滤 + 一次重试；验收协议 dev 教 / test 考：干净索引 12→**15/20**（dev 4→7、test 8→8 不动），向量混合 14→17。已知缺口：参数型技能（arm.pick / world.locate）不能纯文本扩写。测试 +9，全量 266 passed） |

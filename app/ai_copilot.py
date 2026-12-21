@@ -480,6 +480,12 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
     """
     t0 = time.time()
     calls, source = plan_any(message)
+    if not calls:                      # R31：没听懂的进缺口清单，等着被扩写补上
+        try:
+            from app import evolve
+            evolve.record_miss(message, source="chat")
+        except Exception:
+            pass
     yield {"type": "plan", "calls": [{"tool": c["tool"], "args": c.get("args") or {}} for c in calls],
            "source": source}
 

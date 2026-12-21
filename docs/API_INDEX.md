@@ -164,3 +164,9 @@ R30 补充：
 | GET | /api/evolve/calibration | 当前标定表（`*` 为全局兜底） |
 | POST | /api/evolve/eval | 追加 `cal_hits` / `clean_hits` / `splits{dev,test}` / 逐例 `cal_rejected` |
 
+R31 补充：
+| GET | /api/evolve/gaps | 缺口清单（status=open 默认，按撞见次数倒序） |
+| POST | /api/evolve/miss | {text, guess_tool?, score?} 手工记一条缺口（同一句只累计 n） |
+| POST | /api/evolve/gaps/{id}/expand | {tool?, n=3, apply=true} 本机模型扩写并入库，返回 texts/added/ms |
+| POST | /api/evolve/gaps/{id}/dismiss | 丢弃这条缺口 |
+
