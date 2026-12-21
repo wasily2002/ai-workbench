@@ -172,6 +172,35 @@ def build_plan(width_m: float = 32.0, depth_m: float = 22.0, floors: int = 2, se
     return plan
 
 
+# 宏观楼种 → 中观楼体规模（R41）：星图里那栋楼是什么，进楼后的平面就该多大
+KIND_FOOTPRINT = {
+    "core": {"width_m": 48.0, "depth_m": 32.0, "floors": 3, "hint": "图书馆核心：三层通高中庭"},
+    "tower": {"width_m": 24.0, "depth_m": 18.0, "floors": 4, "hint": "图书馆塔：窄面宽、多层书库"},
+    "datacenter": {"width_m": 60.0, "depth_m": 40.0, "floors": 3, "hint": "数据中心：大平层机柜区"},
+    "gallery": {"width_m": 40.0, "depth_m": 28.0, "floors": 2, "hint": "展馆：两层通高展厅"},
+}
+
+
+def seed_for(key: str) -> int:
+    """同一个 (世界, 楼) 永远得到同一个 seed —— 楼是钉在坐标上的，不能每次刷新都换内部结构。"""
+    return int(hashlib.sha256(key.encode("utf-8")).hexdigest()[:8], 16) % 1_000_000_007
+
+
+def plan_for_building(world_id: str, building_key: str, label: str = "", kind: str = "tower",
+                      width_m: float | None = None, depth_m: float | None = None,
+                      floors: int | None = None) -> tuple[dict, dict]:
+    """按宏观楼的标识生成/复用一份平面：返回 (plan, meta)。"""
+    fp = KIND_FOOTPRINT.get(kind) or KIND_FOOTPRINT["tower"]
+    w = float(width_m or fp["width_m"])
+    d = float(depth_m or fp["depth_m"])
+    fl = int(floors or fp["floors"])
+    seed = seed_for(f"{world_id}|{building_key}|{label}")
+    plan = build_plan(width_m=w, depth_m=d, floors=fl, seed=seed)
+    meta = {"world_id": world_id, "building_key": building_key, "label": label or building_key,
+            "kind": kind, "seed": seed, "hint": fp["hint"]}
+    return plan, meta
+
+
 def digest(plan: dict) -> str:
     """对平面图取摘要：同一 seed/尺寸/层数必须得到同一摘要（可用于节点复算与缓存键）。"""
     core = {k: plan[k] for k in ("width_m", "depth_m", "floors", "seed", "cell_m", "grid", "floors_data")}

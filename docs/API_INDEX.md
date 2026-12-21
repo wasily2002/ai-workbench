@@ -201,3 +201,7 @@ R39 补充：
 R40 补充：
 | POST | /api/ai/messages/{mid}/feedback | R40：body 增 `learn`（默认 true）。👍 → 记 `source=feedback` 样本并重建路由（已存在则把来源升级为 feedback）；👎 → 记负样本，无规划时补缺口；返回 `learn{captured,confirmed,tools,routes?,gap?}` |
 | （配置） | OCR_WARMUP=0 | 关掉启动时的 OCR 预热线程（默认开） |
+R41 补充：
+| POST | /api/indoor/from_world | 宏观→中观：{world_id,building_key,label,kind,x_m,z_m} → 这栋楼的室内场景。同 (world,building,label) 复用同一 scene；`anchor{lat,lon,text,anchor_name}`、`geo{dist_m,bearing_text}`、`building{key,label,kind}`；`x_m/z_m` 非数字 400 `bad_offset` |
+| GET | /api/indoor/nearest?lat=&lon=&limit= | 中观→宏观反查：库里带经纬的室内场景按距离排序（`dist_m`）；`|lat|>89.9` 或 `|lon|>180` → 400 `bad_latlon` |
+| GET | /api/indoor/scenes/{id} | R41 起返回 `anchor` 与 `building`（手工建的楼是 null） |

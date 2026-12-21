@@ -8,7 +8,9 @@
         --muted:#8ba0bd;--accent:#2f6bff}
   *{box-sizing:border-box}
   html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
-    font-family:"Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;font-size:13px}
+    font-family:"Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;font-size:13px;
+    display:flex;flex-direction:column}
+  header,nav{flex:0 0 auto}
   header{height:48px;display:flex;align-items:center;gap:12px;padding:0 16px;
     border-bottom:1px solid var(--line);background:#070e19}
   header b{font-size:14px;letter-spacing:.5px}
@@ -16,7 +18,7 @@
   nav{margin-left:auto;display:flex;gap:14px;font-size:12px}
   nav a{color:var(--muted);text-decoration:none}
   nav a.on{color:#fff;border-bottom:2px solid var(--accent);padding-bottom:2px}
-  main{display:flex;height:calc(100% - 48px)}
+  main{display:flex;flex:1;min-height:0}
   aside{width:268px;border-right:1px solid var(--line);background:var(--panel);padding:14px;overflow:auto}
   .field{display:flex;gap:8px;margin-bottom:8px}
   .field label{flex:1;color:var(--muted);font-size:11px}
@@ -43,6 +45,16 @@
   .hud b{color:#e6eefb;font-weight:600}
   .hud .ok{color:#7ee2b8}
   .hud .bad{color:#ffb4b4}
+  /* R41：从宏观（星图）进来时的坐标面包屑 */
+  .trail{display:none;align-items:center;gap:10px;padding:7px 16px;font-size:11.5px;color:var(--muted);
+    border-bottom:1px solid var(--line);background:#08111f}
+  .trail.on{display:flex}
+  .trail .pin{color:#bfdbfe}
+  .trail b{color:#e6eefb;font-weight:600}
+  .trail a{color:#9cc2ff;text-decoration:none;border:1px solid var(--line2);border-radius:999px;
+    padding:2px 10px;margin-left:auto;white-space:nowrap}
+  .trail a:hover{border-color:var(--accent)}
+  @media (max-width:860px){ .trail{flex-wrap:wrap;gap:6px;font-size:11px} .trail a{margin-left:0} }
 </style>
 </head>
 <body>
@@ -54,6 +66,7 @@
   <span class="badge" id="digestBadge">digest —</span>
   
 </header>
+<div class="trail" id="trail"></div>
 
 <main>
   <aside>
@@ -98,6 +111,7 @@
   };
 
   let scene = null, plan = null, floor = 1, route = null, hover = null;
+  let anchorInfo = null;              // R41：来自哪个世界/哪栋楼/哪个经纬
   const cv = $('cv'), ctx = cv.getContext('2d');
 
   const scale = () => plan ? Math.min((cv.width - 40) / plan.width_m, (cv.height - 40) / plan.depth_m) : 1;
@@ -208,6 +222,33 @@
       `<span>起点 (${r.waypoints[0].x}, ${r.waypoints[0].z}) · 终点 (${r.waypoints[r.waypoints.length - 1].x}, ${r.waypoints[r.waypoints.length - 1].z})</span>`;
   }
 
+  function renderTrail(data) {
+    const bar = $('trail');
+    const a = data && data.anchor;
+    if (!a) { bar.classList.remove('on'); bar.innerHTML = ''; return; }
+    const b = data.building || {};
+    const g = data.geo || {};
+    const w = a.world_id || 'local';
+    const parts = [];
+    parts.push(`<span class="pin">宏观 星图</span>`);
+    parts.push(`世界 <b>${esc(w)}</b>`);
+    parts.push(`<b>${esc(b.label || data.name)}</b>${b.kind ? `（${esc(b.kind)}）` : ''}`);
+    parts.push(`${esc(a.text)}`);
+    if (g.dist_m != null) parts.push(`距锚点 ${Math.round(g.dist_m)} m · ${esc(g.bearing_text || '')}（${esc(g.anchor_name || '')}）`);
+    else if (a.anchor_name) parts.push(`锚点 ${esc(a.anchor_name)}`);
+    const back = new URLSearchParams({ lat: String(a.lat), lon: String(a.lon) });
+    if (token()) back.set('token', token());
+    bar.innerHTML = parts.join('<span>·</span>') +
+      `<a href="/hud/universe3d.html?${back}">← 回星图（站到这栋楼前）</a>`;
+    bar.classList.add('on');
+    anchorInfo = data;
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
   async function load(planObj, info) {
     plan = planObj; scene = info; floor = 1; route = null;
     $('sceneBadge').textContent = `${info.name} · ${plan.floors} 层 · ${plan.floors_data[0].rooms.length} 间/层`;
@@ -243,12 +284,38 @@
   });
 
   (async () => {
+    // R41：从星图点楼进来 —— 带着世界/楼/米制偏移/经纬，直接打开这栋楼
+    const world = q.get('world'), bid = q.get('bid');
+    if (bid) {
+      try {
+        const body = { world_id: world || null, building_key: bid, label: q.get('label') || '',
+                       kind: q.get('kind') || 'tower' };
+        if (q.get('x') != null) body.x_m = Number(q.get('x'));
+        if (q.get('z') != null) body.z_m = Number(q.get('z'));
+        const d = await api('/api/indoor/from_world', body);
+        await load(d.plan, { id: d.id, name: d.name });
+        renderTrail(d);
+        $('hud').innerHTML = `<b>已进楼</b> · ${esc(d.name)}<br><span>${esc(d.hint || '')}</span>`;
+        return;
+      } catch (e) {
+        $('hud').textContent = '从星图进楼失败：' + e.message + '（可先在左侧手动建楼）';
+        return;
+      }
+    }
+    const sid = q.get('scene');
     try {
+      if (sid) {
+        const d = await api('/api/indoor/scenes/' + Number(sid));
+        await load(d.plan, { id: d.id, name: d.name });
+        renderTrail(d);
+        return;
+      }
       const list = await api('/api/indoor/scenes?limit=1');
       if (list.scenes && list.scenes.length) {
         const s = list.scenes[0];
         const d = await api('/api/indoor/scenes/' + s.id);
         await load(d.plan, { id: d.id, name: d.name });
+        renderTrail(d);
       }
     } catch (_) { /* 引擎离线；页面仍可点建楼 */ }
   })();

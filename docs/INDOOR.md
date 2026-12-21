@@ -78,4 +78,43 @@ build_plan(width_m, depth_m, floors, seed) → plan{rooms, doors, blocked, stair
 - **几何是真的、视觉不是**：现在只有 2D 顶视；3D 室内（房间内视角、门、家具）还没做。
 - **场景理解**：没有语义（这间是会议室还是机房）——名字只有「主厅 / 房间N / 朝向」。
 - **动态障碍与多目标**：A* 是静态网格，人/家具挡路要靠重算，没有 D* Lite 之类的增量规划。
-- **从卫星城进楼**：宏观街区里的楼还不能点进去变成 `indoor_scene`，两套坐标还没打通（R26 该做这件事）。
+- ~~**从卫星城进楼**~~：R41 已做，见第 7 节（宏观射线选楼 → `POST /api/indoor/from_world`）。
+
+## 7. R41：宏观（星图）→ 中观（室内）打通
+
+以前三尺度是三张互不相干的页面：星图里能走能开车，室内要另外「建楼」，两套坐标谁也不认识谁。
+R41 把这条链接上了，链路是**同一组数字从头传到尾**：
+
+```
+星图地表  camera 射线 ∩ 楼 AABB（≤120 m）
+   → 楼的 (x, z) 米制偏移 + world_id + building key
+   → POST /api/indoor/from_world
+        ├─ plan_for_building(world_id, key)  → seed 由 sha256 派生，同一栋楼永远同一份平面
+        ├─ offset_to_geo(世界锚点, x_m, z_m) → 真实经纬（惠州 23.1115N/114.4152E 或 manifest.planet.lat/lon）
+        └─ 落库 indoor_scenes(lat, lon, world_id, building_key, building_label, building_kind, source='world')
+   → 室内页顶部面包屑：宏观 星图 · 世界 · 楼 · 经纬 · 距锚点 n m 方位
+   → 「← 回星图」带经纬回去，universe3d 深链后自动着陆并站到那栋楼前
+```
+
+**楼体规模跟楼种走**（`indoor.KIND_FOOTPRINT`），不是随机尺寸：
+
+| 楼种 | 平面 | 层数 | 语义 |
+| --- | --- | --- | --- |
+| core | 48×32 m | 3 | 图书馆核心，三层通高中庭 |
+| tower | 24×18 m | 4 | 图书馆塔，窄面宽多层书库 |
+| datacenter | 60×40 m | 3 | 大平层机柜区 |
+| gallery | 40×28 m | 2 | 两层通高展厅 |
+
+**为什么选「解析求交」而不是 THREE.Raycaster**：地表楼群是 InstancedMesh，
+实例没有独立 Mesh 对象可 raycast；而且地表相机（`surface.camera`，near 0.3 / far 4 万）
+和宇宙相机是两个对象，用错那个会得到「永远打不中」。所以拿 `surface.camera`
+的世界射线对每栋楼的 AABB 做 slab 求交（实测 271 栋楼一次求解 < 2 ms）。
+
+**实测（headless Chrome，SwiftShader）**：
+- 地表落地后站到一栋楼前 45 m，射线命中 `main:0`，距离 38.5 m；
+- 按 E → 落到 `indoor.html?...&world=w_lib_t_7f786d4b&bid=main:0` → 面包屑显示
+  `23.1133°N 114.4218°E · 距锚点 707 m · 正东（惠州）`，平面 4 层 5 间/层；
+- 同一栋楼再进一次：同一个 scene id、同一个 plan_digest（户型不会变）。
+
+**未做**：楼里没有「出来」的门口动画（回星图是直接深链回经纬）；卫星城的楼
+`area` 键里带吸附格坐标，走远了整组楼会卸载，但已经进过的室内场景仍在库里（这是想要的行为）。

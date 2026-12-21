@@ -158,7 +158,7 @@
   <div class="lockbar" id="lockBar">
     <span class="lock-dot"></span><span id="lockName">—</span>
     <span id="lockDist" class="muted">0u</span>
-    <span class="muted"><kbd>E</kbd> 交互 <kbd>F</kbd> 曲速 <kbd>X</kbd> 开火</span>
+    <span class="muted"><kbd>E</kbd> 交互/进楼 <kbd>F</kbd> 曲速 <kbd>X</kbd> 开火</span>
   </div>
 
   <div class="actionbar">
@@ -168,6 +168,7 @@
     <button id="btnScan">扫描 <kbd>R</kbd></button>
     <button id="btnWarp">曲速 <kbd>F</kbd></button>
     <button id="btnInteract">交互 <kbd>E</kbd></button>
+    <button id="btnEnterBuilding" title="准星对准 120 m 内的楼，进这栋楼的室内">进楼 <kbd>E</kbd></button>
   </div>
 
   <div class="modal" id="shipModal">
@@ -319,6 +320,12 @@
   const engineState = { online: null, checkedAt: 0, probing: false, lastError: '', latency: 0 };
   const CHAIN_SNAPSHOT_SIZE = 256;
   let defaultWorldId = null;
+  // R41：从室内「← 回星图」回来时带经纬，落回地表同一个点
+  const deepGeo = (() => {
+    const q = new URLSearchParams(location.search);
+    const lat = parseFloat(q.get('lat')), lon = parseFloat(q.get('lon'));
+    return (isFinite(lat) && isFinite(lon)) ? { lat, lon } : null;
+  })();
   let worldIdForChannel = null;
   let stats = { scanned: 0, collected: 0, warps: 0, kills: 0, deaths: 0, distance: 0 };
   const MISSIONS = [
@@ -1834,7 +1841,18 @@
       }
       if (e.code === 'KeyF' && surface.mode === 'ground') { toggleDrive(); e.preventDefault(); return; }
       if (e.code === 'KeyC' && surface.driving) { cycleCamMode(); e.preventDefault(); return; }
-      if (e.code === 'KeyE' && surface.mode === 'ground') { scanForward(); e.preventDefault(); return; }
+      if (e.code === 'KeyE' && surface.mode === 'ground') {
+        // R41：准星前 120 m 内有楼就进楼，没有才扫街 —— 一个键，符合「走到楼前推门进去」的直觉
+        if (!surface.driving) {
+          const hit = pickBuilding();
+          if (hit) {
+            addEvent('进楼', `${buildingLabelOf(hit.building, surface.buildings.indexOf(hit.building))} · 距 ${hit.dist_m} m → 室内（中观）`);
+            enterBuilding(hit.building);
+            e.preventDefault(); return;
+          }
+        }
+        scanForward(); e.preventDefault(); return;
+      }
       if (e.code === 'KeyL' && surface.mode === 'ground') { toggleGeoPanel(); e.preventDefault(); return; }
       if (e.code === 'KeyV' && surface.mode === 'ground') { toggleReplay(); e.preventDefault(); return; }
       if (surface.replay && surface.replay.on) {
@@ -1956,6 +1974,7 @@
   $('btnScan').onclick = doScan;
   $('btnWarp').onclick = warpToLocked;
   $('btnInteract').onclick = interact;
+  if ($('btnEnterBuilding')) $('btnEnterBuilding').onclick = () => tryEnterNearest();
 
   // ---------- 宇航器面板 ----------
   function renderShipPresets() {
@@ -2617,6 +2636,74 @@
   }
   const fmtGeo = (p) => `${Math.abs(p.lat).toFixed(4)}°${p.lat >= 0 ? 'N' : 'S'} ${Math.abs(p.lon).toFixed(4)}°${p.lon >= 0 ? 'E' : 'W'}`;
 
+  // ---------- R41：宏观选楼 → 中观（室内） ----------
+  // 楼是 InstancedMesh 里的实例，没有独立 Mesh 可 raycast；
+  // 所以拿相机射线和每栋楼的 AABB 做解析求交（纯数学，几毫秒，比 raycast 更稳）。
+  const ENTER_MAX_M = 120;          // 站在这里能进楼的极限距离（米）
+  function rayAABB(o, d, x0, y0, z0, x1, y1, z1) {
+    let tmin = 0, tmax = Infinity;
+    const axes = [[o.x, d.x, x0, x1], [o.y, d.y, y0, y1], [o.z, d.z, z0, z1]];
+    for (const [oo, dd, lo, hi] of axes) {
+      if (Math.abs(dd) < 1e-9) { if (oo < lo || oo > hi) return null; continue; }
+      let t1 = (lo - oo) / dd, t2 = (hi - oo) / dd;
+      if (t1 > t2) { const tt = t1; t1 = t2; t2 = tt; }
+      tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+      if (tmin > tmax) return null;
+    }
+    return tmin;
+  }
+  function pickBuilding(maxM = ENTER_MAX_M) {
+    if (!surface.active || !surface.buildings || !surface.buildings.length) return null;
+    // 地表用的是 surface.camera（近平面 0.3 / 远平面 4 万），不是宇宙级那个 camera
+    const cam = surface.camera || camera;
+    if (!cam) return null;
+    const o = cam.position;
+    const dir = new THREE.Vector3();
+    cam.getWorldDirection(dir);
+    let best = null, bestT = Infinity;
+    for (const b of surface.buildings) {
+      const h = b.h || 20;
+      const base = (b.base != null) ? b.base : (typeof groundY === 'function' ? groundY(b.x, b.z) : 0);
+      const t = rayAABB(o, dir, b.x - b.hw, base, b.z - b.hd, b.x + b.hw, base + h, b.z + b.hd);
+      if (t != null && t < bestT && t <= maxM) { best = b; bestT = t; }
+    }
+    return best ? { building: best, dist_m: +bestT.toFixed(1) } : null;
+  }
+  function buildingKindOf(b) {
+    if (b.kind) return b.kind;
+    if (b.area && b.area !== 'main') return 'tower';
+    if (b.hw > 40) return 'core';
+    if (b.hw > 18) return 'datacenter';
+    if (b.h >= 55) return 'tower';
+    return 'tower';
+  }
+  function buildingLabelOf(b, i) {
+    const kind = buildingKindOf(b);
+    const cn = { core: '图书馆核心', datacenter: '数据中心', tower: '塔楼', gallery: '展馆' }[kind] || '楼';
+    const area = (b.area && b.area !== 'main') ? '卫星城' : '主城';
+    return `${area} · ${cn} ${b.key || i}`;
+  }
+  // 进楼：把「这栋楼在哪」原样交给中观页 —— 世界 id、楼 key、米制偏移、真实经纬
+  function enterBuilding(b) {
+    const idx = surface.buildings.indexOf(b);
+    const geoP = localToGeo(b.x, b.z);
+    const qs = new URLSearchParams({
+      world: defaultWorldId || '', bid: b.key || ('main:' + idx),
+      label: buildingLabelOf(b, idx), kind: buildingKindOf(b),
+      x: b.x.toFixed(2), z: (-b.z).toFixed(2),     // 后端 z_m 北为正，three.js -z 是北
+    });
+    if (geoP) { qs.set('lat', geoP.lat.toFixed(6)); qs.set('lon', geoP.lon.toFixed(6)); }
+    const tk = token();
+    if (tk) qs.set('token', tk);
+    location.href = '/hud/indoor.html?' + qs.toString();
+  }
+  function tryEnterNearest() {
+    const hit = pickBuilding();
+    if (!hit) { toast(`准星前方 ${ENTER_MAX_M} m 内没有楼：走近一点再按 E`); return null; }
+    enterBuilding(hit.building);
+    return hit;
+  }
+
   // 输入任意经纬 → 直接站到那一点。地表坐标本身就是「相对城市中心的等距圆柱偏移」，
   // 所以定位只是换一套 px/pz：地形、城市、交通都不动，人（或车）被放到对应米数上。
   // 目标在城市半径外时放开活动边界（roamR），否则下一帧就会被夹回城里。
@@ -2790,7 +2877,7 @@
       inst.setMatrixAt(bi, m);
       m.compose(new THREE.Vector3(x, base + h + 0.15, z), q, new THREE.Vector3(hw * 2 + 0.8, 0.4, hd * 2 + 0.8));
       roofs.setMatrixAt(bi, m);
-      buildings.push({ x, z, hw, hd, h, base });
+      buildings.push({ x, z, hw, hd, h, base, area: 'main', key: 'main:' + bi });
       bi++;
     }
     inst.count = bi;
@@ -3004,7 +3091,7 @@
       inst.setMatrixAt(bi, m);
       m.compose(new THREE.Vector3(x, base + h + 0.15, z), q, new THREE.Vector3(hw * 2 + 0.8, 0.4, hd * 2 + 0.8));
       roofs.setMatrixAt(bi, m);
-      buildings.push({ x, z, hw, hd, h, base, area: key });
+      buildings.push({ x, z, hw, hd, h, base, area: key, key: key + ':' + bi });
       bi++;
     }
     inst.count = bi; roofs.count = bi;
@@ -4341,6 +4428,14 @@
       // 场景构建：着色器编译/首帧都要吃主线程几秒，探测放在 2 s 之后再跑，
       // 否则请求的 await 会被阻塞时间污染，徽标上的延迟会显示成 2–3 s 这种假数字
       setTimeout(() => probeEngine(true), 2000);
+      if (deepGeo) {
+        // 深链：从室内点「回星图」进来，直接站回那栋楼门口
+        setTimeout(() => {
+          const r = gotoGeo(deepGeo.lat, deepGeo.lon, { quiet: true });
+          if (r && r.ok) toast(`已回到 ${fmtGeo(deepGeo)} · 对准楼按 E 进楼`);
+          else toast('经纬定位失败：' + ((r && r.why) || '未知原因'));
+        }, 900);
+      }
       try {
         const p = canvas.requestPointerLock && canvas.requestPointerLock();
         if (p && p.catch) p.catch(() => {});
@@ -4886,6 +4981,10 @@
     await loadState();
     requestAnimationFrame(frame);
     window.__uni3d.ready = true;
+    if (deepGeo && defaultWorldId && byId.get('w:' + defaultWorldId)) {
+      // 深链回星图：省掉「锁定 + 着陆」两步，直接落到那栋楼所在的地表
+      setTimeout(() => enterSurface(byId.get('w:' + defaultWorldId)), 400);
+    }
   })();
   // 暴露只读调试句柄，便于自动化验收
   window.__uni3d = { ship, cam, targets: () => targets, enemies, stats: () => stats, missions: () => missions, save: saveState, lock: (id) => lockTarget(byId.get(id)), others: () => otherShips.size, frames: () => frameCount, elapsed: () => elapsed, interact, scan: doScan, warp: warpToLocked, fire, keys, scene, camera, planetTextures, planetRing, atmosphereMesh, PLANET_LOOK, THREE, chainRecord,
@@ -4894,6 +4993,9 @@
                  shipProfile, shipStats, setShipPreset: (k) => { if (SHIP_PRESETS[k]) { shipProfile.preset = k; applyShipProfile(true); renderShipPresets(); refreshShipPanel(); } },
                  toggleShipModal,
                  enterSurface, exitSurface, surfScene: () => surface.scene,
+                 pickBuilding: (m) => pickBuilding(m), enterBuilding: (b) => enterBuilding(b),
+                 enterNearest: () => tryEnterNearest(),
+                 surfaceBuildings: () => surface.buildings || [],
                  setSurfaceTier: (k) => { surface.tierOverride = (k && SURFACE_TIERS[k]) ? k : null; },
                  freezeAlt: (a) => { surface.frozenAlt = (a == null ? null : a); },
                  view: (p, y) => { if (p != null) surface.pitch = p; if (y != null) surface.yaw = y; },
