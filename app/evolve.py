@@ -747,6 +747,146 @@ def runs(limit: int = 20) -> list[dict]:
 
 
 
+
+# ---------------- 参数型技能的槽位化扩写（R32） ----------------
+# 纯文本扩写会把句子里的坐标/路径弄丢，于是 arm.pick、world.locate 这类缺口永远补不上。
+# 做法：先把"数字/路径"抠成一个占位符，让模型只改"说法"部分，再把槽位填回去，
+# 顺带把参数一起存进路由——这样扩出来的路由不仅能命中，还能直接执行。
+
+_PH = "@"
+_NUM = r"-?\d+(?:\.\d+)?"
+
+
+def _slot_arm(text: str) -> dict | None:
+    """六个数字 = 起点 xyz + 终点 xyz。"""
+    nums = re.findall(_NUM, text)
+    if len(nums) < 6:
+        return None
+    run = re.search(rf"({_NUM}(?:[\s,，]+{_NUM}){{5}})", text)
+    if not run:
+        return None
+    vals = [float(x) for x in re.findall(_NUM, run.group(1))][:6]
+    return {"span": run.group(1),
+            "args": {"start": vals[:3], "goal": vals[3:]}}
+
+
+def _slot_locate(text: str) -> dict | None:
+    """一对数字，前一个像纬度（|x|≤90）、后一个像经度（|y|≤180）。"""
+    for m in re.finditer(rf"({_NUM})[\s,，]+({_NUM})", text or ""):
+        a, b = float(m.group(1)), float(m.group(2))
+        if abs(a) <= 90 and abs(b) <= 180:
+            return {"span": m.group(0), "args": {"lat": a, "lon": b}}
+    return None
+
+
+def _slot_publish(text: str) -> dict | None:
+    nums = re.findall(_NUM, text)
+    if len(nums) < 2:
+        return None
+    run = re.search(rf"({_NUM})[\s,，]+({_NUM})", text)
+    if not run:
+        return None
+    return {"span": run.group(0), "args": {"cx": float(run.group(1)), "cz": float(run.group(2))}}
+
+
+def _slot_path(text: str) -> dict | None:
+    m = re.search(r"([A-Za-z]:\\[^\s，。]+|[\w.\-]+(?:[\\/][\w.\-]+)+\.[A-Za-z0-9]{1,6})", text)
+    if not m:
+        return None
+    return {"span": m.group(1), "args": {"path": m.group(1)}}
+
+
+_SLOT_SPECS = {
+    "arm.pick": _slot_arm,
+    "world.locate": _slot_locate,
+    "compute.publish": _slot_publish,
+    "file.read": _slot_path,
+    "file.write": _slot_path,
+}
+
+
+def slotify(text: str, tool: str) -> dict | None:
+    """把一句话拆成"说法模板 + 槽位"。拆不动就返回 None（不是参数型技能，或句子里没参数）。"""
+    fn = _SLOT_SPECS.get(tool)
+    if not fn:
+        return None
+    got = fn(text or "")
+    if not got:
+        return None
+    span = got["span"]
+    idx = text.find(span)
+    if idx < 0:
+        return None
+    tpl = (text[:idx] + _PH + text[idx + len(span):]).strip()
+    return {"template": tpl, "span": span, "args": got["args"]}
+
+
+_REPAIR_BAD = ("第", "这", "那", "说明", "注意", "抱歉", "无法", "输出", "占位符", "规则")
+
+
+def _repair_slot(line: str, info: dict) -> str:
+    """1.5B 常见两种手滑：把 @ 丢了、或者把原数字抄了。这里按模板位置补回来。
+    补 @ 只对"像一句人话"的行做，模型的解释/复读行不给它机会变成路由。"""
+    t = (line or "").strip()
+    span = info.get("span") or ""
+    if span and span in t:
+        t = t.replace(span, _PH)
+    if _PH in t:
+        return t
+    if not (4 <= len(t) <= 24) or any(c.isdigit() for c in t) or t.startswith(_REPAIR_BAD):
+        return t
+    if (info.get("template") or "").rstrip().endswith(_PH):
+        return f"{t.rstrip()} {_PH}".strip()
+    return t
+
+
+def expand_slot(text: str, tool: str, n: int = 3) -> dict:
+    """只扩"说法"，槽位用 @ 占位，出来后再填回去。"""
+    from app import ai_local
+    info = slotify(text, tool)
+    if not info:
+        return {"ok": False, "error": "no_slot", "texts": [], "calls": []}
+    sys_p = ("你是语料扩写器。任务：把用户原句的<b>说法</b>换几种，但保持在同样的位置原样写上 @。\n"
+             "示范：\n技能：world.locate 原句：惠州在星球上哪个点 @\n输出：\n查一下 @ 这个坐标在哪\n"
+             "@ 换算成世界坐标\n@ 落在哪个星球\n\n"
+             "规则：每行一条；每行必须且只能有一个 @；@ 的位置替代那句数字/路径；不编号、不解释、不回答问题。")
+    prompt = f"技能：{tool} 原句：{info['template']}\n输出："
+    # 1.5B 一次往往只肯写一行（甚至把 @ 丢掉），所以按不同温度多打几轮再合并——
+    # 这是"宽度优先"的取舍：宁可多花 10 s 在一个离线的扩写任务上，也不要一条缺口补不出说法。
+    raws, tpls, ms, passes = [], [], 0, 0
+    for temp in (0.6, 0.8, 0.95):
+        passes += 1
+        try:
+            raw, meta = ai_local.chat([{"role": "system", "content": sys_p},
+                                       {"role": "user", "content": prompt}],
+                                      max_tokens=80, temperature=temp)
+        except Exception as e:
+            if passes == 1:
+                return {"ok": False, "error": f"{type(e).__name__}: {e}", "texts": [], "calls": []}
+            break
+        if not meta.get("ok"):
+            if passes == 1:
+                return {"ok": False, "error": meta.get("error") or "model_failed",
+                        "texts": [], "calls": []}
+            break
+        ms += meta.get("elapsed_ms") or 0
+        raws.append(raw)
+        for t in _clean_lines(raw, info["template"], n):
+            t = _repair_slot(t, info)
+            if t.count(_PH) == 1 and t not in tpls:
+                tpls.append(t)
+        if len(tpls) >= n:
+            break
+    raw = "\n".join(raws)
+    texts, calls = [], []
+    for t in tpls[:n]:
+        line = t.replace(_PH, info["span"])
+        texts.append(line)
+        calls.append({"text": line, "args": dict(info["args"])})
+    return {"ok": bool(texts), "texts": texts, "calls": calls, "template": info["template"],
+            "args": info["args"], "raw": raw, "slot": True, "passes": passes, "ms": ms}
+
+
 # ---------------- 缺口清单（R31） ----------------
 # 进化的瓶颈是"库里没有这种说法"，不是阈值。所以先把"没听懂的话"记下来，
 # 再让本机模型对着这些缺口写同义说法——数据自己长，人只做一次复核。
@@ -866,20 +1006,30 @@ def expand_gap(gid: int, tool: str | None = None, n: int = 3, apply: bool = True
     tool = tool or row["guess_tool"]
     if not tool:
         return {"ok": False, "error": "need_tool", "hint": "这条缺口没有候选技能，得先指定一个"}
-    r = expand(row["text"], tool, n)
+    info = slotify(row["text"], tool)
+    r = expand_slot(row["text"], tool, n)
+    if not r.get("texts"):
+        r = expand(row["text"], tool, n)          # 拆不出槽位（或模型不会写 @）就退回纯文本扩写
+        if r.get("texts") and info:
+            # 说法换了，但参数本来就是原句里的那一组，照样带上——否则这条路由执行不了。
+            r["calls"] = [{"text": t, "args": dict(info["args"])} for t in r["texts"]]
+            r["args"] = info["args"]
+            r["degraded"] = True
     if not r.get("texts"):
         return {"ok": False, "error": r.get("error") or "no_texts", "gap": gid, "tool": tool}
     added = 0
     if apply:
-        for t in r["texts"]:
-            added += 1 if capture(t, tool, None, ok=True, source="expand") else 0
+        pairs = r.get("calls") or [{"text": t, "args": None} for t in r["texts"]]
+        for p in pairs:
+            added += 1 if capture(p["text"], tool, p.get("args"), ok=True, source="expand") else 0
         rebuild_routes()
         with get_conn() as conn:
             conn.execute("UPDATE evolve_gaps SET status='expanded', expanded_json=?, updated_at=? WHERE id=?",
                          (json.dumps(r["texts"], ensure_ascii=False), _now(), gid))
             conn.commit()
     return {"ok": True, "gap": gid, "tool": tool, "texts": r["texts"], "added": added,
-            "ms": r.get("ms"), "applied": bool(apply)}
+            "slot": bool(r.get("slot")), "degraded": bool(r.get("degraded")),
+            "args": r.get("args"), "ms": r.get("ms"), "applied": bool(apply)}
 
 
 # ---------------- 数据集导出（给将来的 LoRA 用） ----------------

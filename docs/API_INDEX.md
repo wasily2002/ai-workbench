@@ -167,6 +167,6 @@ R30 补充：
 R31 补充：
 | GET | /api/evolve/gaps | 缺口清单（status=open 默认，按撞见次数倒序） |
 | POST | /api/evolve/miss | {text, guess_tool?, score?} 手工记一条缺口（同一句只累计 n） |
-| POST | /api/evolve/gaps/{id}/expand | {tool?, n=3, apply=true} 本机模型扩写并入库，返回 texts/added/ms |
+| POST | /api/evolve/gaps/{id}/expand | {tool?, n=3, apply=true} 先槽位化扩写（`slot:true`，参数随路由存下），失败退回纯文本并沿用原句参数（`degraded:true`）；返回 texts/added/slot/degraded/args/passes/ms |
 | POST | /api/evolve/gaps/{id}/dismiss | 丢弃这条缺口 |
 

@@ -47,6 +47,8 @@
   .note{font-size:11.5px;color:var(--muted);line-height:1.75}
   .note b{color:var(--warn);font-weight:500}
   a.dl{color:#8fb8ff;text-decoration:none;font-size:12px}
+  .route i.args{font-style:normal;color:#6f8bb0;font-family:"Cascadia Mono",Consolas,monospace;
+    font-size:10.5px;margin-left:6px}
   button.mini{background:#122238;border:1px solid #1d3552;color:#9db8dc;border-radius:5px;
     font-size:11px;padding:1px 8px;cursor:pointer}
   button.mini:hover{border-color:#2f6bff;color:#cfe2ff}
@@ -112,7 +114,11 @@
       副驾一旦规划不出任何技能，就把那句话记进 <span class="mono">evolve_gaps</span>（同一句话重复撞见只累计次数）。
       点「扩写」让<b>本机 GGUF</b> 对着这条缺口写 3 条同类说法，清洗（去编号、去重复、限 14 字）后直接入库成路由。
       这一轮就是靠它把干净索引从 12/20 拉到 15/20，而 <b>test 分毫未动（8/10）</b>——
-      说明补的是覆盖度，不是把考卷抄进了教材。
+      说明补的是覆盖度，不是把考卷抄进了教材。<br>
+      <b>R32 起带参数的说法走"槽位化"扩写</b>：先把句子里的坐标/路径抠成一个 <span class="mono">@</span>，
+      模型只改说法、@ 原位保留，填回去时把参数一起存进路由——所以
+      <span class="mono">arm.pick</span>「挪一下 0.35 0 0.02 0.15 0.25 0.02」这种句子扩出来能直接执行，
+      不再是把数字丢掉的一堆废话。
     </p>
     <div id="gaps" class="note">读缺口…</div>
   </section>
@@ -231,7 +237,11 @@
             const r = await api('/api/evolve/gaps/' + btn.dataset.exp + '/expand',
                                 { tool: btn.dataset.tool || null, n: 3 });
             await gaps(); await stats(); await routes();
-            $('verdict').textContent = `扩写「${r.tool}」：新增 ${r.added} 条路由（${(r.texts || []).join(' / ')}），耗时 ${r.ms} ms。`;
+            const how = r.slot ? '槽位化（参数随路由存下）'
+              : (r.degraded ? '纯文本扩写（参数沿用原句）' : '纯文本扩写');
+            $('verdict').textContent = `${how}扩写「${r.tool}」：新增 ${r.added} 条路由` +
+              `（${(r.texts || []).join(' / ')}）` + (r.args ? `，args=${JSON.stringify(r.args)}` : '') +
+              `，耗时 ${r.ms || '—'} ms。`;
           } catch (e) {
             $('verdict').textContent = '扩写失败：' + e.message + '（缺口保留，等模型能写再试）';
             btn.disabled = false; btn.textContent = '扩写';
@@ -268,7 +278,8 @@
     $('routes').innerHTML = d.routes.map(r => `
       <div class="route">
         <code>${r.tool}</code>
-        <span>${r.text}</span>
+        <span>${r.text}${r.args && Object.keys(r.args).length
+          ? `<i class="args">${JSON.stringify(r.args)}</i>` : ''}</span>
         <em>×${r.hits}</em>
       </div>`).join('');
   }
