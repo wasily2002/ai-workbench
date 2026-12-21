@@ -195,3 +195,6 @@ R34 补充：
 
 R35 补充：
 | GET | /api/pc/roots | 控制台可访问根 + 是否来自默认值 + 允许的命令（未配 `PC_CONTROL_ROOTS` 时默认放开本仓库目录） |
+R39 补充：
+| GET | /api/ai/models | 本机权重清单：`models[{name,gb,current,vision}]` + `current` |
+| POST | /api/ai/models/use | {name} 切换模型（模糊匹配；只改选择、下一条消息重载；找不到 404 `model_not_found`） |

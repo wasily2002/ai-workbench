@@ -53,19 +53,25 @@ def find_models() -> list[dict]:
             # 多模态模型的 mmproj 只是视觉投影层，不能单独当语言模型用
             if "mmproj" in name.lower():
                 continue
-            found.append({"path": p, "name": name, "gb": round(size / 1024 ** 3, 2)})
+            # 视觉模型（moondream）的主干不能当对话模型用，页面里要标出来、不能选
+            found.append({"path": p, "name": name, "gb": round(size / 1024 ** 3, 2),
+                          "vision": "moondream" in name.lower()})
     found.sort(key=lambda m: m["gb"])
     return found
 
 
+_PREFERRED: str = ""          # R39：页面上手动选过的模型（优先级高于默认的"挑最小"）
+
+
 def pick_model() -> dict | None:
-    pin = os.getenv("AI_LOCAL_MODEL", "").strip()
+    pin = (_PREFERRED or os.getenv("AI_LOCAL_MODEL", "")).strip()
     models = find_models()
     if pin:
         for m in models:
             if pin.lower() in m["path"].lower():
                 return m
         return None
+    models = [m for m in models if not m.get("vision")]
     if not models:
         return None
     for tag in _like_order:
@@ -142,6 +148,33 @@ class _Runner:
 
 
 _runner = _Runner()
+
+
+def list_models() -> list[dict]:
+    """给页面用的模型清单：标出哪一个是当前生效的。"""
+    cur = (pick_model() or {}).get("path")
+    out = []
+    for m in find_models():
+        out.append({**m, "current": m["path"] == cur})
+    return out
+
+
+def use_model(name: str) -> dict:
+    """换模型：只改选择并丢掉已加载实例，下一条消息才会真的重新加载（不阻塞这个请求）。"""
+    global _PREFERRED
+    models = find_models()
+    hit = None
+    for m in models:
+        if name and (name.lower() in m["name"].lower() or name.lower() == m["path"].lower()):
+            hit = m
+            break
+    if not hit:
+        raise KeyError("model_not_found")
+    _PREFERRED = hit["name"]
+    _runner.llm = None
+    _runner.model = None
+    _runner.error = ""
+    return {"ok": True, "model": hit["name"], "path": hit["path"], "gb": hit["gb"]}
 
 
 class _Embedder:

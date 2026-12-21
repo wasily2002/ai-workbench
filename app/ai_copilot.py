@@ -194,6 +194,32 @@ def s_file_read(args: dict):
                                {"k": "开头", "v": head[:200].replace("\n", " ⏎ ")}]}}
 
 
+@skill("doc.read", "读 PDF / docx 的正文（扫描件会告诉你需要 OCR）", "path", "▤")
+def s_doc_read(args: dict):
+    from app import doc_read, fs_edit
+    raw = (args.get("path") or "").strip()
+    if not raw:
+        return {"text": "给我一个文档路径（PDF 或 docx）。", "card": None}
+    try:
+        path = fs_edit.resolve_lenient(raw)
+        d = doc_read.extract(str(path))
+    except doc_read.DocError as e:
+        return {"text": f"读不了：{e.message}", "card": None}
+    except fs_edit.FsError as e:
+        return {"text": f"读不了：{e.message}", "card": None}
+    card = {"type": "kv", "title": "文档", "items": [
+        {"k": "路径", "v": d["path"]},
+        {"k": "类型", "v": d["kind"]},
+        {"k": "页数", "v": d.get("pages") or "—"},
+        {"k": "正文", "v": f"{len(d['text'])} 字" + ("（扫描件无文本层）" if d.get("scanned") else "")},
+    ]}
+    # 正文先给"读到什么"，路径只放卡片里——回答里刷一屏路径没人看
+    text = doc_read.summary(d)
+    if d.get("scanned"):
+        text += "。这份是扫描件，没有文本层，需要 OCR 才能读出内容"
+    return {"text": text, "card": card}
+
+
 @skill("file.write", "改本机文件的文本（会先备份，写库动作需确认）", "path, content", "✎", side_effect=True)
 def s_file_write(args: dict):
     from app import fs_edit
@@ -399,7 +425,8 @@ def plan_any(message: str) -> tuple[list[dict], str]:
         # R38：话里带着刚上传的附件路径，就先把它读出来——不然模型只能对着路径瞎猜。
         # 同时丢掉 files.search：拿一长串路径去检索只会检索出噪声。
         if attached:
-            calls = attached + [c for c in calls if c.get("tool") not in ("file.read", "files.search")]
+            drop = {"file.read", "files.search", "doc.read", "workspace.overview"}
+            calls = attached + [c for c in calls if c.get("tool") not in drop]
         return calls, r["source"]
     except Exception:
         return attached + plan(message), "rules"
@@ -408,15 +435,22 @@ def plan_any(message: str) -> tuple[list[dict], str]:
 _ATTACH_RE = re.compile(r"[A-Za-z]:\\[^\n，。；]*(?:ai_uploads)[^\n，。；]*?\.\w{1,6}")
 
 
+_DOC_EXT = (".pdf", ".docx", ".doc")
+
+
 def _attachment_calls(message: str) -> list[dict]:
-    """从「附件：xxx → D:\\...\\ai_uploads\\...\\a.md」里挑出可读的文件。"""
+    """从「附件：xxx → D:\\...\\ai_uploads\\...\\a.md」里挑出可读的文件。
+
+    PDF / docx 走 doc.read（抽正文），其余走 file.read（读文本）。
+    """
     out, seen = [], set()
     for m in _ATTACH_RE.finditer(message or ""):
         path = m.group(0).strip().strip("`'\"")
         if path in seen:
             continue
         seen.add(path)
-        out.append({"tool": "file.read", "args": {"path": path}})
+        tool = "doc.read" if path.lower().endswith(_DOC_EXT) else "file.read"
+        out.append({"tool": tool, "args": {"path": path}})
     return out[:3]
 
 
@@ -593,7 +627,15 @@ def respond(session_id: int, message: str, deep: bool = False, confirm: bool = F
 
 # ---------------- 会话 ----------------
 
+def clean_title(text: str, cap: int = 30) -> str:
+    """标题只取第一行，并把附件块整个剥掉——否则侧栏里挂一串文件路径。"""
+    t = (text or "").split("\n\n附件：")[0]
+    t = t.strip().splitlines()[0].strip() if t.strip() else ""
+    return t[:cap]
+
+
 def create_session(title: str = "") -> dict:
+    title = clean_title(title)
     with get_conn() as conn:
         sid = conn.execute("INSERT INTO ai_sessions(title, model) VALUES (?,?)",
                            (title or "新对话", (ai_local.pick_model() or {}).get("name"))).lastrowid

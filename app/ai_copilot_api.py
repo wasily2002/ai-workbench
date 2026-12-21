@@ -26,6 +26,20 @@ def runtime():
     return ai_local.status()
 
 
+@router.get("/models")
+def models():
+    """本机有哪些权重、哪个在用、哪个是视觉专用（不能当对话模型）。"""
+    return {"models": ai_local.list_models(), "current": (ai_local.pick_model() or {}).get("name")}
+
+
+@router.post("/models/use")
+def use_model(body: dict):
+    try:
+        return ai_local.use_model((body or {}).get("name", ""))
+    except KeyError:
+        raise HTTPException(404, "model_not_found")
+
+
 @router.get("/skills")
 def skills():
     return {"count": len(ai_copilot.SKILLS), "skills": ai_copilot.skills_catalog()}
@@ -168,7 +182,7 @@ def ask_once(body: dict):
     text = (body.get("text") or "").strip()
     if not text:
         raise HTTPException(400, "text_required")
-    s = ai_copilot.create_session(text[:24])
+    s = ai_copilot.create_session(ai_copilot.clean_title(text))
     user = ai_copilot.add_user_message(s["id"], text)
     reply = ai_copilot.respond(s["id"], text, deep=bool(body.get("deep")),
                               confirm=bool(body.get("confirm")))
