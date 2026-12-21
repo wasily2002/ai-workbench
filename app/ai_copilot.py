@@ -174,6 +174,42 @@ def s_now(args: dict):
                                 ("时区", now.tzname() or "local")])}
 
 
+@skill("file.read", "读本机文件的一段文本（限于授权根目录）", "path", "▤")
+def s_file_read(args: dict):
+    from app import fs_edit
+    p = (args.get("path") or "").strip()
+    if not p:
+        return {"text": "给我一个文件路径（例如 D:\\wasily-work\\ai-workbench\\README.md）。", "card": None}
+    try:
+        d = fs_edit.read_text(p)
+    except fs_edit.FsError as e:
+        return {"text": f"读不了：{e.message}", "card": None}
+    head = d["text"][:600]
+    return {"text": f"{d['path']}：{d['bytes']} 字节、{len(d['text'].splitlines())} 行、摘要 {d['digest']}。",
+            "card": {"type": "kv", "title": "文件",
+                     "items": [{"k": "路径", "v": d["path"]}, {"k": "字节", "v": d["bytes"]},
+                               {"k": "摘要", "v": d["digest"]},
+                               {"k": "开头", "v": head[:200].replace("\n", " ⏎ ")}]}}
+
+
+@skill("file.write", "改本机文件的文本（会先备份，写库动作需确认）", "path, content", "✎", side_effect=True)
+def s_file_write(args: dict):
+    from app import fs_edit
+    p = (args.get("path") or "").strip()
+    content = args.get("content")
+    if not p or content is None:
+        return {"text": "要改哪个文件、改成什么？给我 path 和 content。", "card": None}
+    try:
+        d = fs_edit.write_text(p, str(content), actor="copilot")
+    except fs_edit.FsError as e:
+        return {"text": f"写入失败：{e.message}", "card": None}
+    return {"text": f"{'已创建' if d['created'] else '已保存'} {d['path']}（{d['bytes']} 字节，摘要 {d['digest']}，"
+                    f"备份 {'有' if d['backup'] else '无'}）。",
+            "card": _kv("文件写入", [("路径", d["path"]), ("字节", d["bytes"]),
+                                     ("摘要", d["digest"]), ("改前摘要", d["previous_digest"] or "—"),
+                                     ("审计", f"#{d['edit_id']}")])}
+
+
 @skill("arm.pick", "让六轴臂把物块从一个点搬到另一个点（厘米级，会判抓没抓住）", "start[3], goal[3]", "✋")
 def s_arm_pick(args: dict):
     from app import micro
@@ -264,6 +300,19 @@ def plan(message: str) -> list[dict]:
         if len(nums) >= 2:
             args["cx"], args["cz"] = nums[0], nums[1]
         calls.append({"tool": "compute.publish", "args": args})
+        return calls
+
+    # 本机文件：改文件是写库动作（需确认），读文件直接读
+    if ("改" in m or "写" in m or "保存" in m) and re.search(r"(\.md|\.txt|\.json|\.py|\.html|\.js|\.css|\.csv|\.yml|\.yaml)", m):
+        pm = re.search(r"([A-Za-z]:\\[^\s，。]+?\.[A-Za-z0-9]{1,5})", m)
+        if pm:
+            body = m.split("改成", 1)[1].strip() if "改成" in m else ""
+            calls.append({"tool": "file.write",
+                          "args": {"path": pm.group(1), "content": body or "（内容待补）"}})
+            return calls
+    if any(k in m for k in ("读文件", "看看文件", "打开文件", "文件内容")):
+        pm = re.search(r"([A-Za-z]:\\[^\s，。]+|[\w\-./]+\.(?:md|txt|json|py|html|js|css|csv|yml|yaml))", m)
+        calls.append({"tool": "file.read", "args": {"path": pm.group(1) if pm else ""}})
         return calls
 
     # 微观：抓放（数字顺序 = 起点 xyz + 终点 xyz）

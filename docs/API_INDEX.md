@@ -131,3 +131,14 @@
 | GET | /api/sync/pull · POST /api/sync/apply | 增量同步 |
 | GET/POST | /api/nodes · /api/nodes/register | 节点 |
 | POST | /api/backups · /api/backups/encrypted | 备份 |
+
+## 本机文件编辑（R27）
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | /api/fs/roots | 授权根目录 + 统计（edits / files_touched / bytes_written） |
+| GET | /api/fs/list?path= | 列目录（目录在前，带 size 与 parent） |
+| GET | /api/fs/read?path= | 读文本（上限 512 KB，二进制 415）：text / bytes / encoding / digest / truncated |
+| POST | /api/fs/write | `{path, content, expect_digest?, actor?}`，先备份再写 + 审计；旧摘要 409 |
+| POST | /api/fs/mkdir | 建目录（幂等） |
+| GET | /api/fs/history?path= | 该文件编辑审计（倒序） |
+| POST | /api/ai/sessions/{id}/messages | 副驾含 `file.read` / `file.write` 技能（后者需确认） |

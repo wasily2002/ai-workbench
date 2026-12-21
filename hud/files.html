@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI 工作台 · 文件（本机编辑）</title>
+<style>
+  :root{--bg:#060b14;--panel:#0b1524;--line:#1b2b45;--line2:#22374f;--text:#e6eefb;
+        --muted:#8ba0bd;--accent:#2f6bff}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;font-size:13px}
+  header{height:48px;display:flex;align-items:center;gap:10px;padding:0 16px;
+    border-bottom:1px solid var(--line);background:#070e19}
+  header b{font-size:14px;letter-spacing:.5px}
+  .badge{font-size:11px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:3px 9px}
+  nav{margin-left:auto;display:flex;gap:13px;font-size:12px}
+  nav a{color:var(--muted);text-decoration:none}
+  nav a.on{color:#fff;border-bottom:2px solid var(--accent);padding-bottom:2px}
+  main{display:flex;height:calc(100% - 48px)}
+  aside{width:300px;border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column}
+  .pathbar{display:flex;gap:6px;padding:10px;border-bottom:1px solid var(--line)}
+  .pathbar input{flex:1;min-width:0;padding:5px 7px;border-radius:7px;border:1px solid var(--line2);
+    background:#081020;color:var(--text);font-size:12px}
+  button{background:#0f1d31;color:var(--text);border:1px solid var(--line2);border-radius:8px;
+    padding:5px 9px;font-size:12px;cursor:pointer;font-family:inherit}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button:disabled{opacity:.45;cursor:default}
+  .list{flex:1;overflow:auto;padding:6px 8px}
+  .ent{display:flex;gap:7px;align-items:center;padding:5px 7px;border-radius:7px;cursor:pointer;
+    color:#c7d7ee;font-size:12.5px}
+  .ent:hover{background:#0f1d31}
+  .ent.on{background:rgba(47,107,255,.18)}
+  .ent i{color:var(--muted);font-style:normal;font-size:11px;margin-left:auto}
+  .ent.d .ic{color:#ffd166}
+  .ent .ic{color:#8ba0bd}
+  section.editor{flex:1;display:flex;flex-direction:column;min-width:0}
+  .toolbar{display:flex;align-items:center;gap:9px;padding:9px 14px;border-bottom:1px solid var(--line);
+    background:#08101d;font-size:12px;color:var(--muted)}
+  .toolbar .file{color:#e6eefb;font-weight:600;max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .toolbar .sp{flex:1}
+  .dirty{color:#ffd166}
+  textarea{flex:1;width:100%;border:0;outline:none;resize:none;padding:14px 16px;
+    background:#050a12;color:#dbe7f7;font:12.5px/1.72 "Cascadia Mono","Consolas",monospace;
+    tab-size:2}
+  .foot{display:flex;gap:14px;padding:8px 14px;border-top:1px solid var(--line);
+    background:#08101d;font-size:11.5px;color:var(--muted)}
+  .foot .ok{color:#7ee2b8}.foot .bad{color:#ffb4b4}
+  .hist{padding:8px 14px;border-top:1px solid var(--line);max-height:132px;overflow:auto;background:#070e19}
+  .hist div{font-size:11.5px;color:var(--muted);padding:2px 0}
+  .hist b{color:#c7d7ee;font-weight:500}
+</style>
+</head>
+<body>
+<header>
+  <b>AI 工作台 · 文件</b>
+  <span class="badge" id="rootBadge">根目录 —</span>
+  <span class="badge" id="statBadge">编辑 0 次</span>
+  <nav>
+    <a href="/hud/index.html">驾驶舱</a>
+    <a href="/hud/universe3d.html">星图 3D</a>
+    <a href="/hud/indoor.html">室内</a>
+    <a href="/hud/micro.html">微观</a>
+    <a href="/hud/copilot.html">副驾</a>
+    <a href="/hud/files.html" class="on">文件</a>
+  </nav>
+</header>
+
+<main>
+  <aside>
+    <div class="pathbar">
+      <input id="path" placeholder="D:\wasily-work\ai-workbench">
+      <button id="go">打开</button>
+      <button id="up" title="上一级">↑</button>
+    </div>
+    <div class="list" id="list"></div>
+  </aside>
+
+  <section class="editor">
+    <div class="toolbar">
+      <span class="file" id="fname">（没打开文件）</span>
+      <span class="dirty" id="dirty"></span>
+      <span class="sp"></span>
+      <span id="digestBadge"></span>
+      <button id="reload">重新读取</button>
+      <button class="primary" id="save" disabled>保存（Ctrl+S）</button>
+    </div>
+    <textarea id="code" spellcheck="false" placeholder="左边点一个文件开始编辑。保存前会先备份原文件，并记一条审计。"></textarea>
+    <div class="foot">
+      <span id="status">就绪</span>
+      <span id="pos" style="margin-left:auto"></span>
+    </div>
+    <div class="hist" id="hist"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const q = new URLSearchParams(location.search);
+  if (q.get('token')) localStorage.setItem('wb_token', q.get('token'));
+  const token = () => localStorage.getItem('wb_token') || '';
+  const api = async (path, body) => {
+    const h = {};
+    if (body) h['Content-Type'] = 'application/json';
+    if (token()) h['Authorization'] = 'Bearer ' + token();
+    const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: h,
+                                  body: body ? JSON.stringify(body) : undefined });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || (path + ' ' + r.status));
+    return d;
+  };
+  const esc = (s) => String(s ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+  let cur = null, digest = null, savedText = '';
+
+  function setStatus(msg, cls) {
+    $('status').innerHTML = cls ? `<span class="${cls}">${esc(msg)}</span>` : esc(msg);
+  }
+
+  function markDirty() {
+    const dirty = $('code').value !== savedText;
+    $('dirty').textContent = dirty ? '● 未保存' : '';
+    $('save').disabled = !cur || !digest;
+  }
+
+  async function ls(path) {
+    try {
+      const d = await api('/api/fs/list?path=' + encodeURIComponent(path));
+      $('path').value = d.path;
+      $('list').innerHTML = d.entries.map(e => `
+        <div class="ent ${e.dir ? 'd' : ''} ${cur === e.path ? 'on' : ''}" data-path="${esc(e.path)}" data-dir="${e.dir}">
+          <span class="ic">${e.dir ? '▸' : '·'}</span>${esc(e.name)}
+          <i>${e.dir ? '' : (e.size > 1024 ? (e.size / 1024).toFixed(1) + ' KB' : e.size + ' B')}</i>
+        </div>`).join('') || '<div class="ent">（空目录）</div>';
+      $('list').querySelectorAll('.ent[data-path]').forEach(el => el.addEventListener('click', async () => {
+        const p = el.dataset.path;
+        if (el.dataset.dir === 'true') await ls(p);
+        else await openFile(p);
+      }));
+      if (d.parent) $('up').onclick = () => ls(d.parent);
+    } catch (e) { setStatus('打不开目录：' + e.message, 'bad'); }
+  }
+
+  async function openFile(path) {
+    try {
+      const d = await api('/api/fs/read?path=' + encodeURIComponent(path));
+      cur = d.path; digest = d.digest; savedText = d.text;
+      $('fname').textContent = d.path.split(/[\\/]/).pop();
+      $('digestBadge').textContent = '摘要 ' + d.digest + ' · ' + d.bytes + ' B · ' + d.encoding;
+      $('code').value = d.text;
+      $('code').disabled = false;
+      markDirty();
+      setStatus(d.truncated ? '文件过大，只读前 512 KB（不可保存）' : '已读取', d.truncated ? 'bad' : 'ok');
+      if (d.truncated) { digest = null; $('save').disabled = true; }
+      await loadHistory(d.path);
+      const s = document.querySelector(`.ent[data-path="${CSS.escape(d.path)}"]`);
+      document.querySelectorAll('.ent').forEach(e => e.classList.remove('on'));
+      if (s) s.classList.add('on');
+    } catch (e) { setStatus('读不了：' + e.message, 'bad'); }
+  }
+
+  async function save() {
+    if (!cur || !digest) return;
+    try {
+      const d = await api('/api/fs/write', { path: cur, content: $('code').value, expect_digest: digest });
+      digest = d.digest; savedText = $('code').value;
+      $('digestBadge').textContent = '摘要 ' + d.digest + ' · ' + d.bytes + ' B · utf-8';
+      markDirty();
+      setStatus((d.created ? '已创建' : '已保存') + ' · 备份 ' + (d.backup ? '有' : '无（新文件）'), 'ok');
+      await loadHistory(cur);
+      await refreshStats();
+    } catch (e) {
+      setStatus(e.message.includes('digest_mismatch')
+        ? '文件已被别人改过，请「重新读取」后再改' : '保存失败：' + e.message, 'bad');
+    }
+  }
+
+  async function loadHistory(path) {
+    try {
+      const d = await api('/api/fs/history?path=' + encodeURIComponent(path) + '&limit=8');
+      $('hist').innerHTML = d.edits.length
+        ? d.edits.map(e => `<div><b>${esc(e.action)}</b> ${esc(e.created_at)} · ${e.bytes_before}→${e.bytes_after} B ·
+            ${esc((e.digest_before || '—') + ' → ' + (e.digest_after || '—'))}${e.backup_path ? ' · 有备份' : ''}</div>`).join('')
+        : '<div>这个文件还没有编辑记录。</div>';
+    } catch (_) {}
+  }
+
+  async function refreshStats() {
+    try {
+      const d = await api('/api/fs/roots');
+      const s = d.stats;
+      $('rootBadge').textContent = '根 ' + d.roots.length + ' 个';
+      $('statBadge').textContent = `编辑 ${s.edits} 次 · 涉及 ${s.files_touched} 个文件`;
+    } catch (_) {}
+  }
+
+  $('go').addEventListener('click', () => ls($('path').value.trim()));
+  $('up').addEventListener('click', () => {});
+  $('save').addEventListener('click', save);
+  $('reload').addEventListener('click', () => { if (cur) openFile(cur); });
+  $('code').addEventListener('input', markDirty);
+  $('code').addEventListener('keyup', () => {
+    const v = $('code').value.slice(0, $('code').selectionStart);
+    const lines = v.split('\n');
+    $('pos').textContent = `行 ${lines.length}，列 ${lines[lines.length - 1].length + 1}`;
+  });
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+  });
+
+  // 自检钩子：无头截图与手测都靠它，不用去猜 DOM 选择器
+  window.__files = { ls, openFile, save, state: () => ({ cur, digest, dirty: $('code').value !== savedText }) };
+
+  (async () => {
+    await refreshStats();
+    try {
+      const d = await api('/api/fs/roots');
+      await ls(d.roots[0]);
+    } catch (e) { setStatus('引擎离线：' + e.message, 'bad'); }
+  })();
+})();
+</script>
+</body>
+</html>

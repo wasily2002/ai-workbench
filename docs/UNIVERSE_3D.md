@@ -924,3 +924,15 @@ node $env:TEMP\uni_shot2.mjs "http://127.0.0.1:8010/hud/universe3d.html?token=<t
 
 星图右上导航条新增 `副驾` 入口，与 `驾驶舱 / 星图3D / 星图2D / 图书馆 / 工作台` 并列。
 
+
+## 第二十七轮：本机文件编辑（2026-12-21）
+
+世界本身就是文件：地形参数、场景清单、楼层平面、机械臂任务、代码与文档。所以"编辑本机文件"
+不是附属功能，而是**改世界的入口**——`/hud/files.html` + `/api/fs/*`。
+
+边界只有一条：授权根目录（默认 `D:\wasily-work` 与仓库 cwd），`resolve()` 之后判归属，
+`..` 穿越、软链外跳、根外绝对路径一律 403；覆盖前把旧字节备份到 `~/.ai-workbench/filebackup/`，
+并在 `file_edits` 落一条审计；带旧 `expect_digest` 保存 → 409，不许后写静默覆盖先写。
+
+副驾新增 `file.read` / `file.write`（后者走确认条），技能 13 → 15。导航条各页补 `文件` 入口。
+详见 `docs/FILE_EDIT.md`，截图 `files-editor.png` / `files-save.png`。
