@@ -2706,6 +2706,95 @@
 
 
   // 路口细节：斑马线 + 红绿灯（纯实例化，档位只改斑马线条数）
+  // 地标：按真实尺寸建的几个高辨识度构筑物，进地表后能认出来
+  // （电视塔 468 m、双子塔 220/186 m + 148 m 连廊、环形体育场外径 300 m）
+  function buildLandmarks(look, group) {
+    const marks = [];
+    const matBody = new THREE.MeshStandardMaterial({ color: 0xd7dee8, roughness: 0.62, metalness: 0.12 });
+    const matTrim = new THREE.MeshStandardMaterial({ color: 0x2f6bff, roughness: 0.4, metalness: 0.5,
+                                                      emissive: 0x0a1a3f, emissiveIntensity: 0.4 });
+    const matDark = new THREE.MeshStandardMaterial({ color: 0x5a6472, roughness: 0.8, metalness: 0.1 });
+    const baseY = (x, z) => terrainBase(x, z) + terrainCurve(x, z);
+
+    // ---- 1) 星塔：468 m 广播电视塔 ----
+    {
+      const x = -430, z = -430, y0 = baseY(x, z);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(5, 16, 468, 24, 1, true), matBody);
+      shaft.position.set(x, y0 + 234, z);
+      group.add(shaft);
+      // 两道外环：让 468 m 的塔身在地面视角下有「电视塔」的辨识度，而不只是一根针
+      for (const [ry, rr] of [[300, 20], [150, 17]]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 1.6, 6, 24), matTrim);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.set(x, y0 + ry, z);
+        group.add(ring);
+      }
+      // 两层观景球（350 m / 268 m）
+      const pod1 = new THREE.Mesh(new THREE.SphereGeometry(15, 20, 14), matTrim);
+      pod1.position.set(x, y0 + 350, z); group.add(pod1);
+      const pod2 = new THREE.Mesh(new THREE.SphereGeometry(10.5, 18, 12), matBody);
+      pod2.position.set(x, y0 + 268, z); group.add(pod2);
+      // 天线针：从 468 m 再往上 60 m
+      const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 1.2, 60, 8), matDark);
+      needle.position.set(x, y0 + 468 + 30, z); group.add(needle);
+      // 塔基裙楼
+      const podium = new THREE.Mesh(new THREE.CylinderGeometry(46, 52, 16, 24), matDark);
+      podium.position.set(x, y0 + 8, z); group.add(podium);
+      const lbl = makeLabel('星塔 · 468 m', '#dbeafe');
+      lbl.position.set(x, y0 + 560, z);
+      group.add(lbl);
+      marks.push({ name: '星塔', x, z, h: 468, label: lbl });
+    }
+
+    // ---- 2) 连廊双塔：220 m / 186 m，148 m 高空连廊 ----
+    {
+      const x = 430, z = -430, y0 = baseY(x, z);
+      const t1 = new THREE.Mesh(new THREE.BoxGeometry(30, 220, 30), matBody);
+      t1.position.set(x - 25, y0 + 110, z); t1.castShadow = true; group.add(t1);
+      const t2 = new THREE.Mesh(new THREE.BoxGeometry(26, 186, 26), matBody);
+      t2.position.set(x + 27, y0 + 93, z); group.add(t2);
+      // 连廊：两塔之间 148 m 高处
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(46, 7, 9), matTrim);
+      bridge.position.set(x + 1, y0 + 148, z); group.add(bridge);
+      const lbl = makeLabel('双子塔 · 220 m', '#dbeafe');
+      lbl.position.set(x, y0 + 268, z);
+      group.add(lbl);
+      marks.push({ name: '双子塔', x, z, h: 220, label: lbl });
+    }
+
+    // ---- 3) 环形体育场：外径 300 m，碗形看台 42 m ----
+    {
+      const x = 40, z = 1250, y0 = baseY(x, z);
+      // 看台用一圈开口圆柱近似，再压一个浅碗
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(150, 132, 42, 40, 1, true), matBody);
+      bowl.position.set(x, y0 + 21, z);
+      bowl.material.side = THREE.DoubleSide;
+      group.add(bowl);
+      const roof = new THREE.Mesh(new THREE.TorusGeometry(152, 2.6, 6, 40), matTrim);
+      roof.rotation.x = Math.PI / 2;
+      roof.position.set(x, y0 + 42, z); group.add(roof);
+      // 内场草坪
+      const field = new THREE.Mesh(new THREE.CircleGeometry(128, 32),
+        new THREE.MeshStandardMaterial({ color: 0x2f5e33, roughness: 1, metalness: 0 }));
+      field.rotation.x = -Math.PI / 2;
+      field.position.set(x, y0 + 1.2, z); group.add(field);
+      const lbl = makeLabel('环形体育场 · 300 m', '#dbeafe');
+      lbl.position.set(x, y0 + 96, z);
+      group.add(lbl);
+      marks.push({ name: '环形体育场', x, z, h: 42, label: lbl });
+    }
+
+    surface.landmarks = marks;
+    // 地标也要挡人：按底座轮廓塞进碰撞列表（体育场用外圈半径近似成方块）
+    if (surface.buildings) {
+      surface.buildings.push({ x: -430, z: -430, hw: 52, hd: 52 });
+      surface.buildings.push({ x: 430 - 25, z: -430, hw: 15, hd: 15 });
+      surface.buildings.push({ x: 430 + 27, z: -430, hw: 13, hd: 13 });
+      surface.buildings.push({ x: 40, z: 1250, hw: 150, hd: 150 });
+    }
+    return marks;
+  }
+
   function buildStreet(tier, group) {
     const step = CITY_ROAD_STEP;
     const nodes = [];
@@ -3015,6 +3104,7 @@
     local.add(detail);
     surface.detail = detail;
     surface.buildings = buildCity(tier, kind, look, detail);
+    buildLandmarks(look, detail);
     buildStreet(tier, detail);
     buildOuterRoads(tier, detail);
     buildSprawl(tier, detail);
@@ -3486,6 +3576,20 @@
     $('surfSpd').textContent = ground ? `${(spd * 3.6).toFixed(0)} km/h` : `下落 ${(surface.alt / 1000).toFixed(0)} km`;
     $('surfTierNote').textContent = `${surface.tierNote} · 星体算力 ${t.load ? t.load.tris.toLocaleString('en-US') + ' 面' : '—'} · 设备 ${deviceTier()} 档`
       + ` · ${perfSnapshot().fps.toFixed(0)} fps / ${(perfSnapshot().tris / 1000).toFixed(0)}k 面`;
+    // 地标名牌只在中近距离显示，并且按距离放大，保证屏幕上字号基本恒定
+    if (surface.landmarks) {
+      const camP = surface.camera ? surface.camera.position : null;
+      const far = surface.alt > 14000;
+      for (const m of surface.landmarks) {
+        if (!m.label) continue;
+        const d = camP ? Math.hypot(camP.x - m.x, camP.z - m.z, camP.y - (m.h + surface.cityY)) : 0;
+        m.label.visible = !far && d < 14000;
+        if (m.label.userData && m.label.userData.tw) {
+          const k = clamp(d / 900, 1, 30);
+          m.label.scale.set(m.label.userData.tw * 0.085 * k, m.label.userData.th * 0.085 * k, 1);
+        }
+      }
+    }
   }
 
   // 帧时/绘制调用采样：只保留最近 120 帧，HUD 与验收脚本读同一份数据
@@ -3558,7 +3662,12 @@
                    return { ok, hf: { res: HF.res, span: HF.span, relief: HF.relief, seed: HF.seed, worldId: HF.worldId } };
                  },
                  hfAt: (x, z) => { const v = hfSample(x, z); return v === null ? null : +v.toFixed(1); },
-                 perf: () => perfSnapshot() };
+                 perf: () => perfSnapshot(),
+                 surfaceCam: () => (surface.camera ? { p: surface.camera.position.toArray().map(v => +v.toFixed(1)),
+                                                       r: [+surface.camera.rotation.x.toFixed(2), +surface.camera.rotation.y.toFixed(2)],
+                                                       fov: surface.camera.fov } : null),
+                 landmarks: () => (surface.landmarks || []).map(m => ({ name: m.name, x: m.x, z: m.z, h: m.h,
+                                                                       ground: +groundY(m.x, m.z).toFixed(1) })) };
 })();
 </script>
 </body>
