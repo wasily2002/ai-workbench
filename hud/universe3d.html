@@ -325,7 +325,16 @@
   // ---------- Three 基础 ----------
   const canvas = $('scene');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  // 探测 GPU：软件光栅器（无头 Chrome / 无显卡机器）只给 1× 像素，抗锯齿也关掉
+  let SOFTWARE_GL = false, GPU_NAME = '';
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    GPU_NAME = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+    SOFTWARE_GL = /swiftshader|llvmpipe|software|basic render|mesa offscreen/i.test(GPU_NAME);
+  } catch (_) {}
+  if (SOFTWARE_GL) { renderer.antialias = false; renderer.setPixelRatio(1); }
+  else renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   renderer.setSize(innerWidth, innerHeight);
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x02040a, 0.00016);
@@ -1357,10 +1366,12 @@
   }
 
   function frame(t) {
-    const dt = Math.min(0.05, (t - last) / 1000);
+    const rawDt = (t - last) / 1000;                 // 墙钟帧间隔（性能统计用，不钳位）
+    const dt = Math.min(0.05, rawDt);                // 仿真步长（钳位，防止卡顿后瞬移）
     last = t; elapsed += dt; frameCount++;
     if (window.__uni3d) window.__uni3d.lastDt = dt;
-    perfPush(dt);
+    surface.rawDt = rawDt;
+    perfPush(rawDt);
     if (surface.active) {
       stepSurface(dt);
       renderer.render(surface.scene, surface.camera);
@@ -1838,6 +1849,12 @@
         toast(q.idx < QUEST_LIST.length ? `切到任务 ${q.idx + 1} · ${QUEST_LIST[q.idx].hint}` : '任务清单已走完');
         e.preventDefault(); return;
       }
+      if (e.code === 'KeyO' && surface.mode === 'ground') {
+        surface.autoTier = !surface.autoTier;
+        if (!surface.autoTier) { applyLoadLevel(0); surface.autoBudget = null; }
+        toast(surface.autoTier ? '算力自适应：开（按预算选档 + 掉帧自动降载）' : '算力自适应：关（档位与降载锁定）');
+        e.preventDefault(); return;
+      }
       if (e.code === 'Space') { surface.jump = true; surface.grounded && (surface.vy = 5.4, surface.grounded = false); e.preventDefault(); return; }
       const sk = KEYMAP[e.code];
       if (sk) { keys.add(sk); e.preventDefault(); }
@@ -2014,6 +2031,7 @@
   };
   const surface = {
     active: false, booting: false, mode: 'idle', tier: null, tierOverride: null, planet: null,
+    autoTier: true, loadLevel: 0, govT: 0, govUp: 0,
     scene: null, camera: null, R: 2100000, t: 0, alt: 0, yaw: 0, pitch: 0,
     px: 0, pz: 0, py: 1.7, vy: 0, grounded: true, jump: false,
     buildings: [], globe: null, globeAtmo: null, globeClouds: null, local: null,
@@ -2025,6 +2043,8 @@
   const CITY_ROAD_STEP = 120;
 
   function deviceTier() {
+    // 软件光栅器（SwiftShader / llvmpipe / Basic Render）一律最低档：填充率是瓶颈，给它高分辨率没意义
+    if (SOFTWARE_GL) return 'low';
     let score = 0;
     try {
       const cores = navigator.hardwareConcurrency || 4;
@@ -2051,6 +2071,119 @@
     const d = SURFACE_ORDER.indexOf(deviceTier());
     const p = SURFACE_ORDER.indexOf(planetTier(t));
     return SURFACE_ORDER[Math.max(0, Math.min(d, p))];
+  }
+
+  // ---------- 成本口径（R21）：一块地表「值多少算力」 ----------
+  // 这张表是**估算**，不是实测：单位三角形数是按几何体形状数出来的（box 12、cone 12、
+  // 球 8×6 约 96、plane 2），用来在「进地表之前」给出预算判断，
+  // 以及给未来的算力外包定一个可比较的价格口径。实测值由 renderer.info 反向校准。
+  const COST_UNIT = {
+    terrain: (t) => t.ang * t.radial * 2 + t.radial * t.ring * 4,   // 极坐标近景 + 远景环
+    building: 48,     // 箱体 12 + 屋顶 12 + 商铺 12 + 招牌 12
+    tree: 12,
+    sprawl: 48,       // 蔓延楼群 4 箱体
+    car: 24,
+    ped: 108,         // 躯干 12 + 头球 96
+    road: 2,
+    cloud: 2,
+  };
+  const LOAD_BUDGET_MS = 14;        // 60 fps 里留给渲染的预算（留 2.7 ms 给脚本与合成）
+  const GOV_WINDOW_MS = 1500;      // 降载调度器的采样窗口（墙钟，不受 dt 钳位影响）
+  function tierCost(key) {
+    const t = SURFACE_TIERS[key] || SURFACE_TIERS.low;
+    const K = surface.cityScale || 1;
+    const nB = Math.min(Math.round(t.buildings * Math.pow(K, 1.3)), 1400);
+    const nCar = Math.round(({ low: 14, mid: 32, high: 54 }[key] || 14) * Math.pow(K, 1.5));
+    const nPed = { low: 70, mid: 150, high: 240 }[key] || 70;
+    const nRoad = Math.ceil(surface.cityR / CITY_ROAD_STEP) * 2 * 2 + 2;
+    const tris = COST_UNIT.terrain(t)
+      + nB * COST_UNIT.building
+      + t.trees * COST_UNIT.tree
+      + (t.outerRoads ? t.sprawl * COST_UNIT.sprawl : 0)
+      + nCar * COST_UNIT.car + nPed * COST_UNIT.ped
+      + nRoad * COST_UNIT.road + t.clouds * COST_UNIT.cloud;
+    const texMB = +(((t.tex * t.tex * 4 * (t.water ? 3 : 2)) / 1048576).toFixed(1));   // 地面/水面/窗贴图
+    const perArea = Math.round(nB * 0.45 * COST_UNIT.building + (12 + nB * 0.018) * COST_UNIT.car
+                                + (10 + nB * 0.03) * COST_UNIT.ped);                        // 一块卫星城
+    return { key, label: t.label, tris, buildings: nB, cars: nCar, peds: nPed,
+             texMB, perAreaTris: perArea,
+             drawCalls: 8 + (t.water ? 1 : 0) + (t.outerRoads ? 1 : 0) };
+  }
+  // 实测吞吐（三角形/毫秒）→ 反推每一档大概要多少毫秒
+  function costModel() {
+    const s = perfSnapshot();
+    const tp = (s.tris > 5000 && s.frameMs > 0.2) ? s.tris / s.frameMs : 0;
+    const tiers = {};
+    for (const k of SURFACE_ORDER) {
+      const c = tierCost(k);
+      tiers[k] = { label: c.label, tris: c.tris, buildings: c.buildings,
+                   texMB: c.texMB, perAreaTris: c.perAreaTris, drawCalls: c.drawCalls,
+                   ms: tp > 0 ? +(c.tris / tp).toFixed(1) : null };
+    }
+    return { throughput: Math.round(tp), frameMs: s.frameMs, tris: s.tris,
+             budgetMs: LOAD_BUDGET_MS, tiers, picked: pickStartTier(surface.planet) };
+  }
+  // 预算内能跑的最高档：device 与 星体 的声明上限只作上限，能不能跑由预测毫秒决定
+  function pickStartTier(t) {
+    const cap = Math.max(0, Math.min(SURFACE_ORDER.indexOf(deviceTier()), SURFACE_ORDER.indexOf(planetTier(t))));
+    if (surface.tierOverride) return surface.tierOverride;
+    if (!surface.autoTier) return SURFACE_ORDER[cap];
+    const s = perfSnapshot();
+    const tp = (s.tris > 5000 && s.frameMs > 0.2) ? s.tris / s.frameMs : 0;
+    if (tp <= 0) return SURFACE_ORDER[Math.min(cap, 1)];        // 还没有实测数据：先给中档试水
+    let best = 'low';
+    for (let i = 0; i <= cap; i++) {
+      const k = SURFACE_ORDER[i];
+      const ms = tierCost(k).tris / tp;
+      if (ms <= LOAD_BUDGET_MS) best = k; else break;
+    }
+    return best;
+  }
+
+  // 运行期降载：不重建场景，只关最贵的开关（阴影 → 云 → 雾距/远裁剪）
+  function applyLoadLevel(n) {
+    const L = clamp(n | 0, 0, 2);
+    surface.loadLevel = L;
+    const t = surface.tier;
+    if (!t || !surface.scene) return L;
+    renderer.shadowMap.enabled = L === 0 && !!t.shadow;
+    if (surface.sunLight) surface.sunLight.castShadow = L === 0 && !!t.shadow;
+    for (const c of surface.clouds || []) c.visible = L < 2;
+    if (surface.scene.fog) surface.scene.fog.density = t.fog * (L >= 2 ? 1.7 : 1);
+    if (surface.camera) surface.camera.far = (t.draw * 6) * (L >= 2 ? 0.6 : 1);
+    if (surface.camera) surface.camera.updateProjectionMatrix();
+    // 降载同时降「视网膜分辨率」：填充率是大头，低档就少画点像素（像人眼在暗处分辨率下降）
+    const base = SOFTWARE_GL ? 1 : Math.min(devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(base * (L === 0 ? 1 : L === 1 ? 0.85 : 0.7));
+    return L;
+  }
+  function stepLoadGovernor(dt) {
+    surface.govCalls = (surface.govCalls || 0) + 1;
+    if (!surface.autoTier || surface.mode !== 'ground' || !surface.tier) return;
+    // 墙钟窗口：无头 / 重载环境下帧 dt 会被钳位（0.05s），按 dt 累加永远等不到 1.5s
+    const nowMs = performance.now();
+    const raw = Math.max(0, surface.rawDt || dt || 0);
+    if (!surface.govAt) { surface.govAt = nowMs; surface.govDts = []; return; }
+    if (surface.govDts) surface.govDts.push(raw);
+    const spanMs = nowMs - surface.govAt;
+    if (spanMs < GOV_WINDOW_MS) return;
+    // 用中位数帧时：偶发的「建城 / 换地块」长帧是加载尖峰，不该把整档画质拖下来
+    const arr = (surface.govDts || []).slice().sort((a, b) => a - b);
+    const p50 = arr.length ? arr[Math.floor(arr.length * 0.5)] : 0;
+    const hitches = arr.filter(v => v > 0.25).length;
+    const fps = p50 > 0 ? 1 / p50 : 0;
+    surface.govAt = nowMs; surface.govDts = [];
+    surface.govT = +(spanMs / 1000).toFixed(2);
+    const L = surface.loadLevel || 0;
+    const cm = costModel();
+    surface.autoBudget = { frameMs: +(p50 * 1000).toFixed(1), budgetMs: LOAD_BUDGET_MS,
+                           fps: +fps.toFixed(1), hitches, samples: arr.length,
+                           throughput: Math.round(cm.throughput), picked: cm.picked };
+    if (fps > 0 && fps < 40 && L < 2) { applyLoadLevel(L + 1); surface.govUp = 0; }
+    else if (fps > 55 && L > 0) {
+      surface.govUp = (surface.govUp || 0) + 1;
+      if (surface.govUp >= 3) { applyLoadLevel(L - 1); surface.govUp = 0; }
+    } else surface.govUp = 0;
   }
 
   let surfRnd = 1;
@@ -4129,7 +4262,7 @@
     const seed = hashSeed(t.chainSeed || t.name || 'surface');
     t._nA = vnoiseFor(seed);
     t._nB = vnoiseFor(seed ^ 0x9e3779b9);
-    surface.tier = SURFACE_TIERS[resolveSurfaceTier(t)];
+    surface.tier = SURFACE_TIERS[pickStartTier(t)];
     surface.mode = 'descent';
     surface.t = 0;
     surface.t0 = performance.now();
@@ -4225,6 +4358,9 @@
     keys.clear();
     try { document.exitPointerLock && document.exitPointerLock(); } catch (_) {}
     renderer.shadowMap.enabled = false;
+    // 回到轨道视角：把降载造成的分辨率缩放还原
+    renderer.setPixelRatio(SOFTWARE_GL ? 1 : Math.min(devicePixelRatio || 1, 2));
+    surface.loadLevel = 0; surface.autoBudget = null; surface.govAt = 0; surface.govDts = [];
     const s2 = surface.scene;
     if (s2) {
       s2.traverse(o => {
@@ -4477,6 +4613,7 @@
 
     // 卫星城流式加载/卸载：站在哪里，哪里就长出一座城
     updateAreas();
+    stepLoadGovernor(dt);
     try { stepAreaTraffic(dt); stepAreaPeds(dt); }
     catch (e) { if (window.console && !stepAreaTraffic.warned) { stepAreaTraffic.warned = true; console.warn('area step failed', e); } }
 
@@ -4625,7 +4762,7 @@
     $('surfPlanet').textContent = ground ? `★ ${t.name} · 地表` : `${t.name} · 下潜中`;
     $('surfTier').textContent = surface.replay && surface.replay.on
       ? `回放 ${surface.replay.third ? '第三人称' : '第一人称'}`
-      : `地表 ${surface.tier.label} 档`;
+      : `地表 ${surface.tier.label} 档${surface.autoTier ? ' · 自适应' : ''}${surface.loadLevel ? ` · 降载 L${surface.loadLevel}` : ''}`;
     $('surfAlt').textContent = ground
       ? `海拔 ${(surface.py - surface.cityY).toFixed(1)} m`
       : surface.alt > 1000 ? `${(surface.alt / 1000).toFixed(1)} km` : `${surface.alt.toFixed(0)} m`;
@@ -4645,8 +4782,11 @@
     const areaCnt = surface.areas ? surface.areas.size : 0;
     const areaTxt = areaCnt
       ? ` · 卫星城 ${areaCnt} 座${surface.areaNear ? `（最近 ${surface.areaNear.dist} m）` : ''}` : '';
+    const budgetTxt = surface.autoTier && surface.autoBudget
+      ? ` · 预算 ${surface.autoBudget.frameMs} ms / ${surface.autoBudget.budgetMs} ms · 实测 ${surface.autoBudget.fps} fps${surface.autoBudget.hitches ? ` · 尖峰 ${surface.autoBudget.hitches}` : ''}（吞吐 ${surface.autoBudget.throughput}k 三角/秒）`
+      : '';
     $('surfTierNote').textContent = `${surface.tierNote} · 星体算力 ${t.load ? t.load.tris.toLocaleString('en-US') + ' 面' : '—'} · 设备 ${deviceTier()} 档`
-      + ` · ${perfSnapshot().fps.toFixed(0)} fps / ${(perfSnapshot().tris / 1000).toFixed(0)}k 面${visTxt}${repTxt}${areaTxt}`;
+      + ` · ${perfSnapshot().fps.toFixed(0)} fps / ${(perfSnapshot().tris / 1000).toFixed(0)}k 面${visTxt}${repTxt}${areaTxt}${budgetTxt}`;
     // 地标名牌只在中近距离显示，并且按距离放大，保证屏幕上字号基本恒定
     if (surface.landmarks) {
       updatePlay();      const camP = surface.camera ? surface.camera.position : null;
@@ -4674,9 +4814,13 @@
     const sum = perfBuf.reduce((a, b) => a + b, 0);
     const avg = n ? sum / n : 0;
     const sorted = perfBuf.slice().sort((a, b) => a - b);
+    // 中位帧时更接近「平时多少帧」：建城/换地块的长帧不参与 fps，只进 p95 与尖峰计数
+    const p50 = n ? sorted[Math.floor(n * 0.5)] : 0;
     return {
-      fps: avg > 0 ? 1 / avg : 0,
-      frameMs: +(avg * 1000).toFixed(2),
+      fps: p50 > 0 ? 1 / p50 : 0,
+      frameMs: +(p50 * 1000).toFixed(2),
+      avgMs: +(avg * 1000).toFixed(2),
+      hitches: sorted.filter(v => v > 0.25).length,
       p95ms: n ? +(sorted[Math.min(n - 1, Math.floor(n * 0.95))] * 1000).toFixed(2) : 0,
       frames: n,
       calls: renderer.info.render.calls,
@@ -4786,8 +4930,7 @@
                                                         span: surface.history && surface.history.length > 1
                                                           ? +((surface.history[surface.history.length - 1].t - surface.history[0].t) / 1000).toFixed(1) : 0 } : null),
                  latlon: () => { const p = localToGeo(surface.px, surface.pz); return p ? { lat: +p.lat.toFixed(5), lon: +p.lon.toFixed(5), name: surface.geo.name } : null; },
-                 areaInfo: () => ({ count: surface.areas ? surface.areas.size : 0,
-                                    keys: surface.areas ? [...surface.areas.keys()] : [],
+                 areaInfo: () => ({ count: surface.areas ? surface.areas.size : 0,                                    keys: surface.areas ? [...surface.areas.keys()] : [],
                                     buildings: (surface.areaBuildings || []).length,
                                     near: surface.areaNear }),
                  areaAt: (x, z) => { const a = ensureArea(x, z);
@@ -4811,6 +4954,20 @@
                                    return out; },
                  areaDispose: () => { if (surface.areas) for (const [, a] of surface.areas) disposeGroup(a.group);
                                       if (surface.areas) surface.areas.clear(); surface.areaBuildings = []; return true; },
+                 cost: () => costModel(),
+                 costTier: (k) => tierCost(k),
+                 load: () => ({ autoTier: surface.autoTier, level: surface.loadLevel || 0,
+                                budget: surface.autoBudget || null, tier: surface.tier ? surface.tier.key : null }),
+                 autoTier: (on) => { surface.autoTier = on !== false;
+                                     if (!surface.autoTier) { applyLoadLevel(0); surface.autoBudget = null; }
+                                     return surface.autoTier; },
+                 setLoad: (n) => applyLoadLevel(n),
+                 gov: () => ({ govT: +(surface.govT || 0).toFixed(2), level: surface.loadLevel || 0,
+                               calls: surface.govCalls || 0, frames: frameCount,
+                               auto: surface.autoTier, fps: +perfSnapshot().fps.toFixed(1),
+                               mode: surface.mode, tier: surface.tier ? surface.tier.key : null,
+                               budget: surface.autoBudget || null }),
+                 pickTier: () => pickStartTier(surface.planet),
                  anchor: () => surface.geo,
                  landmarks: () => (surface.landmarks || []).map(m => ({ name: m.name, x: m.x, z: m.z, h: m.h,
                                                                        ground: +groundY(m.x, m.z).toFixed(1) })) };

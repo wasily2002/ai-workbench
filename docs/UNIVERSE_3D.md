@@ -452,6 +452,87 @@ HUD 第三行常驻显示玩家当前坐标，`G` 键弹 toast。小星体不锚
 **实测**：`__uni3d.scale()` → `{k:1.74, cityR:975, buildings:991, peds:240, signal:{z:'red',x:'green'}}`；
 `__uni3d.traffic()` → `{cars:124, stopped:2, minV:0, pedWaiting:12}`。
 
+## 第二十一轮：每瓦片算力成本 → 按预算选档 → 运行期自动降载（2026-12-21）
+
+用户的原话是「不同算力下看到的清晰度不同（像人眼），每个工作台都可以贡献算力」。
+前二十轮只有**静态的三档**（low / mid / high 由设备与星体声明决定），没有价格口径，
+也不会在跑起来之后自己退让。本轮把这件事补成闭环：**先估成本，再按预算选档，最后按实测帧时降载**。
+
+### 1) 成本口径：一块地表值多少算力
+
+`COST_UNIT` 是一张**估算表**（不是实测）：单位三角形数按几何体形状数出来（箱体 12、锥 12、球 8×6≈96、面 2）。
+
+| 单位 | 三角形 | 说明 |
+| --- | --- | --- |
+| `terrain` | `ang×radial×2 + radial×ring×4` | 近景极坐标网格 + 远景环 |
+| `building` | 48 | 箱体 12 + 屋顶 12 + 商铺 12 + 招牌 12 |
+| `tree` | 12 |
+| `sprawl` | 48 | 蔓延楼群 4 个箱体 |
+| `car` | 24 | 车身 + 车顶 |
+| `ped` | 108 | 躯干 12 + 头球 96 |
+| `road` | 2 |
+| `cloud` | 2 |
+
+`tierCost(key)` 把三档的几何量算成 `{tris, buildings, cars, peds, texMB, drawCalls, perAreaTris}`，
+其中 `perAreaTris` 是**一块卫星城**的成本（楼取 `×0.45`、车 `12+楼×0.018`、人 `10+楼×0.03`），
+因为流式加载后真正跑起来的是「主城 + N 块卫星城」。
+
+`costModel()` 用**实测吞吐**把所有档换算成毫秒：
+
+```
+throughput = renderer.info.triangles / 中位帧时(ms)      // 三角/毫秒
+tiers[k].ms = tris / throughput
+```
+
+6371 km 星体、low 档实测：`throughput≈334k 三角/秒`，`low 6.6 ms / mid 15.2 ms / high 25.5 ms`，
+预算 `LOAD_BUDGET_MS = 14`（60 fps 留 2.7 ms 给脚本与合成）→ 这一台机器只够 low。
+
+### 2) 进地表前先选档
+
+`pickStartTier(t)`：`cap = min(deviceTier, planetTier)` 只作**上限**，能不能跑由预测毫秒决定；
+没有任何实测数据时给 `mid` 试水（太低看不到东西，太高直接卡死）。`enterSurface()` 不再直接用
+`resolveSurfaceTier()`，改为走 `pickStartTier()`。
+
+### 3) 跑起来之后自动降载
+
+`stepLoadGovernor()` 每 `GOV_WINDOW_MS = 1500 ms` 采一次，`applyLoadLevel(0..2)`：
+
+| 级别 | 动作 |
+| --- | --- |
+| L0 | 阴影按档位、云层全开、雾与远裁剪按档位、像素比 1× |
+| L1 | 关阴影、像素比 0.85× |
+| L2 | 再关云、雾密度 ×1.7、远裁剪 ×0.6、像素比 0.7× |
+
+降载同时**降视网膜分辨率**——填充率是大头，少画像素比少画模型更省（也是「像人眼在暗处分辨率下降」的同一件事）。
+`fps < 40` 降一级，`fps > 55` 连续 3 个窗口升一级，`KeyO` 开关自适应。
+HUD 徽章追加 `· 自适应` / `· 降载 L{n}`，备注行追加
+`· 预算 {中位帧时} ms / 14 ms · 实测 {fps} fps · 尖峰 {n}（吞吐 {k}k 三角/秒）`。
+
+### 4) 踩坑（这一轮全是「测量方法」错，不是渲染错）
+
+- **按 `dt` 累加窗口永远等不到**：`frame()` 里 `dt = min(0.05, raw)` 是给仿真的钳位，
+  但调度器也拿它累加 → 真实 1.2 fps 的环境里，1.5 s 窗口要等 30 帧，实测 6 秒只累到 0.3 s，
+  `level` 恒为 0。**改成 `performance.now()` 墙钟差 + 帧数组**，窗口一次就到位。
+- **`perfSnapshot().fps` 一直是假的**：它同样按钳位后的 `dt` 算，于是 1.2 fps 的机器永远显示「23 fps」。
+  现在 `perfPush()` 收的是**原始帧间隔**（`rawDt`），仿真仍用钳位值。
+- **均值帧时被建城尖峰带偏**：逐帧采样发现稳态帧只要 **2–3 ms**（38 draw call / 156k 三角），
+  但偶尔一帧 **1830 ms / 785 ms**——那是 `buildCityPatch` 一次性建块。
+  用均值会把「偶发加载」误判成「机器很慢」，从而永久降档。改用**中位帧时**判 fps，
+  长帧只统计成 `尖峰 n`，单独暴露在 HUD 上（下一步做增量建城把它削平）。
+- **软件光栅器要单独识别**：无头 Chrome 走 SwiftShader，2× 像素比等于自己给自己上刑。
+  现在读 `WEBGL_debug_renderer_info`，命中 `swiftshader|llvmpipe|software|basic render`
+  就 `deviceTier()='low'`、像素比 1×、关抗锯齿。同一机位实测帧时 1.9 s → 0.5 s。
+
+### 5) 实测与截图
+
+- 进地表前：`cost()` 无实测数据 → `picked='low'`；进地表后 `throughput=5485`（当时用均值）→ `low 6.6 / mid 15.2 / high 25.5 ms`。
+- 降载链路：`L0 → L1 → L2` 连续触发，HUD 徽章 `地表 低 档 · 自适应 · 降载 L2`，
+  备注 `预算 283.2 ms / 14 ms · 实测 3.5 fps · 尖峰 6（吞吐 501k 三角/秒）`。
+- 截图（同一机位，深圳那块卫星城沿街）：
+  `universe3d-budget-l0.png`（`autoTier(false)`，满画质：窗格清晰、云层在）、
+  `universe3d-budget-l2.png`（降载 L2：窗格变软、云层撤掉、远山更近，徽章与预算行同时可见）。
+- 调试句柄：`cost()`、`costTier(k)`、`load()`、`autoTier(bool)`、`setLoad(n)`、`gov()`、`pickTier()`。
+
 ## 第二十轮：交通系统从「全局数组」改成「按地块各管一段」（2026-12-21）
 
 第十九轮的卫星城是静态街区：有楼有路有停放车辆，但**没有车流、没有行人**——
