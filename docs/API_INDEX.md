@@ -173,3 +173,9 @@ R31 补充：
 | POST | /api/evolve/gaps/{id}/assign | R33：{tool} 把缺口钉到用户选定的技能，triage 转 tool |
 | POST | /api/evolve/gaps/{id}/expand | R33：自检全拒时返回 200 + ok:false + dropped[{text,score,best,why}]，缺口退回 ask |
 
+
+R34 补充：
+| GET | /api/evolve/hints?tool= | 词表：`seeded`（手写出厂）+ `hints[]`（从库学到的独有词，带 n/weight） |
+| POST | /api/evolve/hints/learn?min_n=2 | 重学词表：扫路由库按工具统计「别的工具没有」的字与二元组，返回总数与 by_tool |
+| GET | /api/evolve/triage/eval | 分级口径：`overall{right,wrong,ask}` + `splits{dev,test}` + 逐例 `verdict` |
+| POST | /api/evolve/gaps/{id}/assign | R34：增 `learn`（默认 true），点选后把该句作为真样本入库并重建路由，返回 `filled`/`args` |

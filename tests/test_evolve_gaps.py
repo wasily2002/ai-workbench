@@ -63,8 +63,11 @@ def test_expand_gap_feeds_routes_and_closes_gap(client, monkeypatch):
     assert src["source"] == "expand", "扩写样本要单独标来源，便于以后审计"
 
 
-def test_expand_gap_without_tool_refuses(client):
-    gid = evolve.record_miss("一个没有候选技能的说法", None, source="test")
+def test_expand_gap_without_tool_refuses(client, monkeypatch):
+    # R34 起词表会自动生长，分数整体抬高；这里要验的是"够不着就是够不着"，
+    # 所以把偏置关掉、用一句离所有技能都远的话。
+    monkeypatch.setattr(evolve, "_hint_bonus", lambda text, tool: 0.0)
+    gid = evolve.record_miss("橘猫为什么偏爱纸箱", None, source="test")
     r = evolve.expand_gap(gid, None, 3, apply=False)
     assert r["ok"] is False and r["error"] == "need_tool"
 

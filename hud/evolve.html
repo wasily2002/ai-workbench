@@ -128,9 +128,23 @@
       <b>R33 加了两个闸门</b>：①<b>分级</b>——库里根本没有同类说法时，缺口标成<span class="mono">待确认</span>，
       把候选技能摆出来让你点，别让模型对着猜错的技能扩写；②<b>自检</b>——扩出来的每一条都要过一遍
       "是不是最像自己的技能"，更像别人的、或者完全没证据的直接丢掉，并写明理由。
-      宁可留一条缺口等人一句话，也不拿模型的想象力给错数据扩量。
+      宁可留一条缺口等人一句话，也不拿模型的想象力给错数据扩量。<br>
+      <b>R34 起你的每一次点选都算数</b>：点候选技能不只是"钉个标签"——那句话本身立刻变成
+      <b>一条真样本、一条路由</b>（带参数的连坐标一起存），下次同一句话直接命中，不再问你第二遍。
+      同时词表也不再是我手写的 13 行：<span class="mono">/api/evolve/hints/learn</span> 从路由库按工具统计
+      "只在这个技能出现、别的技能一次都没有"的字和二元组，作为额外偏置参与打分。
+      下面「分级口径」是同一批 20 例的第三种记分法：<b>right 给对了 / wrong 给错了 / ask 老实说不确定</b>——
+      <span class="mono">ask</span> 不算失败，真正的错误只有 <span class="mono">wrong</span>。
     </p>
     <div id="gaps" class="note">读缺口…</div>
+
+    <h3 style="margin-top:18px">分级口径（R34）：给对 / 给错 / 老实问人</h3>
+    <div id="triage" class="note">还没测分级。</div>
+    <button class="mini" id="btnTriage" style="margin-top:8px">重测分级（20 例）</button>
+
+    <h3 style="margin-top:18px">词表（R34）：手写的 13 组 + 从库里长出来的独有词</h3>
+    <div id="hints" class="note">读词表…</div>
+    <button class="mini" id="btnLearn" style="margin-top:8px">重学词表（min_n=2）</button>
   </section>
 
   <section>
@@ -282,9 +296,13 @@
         btn.onclick = async () => {
           btn.disabled = true; btn.textContent = '记下…';
           try {
-            await api('/api/evolve/gaps/' + btn.dataset.assign + '/assign', { tool: btn.dataset.tool });
-            await gaps();
-            $('verdict').textContent = `已把这条缺口钉到「${btn.dataset.tool}」，现在可以扩写了。`;
+            const r = await api('/api/evolve/gaps/' + btn.dataset.assign + '/assign',
+                                { tool: btn.dataset.tool, learn: true });
+            await gaps(); await stats(); await routes();
+            const filled = r.filled
+              ? `，这句话已作为真样本入库${r.args ? `（参数 ${JSON.stringify(r.args)} 一起存下）` : ''}，下次直接命中`
+              : '（learn=false，只钉不学）';
+            $('verdict').textContent = `已把这条缺口钉到「${btn.dataset.tool}」${filled}。`;
           } catch (e) {
             btn.disabled = false; $('verdict').textContent = '指定失败：' + e.message;
           }
@@ -298,6 +316,55 @@
       });
     } catch (e) { $('gaps').textContent = '缺口读取失败：' + e.message; }
   }
+
+  async function hints() {
+    try {
+      const d = await api('/api/evolve/hints?limit=400');
+      const seeded = d.seeded || {};
+      const rows = Object.entries(seeded).map(([tool, words]) => {
+        const learned = (d.hints || []).filter(x => x.tool === tool).map(x => `${x.hint}<em>×${x.n}</em>`);
+        return `<div class="route"><code>${tool}</code>
+          <span>${words.map(w => `<b>${w}</b>`).join(' ')}${learned.length ? ' ＋ ' + learned.join(' ') : ''}</span></div>`;
+      }).join('');
+      const extra = Object.keys((d.hints || []).reduce((m, x) => (m[x.tool] = 1, m), {}))
+        .filter(t => !seeded[t]);
+      $('hints').innerHTML = `<div class="note" style="margin-bottom:6px">出厂 ${
+        Object.values(seeded).reduce((a, b) => a + b.length, 0)} 个词 / 学到 ${
+        (d.hints || []).length} 个独有词${extra.length ? `（另有 ${extra.join('、')} 只有学到的词）` : ''}</div>` + rows;
+    } catch (e) { $('hints').textContent = '词表读取失败：' + e.message; }
+  }
+
+  async function triage() {
+    try {
+      const d = await api('/api/evolve/triage/eval');
+      const o = d.overall || {}, sp = d.splits || {};
+      const cell = (k) => `${sp[k] ? `${sp[k].right}/${sp[k].right + sp[k].wrong + sp[k].ask}` : '—'}`;
+      const line = (k) => sp[k] ? `给对 ${sp[k].right} · 给错 ${sp[k].wrong} · 问人 ${sp[k].ask}` : '—';
+      $('triage').innerHTML =
+        `<div class="route"><code>合计</code><span>给对 ${o.right} · 给错 ${o.wrong} · 老实问人 ${o.ask}</span><em>20 例</em></div>` +
+        `<div class="route"><code>dev</code><span>${line('dev')}</span><em>${cell('dev')}</em></div>` +
+        `<div class="route"><code>test</code><span>${line('test')}</span><em>${cell('test')}</em></div>` +
+        `<div class="note" style="margin-top:6px">给错的两条：${
+          (d.rows || []).filter(r => r.verdict === 'wrong')
+            .map(r => `「${r.text}」期望 ${r.expect}、给了 ${r.got}`).join('；') || '无'}</div>`;
+    } catch (e) { $('triage').textContent = '分级读取失败：' + e.message; }
+  }
+
+  $('btnLearn').onclick = async () => {
+    $('btnLearn').disabled = true;
+    try { const r = await api('/api/evolve/hints/learn?min_n=2', {});
+      await hints();
+      $('verdict').textContent = `重学词表：从路由库长出 ${r.hints} 个独有词（` +
+        Object.entries(r.by_tool).map(([k, v]) => `${k}×${v}`).join('  ') + '）。'; }
+    catch (e) { $('verdict').textContent = '学词表失败：' + e.message; }
+    $('btnLearn').disabled = false;
+  };
+  $('btnTriage').onclick = async () => {
+    $('btnTriage').disabled = true;
+    try { await triage(); $('verdict').textContent = '分级口径已重测（同一批 20 例，dev/test 分开）。'; }
+    catch (e) { $('verdict').textContent = '重测失败：' + e.message; }
+    $('btnTriage').disabled = false;
+  };
 
   async function stats() {
     try {
@@ -386,12 +453,14 @@
     $('run').disabled = false;
   };
 
-  window.__evolve = { stats, routes, calib, gaps,
+  window.__evolve = { stats, routes, calib, gaps, hints, triage,
                       posts: { scan: () => $('scan').click(), run: () => $('run').click(),
-                               cal: () => $('cal').click() },
+                               cal: () => $('cal').click(), learnHints: () => $('btnLearn').click(),
+                               triage: () => $('btnTriage').click() },
                       last: () => last };
 
-  (async () => { await stats(); await routes(); await calib(); await gaps(); })();
+  (async () => { await stats(); await routes(); await calib(); await gaps();
+                 await triage(); await hints(); })();
 })();
 </script>
 </body>

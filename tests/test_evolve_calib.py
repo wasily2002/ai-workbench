@@ -90,6 +90,11 @@ def test_demo_routes_are_marked_and_kept_out_of_strict_index(client, monkeypatch
 
 
 def test_seed_bank_is_idempotent_and_not_demo(client):
+    # 会话级共享测试库，别的用例可能已经灌过出厂短语，所以先清干净再验证"灌一次"的行为
+    with evolve.get_conn() as conn:
+        conn.execute("DELETE FROM evolve_samples WHERE source='seed'")
+        conn.execute("DELETE FROM learned_routes WHERE source='seed'")
+        conn.commit()
     before = evolve.stats()["samples"]
     evolve.seed_bank()
     mid = evolve.stats()["samples"]

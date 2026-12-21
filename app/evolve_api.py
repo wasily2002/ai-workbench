@@ -36,6 +36,7 @@ class ExpandBody(BaseModel):
 
 class AssignBody(BaseModel):
     tool: str
+    learn: bool = True        # 同时把这句话回填成真样本（R34）
 
 
 @router.get("/stats")
@@ -127,13 +128,31 @@ def get_triage(gid: int):
 
 @router.post("/gaps/{gid}/assign")
 def post_assign(gid: int, b: AssignBody):
-    """用户在候选里点了"就是它"：钉住技能，之后才能扩写。"""
+    """用户在候选里点了"就是它"：钉住技能，并把这句话本身回填成真样本（R34）。"""
     if evolve._gap_text(gid) is None:
         raise HTTPException(404, "gap_not_found")
-    r = evolve.assign_gap(gid, b.tool)
+    r = evolve.assign_gap(gid, b.tool, learn=b.learn)
     if not r.get("ok"):
         raise HTTPException(400, r.get("error") or "assign_failed")
     return r
+
+
+@router.get("/hints")
+def get_hints(tool: str | None = None):
+    """R34：分级/自检用的词表——出厂静态表在代码里，学到的在这里。"""
+    return {"hints": evolve.hints(tool), "seeded": {k: list(v) for k, v in evolve.TOOL_HINTS.items()}}
+
+
+@router.post("/hints/learn")
+def post_hints_learn(min_n: int = 2):
+    """从路由库按工具统计"独有词"，重算词表。"""
+    return evolve.learn_hints(min_n=max(1, min(5, min_n)))
+
+
+@router.get("/triage/eval")
+def get_triage_eval():
+    """R34：分级在固定 20 例上的口径（right / wrong / ask），dev·test 分开报。"""
+    return evolve.triage_eval()
 
 
 @router.post("/calibrate")

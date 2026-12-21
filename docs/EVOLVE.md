@@ -398,3 +398,86 @@ R31 遗留的 3 条 open 缺口（room.list 纯文本、arm.pick 与 world.locat
 1. 分级也接受"回填"：用户点了候选之后，把这条句子作为该技能的真样本入库，下一次同类说法就能直接命中；
 2. `TOOL_HINTS` 该从库里长出来（按工具的高频字自动统计），而不是我手写 13 行；
 3. 自检接向量那一路（现在刻意用字面，保证离线可复现），只在字面判模糊时才借一次模型。
+
+---
+
+## 14 分级回填 + 词表自动生长（R34）
+
+R33 留了两个"人做一遍就丢"的浪费：缺口被点选之后只记了 `guess_tool`，那句人已经判断过的话对库毫无贡献；
+`TOOL_HINTS` 是我手写的 13 组，治得了 `这栋楼有多少层`，治不了下一个我没预料到的说法。这一轮把这两处都改成"会积累"。
+
+### 14.1 点一下就把话变成样本
+
+`assign_gap(gid, tool, learn=True)`：
+
+1. `slotify(text, tool)` 先取参数（参数型句子连坐标一起留下）；
+2. `capture(text, tool, args, ok=True, source="assign")` —— 人确认过的话是**真样本**，来源单独标 `assign`，便于审计；
+3. `rebuild_routes()` 立刻可见，下次同一句直接命中，不再问第二遍；
+4. 返回 `filled` 与 `args`；`learn=False` 时只钉不学（保留"我只想指定、不想污染库"的用法）。
+
+实测（主库缺口 19「这栋楼一共几层几间」，R33 时被自检全拒退回 `ask`）：
+点 `room.list` 后 `filled=true`，样本 92→94，路由表出现该句，缺口清单里这条转为「可扩写」。
+
+### 14.2 词表从库里长
+
+`learn_hints(min_n=2, weight=0.12)` 扫 `routes(2000)`，按工具统计 CJK 单字与二元组，只留两类：
+
+- 该工具的路由里出现 ≥ `min_n` 次；
+- **别的工具一次都没有**（`文件` 这种公共词进词表等于给所有技能一起加分，必须剔掉）。
+
+结果写 `evolve_hints`（`UNIQUE(tool,hint)`，先清后插），`_learned_hints()` 带 5 s 缓存，
+`_hint_bonus = min(0.30, 0.15×静态命中 + 学到的权重和)`；静态词表照旧兜底。
+
+主库首次学习：**107 个独有词**（`arm.pick` 13 · `compute.board` 13 · `compute.publish` 15 · `compute.stats` 10 ·
+`file.read` 2 · `file.write` 1 · `files.search` 13 · `room.list` 9 · `room.route` 8 · `time.now` 3 ·
+`workspace.overview` 6 · `world.list` 1 · `world.locate` 13）。回填缺口 19 后再学，`room.list` 从 7 涨到 9
+（`栋楼`「这栋」这类词是那句人确认过的说法自己长出来的）。
+
+学到的都是"词"，但会把整句二元组也收进来一截（库还小，`min_n=2` 时 `这栋`「楼里」也能过），
+这在 `_hint_bonus` 里有 0.30 的封顶，不会压过字面相似度本身——下一轮可以用词长与 `min_n` 两维再收一次。
+
+### 14.3 第三种记分法：给对 / 给错 / 老实问人
+
+`triage_eval()` 在固定 20 例上跑分级，口径不是"准确率"，而是三档：
+
+```
+overall  给对 17 · 给错 2 · 老实问人 1
+dev      给对 9  · 给错 1 · 问人 0   (9/10)
+test     给对 8  · 给错 1 · 问人 1   (8/10)
+给错的：「家底现在是什么情况」→ time.now（期望 workspace.overview）
+        「最近谁在帮我算高程」→ compute.publish（期望 compute.stats）
+```
+
+`ask` 不算失败——它是"我不猜"的正确行为，真正的污染只有 `wrong`。这两个误判都不是阈值问题：
+一句把"家底"当时间词、一句把"算高程"读成"派任务"，是字面表征的天花板，要向量/微调才能动。
+
+### 14.4 接口与迁移
+
+- `POST /api/evolve/gaps/{id}/assign`：`{tool, learn}` → `{ok, filled, args, candidates}`；
+- `GET /api/evolve/hints?tool=`：出厂词表 + 学到词表（`hints`/`seeded` 两组）；
+- `POST /api/evolve/hints/learn?min_n=`：重学，返回 `hints` 总数与 `by_tool`；
+- `GET /api/evolve/triage/eval`：`rows` + `overall` + `splits`；
+- 迁移 `079_evolve_hints.sql`：`evolve_hints(id, tool, hint, weight, n, source, updated_at, UNIQUE(tool,hint))` + `idx_hints_tool`。
+
+页面 `hud/evolve.html` 新增两块：「分级口径（R34）」三行（合计/dev/test）+ 给错明细与重测按钮；
+「词表（R34）」按工具列出出厂词（粗体）与学到词（带 `×n`）+ 重学按钮；点选候选后的提示改为
+「这句话已作为真样本入库（参数 … 一起存下），下次直接命中」。
+
+截图：`docs/screenshots/evolve-triage-eval.png`、`evolve-hints.png`。
+
+### 14.5 验收
+
+- 全量 **297 passed**（R33 288 + 新增 `tests/test_evolve_backfill.py` 9 例）。
+- 规划器没动：20 例基准摘要仍 `ab89e14fe1bfa077`（规则 8 / 字面 13 / 向量 17 / 标定 13 / 干净 17）。
+- 修掉一个真 bug：`learn_hints` 里写 `_LEARNED_AT = -1.0` 只是建了同名局部变量，缓存从没失效过——
+  改成 `global` + 清 `_LEARNED_HINTS`，否则"重学"在 5 s 内读到的是旧词表。
+- 顺带把两处受污染的用例改成自证式：`test_seed_bank_is_idempotent_and_not_demo` 先清 `seed` 行再验"灌一次"，
+  `test_expand_gap_without_tool_refuses` 显式把 `_hint_bonus` 归零（词表抬高分数是 R34 的预期行为，
+  但"够不着就够不着"这条性质不能因此测不出来）。
+
+### 14.6 下一轮
+
+1. `assign` 之后的补链：把同一缺口下被用户否掉的候选记成负样本（现在只记正样本），
+   让"这个说法不是那个技能"也能沉淀；
+2. 词表判据加词长与互信息（现在小库会把整句二元组也收进来）；
+3. 自检接向量（同上轮，离线可复现优先）。

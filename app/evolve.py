@@ -940,16 +940,30 @@ def gaps(limit: int = 100, status: str = "open") -> list[dict]:
              "expanded": json.loads(r["expanded_json"] or "[]"), "at": r["created_at"]} for r in rows]
 
 
-def assign_gap(gid: int, tool: str) -> dict:
-    """用户从候选里点了"就是它"：把缺口钉到这个技能上，triage 变 tool，可以扩写了。"""
+def assign_gap(gid: int, tool: str, learn: bool = True) -> dict:
+    """用户从候选里点了"就是它"：把缺口钉到这个技能上，并且**把这句话本身作为真样本入库**。
+
+    R34 之前这里只记一个 guess_tool——人来过、判断过，可这句话对库依然没用，
+    下次同一个说法还得再问一遍。现在钉住的同时回填：提取槽位参数 → capture(source=assign)
+    → 重建路由，于是"下次一说这句话直接命中"。
+    """
     if not tool:
         return {"ok": False, "error": "need_tool"}
-    tr = triage_text(_gap_text(gid) or "", tool)
+    text = _gap_text(gid) or ""
+    info = slotify(text, tool)
+    args = info["args"] if info else None
+    filled = False
+    if learn and text:
+        filled = bool(capture(text, tool, args, ok=True, source="assign"))
+        if filled:
+            rebuild_routes()
+    tr = triage_text(text, tool)
     with get_conn() as conn:
         conn.execute("UPDATE evolve_gaps SET guess_tool=?, triage='tool', question=NULL, updated_at=? "
                      "WHERE id=?", (tool, _now(), gid))
         conn.commit()
-    return {"ok": True, "id": gid, "tool": tool, "candidates": tr.get("candidates") or []}
+    return {"ok": True, "id": gid, "tool": tool, "filled": filled, "args": args,
+            "candidates": tr.get("candidates") or []}
 
 
 def _gap_text(gid: int) -> str | None:
@@ -995,7 +1009,109 @@ TOOL_HINTS: dict[str, tuple[str, ...]] = {
 
 def _hint_bonus(text: str, tool: str) -> float:
     hits = sum(1 for h in TOOL_HINTS.get(tool, ()) if h in text)
-    return min(0.30, 0.15 * hits)
+    learned = sum(w for h, w in _learned_hints().get(tool, ()) if h in text)
+    return min(0.30, 0.15 * hits + learned)
+
+
+_LEARNED_HINTS: dict[str, list[tuple[str, float]]] = {}
+_LEARNED_AT: float = -1.0
+
+
+def _learned_hints() -> dict[str, list[tuple[str, float]]]:
+    """学到的词表（带 5 s 缓存：分级一次要调十几遍，别每次都查库）。"""
+    global _LEARNED_HINTS, _LEARNED_AT
+    now = time.time()
+    if now - _LEARNED_AT < 5.0:
+        return _LEARNED_HINTS
+    try:
+        with get_conn() as conn:
+            rows = conn.execute("SELECT tool, hint, weight FROM evolve_hints").fetchall()
+        out: dict[str, list[tuple[str, float]]] = {}
+        for r in rows:
+            out.setdefault(r["tool"], []).append((r["hint"], r["weight"]))
+        _LEARNED_HINTS = out
+    except Exception:
+        _LEARNED_HINTS = {}
+    _LEARNED_AT = now
+    return _LEARNED_HINTS
+
+
+def _cjk(text: str) -> str:
+    return "".join(ch for ch in text if "\u4e00" <= ch <= "\u9fff")
+
+
+def learn_hints(min_n: int = 2, weight: float = 0.12) -> dict:
+    """从路由库按工具统计"独有词"，把词表从 13 行手写变成能自己长的一层。
+
+    只留两类：① 在该工具的路由里至少出现 min_n 次；② 别的工具一条都没有。
+    第 ② 条是关键——`文件` 这种到处都有的词加进去只会把分数全抬高，等于没加。
+    """
+    rs = routes(2000)
+    per_tool: dict[str, dict[str, int]] = {}
+    for r in rs:
+        s = _cjk(re.sub(r"[0-9.]+", " ", r["text"]))
+        seen = set(bigrams(s)) | set(s)
+        bucket = per_tool.setdefault(r["tool"], {})
+        for g in seen:
+            bucket[g] = bucket.get(g, 0) + 1
+    rows = []
+    for tool, bucket in per_tool.items():
+        others: set[str] = set()
+        for t2, b2 in per_tool.items():
+            if t2 != tool:
+                others |= set(b2)
+        for g, n in bucket.items():
+            if n >= min_n and len(g) >= 1 and g not in others:
+                rows.append((tool, g, weight, n, "learn", _now()))
+    with get_conn() as conn:
+        conn.execute("DELETE FROM evolve_hints")
+        conn.executemany(
+            "INSERT OR REPLACE INTO evolve_hints(tool, hint, weight, n, source, updated_at) "
+            "VALUES (?,?,?,?,?,?)", rows)
+        conn.commit()
+        by_tool = conn.execute("SELECT tool, COUNT(*) c FROM evolve_hints GROUP BY tool").fetchall()
+    global _LEARNED_AT
+    _LEARNED_AT = -1.0          # 必须打全局，否则只是建了个同名局部变量，缓存永远不失效
+    _LEARNED_HINTS.clear()
+    return {"ok": True, "hints": len(rows), "by_tool": {r["tool"]: r["c"] for r in by_tool}}
+
+
+def hints(tool: str | None = None, limit: int = 200) -> list[dict]:
+    with get_conn() as conn:
+        if tool:
+            rows = conn.execute("SELECT * FROM evolve_hints WHERE tool=? ORDER BY n DESC LIMIT ?",
+                                (tool, limit)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM evolve_hints ORDER BY tool, n DESC LIMIT ?",
+                                (limit,)).fetchall()
+    return [{"tool": r["tool"], "hint": r["hint"], "weight": r["weight"], "n": r["n"],
+             "source": r["source"]} for r in rows]
+
+
+def triage_eval() -> dict:
+    """分级在固定 20 例上的口径：几个直接给对、几个给错、几个老老实实问人。
+
+    这三个数比"准确率"有用：`ask` 不是失败，它是"我不猜"的正确行为——
+    真正的错只有"给了个错的技能"（那才会去扩写、去污染库）。
+    """
+    rows = []
+    for case in EVAL_SET:
+        t = triage_text(case["text"], case["tool"])
+        got = t.get("tool")
+        if t["triage"] == "ask":
+            verdict = "ask"
+        elif got == case["tool"]:
+            verdict = "right"
+        else:
+            verdict = "wrong"
+        rows.append({"id": case["id"], "split": case["split"], "text": case["text"],
+                     "expect": case["tool"], "got": got, "verdict": verdict,
+                     "top": (t.get("candidates") or [{}])[0].get("tool")})
+    def tally(key):
+        sub = [r for r in rows if key == "all" or r["split"] == key]
+        return {v: sum(1 for r in sub if r["verdict"] == v) for v in ("right", "wrong", "ask")}
+    return {"rows": rows, "overall": tally("all"),
+            "splits": {"dev": tally("dev"), "test": tally("test")}}
 
 
 def tool_label(tool: str) -> str:
