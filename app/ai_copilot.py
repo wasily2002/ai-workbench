@@ -174,6 +174,58 @@ def s_now(args: dict):
                                 ("时区", now.tzname() or "local")])}
 
 
+@skill("room.list", "看室内场景（楼）和房间（中观）", "", "⌂")
+def s_room_list(args: dict):
+    import json as _json
+    with get_conn() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT id, name, floors, width_m, depth_m, plan_json FROM indoor_scenes "
+            "ORDER BY id DESC LIMIT 5").fetchall()]
+    if not rows:
+        return {"text": "还没有室内场景。先建一栋：POST /api/indoor/scenes，或者在室内页点「建楼」。", "card": None}
+    scenes, items = [], []
+    for r in rows:
+        plan = _json.loads(r["plan_json"])
+        rooms = sum(len(f["rooms"]) for f in plan["floors_data"])
+        scenes.append({"id": r["id"], "name": r["name"], "plan": plan})
+        items.append({"title": r["name"], "sub": f"{r['floors']} 层 · {r['width_m']:.0f}×{r['depth_m']:.0f} m · {rooms} 个房间",
+                      "tag": f"#{r['id']}"})
+    return {"text": f"有 {len(rows)} 个室内场景，最近一个是「{rows[0]['name']}」。", "card": _list("室内", items)}
+
+
+def _latest_scene():
+    import json as _json
+    with get_conn() as conn:
+        row = conn.execute("SELECT id, name, plan_json FROM indoor_scenes ORDER BY id DESC LIMIT 1").fetchone()
+    if not row:
+        return None
+    return {"id": row["id"], "name": row["name"], "plan": _json.loads(row["plan_json"])}
+
+
+@skill("room.route", "在最近的楼里导航到某个房间（米级，A* 穿门穿层）", "room, floor", "⇢")
+def s_room_route(args: dict):
+    from app import indoor
+    scene = _latest_scene()
+    if not scene:
+        return {"text": "还没有室内场景，先把楼建出来（室内页「建楼」）。", "card": None}
+    plan = scene["plan"]
+    floor = int(args.get("floor") or 1)
+    rooms = plan["floors_data"][max(0, min(plan["floors"] - 1, floor - 1))]["rooms"]
+    key = (args.get("room") or "").strip()
+    hit = next((r for r in rooms if key and (key in r["name"] or key in r["label"])), None) or rooms[0]
+    entry = plan["floors_data"][0]["rooms"][-1]["center"]     # 入口设在一层最靠里的房间
+    r = indoor.route(plan, {"x": entry[0], "z": entry[1], "floor": 1},
+                     {"x": hit["center"][0], "z": hit["center"][1], "floor": hit["floor"]})
+    if not r["ok"]:
+        return {"text": f"到「{hit['label']}」没有通路（平面图可能有问题）。", "card": None}
+    text = (f"从一层入口到「{hit['label']}」：{len(r['waypoints'])} 个转折点、约 {r['length_m']} m"
+            + ("，需要上下楼。" if len(r["floors"]) > 1 else "，全程同一层。"))
+    return {"text": text, "card": _kv("室内导航", [
+        ("楼", scene["name"]), ("终点", hit["label"]),
+        ("楼层", " / ".join(f"F{f}" for f in r["floors"])),
+        ("距离", f"{r['length_m']} m"), ("转折点", len(r["waypoints"]))])}
+
+
 # ---------------- 规划 ----------------
 
 _NUM = re.compile(r"-?\d+(?:\.\d+)?")
@@ -191,6 +243,20 @@ def plan(message: str) -> list[dict]:
         if len(nums) >= 2:
             args["cx"], args["cz"] = nums[0], nums[1]
         calls.append({"tool": "compute.publish", "args": args})
+        return calls
+
+    # 室内（中观）：导航优先于"列房间"，否则"带我去哪间房"会被"房间"抢走
+    if any(k in m for k in ("带我去", "怎么走", "导航", "走到", "领我去", "去趟")):
+        hit = re.search(r"(主厅|房间\s*\d+|第\s*[一二三四五六七八九十\d]+\s*个?房间)", m)
+        room = hit.group(1).replace(" ", "") if hit else "主厅"
+        fm = re.search(r"(?:F|f|第)?\s*(\d+)\s*层", m)
+        args = {"room": room}
+        if fm:
+            args["floor"] = int(fm.group(1))
+        calls.append({"tool": "room.route", "args": args})
+        return calls
+    if any(k in m for k in ("房间", "室内", "楼里", "屋里", "几层楼", "户型")):
+        calls.append({"tool": "room.list", "args": {}})
         return calls
 
     if any(k in m for k in ("经纬", "定位", "坐标", "纬度", "经度")) and len(nums) >= 2:

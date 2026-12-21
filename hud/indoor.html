@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI 工作台 · 室内（中观）</title>
+<style>
+  :root{--bg:#060b14;--panel:#0b1524;--line:#1b2b45;--line2:#22374f;--text:#e6eefb;
+        --muted:#8ba0bd;--accent:#2f6bff}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;font-size:13px}
+  header{height:48px;display:flex;align-items:center;gap:12px;padding:0 16px;
+    border-bottom:1px solid var(--line);background:#070e19}
+  header b{font-size:14px;letter-spacing:.5px}
+  .badge{font-size:11px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:3px 9px}
+  nav{margin-left:auto;display:flex;gap:14px;font-size:12px}
+  nav a{color:var(--muted);text-decoration:none}
+  nav a.on{color:#fff;border-bottom:2px solid var(--accent);padding-bottom:2px}
+  main{display:flex;height:calc(100% - 48px)}
+  aside{width:268px;border-right:1px solid var(--line);background:var(--panel);padding:14px;overflow:auto}
+  .field{display:flex;gap:8px;margin-bottom:8px}
+  .field label{flex:1;color:var(--muted);font-size:11px}
+  .field input{width:100%;margin-top:3px;padding:5px 7px;border-radius:7px;border:1px solid var(--line2);
+    background:#081020;color:var(--text);font-size:12px}
+  button{background:#0f1d31;color:var(--text);border:1px solid var(--line2);border-radius:8px;
+    padding:6px 10px;font-size:12px;cursor:pointer;font-family:inherit}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.wide{width:100%;margin-top:4px}
+  .floors{display:flex;gap:6px;margin:12px 0 8px}
+  .floors button{flex:1}
+  .floors button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .roomlist{display:flex;flex-direction:column;gap:5px;margin-top:6px}
+  .room{display:flex;gap:6px;align-items:baseline;padding:6px 8px;border:1px solid var(--line);
+    border-radius:7px;cursor:pointer;background:#091223}
+  .room:hover{border-color:var(--accent)}
+  .room b{font-weight:600}
+  .room span{margin-left:auto;color:var(--muted);font-size:11px}
+  h4{margin:14px 0 6px;font-size:11px;color:var(--muted);font-weight:500;letter-spacing:.6px}
+  .stage{flex:1;position:relative;display:flex;align-items:center;justify-content:center;background:#050a12}
+  canvas{max-width:100%;max-height:100%}
+  .hud{position:absolute;left:16px;bottom:16px;font-size:12px;color:var(--muted);line-height:1.7;
+    background:rgba(6,11,20,.86);border:1px solid var(--line);border-radius:9px;padding:9px 12px}
+  .hud b{color:#e6eefb;font-weight:600}
+  .hud .ok{color:#7ee2b8}
+  .hud .bad{color:#ffb4b4}
+</style>
+</head>
+<body>
+<header>
+  <b>AI 工作台 · 室内</b>
+  <span class="badge" id="sceneBadge">未建楼</span>
+  <span class="badge" id="digestBadge">digest —</span>
+  <nav>
+    <a href="/hud/index.html">驾驶舱</a>
+    <a href="/hud/universe3d.html">星图 3D</a>
+    <a href="/hud/world.html">图书馆</a>
+    <a href="/hud/copilot.html">副驾</a>
+    <a href="/hud/indoor.html" class="on">室内</a>
+  </nav>
+</header>
+
+<main>
+  <aside>
+    <div class="field"><label>宽 m<input id="w" value="30"></label>
+      <label>深 m<input id="d" value="20"></label></div>
+    <div class="field"><label>层数<input id="fl" value="2"></label>
+      <label>seed<input id="seed" value="20261221"></label></div>
+    <button class="primary wide" id="build">建楼（同 seed 复用同一栋）</button>
+
+    <div class="floors" id="floors"></div>
+
+    <h4>房间（点一行 = 导航过去）</h4>
+    <div class="roomlist" id="rooms"></div>
+    <h4>导航</h4>
+    <div style="color:var(--muted);font-size:11.5px;line-height:1.7">
+      入口固定在一层最后识别出的房间；点房间或直接点画布设置终点。<br>
+      路径由 A* 计算，穿门、跨层走楼梯井。
+    </div>
+  </aside>
+
+  <section class="stage">
+    <canvas id="cv" width="1100" height="700"></canvas>
+    <div class="hud" id="hud">还没有楼。左边点「建楼」。</div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const q = new URLSearchParams(location.search);
+  if (q.get('token')) localStorage.setItem('wb_token', q.get('token'));
+  const token = () => localStorage.getItem('wb_token') || '';
+  const api = async (path, body) => {
+    const h = {};
+    if (body) h['Content-Type'] = 'application/json';
+    if (token()) h['Authorization'] = 'Bearer ' + token();
+    const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: h,
+                                  body: body ? JSON.stringify(body) : undefined });
+    if (!r.ok) throw new Error(path + ' ' + r.status);
+    return r.json();
+  };
+
+  let scene = null, plan = null, floor = 1, route = null, hover = null;
+  const cv = $('cv'), ctx = cv.getContext('2d');
+
+  const scale = () => plan ? Math.min((cv.width - 40) / plan.width_m, (cv.height - 40) / plan.depth_m) : 1;
+  const px = (x) => 20 + x * scale();
+  const pz = (z) => 20 + z * scale();
+
+  function draw() {
+    ctx.fillStyle = '#050a12'; ctx.fillRect(0, 0, cv.width, cv.height);
+    if (!plan) return;
+    const s = scale();
+    const fd = plan.floors_data[floor - 1];
+    // 房间
+    fd.rooms.forEach((r, i) => {
+      const [x0, z0, x1, z1] = r.rect;
+      ctx.fillStyle = r.name === '主厅' ? 'rgba(47,107,255,.16)'
+        : (i % 2 ? 'rgba(148,163,184,.10)' : 'rgba(148,163,184,.06)');
+      ctx.fillRect(px(x0), pz(z0), (x1 - x0) * s, (z1 - z0) * s);
+      ctx.fillStyle = '#8ba0bd'; ctx.font = '11px "Noto Sans SC"';
+      ctx.fillText(r.name, px(r.center[0]) - 12, pz(r.center[1]) - 6);
+    });
+    // 墙：blocked 是 0.25 m 的格子，画成小方块代价太高，按行合并
+    const byRow = new Map();
+    for (const [x, y] of fd.blocked) {
+      if (!byRow.has(y)) byRow.set(y, []);
+      byRow.get(y).push(x);
+    }
+    ctx.fillStyle = '#2b3f5e';
+    for (const [y, xs] of byRow) {
+      xs.sort((a, b) => a - b);
+      let start = xs[0], prev = xs[0];
+      const flush = () => ctx.fillRect(20 + start * 0.25 * s, 20 + y * 0.25 * s,
+                                       (prev - start + 1) * 0.25 * s, 0.25 * s);
+      for (let k = 1; k < xs.length; k++) {
+        if (xs[k] === prev + 1) { prev = xs[k]; continue; }
+        flush(); start = prev = xs[k];
+      }
+      flush();
+    }
+    // 楼梯井（各层同一位置）
+    const st = plan.floors_data[0].stairs;
+    if (st) {
+      ctx.fillStyle = 'rgba(126,226,184,.25)';
+      ctx.fillRect(20 + st.x * 0.25 * s, 20 + st.y * 0.25 * s, 1.0 * s, 1.0 * s);
+      ctx.fillStyle = '#7ee2b8'; ctx.font = '10px "Noto Sans SC"';
+      ctx.fillText('楼梯', 20 + st.x * 0.25 * s - 2, 20 + st.y * 0.25 * s - 4);
+    }
+    // 路径
+    if (route && route.ok) {
+      ctx.strokeStyle = '#2f6bff'; ctx.lineWidth = 2.4; ctx.beginPath();
+      let started = false;
+      for (const p of route.waypoints) {
+        if (p.floor !== floor) { started = false; continue; }
+        if (!started) { ctx.moveTo(px(p.x), pz(p.z)); started = true; }
+        else ctx.lineTo(px(p.x), pz(p.z));
+      }
+      ctx.stroke();
+      const end = route.waypoints[route.waypoints.length - 1];
+      ctx.fillStyle = '#ffd166'; ctx.beginPath();
+      ctx.arc(px(end.x), pz(end.z), 5, 0, Math.PI * 2); ctx.fill();
+      const start = route.waypoints[0];
+      ctx.fillStyle = '#7ee2b8'; ctx.beginPath();
+      ctx.arc(px(start.x), pz(start.z), 5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function renderFloors() {
+    $('floors').innerHTML = plan ? plan.floors_data.map(f =>
+      `<button data-f="${f.floor}" class="${f.floor === floor ? 'on' : ''}">F${f.floor}</button>`).join('') : '';
+    $('floors').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+      floor = Number(b.dataset.f); renderFloors(); renderRooms(); draw();
+    }));
+  }
+
+  function renderRooms() {
+    if (!plan) { $('rooms').innerHTML = ''; return; }
+    const rooms = plan.floors_data[floor - 1].rooms;
+    $('rooms').innerHTML = rooms.map(r =>
+      `<div class="room" data-name="${r.name}"><b>${r.name}</b>
+         <span>${r.bearing} · ${r.area} m²</span></div>`).join('');
+    $('rooms').querySelectorAll('.room').forEach(el => el.addEventListener('click', async () => {
+      await goRoom(el.dataset.name, floor);
+    }));
+  }
+
+  async function goRoom(name, fl) {
+    if (!scene) return;
+    try {
+      const r = await api(`/api/indoor/scenes/${scene.id}/route`,
+                          { from: startPoint(), to: { room: name, floor: fl } });
+      route = r; setHud(r);
+      if (!r.ok) { /* 无路可走也要显示 */ }
+      draw();
+    } catch (e) { setHud({ ok: false, message: '导航失败：' + e.message }); }
+  }
+
+  function startPoint() {
+    // 入口：一层最后一个房间的中心（与后端 room.route 的口径一致）
+    const rooms = plan.floors_data[0].rooms;
+    const r = rooms[rooms.length - 1];
+    return { x: r.center[0], z: r.center[1], floor: 1 };
+  }
+
+  function setHud(r) {
+    if (!r) { $('hud').textContent = '点房间或画布开始导航。'; return; }
+    if (!r.ok) { $('hud').innerHTML = `<b class="bad">没有通路</b> · ${r.message || ''}`; return; }
+    $('hud').innerHTML = `<b class="ok">路径 ${r.length_m} m</b> · ${r.waypoints.length} 个转折点 · ` +
+      `楼层 ${r.floors.map(f => 'F' + f).join(' → ')}<br>` +
+      `<span>起点 (${r.waypoints[0].x}, ${r.waypoints[0].z}) · 终点 (${r.waypoints[r.waypoints.length - 1].x}, ${r.waypoints[r.waypoints.length - 1].z})</span>`;
+  }
+
+  async function load(planObj, info) {
+    plan = planObj; scene = info; floor = 1; route = null;
+    $('sceneBadge').textContent = `${info.name} · ${plan.floors} 层 · ${plan.floors_data[0].rooms.length} 间/层`;
+    $('digestBadge').textContent = 'digest ' + plan.plan_digest.slice(0, 10) + '…';
+    renderFloors(); renderRooms();
+    cv.width = Math.round(Math.min(1100, plan.width_m * 26 + 40));
+    cv.height = Math.round(Math.min(760, plan.depth_m * 26 + 40));
+    draw(); setHud(null);
+  }
+
+  $('build').addEventListener('click', async () => {
+    try {
+      const d = await api('/api/indoor/scenes', {
+        width_m: Number($('w').value), depth_m: Number($('d').value),
+        floors: Number($('fl').value), seed: Number($('seed').value)
+      });
+      await load(d.plan, { id: d.id, name: d.name });
+    } catch (e) { $('hud').textContent = '建楼失败：' + e.message; }
+  });
+
+  cv.addEventListener('click', async (ev) => {
+    if (!plan) return;
+    const rect = cv.getBoundingClientRect();
+    const x = (ev.clientX - rect.left) * (cv.width / rect.width);
+    const z = (ev.clientY - rect.top) * (cv.height / rect.height);
+    const wx = (x - 20) / scale(), wz = (z - 20) / scale();
+    if (wx < 0 || wz < 0 || wx > plan.width_m || wz > plan.depth_m) return;
+    try {
+      const r = await api(`/api/indoor/scenes/${scene.id}/route`,
+                          { from: startPoint(), to: { x: wx, z: wz, floor } });
+      route = r; setHud(r); draw();
+    } catch (e) { setHud({ ok: false, message: e.message }); }
+  });
+
+  (async () => {
+    try {
+      const list = await api('/api/indoor/scenes?limit=1');
+      if (list.scenes && list.scenes.length) {
+        const s = list.scenes[0];
+        const d = await api('/api/indoor/scenes/' + s.id);
+        await load(d.plan, { id: d.id, name: d.name });
+      }
+    } catch (_) { /* 引擎离线；页面仍可点建楼 */ }
+  })();
+})();
+</script>
+</body>
+</html>
