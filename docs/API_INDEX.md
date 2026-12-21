@@ -179,3 +179,6 @@ R34 补充：
 | POST | /api/evolve/hints/learn?min_n=2 | 重学词表：扫路由库按工具统计「别的工具没有」的字与二元组，返回总数与 by_tool |
 | GET | /api/evolve/triage/eval | 分级口径：`overall{right,wrong,ask}` + `splits{dev,test}` + 逐例 `verdict` |
 | POST | /api/evolve/gaps/{id}/assign | R34：增 `learn`（默认 true），点选后把该句作为真样本入库并重建路由，返回 `filled`/`args` |
+
+R35 补充：
+| GET | /api/pc/roots | 控制台可访问根 + 是否来自默认值 + 允许的命令（未配 `PC_CONTROL_ROOTS` 时默认放开本仓库目录） |

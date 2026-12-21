@@ -71,6 +71,10 @@
 </style>
 </head>
 <body>
+<nav id="hudNav"></nav><script src="nav.js" defer></script>
+
+
+
 <header class="topbar">
   <div class="brand">AI Workbench · <b id="worldName">世界图书馆</b></div>
   <div class="top-actions">
@@ -193,12 +197,22 @@
     if (worldId) history.replaceState(null, '', `?world_id=${encodeURIComponent(worldId)}`);
     return worldId;
   }
+  // 选择器标签：默认图书馆的 name 本来就叫「我的图书馆」，再拼一次后缀会变成
+  // 「我的图书馆 · 我的图书馆」，而且所有租户的默认库同名、根本分不出来。
+  function worldLabel(w) {
+    const tenant = (w.tenant_id || '').replace(/^t_/, '').slice(0, 6);
+    const parts = [w.name || w.world_id];
+    if (w.is_default_library && !/我的图书馆$/.test(w.name || '')) parts.push('我的图书馆');
+    if (tenant && tenant !== 'default') parts.push(tenant);
+    if (w.visibility && w.visibility !== 'private') parts.push(w.visibility);
+    return parts.join(' · ');
+  }
   async function loadSwitcher() {
     try {
       const worlds = await api('/api/worlds?limit=50');
       const sel = $('worldSwitcher');
       sel.innerHTML = worlds.map(w =>
-        `<option value="${esc(w.world_id)}" ${w.world_id === worldId ? 'selected' : ''}>${esc(w.name)}${w.is_default_library ? ' · 我的图书馆' : ''}</option>`).join('');
+        `<option value="${esc(w.world_id)}" ${w.world_id === worldId ? 'selected' : ''}>${esc(worldLabel(w))}</option>`).join('');
       sel.onchange = () => { location.href = `/hud/world.html?world_id=${encodeURIComponent(sel.value)}`; };
     } catch (_) {}
   }

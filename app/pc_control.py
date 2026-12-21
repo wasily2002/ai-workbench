@@ -19,6 +19,13 @@ from app.db import get_conn
 
 ALLOWED_ROOTS = [os.path.abspath(p.strip()) for p in
                  os.getenv("PC_CONTROL_ROOTS", "").split(",") if p.strip()]
+# R35：没配 PC_CONTROL_ROOTS 时，控制台页以前是"打开就是一句未加载"，功能等于没交付。
+# 改成默认只放开**本仓库目录**（不进 home、不碰整机），既开箱可用又不越权；
+# 想放开更多盘符仍要显式设置环境变量。
+DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if not ALLOWED_ROOTS:
+    ALLOWED_ROOTS = [DEFAULT_ROOT]
+DEFAULTED = not os.getenv("PC_CONTROL_ROOTS", "").strip()
 ALLOWED_COMMANDS = {c.strip() for c in
                     os.getenv("PC_CONTROL_COMMANDS", "echo,dir,type,date").split(",") if c.strip()}
 BLOCKED_PATTERNS = ["rm -rf", "rm -fr", "mkfs", "dd if=", ":(){", "format", "del /f", "rd /s"]
@@ -26,6 +33,12 @@ BLOCKED_PATTERNS = ["rm -rf", "rm -fr", "mkfs", "dd if=", ":(){", "format", "del
 WIN_BUILTINS = {"echo", "dir", "type", "date", "time", "ver", "where"}
 # 允许 shell 走 cmd /c 的情况下，禁止这些元字符，避免命令拼接/重定向
 SHELL_META = set("&|><^%\n\r")
+
+
+def roots() -> dict:
+    """给前端看的可访问根（含是否来自默认值），免得用户猜为什么被拒。"""
+    return {"roots": ALLOWED_ROOTS, "defaulted": DEFAULTED,
+            "commands": sorted(ALLOWED_COMMANDS)}
 
 
 def _check_path(p: str) -> str:

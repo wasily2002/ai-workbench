@@ -27,15 +27,10 @@
 </style>
 </head>
 <body>
-<div class="top">
-  <div class="brand">AI <span>Workbench</span> · 驾驶舱</div>
-  <nav>
-    <a href="index.html" class="active">驾驶舱</a>
-    <a href="universe.html">星图</a><a href="universe3d.html">星图 3D</a>
-    <a href="control.html">PC 控制</a>
-    <a href="/static/app.html">工作台</a>
-  </nav>
-</div>
+<nav id="hudNav"></nav><script src="nav.js" defer></script>
+
+<!-- R35：统一导航已带品牌与当前页，这里不再重复一遍「AI Workbench · 驾驶舱」 -->
+<div class="top"></div>
 
 <div class="wrap grid">
   <!-- 值班状态条 -->

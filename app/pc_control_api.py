@@ -42,6 +42,12 @@ def api_run(body: dict, user_id: int = Depends(current_user)):
     return _guard(pc_control.run_command, body.get("cmd", ""), user_id)
 
 
+@router.get("/api/pc/roots")
+def api_roots(user_id: int = Depends(current_user)):
+    """可访问根 / 允许的命令（页面用它填默认路径并解释拒绝原因）。"""
+    return pc_control.roots()
+
+
 @router.get("/api/pc/audit")
 def api_audit(limit: int = 100, user_id: int = Depends(current_user)):
     with get_conn() as conn:

@@ -1,4 +1,14 @@
 // HUD 公共脚本：fetch 封装（带 X-LAN-Token / X-Tenant-Id）+ toast + 小工具
+// 2026-12 R35：从 URL 里的 ?token= 读一次并落到 localStorage。
+// 之前只有各页自己的脚本这么干，用 app.js 的页面（控制台 / 驾驶舱）
+// 从带 token 的链接进来依旧 401，看起来像"接口坏了"。
+(function () {
+  try {
+    const t = new URLSearchParams(location.search).get("token");
+    if (t) localStorage.setItem("wb_token", t);
+  } catch (_) {}
+})();
+
 const WB = {
   endpoint: localStorage.getItem("wb_endpoint") || "",
   token: localStorage.getItem("wb_token") || "",
@@ -7,7 +17,11 @@ const WB = {
 
 function headers(extra) {
   const h = { "Content-Type": "application/json" };
-  if (WB.token) h["X-LAN-Token"] = WB.token;
+  // 两套头都发：老接口认 X-LAN-Token，新接口（副驾/进化/文件）认 Bearer
+  if (WB.token) {
+    h["X-LAN-Token"] = WB.token;
+    h["Authorization"] = "Bearer " + WB.token;
+  }
   if (WB.tenant) h["X-Tenant-Id"] = WB.tenant;
   return Object.assign(h, extra || {});
 }

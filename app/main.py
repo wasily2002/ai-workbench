@@ -1,7 +1,7 @@
 import importlib, logging, os, pkgutil
 import asyncio
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -161,6 +161,25 @@ SITE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "site")
 if os.path.isdir(SITE_DIR):
     # 阶段 D8：讲解站（静态页可直接打开，也挂到 /site）
     app.mount("/site", StaticFiles(directory=SITE_DIR, html=True), name="site")
+
+
+# 浏览器每次都会来要 favicon，之前一路 404，控制台里挂着一条红字像页面坏了。
+# 用内联 SVG（蓝黑底 + 蓝色方块），不额外落一个二进制文件。
+_FAVICON = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    '<rect width="32" height="32" rx="7" fill="#070d1b"/>'
+    '<rect x="7" y="7" width="8" height="8" fill="#2f6bff"/>'
+    '<rect x="17" y="7" width="8" height="8" fill="#5c8cff"/>'
+    '<rect x="7" y="17" width="8" height="8" fill="#5c8cff"/>'
+    '<rect x="17" y="17" width="8" height="8" fill="#eaf1ff"/>'
+    '</svg>'
+)
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return Response(content=_FAVICON, media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=86400"})
 
 
 if __name__ == "__main__":
