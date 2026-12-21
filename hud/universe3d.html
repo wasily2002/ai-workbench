@@ -54,6 +54,8 @@
   .surfhud .srow{display:flex;align-items:center;gap:10px;padding:2px 0}
   .surfhud .srow b:first-child{color:#e0f2fe}
   .surfhud .snote{color:var(--muted);font-size:11px;line-height:1.6;margin-top:3px}
+  #computePanel{right:16px;bottom:200px;width:300px}
+  #computePanel code{color:#bfdbfe;font-size:10.5px}
   .geopanel{position:absolute;right:16px;bottom:200px;width:252px;z-index:23;padding:10px 12px;
     border:1px solid var(--border);border-radius:12px;background:rgba(6,12,24,.92);display:none;font-size:12px}
   .geopanel.on{display:block}
@@ -210,7 +212,18 @@
     <div class="srow"><span class="k">高度</span><b id="surfAlt">—</b><span class="k">速度</span><b id="surfSpd">—</b></div>
     <div class="snote" id="surfTierNote">—</div>
     <div class="snote" id="surfQuest">—</div>
-    <div class="snote" id="surfHint">WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · <b>L</b> 坐标定位 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道</div>
+    <div class="snote" id="surfHint">WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · <b>L</b> 坐标定位 · <b>N</b> 算力 · <b>O</b> 自适应 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道</div>
+  </div>
+
+  <div class="geopanel" id="computePanel">
+    <h4>算力 · 贡献与外包 <span>N</span></h4>
+    <div class="kv" style="display:flex;justify-content:space-between;margin-bottom:4px"><span>任务 / 通过 / 驳回</span><b id="cmpTasks">—</b></div>
+    <div class="kv" style="display:flex;justify-content:space-between;margin-bottom:4px"><span>志愿节点</span><b id="cmpNodes">—</b></div>
+    <div class="kv" style="display:flex;justify-content:space-between;margin-bottom:4px"><span>积分池 / 已通过单位</span><b id="cmpPool">—</b></div>
+    <div class="gnote" id="cmpBoard">任务板：—</div>
+    <div class="gnote" id="cmpTop">排行榜：—</div>
+    <div class="gbtns" style="margin-top:8px"><button id="cmpRefresh">刷新</button><button id="cmpClose" class="ghost">关闭</button></div>
+    <div class="gnote">这台机器自己当志愿节点：<code>scripts\compute_node.py</code> 领一块高程瓦片、本机算完、用 ed25519 对「任务单摘要 + 结果摘要」签名后提交。平台不信声明，按 5%~100% 抽样真重算，算错一个字节当场驳回——所以才有资格把闲置算力当 CDN 借出去。</div>
   </div>
 
   <div class="geopanel" id="geoPanel">
@@ -1855,6 +1868,7 @@
         toast(surface.autoTier ? '算力自适应：开（按预算选档 + 掉帧自动降载）' : '算力自适应：关（档位与降载锁定）');
         e.preventDefault(); return;
       }
+      if (e.code === 'KeyN') { toggleComputePanel(); e.preventDefault(); return; }
       if (e.code === 'Space') { surface.jump = true; surface.grounded && (surface.vy = 5.4, surface.grounded = false); e.preventDefault(); return; }
       const sk = KEYMAP[e.code];
       if (sk) { keys.add(sk); e.preventDefault(); }
@@ -2649,6 +2663,41 @@
     gotoGeo(surface.geo.lat, surface.geo.lon);
     surface.roamR = surface.cityR + 60;
   });
+
+  // ---------- 算力外包面板（R22）：任务板 + 抽查通过率 + 贡献积分 ----------
+  async function refreshCompute() {
+    if (!$('computePanel')) return;
+    try {
+      const r = await fetch('/api/compute/outsource/leaderboard?limit=6', { headers: authHeaders(false) });
+      const d = await r.json();
+      const s = d.stats || {};
+      $('cmpTasks').textContent = `${s.tasks ?? 0} / ${s.verified ?? 0} / ${s.bad ?? 0}`;
+      $('cmpNodes').textContent = String(s.nodes ?? 0);
+      $('cmpPool').textContent = `${s.credit_pool ?? 0} 分 / ${s.units_passed ?? 0}`;
+      const nodes = d.nodes || [];
+      $('cmpTop').textContent = nodes.length
+        ? '排行榜：' + nodes.slice(0, 4).map(n =>
+            `${n.node_id} ${n.credit}分（过${n.passed}/驳${n.failed}·抽查${Math.round((n.sample_rate ?? 1) * 100)}%）`).join(' · ')
+        : '排行榜：还没有节点提交过';
+      const b = await fetch('/api/compute/outsource/board?limit=1', { headers: authHeaders(false) });
+      const bd = await b.json();
+      const first = bd.tasks && bd.tasks[0];
+      $('cmpBoard').textContent = `任务板：${bd.count ?? 0} 块待领` +
+        (first ? `（首块 ${first.spec.res}² · span ${Math.round(first.spec.span)} m · ${first.units} 分）` : '');
+      surface.computeStats = s;
+    } catch (e) {
+      $('cmpBoard').textContent = '任务板：引擎不可达';
+    }
+  }
+  function toggleComputePanel(on) {
+    const p = $('computePanel');
+    if (!p) return;
+    const want = on != null ? on : !p.classList.contains('on');
+    p.classList.toggle('on', want);
+    if (want) refreshCompute();
+  }
+  if ($('cmpRefresh')) $('cmpRefresh').addEventListener('click', refreshCompute);
+  if ($('cmpClose')) $('cmpClose').addEventListener('click', () => toggleComputePanel(false));
 
   function buildCity(tier, kind, look, group) {
     const buildings = [];
@@ -4968,6 +5017,9 @@
                                mode: surface.mode, tier: surface.tier ? surface.tier.key : null,
                                budget: surface.autoBudget || null }),
                  pickTier: () => pickStartTier(surface.planet),
+                 compute: () => refreshCompute(),
+                 computePanel: (on) => { toggleComputePanel(on); return !!$('computePanel') && $('computePanel').classList.contains('on'); },
+                 computeStats: () => surface.computeStats || null,
                  anchor: () => surface.geo,
                  landmarks: () => (surface.landmarks || []).map(m => ({ name: m.name, x: m.x, z: m.z, h: m.h,
                                                                        ground: +groundY(m.x, m.z).toFixed(1) })) };

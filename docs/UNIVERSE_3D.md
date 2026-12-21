@@ -452,6 +452,22 @@ HUD 第三行常驻显示玩家当前坐标，`G` 键弹 toast。小星体不锚
 **实测**：`__uni3d.scale()` → `{k:1.74, cityR:975, buildings:991, peds:240, signal:{z:'red',x:'green'}}`；
 `__uni3d.traffic()` → `{cars:124, stopped:2, minV:0, pedWaiting:12}`。
 
+## 第二十二轮：算力面板接上「外包账本」（2026-12-21）
+
+这一轮的实体工作在服务端（见 `docs/COMPUTE_OUTSOURCE.md`：任务单 → 签名 → 抽样重算 → 积分），
+页面这边只加了一件必要的事：**让这套账本在世界里看得见**。
+
+- 轨道视角任意时刻按 `N` 打开「算力 · 贡献与外包」面板（`#computePanel`，沿用 `.geopanel` 样式）：
+  任务 / 通过 / 驳回、志愿节点数、积分池与已通过单位、任务板剩余、排行榜（每个节点带抽查率）。
+- 数据来自 `/api/compute/outsource/leaderboard` 与 `/board`，走页面既有的 `authHeaders()`；
+  面板第一次打开才请求，之后手动刷新，不占帧。
+- 地表 HUD 的提示行加了 `N 算力`、`O 自适应`。
+- 调试句柄：`compute()`（刷新）、`computePanel(bool)`（开关并返回当前状态）、`computeStats()`。
+
+实测（本机 8010，真数据）：`任务/通过/驳回 6/3/1`、`志愿节点 2`、`积分池 5 分 / 3`、
+排行榜 `workbench-hz-01 5分（过3/驳0·抽查13%）` 与 `cheat-node-demo 0分（过0/驳1·抽查100%）`。
+截图 `docs/screenshots/universe3d-compute-panel.png`。
+
 ## 第二十一轮：每瓦片算力成本 → 按预算选档 → 运行期自动降载（2026-12-21）
 
 用户的原话是「不同算力下看到的清晰度不同（像人眼），每个工作台都可以贡献算力」。
