@@ -11,3 +11,8 @@ cryptography>=42.0
 prometheus-client>=0.20
 pyotp>=2.9
 mcp>=1.2,<2   # D4 MCP 服务端（FastMCP 在 mcp 2.x 被改名，须锁 <2）
+
+# R23/R24 AI 副驾的本机推理运行时（可选：不装也能用，副驾自动降级为工具摘要）。
+# CPU 轮子：pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+llama-cpp-python>=0.3.38
+diskcache>=5.6

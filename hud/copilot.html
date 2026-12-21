@@ -56,7 +56,13 @@
   .bubble{max-width:86%;padding:12px 14px;border-radius:12px;border:1px solid var(--line2);
           background:var(--panel);line-height:1.72;white-space:pre-wrap;word-break:break-word}
   .msg.user .bubble{background:rgba(30,64,175,.2);border-color:var(--line)}
+  .txt{white-space:pre-wrap;word-break:break-word}
+  .txt:empty{display:none}
   .meta{font-size:11px;color:var(--muted);margin-top:8px}
+  .confirm{display:flex;align-items:center;gap:10px;margin-top:10px;padding:8px 10px;border-radius:9px;
+           border:1px solid rgba(251,191,36,.45);background:rgba(120,53,15,.22);font-size:12px;color:#fde68a}
+  .confirm span{flex:1}
+  button.primary.sm{padding:4px 10px;font-size:12px;border-radius:7px}
   .tool{margin-top:10px;border:1px solid var(--line2);border-radius:10px;overflow:hidden;
          background:rgba(8,16,30,.8);white-space:normal}
   .tool .th{display:flex;align-items:center;gap:8px;padding:8px 11px;font-size:12px;cursor:pointer;white-space:nowrap}
@@ -241,25 +247,103 @@
   async function send() {
     const text = $('input').value.trim();
     if (!text) return;
-    if (!sessionId) { const s = await api('/api/ai/sessions', {}); sessionId = s.id; }
-    $('input').value = '';
-    $('send').disabled = true;
     const empty = $('empty'); if (empty && empty.parentElement) stream.innerHTML = '';
+    $('input').value = '';
     addMsg('user', text);
-    const t0 = performance.now();
-    const wait = addMsg('assistant', '正在执行…');
+    await streamTurn({ text, deep: $('deep').checked });
+    refreshSessions().catch(() => {});
+    loadRuntime().catch(() => {});
+  }
+
+  // 一轮流式回合：plan / tool / delta / pending / done 事件逐条画到页面上。
+  // pending 时画「确认执行」条——写库动作不点第二次就绝不执行。
+  async function streamTurn(body) {
+    if (!sessionId) { const s = await api('/api/ai/sessions', {}); sessionId = s.id; }
+    $('send').disabled = true;
+    const el = document.createElement('div');
+    el.className = 'msg assistant';
+    el.innerHTML = `<div class="ava">AI</div><div class="bubble">
+      <div class="txt"></div><div class="tools"></div>
+      <div class="meta">正在${body.confirm ? '执行已确认的动作' : '规划'}…</div></div>`;
+    stream.appendChild(el);
+    const txt = el.querySelector('.txt'), toolsEl = el.querySelector('.tools'),
+          metaEl = el.querySelector('.meta');
+    let got = false;
+    const atBottom = () => stream.scrollHeight - stream.scrollTop - stream.clientHeight < 120;
+    const paint = () => { if (atBottom()) stream.scrollTop = stream.scrollHeight; };
     try {
-      const d = await api(`/api/ai/sessions/${sessionId}/messages`, { text, deep: $('deep').checked });
-      wait.remove();
-      addMsg('assistant', d.reply.content, d.reply.meta);
+      const r = await fetch(`/api/ai/sessions/${sessionId}/stream`, {
+        method: 'POST', headers: hdr(true), body: JSON.stringify(body)
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let cut;
+        while ((cut = buf.indexOf('\n\n')) >= 0) {
+          const frame = buf.slice(0, cut); buf = buf.slice(cut + 2);
+          const line = frame.split('\n').find(l => l.startsWith('data: '));
+          if (!line) continue;
+          const raw = line.slice(6);
+          if (raw === '[DONE]') continue;
+          let ev; try { ev = JSON.parse(raw); } catch (_) { continue; }
+          if (ev.type === 'plan') {
+            metaEl.textContent = ev.calls.length
+              ? `规划：${ev.calls.map(c => c.tool).join(' → ')}` : '没有匹配到技能，直接回答';
+          } else if (ev.type === 'tool') {
+            got = true;
+            const t = document.createElement('div');
+            t.innerHTML = toolHtml(ev);
+            const node = t.firstChild;
+            toolsEl.appendChild(node);
+            node.querySelector('.th').addEventListener('click', () => node.classList.toggle('open'));
+            paint();
+          } else if (ev.type === 'delta') {
+            got = true; txt.textContent += ev.text; paint();
+          } else if (ev.type === 'pending') {
+            metaEl.textContent = '等待确认';
+            const bar = document.createElement('div');
+            bar.className = 'confirm';
+            bar.innerHTML = `<span>要写库：${esc(ev.calls.map(c => c.tool).join('、'))}</span>
+              <button class="primary sm" id="cf">确认执行</button>`;
+            el.querySelector('.bubble').appendChild(bar);
+            bar.querySelector('#cf').addEventListener('click', async () => {
+              bar.remove();
+              await streamTurn({ confirm: true, deep: $('deep').checked });
+            });
+            paint();
+          } else if (ev.type === 'done') {
+            const reply = ev.reply;
+            if (!got && reply.content) { txt.textContent = reply.content; }
+            else if (reply.content && txt.textContent && reply.content.startsWith(txt.textContent.trim())) {
+              txt.textContent = reply.content;      // deep 模式：把模型结尾的耗时说明补齐
+            } else if (!txt.textContent && reply.content) { txt.textContent = reply.content; }
+            const m = reply.meta || {};
+            metaEl.textContent = (m.model ? m.model + ' · ' : '') + (m.elapsed_ms ?? 0) + ' ms'
+              + (m.degraded ? ' · 模型未加载，已降级为工具摘要' : '');
+            if ((m.tools || []).length && !got) {   // 兜底：事件丢了也要把工具卡显示出来
+              toolsEl.innerHTML = m.tools.map(toolHtml).join('');
+              toolsEl.querySelectorAll('.tool .th').forEach(h =>
+                h.addEventListener('click', () => h.parentElement.classList.toggle('open')));
+            }
+          } else if (ev.type === 'error') {
+            metaEl.textContent = '中断：' + ev.error;
+          }
+        }
+      }
+      if (!txt.textContent && !toolsEl.children.length) {
+        txt.textContent = '（这一轮没有内容）';
+      }
     } catch (e) {
-      wait.remove();
-      addMsg('assistant', '调用失败：' + e.message + '（引擎可能在重启）');
+      metaEl.textContent = '调用失败：' + e.message + '（引擎可能在重启）';
     } finally {
       $('send').disabled = false;
       $('input').focus();
-      refreshSessions().catch(() => {});
-      loadRuntime().catch(() => {});
+      paint();
     }
   }
 

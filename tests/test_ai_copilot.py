@@ -51,8 +51,12 @@ def test_message_runs_real_tool_and_persists(client):
 
 def test_publish_skill_has_side_effect_and_is_recorded(client):
     s = client.post("/api/ai/sessions", json={}).json()
+    # 写库动作要显式确认（R24）：不带 confirm 只返回 needs_confirm
+    pending = client.post(f"/api/ai/sessions/{s['id']}/messages",
+                          json={"text": "发布一块高程瓦片 1200 2400"}).json()
+    assert pending["reply"]["meta"]["needs_confirm"] is True
     r = client.post(f"/api/ai/sessions/{s['id']}/messages",
-                    json={"text": "发布一块高程瓦片 1200 2400"}).json()
+                    json={"text": "发布一块高程瓦片 1200 2400", "confirm": True}).json()
     tool = r["reply"]["meta"]["tools"][0]
     assert tool["tool"] == "compute.publish" and tool["ok"] is True
     assert "已发布任务单" in tool["text"]

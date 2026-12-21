@@ -233,32 +233,33 @@ SYSTEM = ("你是「AI 工作台」里的助手，说话简短、只讲事实。
           "下面给你已经执行过的工具结果，请用 1-2 句中文总结给用户，不要编造工具里没有的数字。")
 
 
+def run_one(session_id: int, call: dict) -> dict:
+    """跑一个技能并落 ai_actions。异常不外抛——失败本身就是要展示给用户的结果。"""
+    s = SKILLS.get(call["tool"])
+    if not s:
+        return {"tool": call["tool"], "ok": False, "elapsed_ms": 0,
+                "text": "没有这个技能", "card": None}
+    t0 = time.time()
+    try:
+        r = s["run"](call.get("args") or {})
+        ok = True
+    except Exception as e:
+        r, ok = {"text": f"执行失败：{type(e).__name__}: {e}", "card": None}, False
+    ms = int((time.time() - t0) * 1000)
+    item = {"tool": call["tool"], "ok": ok, "elapsed_ms": ms,
+            "text": r.get("text", ""), "card": r.get("card")}
+    with get_conn() as conn:
+        conn.execute("INSERT INTO ai_actions(session_id, tool, args_json, ok, result_json, elapsed_ms) "
+                     "VALUES (?,?,?,?,?,?)",
+                     (session_id, call["tool"], json.dumps(call.get("args") or {}, ensure_ascii=False),
+                      1 if ok else 0, json.dumps({"text": item["text"], "card": item["card"]},
+                                                 ensure_ascii=False), ms))
+        conn.commit()
+    return item
+
+
 def run_tools(session_id: int, calls: list[dict]) -> list[dict]:
-    out = []
-    for c in calls:
-        s = SKILLS.get(c["tool"])
-        if not s:
-            out.append({"tool": c["tool"], "ok": False, "elapsed_ms": 0,
-                        "text": "没有这个技能", "card": None})
-            continue
-        t0 = time.time()
-        try:
-            r = s["run"](c.get("args") or {})
-            ok = True
-        except Exception as e:
-            r, ok = {"text": f"执行失败：{type(e).__name__}: {e}", "card": None}, False
-        ms = int((time.time() - t0) * 1000)
-        item = {"tool": c["tool"], "ok": ok, "elapsed_ms": ms,
-                "text": r.get("text", ""), "card": r.get("card")}
-        out.append(item)
-        with get_conn() as conn:
-            conn.execute("INSERT INTO ai_actions(session_id, tool, args_json, ok, result_json, elapsed_ms) "
-                         "VALUES (?,?,?,?,?,?)",
-                         (session_id, c["tool"], json.dumps(c.get("args") or {}, ensure_ascii=False),
-                          1 if ok else 0, json.dumps({"text": item["text"], "card": item["card"]},
-                                                     ensure_ascii=False), ms))
-            conn.commit()
-    return out
+    return [run_one(session_id, c) for c in calls]
 
 
 def _template_answer(message: str, tools: list[dict]) -> str:
@@ -281,26 +282,85 @@ def _deep_answer(message: str, tools: list[dict], history: list[dict]) -> tuple[
     return text, info
 
 
-def respond(session_id: int, message: str, deep: bool = False) -> dict:
-    """一次完整回合：落用户消息 → 规划 → 执行 → 合成回答 → 落助手消息。"""
+def confirm_token(session_id: int, calls: list[dict]) -> str:
+    """确认令牌：对「会话 + 这一轮计划」取摘要，换了计划令牌就不对，防止前端拿旧令牌放过新动作。"""
+    import hashlib
+    raw = json.dumps([session_id, calls], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def _save_assistant(session_id: int, answer: str, meta: dict) -> dict:
+    with get_conn() as conn:
+        conn.execute("INSERT INTO ai_messages(session_id, role, content, meta_json) VALUES (?,?,?,?)",
+                     (session_id, "assistant", answer, json.dumps(meta, ensure_ascii=False)))
+        mid = conn.execute("SELECT last_insert_rowid() id").fetchone()["id"]
+        conn.execute("UPDATE ai_sessions SET updated_at=datetime('now') WHERE id=?", (session_id,))
+        conn.commit()
+    return {"role": "assistant", "id": mid, "content": answer, "meta": meta}
+
+
+def _deep_messages(message: str, tools: list[dict], history: list[dict]) -> list[dict]:
+    ctx = "\n".join(f"- {t['tool']}: {t['text']}" for t in tools) or "（没有调用工具）"
+    msgs = [{"role": "system", "content": SYSTEM}]
+    for h in history[-4:]:
+        msgs.append({"role": h["role"], "content": (h["content"] or "")[:400]})
+    msgs.append({"role": "user", "content": f"用户说：{message}\n工具结果：\n{ctx}\n请总结。"})
+    return msgs
+
+
+def respond_events(session_id: int, message: str, deep: bool = False, confirm: bool = False):
+    """流式回合（R24）：逐个事件产出，页面边跑边显示。
+
+    事件序列：
+      plan   → 这一轮打算调哪些技能
+      tool   → 单个技能结果（含耗时与卡片）
+      delta  → 本机模型逐段吐字
+      pending→ 有写库动作但没确认（伴随 done，meta.needs_confirm=true）
+      done   → 助手消息落库后的完整对象
+    """
     t0 = time.time()
     calls = plan(message)
-    tools = run_tools(session_id, calls)
+    yield {"type": "plan", "calls": [{"tool": c["tool"], "args": c.get("args") or {}} for c in calls]}
+
+    risky = [c for c in calls if SKILLS.get(c.get("tool"), {}).get("side_effect")]
+    if risky and not confirm:
+        names = "、".join(c["tool"] for c in risky)
+        answer = f"这一步会写库（{names}），确认后我才执行。"
+        meta = {"deep": bool(deep), "degraded": False, "tools": [], "model": None,
+                "needs_confirm": True, "confirm_token": confirm_token(session_id, calls),
+                "pending": [{"tool": c["tool"], "args": c.get("args") or {}} for c in risky],
+                "elapsed_ms": int((time.time() - t0) * 1000),
+                "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        reply = _save_assistant(session_id, answer, meta)
+        yield {"type": "pending", "calls": meta["pending"], "confirm_token": meta["confirm_token"]}
+        yield {"type": "done", "reply": reply}
+        return
+
+    tools: list[dict] = []
+    for c in calls:
+        item = run_one(session_id, c)
+        tools.append(item)
+        yield {"type": "tool", **item}
+
     answer = _template_answer(message, tools)
-    degraded, llm = False, {}
-    if deep and calls:
-        text, info = _deep_answer(message, tools, history(session_id, limit=4))
-        llm = info
-        if text:
-            answer = text + "\n\n（本机 " + (info.get("model") or "模型") + f"，{info.get('elapsed_ms', 0)} ms）"
-        else:
+    llm: dict = {}
+    degraded = False
+    if deep:
+        msgs = _deep_messages(message, tools, history(session_id, limit=4))
+        buf = []
+        try:
+            for piece in ai_local.chat_stream(msgs, max_tokens=160):
+                buf.append(piece)
+                yield {"type": "delta", "text": piece}
+        except Exception as e:          # 模型挂了：退回模板，页面已经把工具卡画出来了
             degraded = True
-    elif deep and not calls:
-        text, info = _deep_answer(message, [], history(session_id, limit=4))
-        llm = info
-        if text:
-            answer = text
-        else:
+            llm = {"ok": False, "error": str(e), "model": (ai_local.status() or {}).get("model")}
+        text = "".join(buf).strip()
+        if text and not degraded:
+            llm = {"ok": True, "model": (ai_local.status() or {}).get("model"),
+                   "elapsed_ms": int((time.time() - t0) * 1000)}
+            answer = text + "\n\n（本机 " + (llm.get("model") or "模型") + f"，{llm['elapsed_ms']} ms）"
+        elif not degraded:
             degraded = True
 
     meta = {"model": llm.get("model") if llm else None, "deep": bool(deep), "degraded": degraded,
@@ -310,13 +370,17 @@ def respond(session_id: int, message: str, deep: bool = False) -> dict:
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     if llm and not llm.get("ok"):
         meta["llm_error"] = llm.get("error", "")
-    with get_conn() as conn:
-        conn.execute("INSERT INTO ai_messages(session_id, role, content, meta_json) VALUES (?,?,?,?)",
-                     (session_id, "assistant", answer, json.dumps(meta, ensure_ascii=False)))
-        mid = conn.execute("SELECT last_insert_rowid() id").fetchone()["id"]
-        conn.execute("UPDATE ai_sessions SET updated_at=datetime('now') WHERE id=?", (session_id,))
-        conn.commit()
-    return {"role": "assistant", "id": mid, "content": answer, "meta": meta}
+    reply = _save_assistant(session_id, answer, meta)
+    yield {"type": "done", "reply": reply}
+
+
+def respond(session_id: int, message: str, deep: bool = False, confirm: bool = False) -> dict:
+    """非流式版本（测试与 /ask 用）：把事件流跑到最后，取 done 里的助手消息。"""
+    last = None
+    for ev in respond_events(session_id, message, deep=deep, confirm=confirm):
+        if ev["type"] == "done":
+            last = ev["reply"]
+    return last or {"role": "assistant", "id": None, "content": "", "meta": {}}
 
 
 # ---------------- 会话 ----------------

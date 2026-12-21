@@ -1,13 +1,23 @@
-"""AI 副驾的 HTTP 面（R23）：会话、消息、技能目录、本机模型状态。"""
+"""AI 副驾的 HTTP 面（R23 / R24）：会话、消息、技能目录、本机模型状态、流式回合。"""
 
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 
 from app import ai_copilot, ai_local
 from app.db import get_conn
 
 router = APIRouter(prefix="/api/ai", tags=["ai-copilot"])
+
+
+def _require_session(sid: int):
+    with get_conn() as conn:
+        row = conn.execute("SELECT id FROM ai_sessions WHERE id=?", (sid,)).fetchone()
+    if not row:
+        raise HTTPException(404, "session_not_found")
 
 
 @router.get("/runtime")
@@ -43,26 +53,56 @@ def session_detail(sid: int):
 
 @router.post("/sessions/{sid}/messages")
 def send_message(sid: int, body: dict):
-    """一轮对话：body = {text, deep?}。返回助手消息（含工具卡与耗时）。"""
+    """一轮对话：body = {text, deep?, confirm?}。写库动作默认**不执行**，先返回 needs_confirm。"""
     text = (body.get("text") or "").strip()
     if not text:
         raise HTTPException(400, "text_required")
-    with get_conn() as conn:
-        row = conn.execute("SELECT id FROM ai_sessions WHERE id=?", (sid,)).fetchone()
-    if not row:
-        raise HTTPException(404, "session_not_found")
+    _require_session(sid)
     user = ai_copilot.add_user_message(sid, text)
-    reply = ai_copilot.respond(sid, text, deep=bool(body.get("deep")))
+    reply = ai_copilot.respond(sid, text, deep=bool(body.get("deep")),
+                              confirm=bool(body.get("confirm")))
     return {"user": user, "reply": reply}
+
+
+@router.post("/sessions/{sid}/stream")
+def stream_message(sid: int, body: dict):
+    """流式回合（SSE）：plan / tool / delta / pending / done 五种事件，页面边跑边画。"""
+    text = (body.get("text") or "").strip()
+    deep = bool(body.get("deep"))
+    confirm = bool(body.get("confirm"))
+    _require_session(sid)
+    if text:
+        ai_copilot.add_user_message(sid, text)
+    elif confirm:
+        # 「确认执行」是一次新的 POST，但没有新话要说：沿用该会话最后一条用户消息重新规划
+        last_user = [m for m in ai_copilot.history(sid, limit=6) if m["role"] == "user"]
+        if not last_user:
+            raise HTTPException(400, "text_required")
+        text = last_user[-1]["content"]
+    else:
+        raise HTTPException(400, "text_required")
+
+    def gen():
+        try:
+            for ev in ai_copilot.respond_events(sid, text, deep=deep, confirm=confirm):
+                yield "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
+        except Exception as e:      # 兜底：绝不让连接无声断掉
+            payload = {"type": "error", "error": f"{type(e).__name__}: {e}"}
+            yield "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.post("/ask")
 def ask_once(body: dict):
-    """没有会话也想问一句：内部开一个会话跑完返回（页面首次进入用）。"""
+    """没有会话也想问一句：内部开一个会话跑完返回。"""
     text = (body.get("text") or "").strip()
     if not text:
         raise HTTPException(400, "text_required")
     s = ai_copilot.create_session(text[:24])
     user = ai_copilot.add_user_message(s["id"], text)
-    reply = ai_copilot.respond(s["id"], text, deep=bool(body.get("deep")))
+    reply = ai_copilot.respond(s["id"], text, deep=bool(body.get("deep")),
+                              confirm=bool(body.get("confirm")))
     return {"session": s, "user": user, "reply": reply}

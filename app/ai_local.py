@@ -125,6 +125,21 @@ class _Runner:
             self.last_ms = int((time.time() - t0) * 1000)
             return (out["choices"][0]["message"].get("content") or "").strip()
 
+    def chat_stream(self, messages: list[dict], max_tokens: int = 192, temperature: float = 0.3):
+        """逐 token 产出（R24）。锁要一直握到流结束——llama.cpp 的上下文不能并发喂。"""
+        with self.lock:
+            llm = self.ensure()
+            if llm is None:
+                raise RuntimeError(self.error or "model_unavailable")
+            t0 = time.time()
+            for part in llm.create_chat_completion(messages=messages, max_tokens=max_tokens,
+                                                   temperature=temperature, stream=True):
+                piece = ((part.get("choices") or [{}])[0].get("delta") or {}).get("content") or ""
+                if piece:
+                    yield piece
+            self.calls += 1
+            self.last_ms = int((time.time() - t0) * 1000)
+
 
 _runner = _Runner()
 
@@ -163,3 +178,8 @@ def chat(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3) 
     except Exception as e:
         return "", {"ok": False, "model": (_runner.model or {}).get("name"),
                     "elapsed_ms": int((time.time() - t0) * 1000), "error": str(e)}
+
+
+def chat_stream(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3):
+    """流式版本：逐段 yield 文本。异常以 RuntimeError 抛出，由调用方转成一条 `error` 事件。"""
+    yield from _runner.chat_stream(messages, max_tokens, temperature)
