@@ -42,6 +42,8 @@
     border:1px solid #17293f;border-radius:5px;padding:1px 6px}
   .route span{color:#c7d7ee;flex:1;font-size:12px}
   .route em{font-style:normal;color:var(--muted);font-size:11px}
+  .bar i.cal{background:#a879ff}
+  .bar i.clean{background:#e0a33a}
   .note{font-size:11.5px;color:var(--muted);line-height:1.75}
   .note b{color:var(--warn);font-weight:500}
   a.dl{color:#8fb8ff;text-decoration:none;font-size:12px}
@@ -68,25 +70,38 @@
 
 <main>
   <section>
-    <h3>固定基准：规则 / 规则+字面路由 / 规则+向量混合（训练用说法，验收用没见过的原句）</h3>
+    <h3>固定基准：20 例（dev 10 学阈值 · test 10 只报数），训练用另一种说法，验收用没见过的原句</h3>
     <div class="row">
       <button id="scan">① 回填历史样本</button>
       <button id="demo" title="把基准集的说法灌成样本，仅用于演示管线">载入示范样本（demo）</button>
       <button id="learn">② 重学路由</button>
-      <button class="primary" id="run">③ 跑基准</button>
+      <button id="cal">④ 标定阈值</button>
+      <button class="primary" id="run">⑤ 跑基准</button>
       <a class="dl" id="dl" href="/api/evolve/learning-set" download="learning-set.jsonl">导出学习集 JSONL</a>
     </div>
     <div class="bars">
       <div class="bar" id="barBase"><i></i><span>规则</span><em></em></div>
       <div class="bar" id="barEvo"><i class="evo"></i><span>规则 + 字面路由</span><em></em></div>
       <div class="bar" id="barVec"><i class="vec"></i><span>规则 + 向量混合</span><em></em></div>
+      <div class="bar" id="barCal"><i class="cal"></i><span>+ 按工具阈值标定</span><em></em></div>
+      <div class="bar" id="barClean"><i class="clean"></i><span>干净索引（剔掉演示路由）</span><em></em></div>
     </div>
+    <p class="note" id="splitNote"></p>
     <table>
       <thead><tr><th style="width:88px">用例</th><th>用户原句</th><th style="width:120px">期望技能</th>
-        <th style="width:50px">规则</th><th style="width:50px">字面</th><th style="width:50px">向量</th></tr></thead>
-      <tbody id="rows"><tr><td colspan="5" class="q">还没跑基准</td></tr></tbody>
+        <th style="width:50px">规则</th><th style="width:50px">字面</th><th style="width:50px">向量</th>
+        <th style="width:50px">标定</th><th style="width:50px">干净</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="8" class="q">还没跑基准</td></tr></tbody>
     </table>
     <p class="note" id="verdict"></p>
+    <h3 style="margin-top:18px">标定表（每个工具自己的尺子）</h3>
+    <p class="note">
+      一个全局阈值管十几个技能本来就太粗：<b>「算力账本」</b>和<b>「家底情况」</b>的最近邻分数天生不在一个量级。
+      所以按工具各学一条：<span class="mono">floor</span>（最近邻至少要多高）与
+      <span class="mono">margin</span>（要领先第二名多少才敢改写规则结论），
+      <b>只用 dev 的 10 例学，test 的 10 例完全不碰</b>。样本不足 2 条正例的工具退回 <span class="mono">*</span> 兜底。
+    </p>
+    <div id="calib" class="note">还没标定。</div>
   </section>
 
   <section>
@@ -97,6 +112,15 @@
       同一个 GGUF 用 <span class="mono">llama.cpp</span> 的 embedding 模式再开一个实例（mean pooling，1536 维，单句约 440 ms），
       与字面相似度按 55/45 混合后取最近邻。<b>向量单用很差</b>（12 例只对 6 例，且整体余弦虚高到 0.84–0.94），
       last-token pooling 更差（1/12）——所以它只做"字面之外的第二票"，从不单独决定。
+    </p>
+    <h3 style="margin-top:18px">这一轮的结论（R30，实测，不粉饰）</h3>
+    <p class="note">
+      <b>① 标定这刀没赚。</b>按工具定 floor + margin 后是 11/20，纯混合是 14/20——
+      因为正例与负例的特征完全重叠（正确 top1 最低 0.52，错误 top1 最高 0.61），
+      任何单点阈值都切不开，只会误伤。所以默认策略仍是纯混合，标定表只作为"为什么不这么干"的记录。
+      <b>② 本机 1.5B 重排也没赚。</b>让模型在 top5 里挑，14/20、每句 4.2 s，比向量直选还低一例。
+      <b>③ 真正赚的是覆盖度。</b>把 30 条演示路由剔掉后（干净索引）反而有 12/20：
+      出厂短语库（26 条人工写的口语说法，source=seed）撑住了大部分说法，而演示路由只是在自评时虚高。
     </p>
     <h3 style="margin-top:18px">为什么是路由而不是微调</h3>    <p class="note">
       本机只有 llama.cpp 推理运行时（<span class="mono">llama-cpp-python</span>），没有 torch/peft，
@@ -133,7 +157,7 @@
   };
   let last = null;
 
-  function bars(base, evo, vec, total) {
+  function bars(base, evo, vec, cal, clean, total) {
     const set = (id, hits, label) => {
       const el = $(id), i = el.querySelector('i'), em = el.querySelector('em');
       if (hits === null || hits === undefined) {
@@ -145,6 +169,8 @@
     set('barBase', base, '规则');
     set('barEvo', evo, '规则 + 字面路由');
     set('barVec', vec, '规则 + 向量混合');
+    set('barCal', cal, '按工具 floor + margin');
+    set('barClean', clean, '只留真样本与出厂短语');
   }
 
   const mark = (hit) => hit === null || hit === undefined
@@ -157,8 +183,20 @@
         <td class="mono">${r.id}</td>
         <td>${r.text}</td>
         <td class="mono">${r.expect}</td>
-        ${mark(r.base_hit)}${mark(r.evo_hit)}${mark(r.vec_hit)}
+        ${mark(r.base_hit)}${mark(r.evo_hit)}${mark(r.vec_hit)}${mark(r.cal_hit)}${mark(r.clean_hit)}
       </tr>`).join('');
+  }
+
+  async function calib() {
+    try {
+      const d = await api('/api/evolve/calibration');
+      const rows = Object.entries(d.table || {});
+      if (!rows.length) { $('calib').textContent = '还没标定。点「④ 标定阈值」（只用 dev 的 10 例）。'; return; }
+      $('calib').innerHTML = rows.sort((a, b) => (a[0] === '*' ? -1 : b[0] === '*' ? 1 : 0))
+        .map(([tool, v]) => `<div class="route"><code>${tool === '*' ? '*' : tool}</code>
+          <span>floor ≥ ${v.floor} · 领先 ≥ ${v.margin}</span>
+          <em>正 ${v.n_pos} / 负 ${v.n_neg}</em></div>`).join('');
+    } catch (e) { $('calib').textContent = '标定表读取失败：' + e.message; }
   }
 
   async function stats() {
@@ -211,29 +249,48 @@
     catch (e) { $('verdict').textContent = '学习失败：' + e.message; }
     $('learn').disabled = false;
   };
+  $('cal').onclick = async () => {
+    $('cal').disabled = true;
+    $('verdict').textContent = '标定中（给 30 条路由算向量 + dev 10 例，本机 CPU 约 10–20 s）…';
+    try {
+      const r = await api('/api/evolve/calibrate', {});
+      await calib();
+      const g = r.global || {};
+      $('verdict').textContent = r.ok
+        ? `标定完成：全局 floor ${g.floor} · margin ${g.margin}（dev ${r.dev_cases} 例，正 ${r.positives} / 负 ${r.negatives}）；` +
+          `${Object.keys(r.tools || {}).length} 个工具拿到自己的阈值。点「⑤ 跑基准」看这一刀值不值。`
+        : `标定失败：${r.error || '未知原因'}`;
+    } catch (e) { $('verdict').textContent = '标定失败：' + e.message; }
+    $('cal').disabled = false;
+  };
   $('run').onclick = async () => {
     $('run').disabled = true;
     $('verdict').textContent = '跑基准中（向量那一路要先给路由算向量，本机 CPU 约 10–20 s）…';
     try {
       const r = await api('/api/evolve/eval', { learn: true });
       last = r;
-      bars(r.base_hits, r.evo_hits, r.vec_hits, r.total);
+      bars(r.base_hits, r.evo_hits, r.vec_hits, r.cal_hits, r.clean_hits, r.total);
       table(r.rows);
-      await stats(); await routes();
-      const vecPart = r.vec_hits === null
-        ? `向量未测（${r.vec_note || '模型不可用'}）`
-        : `规则+向量 ${r.vec_hits}/${r.total}（${r.vec_delta >= 0 ? '+' : ''}${r.vec_delta}）`;
+      await stats(); await routes(); await calib();
+      const sp = r.splits || {};
+      const fmt = (k) => sp[k] ? `dev ${sp[k].dev.hits}/${sp[k].dev.total} · test ${sp[k].test.hits}/${sp[k].test.total}` : '—';
+      $('splitNote').textContent =
+        `dev / test 分开算：规则 ${fmt('base')}｜字面 ${fmt('evo')}｜向量 ${fmt('vec')}｜标定 ${fmt('cal')}｜干净 ${fmt('clean')}`;
+      const part = (h) => h === null || h === undefined ? '未测' : `${h}/${r.total}`;
+      const rej = r.rows.filter(x => x.cal_rejected).length;
       $('verdict').textContent =
-        `规则 ${r.base_hits}/${r.total} → 规则+字面 ${r.evo_hits}/${r.total}（${r.delta >= 0 ? '+' : ''}${r.delta}）` +
-        ` → ${vecPart}。摘要 ${r.digest}。`;
+        `规则 ${part(r.base_hits)} → 字面 ${part(r.evo_hits)} → 向量 ${part(r.vec_hits)}` +
+        ` → 标定 ${part(r.cal_hits)}（${rej} 例因分数/间距不够被拒）→ 干净索引 ${part(r.clean_hits)}。摘要 ${r.digest}。`;
     } catch (e) { $('verdict').textContent = '基准失败：' + e.message; }
     $('run').disabled = false;
   };
 
-  window.__evolve = { stats, routes, posts: { scan: () => $('scan').click(), run: () => $('run').click() },
+  window.__evolve = { stats, routes, calib,
+                      posts: { scan: () => $('scan').click(), run: () => $('run').click(),
+                               cal: () => $('cal').click() },
                       last: () => last };
 
-  (async () => { await stats(); await routes(); })();
+  (async () => { await stats(); await routes(); await calib(); })();
 })();
 </script>
 </body>

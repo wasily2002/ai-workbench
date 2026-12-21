@@ -71,6 +71,18 @@ def get_vectors_status():
             "embed": ai_local.embed_status()}
 
 
+@router.post("/calibrate")
+def post_calibrate():
+    """在 dev 用例上学每个工具的下限与间距（test 不参与，避免自己给自己打分）。"""
+    r = evolve.calibrate()
+    return {"ok": r.get("ok", False), **r, "table": evolve.calib()}
+
+
+@router.get("/calibration")
+def get_calibration():
+    return {"table": evolve.calib()}
+
+
 @router.post("/eval")
 def post_eval(b: EvalBody | None = None):
     """固定基准：规则规划器 vs 规则+学到的路由。learn=true 时先重建路由。"""

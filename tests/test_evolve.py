@@ -53,11 +53,12 @@ def test_exact_and_fuzzy_matching(client):
 def test_eval_grows_on_unseen_phrasings(client):
     """训练 variants，验收 case 原句：命中率必须涨，涨幅 = delta，且不许把规则原本对的弄错。"""
     base = client.post("/api/evolve/eval", json={"learn": False}).json()
-    assert base["base_hits"] == 4, "规则基线变了要同步更新这条基准（当前 12 例里对 4 例）"
+    assert base["base_hits"] == 8, f"规则基线变了要同步更新（当前 20 例里对 8 例），实际 {base['base_hits']}"
+    assert base["total"] == 20 and base["dev_total"] == 10 and base["test_total"] == 10
     _seed()
     evo = client.post("/api/evolve/eval", json={"learn": True}).json()
     assert evo["total"] == len(evolve.EVAL_SET)
-    assert evo["evo_hits"] >= 7, f"学到路由后应至少 7/12，实际 {evo['evo_hits']}"
+    assert evo["evo_hits"] >= 11, f"学到路由后应至少 11/20，实际 {evo['evo_hits']}"
     assert evo["delta"] == evo["evo_hits"] - base["base_hits"] and evo["delta"] > 0
     for b, e in zip(base["rows"], evo["rows"]):
         assert not (b["base_hit"] and not e["evo_hit"]), f"{b['id']} 被学到的路由改坏了"

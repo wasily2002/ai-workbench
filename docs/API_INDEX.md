@@ -158,3 +158,9 @@
 R28 补充（R29）：
 | POST | /api/evolve/vectors?force= | 给路由建/刷新句向量索引（本机 GGUF） |
 | GET | /api/evolve/vectors/status | 路由数 / 向量数 / embed 运行时状态 |
+
+R30 补充：
+| POST | /api/evolve/calibrate | 用 dev 10 例标定各工具 floor/margin，返回 global + tools + 表 |
+| GET | /api/evolve/calibration | 当前标定表（`*` 为全局兜底） |
+| POST | /api/evolve/eval | 追加 `cal_hits` / `clean_hits` / `splits{dev,test}` / 逐例 `cal_rejected` |
+

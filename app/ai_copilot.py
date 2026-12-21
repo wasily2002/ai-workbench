@@ -377,8 +377,11 @@ def plan_any(message: str) -> tuple[list[dict], str]:
     """
     try:
         from app import evolve
-        if evolve.embed_ready() and evolve.has_vectors():   # R29：向量索引可用时走混合路由
-            r = evolve.plan_hybrid(message)
+        if evolve.embed_ready() and evolve.has_vectors():   # R29/R30：向量索引可用时走（已标定的）混合路由
+            if evolve.calib():
+                r = evolve.plan_calibrated(message)
+            else:
+                r = evolve.plan_hybrid(message)
         else:
             r = evolve.plan_evolved(message)
         return r["calls"], r["source"]

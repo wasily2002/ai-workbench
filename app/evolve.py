@@ -111,16 +111,27 @@ def capture_from_log(limit: int = 500) -> dict:
 # ---------------- 学 ----------------
 
 def rebuild_routes() -> dict:
-    """把成功样本收敛成路由。同一个 text_key 命中多个技能时按票数取胜者。"""
+    """把成功样本收敛成路由。同一个 text_key 命中多个技能时按票数取胜者。
+
+    每条路由都记来源：只要有一个真样本支撑就是 `run`，全靠演示样本才是 `demo`。
+    严格评测只看 `run`/`seed`，否则基准集会用自己的另一种说法给自己打分。
+    """
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT text, text_key, tool, args_json, COUNT(*) AS n FROM evolve_samples "
-            "WHERE ok=1 GROUP BY text_key, tool ORDER BY n DESC").fetchall()
+            "SELECT text, text_key, tool, args_json, source, COUNT(*) AS n FROM evolve_samples "
+            "WHERE ok=1 GROUP BY text_key, tool, source").fetchall()
         best: dict[str, dict] = {}
         for r in rows:
             k = r["text_key"]
-            if k not in best:
-                best[k] = {"text": r["text"], "tool": r["tool"], "args_json": r["args_json"], "hits": r["n"]}
+            b = best.get(k)
+            if b is None:
+                best[k] = {"text": r["text"], "tool": r["tool"], "args_json": r["args_json"],
+                           "hits": r["n"], "sources": {r["source"]}}
+            else:
+                b["hits"] += r["n"]
+                b["sources"].add(r["source"])
+                if r["n"] > b.get("_top", 0):
+                    b.update(text=r["text"], tool=r["tool"], args_json=r["args_json"], _top=r["n"])
         conn.execute("DELETE FROM learned_routes")
         # 路由 id 会变，旧向量必然错位，一起清掉（下次 eval / 建索引时重算）
         try:
@@ -130,14 +141,18 @@ def rebuild_routes() -> dict:
         for k, v in best.items():
             if v["hits"] < MIN_ROUTE_HITS:
                 continue
+            src = "demo" if v["sources"] == {"demo"} else (
+                "seed" if "demo" not in v["sources"] and "run" not in v["sources"] else "run")
             conn.execute(
-                "INSERT INTO learned_routes(text_key, sample_text, tool, args_json, hits, weight, updated_at) "
-                "VALUES (?,?,?,?,?,?,?)",
-                (k, v["text"][:400], v["tool"], v["args_json"], v["hits"], float(v["hits"]), _now()))
+                "INSERT INTO learned_routes(text_key, sample_text, tool, args_json, hits, weight, "
+                "source, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                (k, v["text"][:400], v["tool"], v["args_json"], v["hits"], float(v["hits"]), src, _now()))
         conn.commit()
         n = conn.execute("SELECT COUNT(*) c FROM learned_routes").fetchone()["c"]
+        bysrc = conn.execute("SELECT source, COUNT(*) c FROM learned_routes GROUP BY source").fetchall()
         tools = conn.execute("SELECT tool, COUNT(*) c FROM learned_routes GROUP BY tool ORDER BY c DESC").fetchall()
-    return {"routes": n, "by_tool": {t["tool"]: t["c"] for t in tools}}
+    return {"routes": n, "by_source": {x["source"]: x["c"] for x in bysrc},
+            "by_tool": {t["tool"]: t["c"] for t in tools}}
 
 
 def routes(limit: int = 200) -> list[dict]:
@@ -146,7 +161,9 @@ def routes(limit: int = 200) -> list[dict]:
             "SELECT * FROM learned_routes ORDER BY weight DESC, id DESC LIMIT ?", (limit,)).fetchall()
     return [{"id": r["id"], "text": r["sample_text"], "tool": r["tool"],
              "args": json.loads(r["args_json"] or "{}"), "hits": r["hits"],
-             "weight": round(r["weight"], 2), "updated_at": r["updated_at"]} for r in rows]
+             "weight": round(r["weight"], 2),
+             "source": (r["source"] if "source" in r.keys() else "run"),
+             "updated_at": r["updated_at"]} for r in rows]
 
 
 def match(message: str) -> dict | None:
@@ -220,30 +237,38 @@ def build_vectors(force: bool = False) -> dict:
         return {"ok": False, "vectors": 0, "skipped": len(rows), "error": str(e)}
     with get_conn() as conn:
         for r, v in zip(todo, vecs):
-            conn.execute("INSERT OR REPLACE INTO route_vectors(route_id, dim, vec_json, model, updated_at) "
-                         "VALUES (?,?,?,?,?)",
+            conn.execute("INSERT OR REPLACE INTO route_vectors(route_id, dim, vec_json, model, source, "
+                         "updated_at) VALUES (?,?,?,?,?,?)",
                          (r["id"], len(v), json.dumps([round(x, 6) for x in v]),
-                          (ai_local.embed_status() or {}).get("model"), _now()))
+                          (ai_local.embed_status() or {}).get("model"),
+                          r["source"] if "source" in r.keys() else "run", _now()))
         conn.commit()
     return {"ok": True, "vectors": len(todo), "skipped": len(rows) - len(todo), "dim": len(vecs[0]) if vecs else 0}
 
 
-def vector_index() -> list[dict]:
+def vector_index(strict: bool = False) -> list[dict]:
+    """strict=True 时剔掉演示路由：基准集不能靠自己另一种说法拿分。"""
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT r.id, r.sample_text, r.tool, r.args_json, r.weight, v.vec_json "
+            "SELECT r.id, r.sample_text, r.tool, r.args_json, r.weight, r.source, v.vec_json "
             "FROM learned_routes r JOIN route_vectors v ON v.route_id = r.id").fetchall()
-    return [{"id": r["id"], "text": r["sample_text"], "tool": r["tool"],
-             "args": json.loads(r["args_json"] or "{}"), "weight": r["weight"],
-             "vec": json.loads(r["vec_json"])} for r in rows]
+    out = []
+    for r in rows:
+        src = r["source"] if "source" in r.keys() else "run"
+        if strict and src == "demo":
+            continue
+        out.append({"id": r["id"], "text": r["sample_text"], "tool": r["tool"],
+                    "args": json.loads(r["args_json"] or "{}"), "weight": r["weight"],
+                    "source": src, "vec": json.loads(r["vec_json"])})
+    return out
 
 
-def hybrid_match(message: str, vec: list[float] | None = None,
-                 index: list[dict] | None = None) -> dict | None:
-    """字面 + 向量混合最近邻。任何一半缺了都能退化，不抛错。"""
+def hybrid_rank(message: str, vec: list[float] | None = None,
+                index: list[dict] | None = None) -> list[dict]:
+    """按混合分给所有路由排序。[{tool,args,score,gap,text,how}]，gap = 与第二名的差。"""
     index = index if index is not None else vector_index()
     if not index:
-        return None
+        return []
     if vec is None:
         try:
             from app import ai_local
@@ -251,7 +276,7 @@ def hybrid_match(message: str, vec: list[float] | None = None,
         except Exception:
             vec = None
     qb = bigrams(message)
-    best, best_s = None, 0.0
+    scored = []
     for r in index:
         lex = max(_cos(qb, bigrams(r["text"])), _dice(qb, bigrams(r["text"])))
         if vec is None:
@@ -259,12 +284,22 @@ def hybrid_match(message: str, vec: list[float] | None = None,
         else:
             s = VEC_MIX * max(0.0, _dot(_unit(vec), _unit(r["vec"]))) + (1 - VEC_MIX) * lex
         s *= (1.0 + min(r["weight"], 5.0) * 0.01)
-        if s > best_s:
-            best, best_s = r, s
-    if not best:
-        return None
-    return {"tool": best["tool"], "args": best["args"], "score": round(min(best_s, 1.0), 4),
-            "how": "vector" if vec is not None else "fuzzy", "text": best["text"]}
+        scored.append((min(s, 1.0), r))
+    scored.sort(key=lambda x: -x[0])
+    out = []
+    for i, (s, r) in enumerate(scored[:5]):
+        nxt = scored[i + 1][0] if i + 1 < len(scored) else 0.0
+        out.append({"tool": r["tool"], "args": r["args"], "score": round(s, 4),
+                    "gap": round(s - nxt, 4), "text": r["text"],
+                    "how": "vector" if vec is not None else "fuzzy"})
+    return out
+
+
+def hybrid_match(message: str, vec: list[float] | None = None,
+                 index: list[dict] | None = None) -> dict | None:
+    """最近邻那一条（保持 R29 的接口形状）。"""
+    rank = hybrid_rank(message, vec, index)
+    return rank[0] if rank else None
 
 
 def plan_hybrid(message: str) -> dict:
@@ -280,6 +315,106 @@ def plan_hybrid(message: str) -> dict:
                     "source": "hybrid:" + hit["how"], "score": hit["score"],
                     "overrode": bool(rules) and not strong}
     return {"calls": rules, "source": "rules", "score": None}
+
+
+# ---------------- 阈值标定（R30） ----------------
+
+def calib() -> dict:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM evolve_calib").fetchall()
+    return {r["tool"]: {"floor": r["floor"], "margin": r["margin"],
+                        "n_pos": r["n_pos"], "n_neg": r["n_neg"],
+                        "updated_at": r["updated_at"]} for r in rows}
+
+
+def calibrate() -> dict:
+    """在 dev 集上学「这个工具要到多少分才算数、要比第二名高多少」。
+
+    只用 dev 用例，test 用例完全不碰——所以 test 上的数字才是真数字。
+    规则很简单、可解释：floor 取「同工具最近邻最低分」与「错答案最高分」的中点，
+    样本太少（<2 条正例）就退回全局兜底；margin 取「正确用例里最小的领先幅度」× 0.6。
+    """
+    if not embed_ready():
+        return {"ok": False, "error": "no_embedding"}
+    dev = [c for c in EVAL_SET if c.get("split") == "dev"]
+    build_vectors()
+    index = vector_index()
+    if not index:
+        return {"ok": False, "error": "no_vectors"}
+    from app import ai_local
+    try:
+        qvecs = ai_local.embed([c["text"] for c in dev])
+    except Exception as e:
+        return {"ok": False, "error": f"embed_failed:{type(e).__name__}"}
+    pos: dict[str, list[float]] = {}
+    gaps_ok: list[float] = []
+    negs: list[float] = []
+    for i, c in enumerate(dev):
+        rank = hybrid_rank(c["text"], qvecs[i] if i < len(qvecs) else None, index)
+        if not rank:
+            continue
+        top = rank[0]
+        if top["tool"] == c["tool"]:
+            pos.setdefault(top["tool"], []).append(top["score"])
+            gaps_ok.append(top["gap"])
+        else:
+            negs.append(top["score"])
+
+    all_pos = [s for v in pos.values() for s in v]
+    if not all_pos:
+        return {"ok": False, "error": "no_positive_dev_cases"}
+    margin = max(0.01, round(0.6 * min(gaps_ok), 3)) if gaps_ok else 0.02
+    floor_all = (min(all_pos) + (max(negs) if negs else min(all_pos) - 0.1)) / 2
+    floor_all = round(min(0.95, max(0.35, floor_all)), 3)
+
+    recs = [{"tool": "*", "floor": floor_all, "margin": margin,
+             "n_pos": len(all_pos), "n_neg": len(negs)}]
+    for tool, scores in pos.items():
+        if len(scores) < 2:
+            continue                       # 样本太少就别给这个工具单独定规矩
+        f = (min(scores) + (max(negs) if negs else min(scores) - 0.05)) / 2
+        recs.append({"tool": tool, "floor": round(min(0.95, max(0.35, f)), 3),
+                     "margin": margin, "n_pos": len(scores), "n_neg": len(negs)})
+
+    with get_conn() as conn:
+        conn.execute("DELETE FROM evolve_calib")
+        for r in recs:
+            conn.execute("INSERT INTO evolve_calib(tool, floor, margin, n_pos, n_neg, updated_at) "
+                         "VALUES (?,?,?,?,?,?)",
+                         (r["tool"], r["floor"], r["margin"], r["n_pos"], r["n_neg"], _now()))
+        conn.commit()
+    return {"ok": True, "global": recs[0], "tools": {r["tool"]: r["floor"] for r in recs[1:]},
+            "dev_cases": len(dev), "positives": len(all_pos), "negatives": len(negs)}
+
+
+def plan_calibrated(message: str, vec: list[float] | None = None,
+                    index: list[dict] | None = None, table: dict | None = None) -> dict:
+    """用标定出来的 floor/margin 决定「信不信最近邻」。
+
+    与 plan_hybrid 的差别：不再比一个统一分数，而是比「够不够高」+「领先第二名够不够多」。
+    分数虚高的工具（每个工具量纲不一样）因此各按各的尺子。
+    """
+    rules = plan_rules(message)
+    rank = hybrid_rank(message, vec, index)
+    if not rank:
+        return {"calls": rules, "source": "rules", "score": None}
+    table = table if table is not None else calib()
+    top = rank[0]
+    g = table.get("*") or {"floor": VEC_MIN, "margin": 0.02}
+    t = table.get(top["tool"]) or g
+    floor = max(g["floor"], t["floor"]) if top["tool"] != "*" else g["floor"]
+    margin = max(g["margin"], t.get("margin", g["margin"]))
+    ok = top["score"] >= floor and top["gap"] >= margin
+    if rules:
+        # 规则已有结论：还得再高一点才许改写，避免"差一点就够了"的抖动
+        ok = ok and top["score"] >= max(floor, 0.60)
+    if ok:
+        return {"calls": [{"tool": top["tool"], "args": top["args"]}],
+                "source": "calibrated", "score": top["score"], "gap": top["gap"],
+                "floor": floor, "overrode": bool(rules)}
+    return {"calls": rules, "source": "rules", "score": None,
+            "rejected": {"tool": top["tool"], "score": top["score"], "gap": top["gap"],
+                        "floor": floor, "margin": margin}}
 
 
 # ---------------- 规划器的两条路 ----------------
@@ -330,38 +465,103 @@ def seed_demo() -> dict:
     return {"seeded": n}
 
 
+
+# ---------------- 短语库（随工作台出厂的"见过的话"） ----------------
+# 每条都是人工写的口语说法，刻意不抄基准用例的措辞：它代表"出厂就会认的说法"，
+# 不是"把考卷抄进教材"。source='seed'，与 run/demo 分开统计。
+ROUTE_BANK = [
+    ("把工作台的资产盘一遍", "workspace.overview", None),
+    ("我手上现在有多少文件多少世界", "workspace.overview", None),
+    ("帮我找出提到合同的那一份", "files.search", {"query": "合同"}),
+    ("搜一下发票这个词", "files.search", {"query": "发票"}),
+    ("世界库里有几颗星", "world.list", None),
+    ("我还能去哪些地方", "world.list", None),
+    ("把 116.4 39.9 定位出来", "world.locate", {"lat": 39.9, "lon": 116.4}),
+    ("这个坐标落在哪", "world.locate", None),
+    ("算力账本翻出来看看", "compute.stats", None),
+    ("我挣了多少积分", "compute.stats", None),
+    ("把这格高程外包给链上的人", "compute.publish", {"tx": 0, "ty": 0}),
+    ("发个瓦片任务 100 200", "compute.publish", {"tx": 100, "ty": 200}),
+    ("任务板上还挂着什么", "compute.board", None),
+    ("哪桩活还没人接", "compute.board", None),
+    ("现在什么钟点", "time.now", None),
+    ("今天周几", "time.now", None),
+    ("把 docs/README.md 打开念给我", "file.read", {"path": "docs/README.md"}),
+    ("读一下那个说明文档", "file.read", None),
+    ("把我刚说的记进笔记", "file.write", None),
+    ("写进 notes.md", "file.write", {"path": "notes.md"}),
+    ("让机械臂去夹那个积木", "arm.pick", None),
+    ("把零件抓起来", "arm.pick", None),
+    ("楼里都有哪些屋子", "room.list", None),
+    ("房间是怎么分的", "room.list", None),
+    ("领我去会议室", "room.route", None),
+    ("从这儿走到 302 怎么走", "room.route", None),
+]
+
+
+def seed_bank() -> dict:
+    """把出厂短语灌进样本库（幂等：同一句话同一技能只留一条）。"""
+    with get_conn() as conn:
+        have = {(r["text_key"], r["tool"]) for r in
+                conn.execute("SELECT text_key, tool FROM evolve_samples WHERE source='seed'").fetchall()}
+    n = 0
+    for text, tool, args in ROUTE_BANK:
+        if (normalize(text), tool) in have:
+            continue
+        capture(text, tool, args, ok=True, source="seed")
+        n += 1
+    return {"seeded": n, "skipped": len(ROUTE_BANK) - n, "bank": len(ROUTE_BANK)}
+
+
 # ---------------- 固定基准 ----------------
 
 # 期望值只写"该调哪个技能"和必须对上的关键参数，不锁死回答文案。
 # variants 是训练用的另一种说法；case 的 text 本身不进训练集，避免背题。
 EVAL_SET = [
-    {"id": "overview", "text": "家底现在是什么情况", "tool": "workspace.overview",
+    {"id": "overview", "split": "dev", "text": "家底现在是什么情况", "tool": "workspace.overview",
      "variants": ["工作台有什么", "看一下总览统计", "这里一共有多少东西"]},
-    {"id": "worlds", "text": "我能进哪几个星球", "tool": "world.list",
+    {"id": "worlds", "split": "test", "text": "我能进哪几个星球", "tool": "world.list",
      "variants": ["有哪些世界", "列出星体", "图书馆里有几个星球"]},
-    {"id": "search", "text": "报价那块怎么写的", "tool": "files.search",
+    {"id": "search", "split": "dev", "text": "报价那块怎么写的", "tool": "files.search",
      "variants": ["帮我找 报价", "检索 报价", "搜一下报价相关的内容"], "args": {"query": "报价"}},
-    {"id": "compute", "text": "最近谁在帮我算高程", "tool": "compute.stats",
+    {"id": "compute", "split": "test", "text": "最近谁在帮我算高程", "tool": "compute.stats",
      "variants": ["算力积分还剩多少", "志愿节点通过率怎么样", "看一下算力账本"]},
-    {"id": "board", "text": "还有哪些活儿没人领", "tool": "compute.board",
+    {"id": "board", "split": "dev", "text": "还有哪些活儿没人领", "tool": "compute.board",
      "variants": ["任务板待领的有哪些", "看待领任务"]},
-    {"id": "locate", "text": "惠州在星球上哪个点 22.5431 114.0579", "tool": "world.locate",
+    {"id": "locate", "split": "dev", "text": "惠州在星球上哪个点 22.5431 114.0579", "tool": "world.locate",
      "variants": ["定位 22.5431 114.0579", "经纬 22.54 114.06 换算坐标"],
      "args": {"lat": 22.5431, "lon": 114.0579}},
-    {"id": "time", "text": "现在几号了", "tool": "time.now",
+    {"id": "time", "split": "test", "text": "现在几号了", "tool": "time.now",
      "variants": ["现在时间", "今天日期是几点"]},
-    {"id": "roomlist", "text": "这栋楼有几层几间房", "tool": "room.list",
+    {"id": "roomlist", "split": "dev", "text": "这栋楼有几层几间房", "tool": "room.list",
      "variants": ["室内场景有哪些房间", "楼里户型", "房间列表"]},
-    {"id": "route", "text": "带我走到 3 层那个房间", "tool": "room.route",
+    {"id": "route", "split": "test", "text": "带我走到 3 层那个房间", "tool": "room.route",
      "variants": ["导航到房间3 2层", "怎么走到主厅", "领我去房间 2"]},
-    {"id": "arm", "text": "把桌上那块东西挪到右边 0.35 0 0.02 0.15 0.25 0.02", "tool": "arm.pick",
+    {"id": "arm", "split": "dev", "text": "把桌上那块东西挪到右边 0.35 0 0.02 0.15 0.25 0.02", "tool": "arm.pick",
      "variants": ["抓 0.35 0 0.02 到 0.15 0.25 0.02", "搬过去 0.35 0 0.02 0.15 0.25 0.02"]},
-    {"id": "fileread", "text": "读文件 D:\\wasily-work\\ai-workbench\\README.md", "tool": "file.read",
+    {"id": "fileread", "split": "test", "text": "读文件 D:\\wasily-work\\ai-workbench\\README.md", "tool": "file.read",
      "variants": ["打开文件 D:\\wasily-work\\ai-workbench\\README.md", "文件内容 D:\\wasily-work\\ai-workbench\\README.md"],
      "args": {"path": "D:\\wasily-work\\ai-workbench\\README.md"}},
-    {"id": "publish", "text": "把那块高程瓦片派出去 0 0", "tool": "compute.publish",
+    {"id": "publish", "split": "test", "text": "把那块高程瓦片派出去 0 0", "tool": "compute.publish",
      "variants": ["发布一块高程瓦片 0 0", "外包瓦片任务 0 0"]},
+    {"id": "who_calc", "split": "test", "text": "谁在算我那块地", "tool": "compute.stats",
+     "variants": ["算力积分怎么样", "谁在帮我算", "志愿节点通过率怎么样"]},
+    {"id": "clock", "split": "dev", "text": "几点了", "tool": "time.now",
+     "variants": ["现在时间", "今天日期是几点"]},
+    {"id": "floorsize", "split": "test", "text": "这栋楼多大", "tool": "room.list",
+     "variants": ["室内场景有哪些房间", "楼里户型", "房间列表"]},
+    {"id": "second_floor", "split": "dev", "text": "我想去二楼那间", "tool": "room.route",
+     "variants": ["导航到房间2 2层", "怎么走到主厅", "领我去房间 2"]},
+    {"id": "gen_height", "split": "dev", "text": "生成一块高程任务", "tool": "compute.publish",
+     "variants": ["发布一块高程瓦片 0 0", "外包瓦片任务 0 0"]},
+    {"id": "else_planet", "split": "dev", "text": "除了这个星球还有别的吗", "tool": "world.list",
+     "variants": ["有哪些世界", "列出星体", "图书馆里有几个星球"]},
+    {"id": "restroom", "split": "test", "text": "这层楼怎么走到厕所", "tool": "room.route",
+     "variants": ["带我走到房间3 1层", "怎么走到主厅", "领我去房间 1"]},
+    {"id": "pool", "split": "test", "text": "积分池里还剩多少", "tool": "compute.stats",
+     "variants": ["算力积分还剩多少", "算力账本", "志愿节点通过率怎么样"]},
 ]
+
 
 
 def _arg_ok(expect: dict | None, got: dict | None) -> bool:
@@ -402,11 +602,11 @@ def _score_one(planner, case: dict) -> dict:
             "ms": int((time.time() - t0) * 1000)}
 
 
-def evaluate(limit_cases: int | None = None) -> dict:
-    """同一批 case 跑三个规划器（规则 / 字面 / 向量混合），命中率并列；结论落 evolve_runs。
+def evaluate(limit_cases: int | None = None, use_calibration: bool = True) -> dict:
+    """同一批 case 跑四个规划器：规则 / 字面 / 向量混合 / 标定后混合。
 
-    向量那一路只有在模型可用时才跑，否则 `vec_available=false` 并如实标注"未测"，
-    不拿字面结果冒充向量结果。
+    数据集分成 dev（可用来标定阈值）与 test（只用来报数），两边的命中率分开列——
+    混在一起报就是在自欺。向量一路在模型不可用时 `vec_available=false`，如实标"未测"。
     """
     cases = EVAL_SET[:limit_cases] if limit_cases else EVAL_SET
     base = [_score_one(plan_rules, c) for c in cases]
@@ -416,52 +616,86 @@ def evaluate(limit_cases: int | None = None) -> dict:
 
     vec_ok = embed_ready()
     vec_hits, vec_rows = None, []
+    cal_hits, clean_hits, cal_info = None, None, {}
+    cases_note = "no_embedding_runtime"
     if vec_ok:
         try:
             build_vectors()
             index = vector_index()
             from app import ai_local
             qvecs = ai_local.embed([c["text"] for c in cases]) if index else []
+            if use_calibration:
+                cal_info = calibrate()
+            table = calib() if use_calibration else {}
+            # 严格索引：剔掉演示路由，只留真样本与出厂短语——这才是"没见过考题"的成绩
+            sindex = vector_index(strict=True)
+            vec_hits, cal_hits, clean_hits = 0, (0 if use_calibration else None), (0 if sindex else None)
             for i, c in enumerate(cases):
                 v = qvecs[i] if i < len(qvecs) else None
-                out = plan_hybrid(c["text"]) if v is None else plan_hybrid_with(c["text"], v, index)
-                calls = out["calls"]
-                got = [x["tool"] for x in calls]
-                hit = c["tool"] in got
-                if hit and c.get("args"):
-                    hit = _arg_ok(c["args"], next((x.get("args") for x in calls if x["tool"] == c["tool"]), {}))
-                vec_rows.append({"got": got, "hit": bool(hit), "source": out["source"],
-                                 "score": out["score"]})
-                vec_hits = (vec_hits or 0) + (1 if hit else 0)
-            vec_hits = vec_hits or 0
-        except Exception as e:            # 模型挂了：明确标未测
-            vec_ok, vec_hits, vec_rows = False, None, []
-            cases_note = f"{type(e).__name__}: {e}"
-    else:
-        cases_note = "no_embedding_runtime"
+                hy = plan_hybrid_with(c["text"], v, index) if v is not None else plan_hybrid(c["text"])
+                cl = (plan_calibrated(c["text"], v, index, table) if use_calibration else None)
+                cn = (plan_hybrid_with(c["text"], v, sindex) if (v is not None and sindex) else None)
+                row = {"hy": hy, "cl": cl, "cn": cn, "hit_hy": _hit_of(c, hy),
+                       "hit_cl": (_hit_of(c, cl) if cl else None),
+                       "hit_cn": (_hit_of(c, cn) if cn else None)}
+                vec_rows.append(row)
+                vec_hits += 1 if row["hit_hy"] else 0
+                if cal_hits is not None:
+                    cal_hits += 1 if row["hit_cl"] else 0
+                if clean_hits is not None:
+                    clean_hits += 1 if row["hit_cn"] else 0
+            cases_note = ""
+        except Exception as exc:            # 模型挂了：明确标未测
+            vec_ok, vec_hits, vec_rows, cal_hits, clean_hits = False, None, [], None, None
+            cases_note = f"{type(exc).__name__}: {exc}"
 
     rows = []
     for i, c in enumerate(cases):
-        row = {"id": c["id"], "text": c["text"], "expect": c["tool"],
-               "base_got": base[i]["got"], "base_hit": base[i]["hit"],
-               "evo_got": evolved[i]["got"], "evo_hit": evolved[i]["hit"],
-               "vec_got": (vec_rows[i]["got"] if vec_rows else None),
-               "vec_hit": (vec_rows[i]["hit"] if vec_rows else None),
-               "vec_score": (vec_rows[i]["score"] if vec_rows else None),
-               "why": evolved[i]["why"]}
-        rows.append(row)
+        vrow = vec_rows[i] if vec_rows else {}
+        rows.append({"id": c["id"], "split": c.get("split", "dev"), "text": c["text"],
+                     "expect": c["tool"],
+                     "base_got": base[i]["got"], "base_hit": base[i]["hit"],
+                     "evo_got": evolved[i]["got"], "evo_hit": evolved[i]["hit"],
+                     "vec_got": (vrow.get("hy") or {}).get("calls") and
+                                [x["tool"] for x in vrow["hy"]["calls"]] or None,
+                     "vec_hit": vrow.get("hit_hy"),
+                     "cal_got": (vrow.get("cl") or {}).get("calls") and
+                                [x["tool"] for x in vrow["cl"]["calls"]] or None,
+                     "cal_hit": vrow.get("hit_cl"),
+                     "cal_rejected": (vrow.get("cl") or {}).get("rejected"),
+                     "clean_hit": vrow.get("hit_cn"),
+                     "clean_got": (vrow.get("cn") or {}).get("calls") and
+                                  [x["tool"] for x in vrow["cn"]["calls"]] or None,
+                     "why": evolved[i]["why"]})
 
+    def split_sum(key: str) -> dict:
+        out = {}
+        for sp in ("dev", "test"):
+            sub = [r[key] for r in rows if r["split"] == sp and r[key] is not None]
+            out[sp] = {"hits": sum(1 for x in sub if x), "total": len(sub)}
+        return out
+
+    nd = sum(1 for c in cases if c.get("split") == "dev")
     src = plan_evolved(cases[0]["text"])["source"] if cases else ""
-    res = {"total": len(cases), "base_hits": b, "evo_hits": e,
-           "vec_hits": vec_hits, "vec_available": bool(vec_ok),
-           "vec_note": "" if vec_ok else cases_note,
+    res = {"total": len(cases), "dev_total": nd, "test_total": len(cases) - nd,
+           "base_hits": b, "evo_hits": e, "vec_hits": vec_hits, "cal_hits": cal_hits,
+           "clean_hits": clean_hits,
+           "vec_available": bool(vec_ok), "vec_note": cases_note,
+           "calibration": ({k: cal_info[k] for k in ("ok", "global", "tools", "positives", "negatives")
+                            if k in cal_info} if use_calibration else None),
            "base_rate": round(b / len(cases), 3) if cases else 0,
            "evo_rate": round(e / len(cases), 3) if cases else 0,
-           "vec_rate": round(vec_hits / len(cases), 3) if (vec_ok and cases) else None,
+           "vec_rate": round(vec_hits / len(cases), 3) if (vec_ok and cases and vec_hits is not None) else None,
+           "cal_rate": round(cal_hits / len(cases), 3) if (cal_hits is not None and cases) else None,
+           "clean_rate": round(clean_hits / len(cases), 3) if (clean_hits is not None and cases) else None,
            "delta": e - b, "vec_delta": (vec_hits - b) if vec_hits is not None else None,
+           "cal_delta": (cal_hits - b) if cal_hits is not None else None,
+           "splits": {"base": split_sum("base_hit"), "evo": split_sum("evo_hit"),
+                      "vec": split_sum("vec_hit"), "cal": split_sum("cal_hit"),
+                      "clean": split_sum("clean_hit")},
            "rows": rows, "at": _now(), "planner_sample_source": src}
     digest = hashlib.sha256(json.dumps(
-        [[r["id"], r["base_hit"], r["evo_hit"], r["vec_hit"]] for r in rows],
+        [[r["id"], r["base_hit"], r["evo_hit"], r["vec_hit"], r["cal_hit"], r["clean_hit"]] for r in rows],
         sort_keys=True).encode()).hexdigest()[:16]
     res["digest"] = digest
     with get_conn() as conn:
@@ -469,10 +703,23 @@ def evaluate(limit_cases: int | None = None) -> dict:
                      "VALUES (?,?,?,?,?)",
                      (json.dumps({"hits": b}, ensure_ascii=False),
                       json.dumps({"hits": e}, ensure_ascii=False),
-                      json.dumps({"hits": vec_hits, "available": bool(vec_ok)}, ensure_ascii=False),
+                      json.dumps({"hits": vec_hits, "cal_hits": cal_hits, "clean_hits": clean_hits,
+                                  "available": bool(vec_ok)}, ensure_ascii=False),
                       digest, _now()))
         conn.commit()
     return res
+
+
+def _hit_of(case: dict, out: dict | None) -> bool:
+    if not out:
+        return False
+    calls = out.get("calls") or []
+    got = [c.get("tool") for c in calls]
+    if case["tool"] not in got:
+        return False
+    if case.get("args"):
+        return _arg_ok(case["args"], next((c.get("args") for c in calls if c.get("tool") == case["tool"]), {}))
+    return True
 
 
 def plan_hybrid_with(message: str, vec: list[float], index: list[dict]) -> dict:

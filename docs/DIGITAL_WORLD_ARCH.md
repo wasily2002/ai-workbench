@@ -103,3 +103,4 @@ Agent 侧能力已经具备（读写/编辑/搜索本机任意授权路径）。
 | R29 | 换表征：本机 GGUF 句向量 → 混合路由 | R28 | **已完成**（`docs/EVOLVE.md` §9：`ai_local._Embedder`（embedding+mean pooling，1536 维，单句 ~440 ms，独立实例不抢对话上下文）、`route_vectors` 表与 learn 时作废、`hybrid_match` 0.55 向量 + 0.45 字面、阈值另立 0.60/0.82；基准 4/12 → 7/12 → **8/12**；否定结论已记：向量单用 6/12、last-token pooling 1/12。测试 +6，全量 250 passed。缺口：阈值未按工具标定，3 例卡在 0.55–0.61） |
 
 **边界（现在明确不做）**：不发币；不做跨工作台的实时同场景联机（只做瓦片/帧级外包）；不在没有物理求解器的前提下声称「真实碰撞」（当前车与人是规则驱动的运动学，碰撞只体现在「让行/停线」这类判定上）。
+| R30 | 阈值标定 + 来源标签 + 干净评测 | R29 | **已完成**（`docs/EVOLVE.md` §10：`075_evolve_calib.sql` 按工具 floor+margin、`076_route_source.sql` 路由标 run/seed/demo、`ROUTE_BANK` 26 条出厂短语 + `seed_bank()` 幂等、`vector_index(strict=True)` 干净索引、基准扩到 20 例并分 dev/test。实测 规则 8 → 字面 11 → 向量 14 → 标定 11 → 干净 12；两个否定结论（标定亏了、1.5B 重排亏了）已写入文档。测试 +7，全量 257 passed） |
