@@ -298,6 +298,51 @@ def _latest_scene():
     return {"id": row["id"], "name": row["name"], "plan": _json.loads(row["plan_json"])}
 
 
+@skill("bldg.enter", "从星图进一栋楼（宏观→中观）：按世界+楼生成/打开这栋楼的室内，带真实经纬",
+       "world_id?, building, x_m?, z_m?, kind?", "⇲")
+def s_bldg_enter(args: dict):
+    from app import bldg, indoor
+    key = str(args.get("building") or args.get("building_key") or "").strip()
+    if not key:
+        return {"text": ("要进哪一栋？说楼号（例如「进 main:17」），"
+                         "或者先在星图里站到楼前按 E——我会按你给的世界+楼建同一栋。"), "card": None}
+    world_id = args.get("world_id") or _latest_world_id()
+    try:
+        d = bldg.enter(world_id, key, args.get("label") or "", args.get("kind") or "tower",
+                       args.get("x_m"), args.get("z_m"))
+    except bldg.BldgError as e:
+        return {"text": f"进楼失败：{e.message}", "card": None}
+    link = bldg.indoor_link(world_id, key, args.get("label") or "", args.get("kind") or "tower",
+                            args.get("x_m"), args.get("z_m"))
+    s = indoor.summarize(d["plan"])
+    geo_text = (d.get("anchor") or {}).get("text") or "—"
+    text = (f"已生成「{d['name']}」的室内：{s['floors']} 层 {s['rooms']} 间、{s['width_m']:.0f}×{s['depth_m']:.0f} m"
+            + (f"，锚点 {geo_text}" if d.get("anchor") else "")
+            + (f"，距世界锚点 {round(d['geo']['dist_m'])} m {d['geo']['bearing_text']}" if d.get("geo") else "")
+            + f"。打开：{link}")
+    return {"text": text, "card": _kv("进楼（宏观→中观）", [
+        ("楼", d["name"]), ("世界", world_id or "local"),
+        ("楼层/房间", f"{s['floors']} 层 / {s['rooms']} 间"),
+        ("平面", f"{s['width_m']:.0f}×{s['depth_m']:.0f} m"),
+        ("经纬", geo_text), ("入口", "南门（1 m 门洞）"),
+        ("电梯厅", "有" if d["plan"].get("lift") else "单层无电梯"),
+        ("链接", link)])}
+
+
+def _latest_world_id() -> str | None:
+    """默认世界：库里最近更新过的那个图书馆世界（与星图/室内页看到的默认世界对齐）。"""
+    with get_conn() as conn:
+        try:
+            row = conn.execute("SELECT world_id FROM world_library_settings "
+                               "ORDER BY updated_at DESC, world_id DESC LIMIT 1").fetchone()
+            if row and row[0]:
+                return row[0]
+        except Exception:
+            pass
+        row = conn.execute("SELECT world_id FROM worlds ORDER BY updated_at DESC, world_id DESC LIMIT 1").fetchone()
+    return row["world_id"] if row else None
+
+
 @skill("room.route", "在最近的楼里导航到某个房间（米级，A* 穿门穿层）", "room, floor", "⇢")
 def s_room_route(args: dict):
     from app import indoor
@@ -309,8 +354,11 @@ def s_room_route(args: dict):
     rooms = plan["floors_data"][max(0, min(plan["floors"] - 1, floor - 1))]["rooms"]
     key = (args.get("room") or "").strip()
     hit = next((r for r in rooms if key and (key in r["name"] or key in r["label"])), None) or rooms[0]
-    entry = plan["floors_data"][0]["rooms"][-1]["center"]     # 入口设在一层最靠里的房间
-    r = indoor.route(plan, {"x": entry[0], "z": entry[1], "floor": 1},
+    # R42：从南门内侧的入口出发（旧场景没有 entry 才退回「一层最靠里的房间」）
+    start = {"entry": True} if plan.get("entry") else {
+        "x": plan["floors_data"][0]["rooms"][-1]["center"][0],
+        "z": plan["floors_data"][0]["rooms"][-1]["center"][1], "floor": 1}
+    r = indoor.route(plan, start,
                      {"x": hit["center"][0], "z": hit["center"][1], "floor": hit["floor"]})
     if not r["ok"]:
         return {"text": f"到「{hit['label']}」没有通路（平面图可能有问题）。", "card": None}
@@ -379,6 +427,20 @@ def plan(message: str) -> list[dict]:
             calls.append({"tool": "world.locate", "args": {"lat": lat, "lon": lon}})
             return calls
 
+    # R42：进楼（宏观→中观）。先于「检索/看看」，否则「进 17 号楼看看」会被当成搜文件
+    if re.search(r"(进|进入|打开).{0,14}(楼|室内)", m) or "进这栋楼" in m or "进楼" in m:
+        args = {}
+        bm = re.search(r"(main:\d+|sat:[^\s，。]+|\b\d+\s*号?楼)", m)
+        if bm:
+            key = bm.group(1)
+            km = re.search(r"(\d+)\s*号?楼", key)
+            args["building"] = f"main:{km.group(1)}" if km else key
+        fm = re.search(r"(\d+(?:\.\d+)?)\s*[，,]\s*(-?\d+(?:\.\d+)?)\s*(?:m|米)?\s*进", m)
+        if fm:
+            args["x_m"], args["z_m"] = fm.group(1), fm.group(2)
+        calls.append({"tool": "bldg.enter", "args": args})
+        return calls
+
     if any(k in m for k in ("算力", "积分", "志愿节点", "抽查", "通过率", "账本")):
         calls.append({"tool": "compute.stats", "args": {}})
         if "任务板" in m or "待领" in m:
@@ -415,6 +477,11 @@ def plan_any(message: str) -> tuple[list[dict], str]:
     进化层失败（表不存在、样本坏掉）必须退回规则，不能让副驾整体不可用。
     """
     attached = _attachment_calls(message)
+    # 强意图（新技能 + 写库动作）先走规则：进化路由还没有「进楼」这类样本，
+    # 交给它只会被当成 files.search，用户看到「没有检索到进 main:17」。
+    strong = plan(message)
+    if any(c.get("tool") in ("bldg.enter", "file.write") for c in strong):
+        return strong, "rules:strong"
     try:
         from app import evolve
         if evolve.embed_ready() and evolve.has_vectors():   # R29/R30：向量索引可用时走（已标定的）混合路由

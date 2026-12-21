@@ -110,6 +110,8 @@
   .tool.fail .th .st{color:#fecaca;border-color:rgba(248,113,113,.45)}
   .tool .body{padding:0 11px 10px;font-size:12.5px;color:#c7d7ee;display:none;white-space:pre-wrap}
   .tool.open .body{display:block}
+  .tool .body a{color:#8fb8ff;text-decoration:none;border-bottom:1px dashed rgba(143,184,255,.5)}
+  .md a{color:#8fb8ff;text-decoration:none;border-bottom:1px dashed rgba(143,184,255,.45)}
   .kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:5px 18px;margin-top:8px;white-space:normal}
   .kv .k{color:var(--muted)}
   .kv .v{color:#e0f2fe;font-variant-numeric:tabular-nums;word-break:break-all}
@@ -275,6 +277,9 @@
       '<a href="$2" target="_blank" rel="noreferrer noopener">$1</a>');
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?![*\w])/g, '$1<em>$2</em>');
+    // 工作台内路径（/hud/xxx.html…）直接可点，省得复制到地址栏
+    s = s.replace(/(^|[^A-Za-z0-9_\/])(\/hud\/[^\s<)）"']+)/g,
+      '$1<a href="$2">$2</a>');
     return s;
   }
   function codeBlock(code, lang) {
@@ -344,18 +349,24 @@
   let lastUserText = '';
   const stream = $('stream');
 
+  // 值本身是工作台内链接（/hud/...）时渲染成可点的锚点，别让人复制路径
+  const valHtml = (v) => {
+    const s = String(v == null ? '' : v);
+    if (/^\/hud\/[^\s]+$/.test(s)) return `<a href="${esc(s)}">${esc(s)}</a>`;
+    return esc(s);
+  };
   const cardHtml = (card) => {
     if (!card) return '';
     if (card.type === 'kv') return `<div class="kv">${card.items.map(i =>
-      `<div class="k">${esc(i.k)}</div><div class="v">${esc(i.v)}</div>`).join('')}</div>`;
+      `<div class="k">${esc(i.k)}</div><div class="v">${valHtml(i.v)}</div>`).join('')}</div>`;
     if (card.type === 'list') return `<div class="lst">${card.items.map(i =>
       `<div class="li"><em>${esc(i.tag || '')}</em><b>${esc(i.title)}</b><i>${esc(i.sub || '')}</i></div>`).join('')}</div>`;
     return '';
   };
-  const toolHtml = (t) => `<div class="tool${t.ok ? '' : ' fail'}">
+  const toolHtml = (t) => `<div class="tool${t.ok ? '' : ' fail'}${t.card ? ' open' : ''}">
       <div class="th"><span class="ic">◆</span><span class="nm">${esc(t.tool)}</span>
         <span class="st">${t.ok ? 'ok' : 'failed'}</span><span class="ms">${t.elapsed_ms} ms</span></div>
-      <div class="body">${t.card ? '' : esc(t.text || '')}${cardHtml(t.card)}</div>
+      <div class="body">${t.card ? cardHtml(t.card) : esc(t.text || '')}</div>
     </div>`;
   const bindTools = (root) => root.querySelectorAll('.tool .th').forEach(h =>
     h.addEventListener('click', () => h.parentElement.classList.toggle('open')));

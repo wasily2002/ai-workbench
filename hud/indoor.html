@@ -82,8 +82,8 @@
     <div class="roomlist" id="rooms"></div>
     <h4>导航</h4>
     <div style="color:var(--muted);font-size:11.5px;line-height:1.7">
-      入口固定在一层最后识别出的房间；点房间或直接点画布设置终点。<br>
-      路径由 A* 计算，穿门、跨层走楼梯井。
+      起点是<b>南门入口</b>（蓝点），多层楼经<b>电梯厅</b>跨层；点房间或直接点画布设置终点。<br>
+      路径由 A* 计算，穿门、跨层走电梯井。
     </div>
   </aside>
 
@@ -156,7 +156,19 @@
       ctx.fillStyle = 'rgba(126,226,184,.25)';
       ctx.fillRect(20 + st.x * 0.25 * s, 20 + st.y * 0.25 * s, 1.0 * s, 1.0 * s);
       ctx.fillStyle = '#7ee2b8'; ctx.font = '10px "Noto Sans SC"';
-      ctx.fillText('楼梯', 20 + st.x * 0.25 * s - 2, 20 + st.y * 0.25 * s - 4);
+      ctx.fillText(plan.lift ? '电梯' : '楼梯', 20 + st.x * 0.25 * s - 6, 20 + st.y * 0.25 * s - 4);
+    }
+    // R42：南门入口（门内落点 + 朝南墙的箭头，标注全部画在画布内）
+    if (plan.entry) {
+      const eIn = plan.entry.inside || plan.entry;
+      const ex = px(eIn.x), ez = pz(eIn.z);
+      ctx.fillStyle = 'rgba(47,107,255,.9)';
+      ctx.beginPath(); ctx.arc(ex, ez, 4, 0, Math.PI * 2); ctx.fill();
+      const wallZ = Math.min(pz(plan.depth_m), cv.height - 6);
+      ctx.strokeStyle = 'rgba(47,107,255,.55)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(ex, ez + 6); ctx.lineTo(ex, wallZ); ctx.stroke();
+      ctx.fillStyle = '#9cc2ff'; ctx.font = '11px "Noto Sans SC"';
+      ctx.fillText('入口', ex + 9, ez + 4);
     }
     // 路径
     if (route && route.ok) {
@@ -208,7 +220,8 @@
   }
 
   function startPoint() {
-    // 入口：一层最后一个房间的中心（与后端 room.route 的口径一致）
+    // R42：起点 = 南门门内落点（平面图给出），不再拍脑袋用「一层最后一个房间」
+    if (plan.entry) return { x: plan.entry.x, z: plan.entry.z, floor: plan.entry.floor || 1 };
     const rooms = plan.floors_data[0].rooms;
     const r = rooms[rooms.length - 1];
     return { x: r.center[0], z: r.center[1], floor: 1 };
@@ -253,9 +266,20 @@
     plan = planObj; scene = info; floor = 1; route = null;
     $('sceneBadge').textContent = `${info.name} · ${plan.floors} 层 · ${plan.floors_data[0].rooms.length} 间/层`;
     $('digestBadge').textContent = 'digest ' + plan.plan_digest.slice(0, 10) + '…';
+    // 表单跟着这栋楼走，别再显示 30×20/2 层这种和图上对不上的占位值
+    if ($('w')) $('w').value = plan.width_m;
+    if ($('d')) $('d').value = plan.depth_m;
+    if ($('fl')) $('fl').value = plan.floors;
+    if ($('seed')) $('seed').value = plan.seed;
+    // 从星图进来的楼是「别人的楼」：只读 + 不允许在这儿重建，避免手滑改掉别处的户型
+    const fromWorld = !!(info && info.building);
+    ['w', 'd', 'fl', 'seed'].forEach((k) => { const el = $(k); if (el) el.readOnly = fromWorld; });
+    const bb = $('build');
+    bb.disabled = fromWorld;
+    bb.textContent = fromWorld ? '这栋楼来自星图（同一栋楼只生成一次）' : '建楼（同 seed 复用同一栋）';
     renderFloors(); renderRooms();
-    cv.width = Math.round(Math.min(1100, plan.width_m * 26 + 40));
-    cv.height = Math.round(Math.min(760, plan.depth_m * 26 + 40));
+    cv.width = Math.round(Math.min(1100, plan.width_m * 26 + 60));
+    cv.height = Math.round(Math.min(760, plan.depth_m * 26 + 60));
     draw(); setHud(null);
   }
 
@@ -293,7 +317,7 @@
         if (q.get('x') != null) body.x_m = Number(q.get('x'));
         if (q.get('z') != null) body.z_m = Number(q.get('z'));
         const d = await api('/api/indoor/from_world', body);
-        await load(d.plan, { id: d.id, name: d.name });
+        await load(d.plan, { id: d.id, name: d.name, building: d.building });
         renderTrail(d);
         $('hud').innerHTML = `<b>已进楼</b> · ${esc(d.name)}<br><span>${esc(d.hint || '')}</span>`;
         return;
@@ -306,7 +330,7 @@
     try {
       if (sid) {
         const d = await api('/api/indoor/scenes/' + Number(sid));
-        await load(d.plan, { id: d.id, name: d.name });
+        await load(d.plan, { id: d.id, name: d.name, building: d.building });
         renderTrail(d);
         return;
       }
@@ -314,7 +338,7 @@
       if (list.scenes && list.scenes.length) {
         const s = list.scenes[0];
         const d = await api('/api/indoor/scenes/' + s.id);
-        await load(d.plan, { id: d.id, name: d.name });
+        await load(d.plan, { id: d.id, name: d.name, building: d.building });
         renderTrail(d);
       }
     } catch (_) { /* 引擎离线；页面仍可点建楼 */ }

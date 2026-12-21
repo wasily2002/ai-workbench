@@ -120,6 +120,41 @@ def _rooms_of_floor(rects, floor, cx, cy):
     return out
 
 
+def _entry_of(floor1: dict, nx: int, ny: int) -> dict:
+    """南墙入口：在贴南墙的房间上开一个 1 m 门洞，给出「门内」与「门外」两个点。
+
+    为什么固定南墙：三尺度里宏观楼是朝街的，进楼这件事必须有个约定俗成的门；
+    随机挑一面墙会让「从星图那侧走过来」变成撞墙。
+    """
+    rooms = floor1["rooms"]
+    south = [r for r in rooms if abs(r["rect"][3] - ny * CELL) < 1e-6]
+    if not south:
+        south = rooms
+    # 优先把门开在「主厅」上（真实楼的大门进大堂）；主厅不在南侧才挑离中线最近的南侧房间
+    lobby = [r for r in south if r["name"] == "主厅"]
+    target = lobby[0] if lobby else min(south, key=lambda r: abs(r["center"][0] - nx * CELL / 2))
+    cx_cell = int(round(target["center"][0] / CELL))
+    cx_cell = max(1, min(nx - 2, cx_cell))
+    y = ny - 1
+    blocked = {(int(a), int(b)) for a, b in floor1["blocked"]}
+    for x in range(cx_cell, cx_cell + 4):
+        blocked.discard((x, y))
+    floor1["blocked"] = sorted([list(c) for c in blocked])
+    inside = {"x": round((cx_cell + 0.5) * CELL, 2), "z": round((y - 1.5) * CELL, 2)}
+    outside = {"x": inside["x"], "z": round(ny * CELL + 1.5, 2)}
+    return {"cell": [cx_cell, y], "x": inside["x"], "z": inside["z"], "inside": inside,
+            "outside": outside, "room": target["name"], "floor": 1, "facing": "南"}
+
+
+def _lift_of(floors_data: list, floors: int) -> dict | None:
+    """电梯厅：沿用楼梯井的位置（同一竖向井），给它一个能被 UI 说出来的名字。"""
+    st = floors_data[0].get("stairs") if floors_data else None
+    if not st:
+        return None
+    return {"x": st["x"], "y": st["y"], "cells": st["cells"], "floors": list(range(1, floors + 1)),
+            "label": "电梯厅", "room": st.get("room")}
+
+
 def build_plan(width_m: float = 32.0, depth_m: float = 22.0, floors: int = 2, seed: int = 20261221) -> dict:
     """生成一份楼体平面图：房间、阻挡格、楼梯井、字母网格（给调试与测试看）。"""
     width_m = max(10.0, min(120.0, float(width_m)))
@@ -166,8 +201,11 @@ def build_plan(width_m: float = 32.0, depth_m: float = 22.0, floors: int = 2, se
         floors_data.append({"floor": f, "rooms": rooms, "doors": doors, "stairs": stairs,
                             "blocked": sorted([list(c) for c in blocked])})
 
+    entry = _entry_of(floors_data[0], nx, ny)
+    lift = _lift_of(floors_data, floors)
     plan = {"width_m": width_m, "depth_m": depth_m, "floors": floors, "seed": seed,
-            "cell_m": CELL, "grid": [nx, ny], "floors_data": floors_data}
+            "cell_m": CELL, "grid": [nx, ny], "floors_data": floors_data,
+            "entry": entry, "lift": lift}
     plan["plan_digest"] = digest(plan)
     return plan
 
@@ -203,7 +241,8 @@ def plan_for_building(world_id: str, building_key: str, label: str = "", kind: s
 
 def digest(plan: dict) -> str:
     """对平面图取摘要：同一 seed/尺寸/层数必须得到同一摘要（可用于节点复算与缓存键）。"""
-    core = {k: plan[k] for k in ("width_m", "depth_m", "floors", "seed", "cell_m", "grid", "floors_data")}
+    core = {k: plan[k] for k in ("width_m", "depth_m", "floors", "seed", "cell_m", "grid",
+                                 "floors_data", "entry", "lift") if k in plan}
     raw = json.dumps(core, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -347,8 +386,12 @@ def simplify(grid: Grid, path: list) -> list:
 
 
 def route(plan: dict, start_m: dict, goal_m: dict) -> dict:
-    """对外路由：start/goal = {x, z, floor?}。返回 {ok, length_m, waypoints, floors, message}。"""
+    """对外路由：start/goal = {x, z, floor?}，start 也可传 {"entry": true} = 从南门进来。"""
     grid = Grid(plan)
+    if start_m.get("entry"):
+        e = plan.get("entry") or {}
+        start_m = {"x": e.get("x", plan["width_m"] / 2), "z": e.get("z", plan["depth_m"] - 0.5),
+                   "floor": e.get("floor", 1)}
     sf = int(start_m.get("floor") or 1)
     gf = int(goal_m.get("floor") or 1)
     s_cell = (*grid.cell_of(float(start_m["x"]), float(start_m["z"])),)

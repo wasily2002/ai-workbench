@@ -11,7 +11,7 @@ import math
 
 from fastapi import APIRouter, HTTPException
 
-from app import geo, indoor
+from app import bldg, geo, indoor
 from app.db import get_conn
 
 router = APIRouter(prefix="/api/indoor", tags=["indoor"])
@@ -46,20 +46,8 @@ def _scene_out(d: dict) -> dict:
 
 
 def _world_anchor(world_id: str | None) -> dict | None:
-    if not world_id:
-        return geo.world_anchor(None)
-    with get_conn() as conn:
-        row = conn.execute("SELECT manifest_json FROM worlds WHERE world_id=?",
-                           (world_id,)).fetchone()
-    if not row:
-        # 世界还没登记（比如他人节点上的世界，只同步了 id）：按地球量级兜底，
-        # 否则「点楼进楼」在未登记世界上会拿不到经纬，面包屑直接断掉
-        return geo.world_anchor(None)
-    try:
-        manifest = json.loads(row["manifest_json"] or "{}")
-    except (ValueError, TypeError):
-        manifest = {}
-    return geo.world_anchor(manifest)
+    """世界锚点（经纬）。实现收在 `app/bldg.py`，与副驾技能共用一套兜底规则。"""
+    return bldg.world_anchor(world_id)
 
 
 @router.post("/scenes")
@@ -89,59 +77,19 @@ def from_world(body: dict | None = None):
     """宏观 → 中观：星图里的一栋楼 → 这栋楼的室内场景（带经纬与来源楼）。
 
     body = {world_id?, building_key, label?, kind?, x_m?, z_m?}
-    同一 (world_id, building_key) 永远复用同一栋楼（plan 由 key 派生 seed 决定）。
+    同一 (world_id, building_key, label) 永远复用同一栋楼。
+    实现放在 `app/bldg.py`，副驾的 `bldg.enter` 技能走同一条路。
     """
     b = body or {}
-    building_key = str(b.get("building_key") or "b0").strip()[:80] or "b0"
-    label = str(b.get("label") or "").strip()[:60]
-    kind = str(b.get("kind") or "tower").strip()
-    world_id = (b.get("world_id") or None)
-    if world_id is not None:
-        world_id = str(world_id).strip()[:80]
-
     try:
-        x_m = float(b.get("x_m")) if b.get("x_m") is not None else None
-        z_m = float(b.get("z_m")) if b.get("z_m") is not None else None
-    except (TypeError, ValueError):
-        raise HTTPException(400, "bad_offset")
-
-    anchor = _world_anchor(world_id)
-    lat = lon = None
-    geo_info = None
-    if anchor and x_m is not None and z_m is not None:
-        p = geo.offset_to_geo(anchor["lat"], anchor["lon"], x_m, z_m, anchor.get("radius_km"))
-        lat, lon = p["lat"], p["lon"]
-        off = geo.geo_to_offset(anchor["lat"], anchor["lon"], lat, lon, anchor.get("radius_km"))
-        geo_info = {**off, "text": geo.fmt_geo(lat, lon), "bearing_text": geo.fmt_bearing(off["bearing_deg"]),
-                    "anchor_name": anchor.get("name"), "anchor_lat": anchor["lat"], "anchor_lon": anchor["lon"]}
-
-    plan, meta = indoor.plan_for_building(world_id or "local", building_key, label, kind,
-                                          b.get("width_m"), b.get("depth_m"), b.get("floors"))
-    name = (label or meta["label"] or f"楼 {building_key}")[:60]
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT id FROM indoor_scenes WHERE COALESCE(world_id,'')=? AND COALESCE(building_key,'')=? "
-            "AND COALESCE(building_label,'')=?",
-            (world_id or "", building_key, label)).fetchone()
-        if row:
-            sid = row["id"]
-            conn.execute("UPDATE indoor_scenes SET lat=?, lon=?, anchor_name=? WHERE id=?",
-                         (lat, lon, (anchor or {}).get("name"), sid))
-            conn.commit()
-        else:
-            sid = conn.execute(
-                "INSERT INTO indoor_scenes(name, seed, width_m, depth_m, floors, plan_digest, plan_json, "
-                "lat, lon, world_id, building_key, building_label, building_kind, source, anchor_name) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (name, plan["seed"], plan["width_m"], plan["depth_m"], plan["floors"],
-                 plan["plan_digest"], json.dumps(plan, ensure_ascii=False),
-                 lat, lon, world_id, building_key, label, kind, "world",
-                 (anchor or {}).get("name"))).lastrowid
-            conn.commit()
-    out = _scene_out(_load(sid))
-    out["geo"] = geo_info
-    out["hint"] = meta["hint"]
-    out["offset"] = None if x_m is None else {"x_m": round(x_m, 2), "z_m": round(z_m, 2)}
+        d = bldg.enter(b.get("world_id"), b.get("building_key") or "b0", b.get("label") or "",
+                       b.get("kind") or "tower", b.get("x_m"), b.get("z_m"),
+                       b.get("width_m"), b.get("depth_m"), b.get("floors"))
+    except bldg.BldgError as e:
+        raise HTTPException(400, e.code)
+    out = _scene_out(_load(d["id"]))
+    for k in ("geo", "hint", "offset"):
+        out[k] = d.get(k)
     return out
 
 
@@ -196,7 +144,10 @@ def scene_route(sid: int, body: dict):
     d = _load(sid)
     plan = d["plan"]
     start = body.get("from") or {}
-    if "x" not in start or "z" not in start:
+    if start.get("entry"):
+        # R42：从南门进来（门内落点由平面图给出，和「从哪栋楼的哪一侧走来」对齐）
+        start = {"entry": True}
+    elif "x" not in start or "z" not in start:
         raise HTTPException(400, "from_required")
     goal = dict(body.get("to") or {})
     if "x" not in goal or "z" not in goal:
@@ -213,4 +164,9 @@ def scene_route(sid: int, body: dict):
     start.setdefault("floor", 1)
     goal.setdefault("floor", 1)
     r = indoor.route(plan, start, goal)
-    return {"scene": d["id"], "from": start, "to": goal, **r}
+    out = {"scene": d["id"], "from": start, "to": goal, **r}
+    if plan.get("entry"):
+        out["entry"] = plan["entry"]
+    if plan.get("lift"):
+        out["lift"] = plan["lift"]
+    return out

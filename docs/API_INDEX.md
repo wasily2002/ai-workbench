@@ -205,3 +205,9 @@ R41 补充：
 | POST | /api/indoor/from_world | 宏观→中观：{world_id,building_key,label,kind,x_m,z_m} → 这栋楼的室内场景。同 (world,building,label) 复用同一 scene；`anchor{lat,lon,text,anchor_name}`、`geo{dist_m,bearing_text}`、`building{key,label,kind}`；`x_m/z_m` 非数字 400 `bad_offset` |
 | GET | /api/indoor/nearest?lat=&lon=&limit= | 中观→宏观反查：库里带经纬的室内场景按距离排序（`dist_m`）；`|lat|>89.9` 或 `|lon|>180` → 400 `bad_latlon` |
 | GET | /api/indoor/scenes/{id} | R41 起返回 `anchor` 与 `building`（手工建的楼是 null） |
+R42 补充：
+| POST | /api/worlds/{id}/planet | 增 `lat`/`lon`（成对，否则 400 `lat_lon_both_required`；超范围或非数字 400 `bad_latlon`）与 `anchor_name`（截 24 字），写 `manifest.planet` |
+| POST | /api/indoor/from_world | R42：`plan` 增 `entry{cell,inside,outside,room,facing}` 与 `lift{x,y,floors,label}`；命中 R41 旧场景时按该楼自己的 seed/尺寸/层数补生成（不套默认 footprint） |
+| POST | /api/indoor/scenes/{id}/route | R42：`from` 可用 `{"entry": true}` 表示「从南门进」，返回体带 `entry`/`lift` |
+R42 副驾：
+| （技能） | bldg.enter | 「进 main:3 号楼」→ 建/开这栋楼室内，kv 卡 + 可点 `/hud/indoor.html?...` 链接；`plan_any` 对 `bldg.enter`/`file.write` 走 `rules:strong`（进化路由尚无这类样本） |

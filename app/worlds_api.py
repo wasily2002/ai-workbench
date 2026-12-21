@@ -209,6 +209,21 @@ def set_planet(world_id: str, body: dict, request: Request):
         for key in ("gravity_ms2", "atmosphere", "ring", "name"):
             if key in body:
                 planet[key] = body[key]
+        # R42：世界锚点（这栋城市钉在地球哪一点）。进楼要靠它换算经纬，否则只能吃默认惠州。
+        if "lat" in body or "lon" in body:
+            try:
+                lat = float(body.get("lat")) if body.get("lat") is not None else None
+                lon = float(body.get("lon")) if body.get("lon") is not None else None
+            except (TypeError, ValueError):
+                raise HTTPException(400, "bad_latlon")
+            if lat is None or lon is None:
+                raise HTTPException(400, "lat_lon_both_required")
+            if abs(lat) > 89.9 or abs(lon) > 180:
+                raise HTTPException(400, "bad_latlon")
+            planet["lat"] = round(lat, 7)
+            planet["lon"] = round(lon, 7)
+            if body.get("anchor_name"):
+                planet["anchor_name"] = str(body["anchor_name"])[:24]
         manifest["planet"] = planet
         manifest_hash = _world_hash(world_id, row["name"], manifest)
         conn.execute("UPDATE worlds SET manifest_json=?, manifest_hash=?, updated_at=datetime('now') "
