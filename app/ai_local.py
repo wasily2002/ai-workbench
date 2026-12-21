@@ -144,6 +144,73 @@ class _Runner:
 _runner = _Runner()
 
 
+class _Embedder:
+    """R29：同一个 GGUF 的第二种用法——拿句向量。
+
+    为什么要单独一个实例：llama.cpp 的 embedding 模式在创建上下文时就定了 pooling，
+    和聊天共用一个 Llama 对象要反复切换，容易把正在生成的对话打乱。
+    1.5B-q4 再来一份约 1 GB 内存，换来"向量检索和对话互不影响"，值得。
+
+    本机实测（qwen2.5-1.5b-instruct-q4_k_m，CPU）：
+    - mean pooling：1536 维，4 句 543 ms，单句 ~440 ms；
+    - 余弦整体偏高（0.84–0.94）且偏"房间/路线"那几类，单用很差；
+    - last-token pooling 更差（12 例只对 1 例）；
+    所以向量只作为**与字面相似度混合**的一路信号，见 `app/evolve.py`。
+    """
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.llm = None
+        self.model: dict | None = None
+        self.error = ""
+        self.dim = 0
+        self.calls = 0
+        self.last_ms = 0
+
+    def ensure(self):
+        if self.llm is not None:
+            return self.llm
+        if not _enabled():
+            self.error = "disabled"
+            return None
+        m = pick_model()
+        if not m:
+            self.error = "no_model"
+            return None
+        try:
+            from llama_cpp import Llama, LLAMA_POOLING_TYPE_MEAN
+            n_threads = int(os.getenv("AI_THREADS", "0")) or max(2, (os.cpu_count() or 4) - 2)
+            self.llm = Llama(model_path=m["path"], n_ctx=512, n_batch=512,
+                             embedding=True, pooling_type=LLAMA_POOLING_TYPE_MEAN,
+                             n_threads=n_threads, verbose=False)
+            self.model = m
+            self.error = ""
+            return self.llm
+        except Exception as e:
+            self.error = f"load_failed:{type(e).__name__}:{e}"
+            logger.warning("embedder load failed: %s", e)
+            return None
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        with self.lock:
+            llm = self.ensure()
+            if llm is None:
+                raise RuntimeError(self.error or "model_unavailable")
+            t0 = time.time()
+            out = llm.create_embedding([t[:256] for t in texts])
+            vecs = []
+            for d in out["data"]:
+                v = d["embedding"]
+                vecs.append(v[-1] if v and isinstance(v[0], list) else v)
+            self.calls += 1
+            self.last_ms = int((time.time() - t0) * 1000)
+            self.dim = len(vecs[0]) if vecs else 0
+            return vecs
+
+
+_embedder = _Embedder()
+
+
 def status() -> dict:
     m = pick_model()
     return {
@@ -183,3 +250,27 @@ def chat(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3) 
 def chat_stream(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3):
     """流式版本：逐段 yield 文本。异常以 RuntimeError 抛出，由调用方转成一条 `error` 事件。"""
     yield from _runner.chat_stream(messages, max_tokens, temperature)
+
+
+# ---------------- 句向量（R29） ----------------
+
+def embed_status() -> dict:
+    return {"enabled": _enabled(), "loaded": _embedder.llm is not None,
+            "model": (_embedder.model or {}).get("name"), "dim": _embedder.dim,
+            "calls": _embedder.calls, "last_ms": _embedder.last_ms, "error": _embedder.error}
+
+
+def embed_available() -> bool:
+    if not _enabled():
+        return False
+    if _embedder.llm is not None:
+        return True
+    return _has_runtime() and pick_model() is not None
+
+
+def embed(texts: list[str]) -> list[list[float]]:
+    """句向量。长度为零时直接返回空表；异常由调用方接住并退回字面匹配。"""
+    texts = [t for t in (texts or []) if (t or "").strip()]
+    if not texts:
+        return []
+    return _embedder.embed(texts)

@@ -122,6 +122,11 @@ def rebuild_routes() -> dict:
             if k not in best:
                 best[k] = {"text": r["text"], "tool": r["tool"], "args_json": r["args_json"], "hits": r["n"]}
         conn.execute("DELETE FROM learned_routes")
+        # 路由 id 会变，旧向量必然错位，一起清掉（下次 eval / 建索引时重算）
+        try:
+            conn.execute("DELETE FROM route_vectors")
+        except Exception:
+            pass
         for k, v in best.items():
             if v["hits"] < MIN_ROUTE_HITS:
                 continue
@@ -168,6 +173,113 @@ def match(message: str) -> dict | None:
         return {"tool": best["tool"], "args": json.loads(best["args_json"] or "{}"),
                 "score": round(min(best_s, 1.0), 4), "how": "fuzzy", "text": best["sample_text"]}
     return None
+
+
+# ---------------- 向量一路（R29） ----------------
+
+VEC_MIX = 0.55          # 混合打分里向量占的比重；字面占 1-VEC_MIX
+VEC_MIN = 0.60          # 规则无解时，混合分下限（比纯字面的 0.45 高，因为向量那半会虚高）
+VEC_STRONG = 0.82       # 规则有结论时，混合分要这么高才改
+
+
+def _unit(v: list[float]) -> list[float]:
+    n = sum(x * x for x in v) ** 0.5
+    return [x / n for x in v] if n else v
+
+
+def _dot(a: list[float], b: list[float]) -> float:
+    return sum(x * y for x, y in zip(a, b))
+
+
+def embed_ready() -> bool:
+    """模型可用且没被显式关掉。测试里用 EVOLVE_EMBED=0 固定走字面路径。"""
+    import os
+    if os.getenv("EVOLVE_EMBED", "1") in ("0", "false", "False", ""):
+        return False
+    try:
+        from app import ai_local
+        return ai_local.embed_available()
+    except Exception:
+        return False
+
+
+def build_vectors(force: bool = False) -> dict:
+    """给每条路由算一份向量，存 `route_vectors`。已算过的跳过（除非 force）。"""
+    from app import ai_local
+    rows = routes(1000)
+    if not rows:
+        return {"ok": True, "vectors": 0, "skipped": 0, "reason": "no_routes"}
+    with get_conn() as conn:
+        have = {r["route_id"] for r in conn.execute("SELECT route_id FROM route_vectors")}
+    todo = [r for r in rows if force or r["id"] not in have]
+    if not todo:
+        return {"ok": True, "vectors": 0, "skipped": len(rows)}
+    try:
+        vecs = ai_local.embed([r["text"] for r in todo])
+    except Exception as e:
+        return {"ok": False, "vectors": 0, "skipped": len(rows), "error": str(e)}
+    with get_conn() as conn:
+        for r, v in zip(todo, vecs):
+            conn.execute("INSERT OR REPLACE INTO route_vectors(route_id, dim, vec_json, model, updated_at) "
+                         "VALUES (?,?,?,?,?)",
+                         (r["id"], len(v), json.dumps([round(x, 6) for x in v]),
+                          (ai_local.embed_status() or {}).get("model"), _now()))
+        conn.commit()
+    return {"ok": True, "vectors": len(todo), "skipped": len(rows) - len(todo), "dim": len(vecs[0]) if vecs else 0}
+
+
+def vector_index() -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT r.id, r.sample_text, r.tool, r.args_json, r.weight, v.vec_json "
+            "FROM learned_routes r JOIN route_vectors v ON v.route_id = r.id").fetchall()
+    return [{"id": r["id"], "text": r["sample_text"], "tool": r["tool"],
+             "args": json.loads(r["args_json"] or "{}"), "weight": r["weight"],
+             "vec": json.loads(r["vec_json"])} for r in rows]
+
+
+def hybrid_match(message: str, vec: list[float] | None = None,
+                 index: list[dict] | None = None) -> dict | None:
+    """字面 + 向量混合最近邻。任何一半缺了都能退化，不抛错。"""
+    index = index if index is not None else vector_index()
+    if not index:
+        return None
+    if vec is None:
+        try:
+            from app import ai_local
+            vec = ai_local.embed([message])[0]
+        except Exception:
+            vec = None
+    qb = bigrams(message)
+    best, best_s = None, 0.0
+    for r in index:
+        lex = max(_cos(qb, bigrams(r["text"])), _dice(qb, bigrams(r["text"])))
+        if vec is None:
+            s = lex
+        else:
+            s = VEC_MIX * max(0.0, _dot(_unit(vec), _unit(r["vec"]))) + (1 - VEC_MIX) * lex
+        s *= (1.0 + min(r["weight"], 5.0) * 0.01)
+        if s > best_s:
+            best, best_s = r, s
+    if not best:
+        return None
+    return {"tool": best["tool"], "args": best["args"], "score": round(min(best_s, 1.0), 4),
+            "how": "vector" if vec is not None else "fuzzy", "text": best["text"]}
+
+
+def plan_hybrid(message: str) -> dict:
+    """规则 + 混合匹配。阈值比纯字面更高：向量那半会系统性地把分数抬起来。"""
+    rules = plan_rules(message)
+    hit = hybrid_match(message)
+    if hit:
+        strong = hit["score"] >= VEC_STRONG
+        carries_slot = bool(hit["args"]) and (not rules or not (rules[0].get("args") or {}))
+        rich = carries_slot and hit["score"] >= VEC_MIN + 0.10
+        if not rules or strong or rich:
+            return {"calls": [{"tool": hit["tool"], "args": hit["args"]}],
+                    "source": "hybrid:" + hit["how"], "score": hit["score"],
+                    "overrode": bool(rules) and not strong}
+    return {"calls": rules, "source": "rules", "score": None}
 
 
 # ---------------- 规划器的两条路 ----------------
@@ -291,41 +403,100 @@ def _score_one(planner, case: dict) -> dict:
 
 
 def evaluate(limit_cases: int | None = None) -> dict:
-    """同一批 case 跑两个规划器，命中率并列展示；结论落 evolve_runs。"""
+    """同一批 case 跑三个规划器（规则 / 字面 / 向量混合），命中率并列；结论落 evolve_runs。
+
+    向量那一路只有在模型可用时才跑，否则 `vec_available=false` 并如实标注"未测"，
+    不拿字面结果冒充向量结果。
+    """
     cases = EVAL_SET[:limit_cases] if limit_cases else EVAL_SET
     base = [_score_one(plan_rules, c) for c in cases]
     evolved = [_score_one(lambda m: plan_evolved(m)["calls"], c) for c in cases]
     b = sum(1 for x in base if x["hit"])
     e = sum(1 for x in evolved if x["hit"])
+
+    vec_ok = embed_ready()
+    vec_hits, vec_rows = None, []
+    if vec_ok:
+        try:
+            build_vectors()
+            index = vector_index()
+            from app import ai_local
+            qvecs = ai_local.embed([c["text"] for c in cases]) if index else []
+            for i, c in enumerate(cases):
+                v = qvecs[i] if i < len(qvecs) else None
+                out = plan_hybrid(c["text"]) if v is None else plan_hybrid_with(c["text"], v, index)
+                calls = out["calls"]
+                got = [x["tool"] for x in calls]
+                hit = c["tool"] in got
+                if hit and c.get("args"):
+                    hit = _arg_ok(c["args"], next((x.get("args") for x in calls if x["tool"] == c["tool"]), {}))
+                vec_rows.append({"got": got, "hit": bool(hit), "source": out["source"],
+                                 "score": out["score"]})
+                vec_hits = (vec_hits or 0) + (1 if hit else 0)
+            vec_hits = vec_hits or 0
+        except Exception as e:            # 模型挂了：明确标未测
+            vec_ok, vec_hits, vec_rows = False, None, []
+            cases_note = f"{type(e).__name__}: {e}"
+    else:
+        cases_note = "no_embedding_runtime"
+
     rows = []
     for i, c in enumerate(cases):
-        rows.append({"id": c["id"], "text": c["text"], "expect": c["tool"],
-                     "base_got": base[i]["got"], "base_hit": base[i]["hit"],
-                     "evo_got": evolved[i]["got"], "evo_hit": evolved[i]["hit"],
-                     "why": evolved[i]["why"]})
+        row = {"id": c["id"], "text": c["text"], "expect": c["tool"],
+               "base_got": base[i]["got"], "base_hit": base[i]["hit"],
+               "evo_got": evolved[i]["got"], "evo_hit": evolved[i]["hit"],
+               "vec_got": (vec_rows[i]["got"] if vec_rows else None),
+               "vec_hit": (vec_rows[i]["hit"] if vec_rows else None),
+               "vec_score": (vec_rows[i]["score"] if vec_rows else None),
+               "why": evolved[i]["why"]}
+        rows.append(row)
+
     src = plan_evolved(cases[0]["text"])["source"] if cases else ""
     res = {"total": len(cases), "base_hits": b, "evo_hits": e,
+           "vec_hits": vec_hits, "vec_available": bool(vec_ok),
+           "vec_note": "" if vec_ok else cases_note,
            "base_rate": round(b / len(cases), 3) if cases else 0,
            "evo_rate": round(e / len(cases), 3) if cases else 0,
-           "delta": e - b, "rows": rows, "at": _now(), "planner_sample_source": src}
-    digest = hashlib.sha256(json.dumps([[r["id"], r["base_hit"], r["evo_hit"]] for r in rows],
-                                      sort_keys=True).encode()).hexdigest()[:16]
+           "vec_rate": round(vec_hits / len(cases), 3) if (vec_ok and cases) else None,
+           "delta": e - b, "vec_delta": (vec_hits - b) if vec_hits is not None else None,
+           "rows": rows, "at": _now(), "planner_sample_source": src}
+    digest = hashlib.sha256(json.dumps(
+        [[r["id"], r["base_hit"], r["evo_hit"], r["vec_hit"]] for r in rows],
+        sort_keys=True).encode()).hexdigest()[:16]
     res["digest"] = digest
     with get_conn() as conn:
-        conn.execute("INSERT INTO evolve_runs(baseline_json, evolved_json, dataset_digest, created_at) "
-                     "VALUES (?,?,?,?)",
+        conn.execute("INSERT INTO evolve_runs(baseline_json, evolved_json, vector_json, dataset_digest, created_at) "
+                     "VALUES (?,?,?,?,?)",
                      (json.dumps({"hits": b}, ensure_ascii=False),
-                      json.dumps({"hits": e}, ensure_ascii=False), digest, _now()))
+                      json.dumps({"hits": e}, ensure_ascii=False),
+                      json.dumps({"hits": vec_hits, "available": bool(vec_ok)}, ensure_ascii=False),
+                      digest, _now()))
         conn.commit()
     return res
+
+
+def plan_hybrid_with(message: str, vec: list[float], index: list[dict]) -> dict:
+    """已经算好查询向量时走这条，省一次模型调用。"""
+    rules = plan_rules(message)
+    hit = hybrid_match(message, vec=vec, index=index)
+    if hit:
+        strong = hit["score"] >= VEC_STRONG
+        carries_slot = bool(hit["args"]) and (not rules or not (rules[0].get("args") or {}))
+        rich = carries_slot and hit["score"] >= VEC_MIN + 0.10
+        if not rules or strong or rich:
+            return {"calls": [{"tool": hit["tool"], "args": hit["args"]}],
+                    "source": "hybrid:" + hit["how"], "score": hit["score"],
+                    "overrode": bool(rules) and not strong}
+    return {"calls": rules, "source": "rules", "score": None}
 
 
 def runs(limit: int = 20) -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM evolve_runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
     return [{"id": r["id"], "base": json.loads(r["baseline_json"] or "{}"),
-             "evo": json.loads(r["evolved_json"] or "{}"), "digest": r["dataset_digest"],
-             "at": r["created_at"]} for r in rows]
+             "evo": json.loads(r["evolved_json"] or "{}"),
+             "vec": json.loads((r["vector_json"] if "vector_json" in r.keys() else "{}") or "{}"),
+             "digest": r["dataset_digest"], "at": r["created_at"]} for r in rows]
 
 
 # ---------------- 数据集导出（给将来的 LoRA 用） ----------------
@@ -351,16 +522,29 @@ def dataset_digest(rows: list[dict] | None = None) -> str:
     return hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
 
 
+def has_vectors() -> bool:
+    try:
+        with get_conn() as conn:
+            return conn.execute("SELECT 1 FROM route_vectors LIMIT 1").fetchone() is not None
+    except Exception:
+        return False
+
+
 def stats() -> dict:
     with get_conn() as conn:
         s = conn.execute(
             "SELECT COUNT(*) n, SUM(ok) ok, COUNT(DISTINCT text_key) uniq FROM evolve_samples").fetchone()
         r = conn.execute("SELECT COUNT(*) n FROM learned_routes").fetchone()
-        last = conn.execute("SELECT baseline_json, evolved_json, dataset_digest, created_at "
+        v = conn.execute("SELECT COUNT(*) n, MAX(dim) dim, MAX(model) model FROM route_vectors").fetchone()
+        last = conn.execute("SELECT baseline_json, evolved_json, vector_json, dataset_digest, created_at "
                             "FROM evolve_runs ORDER BY id DESC LIMIT 1").fetchone()
     return {"samples": s["n"] or 0, "samples_ok": s["ok"] or 0, "utterances": s["uniq"] or 0,
-            "routes": r["n"] or 0, "dataset_rows": len(dataset()),
+            "routes": r["n"] or 0, "vectors": v["n"] or 0, "vector_dim": v["dim"],
+            "vector_model": v["model"],
+            "embed_ready": embed_ready(),
+            "dataset_rows": len(dataset()),
             "last_run": ({"base": json.loads(last["baseline_json"] or "{}"),
                           "evo": json.loads(last["evolved_json"] or "{}"),
+                          "vec": json.loads((last["vector_json"] or "{}")),
                           "digest": last["dataset_digest"], "at": last["created_at"]}
                          if last else None)}

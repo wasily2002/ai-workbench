@@ -377,7 +377,10 @@ def plan_any(message: str) -> tuple[list[dict], str]:
     """
     try:
         from app import evolve
-        r = evolve.plan_evolved(message)
+        if evolve.embed_ready() and evolve.has_vectors():   # R29：向量索引可用时走混合路由
+            r = evolve.plan_hybrid(message)
+        else:
+            r = evolve.plan_evolved(message)
         return r["calls"], r["source"]
     except Exception:
         return plan(message), "rules"

@@ -29,6 +29,7 @@
   .bar{position:relative;height:22px;border-radius:6px;background:#0b1524;border:1px solid var(--line)}
   .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;background:#1d3b6e}
   .bar i.evo{background:linear-gradient(90deg,#2f6bff,#5b8cff)}
+  .bar i.vec{background:linear-gradient(90deg,#1f9d8f,#3fd0b8)}
   .bar span{position:absolute;left:9px;top:0;line-height:20px;font-size:11.5px;color:#dce8f8}
   .bar em{position:absolute;right:9px;top:0;line-height:20px;font-size:11.5px;font-style:normal;color:#9fb6d6}
   table{width:100%;border-collapse:collapse;font-size:12px}
@@ -52,6 +53,7 @@
   <b>AI 工作台 · 进化</b>
   <span class="badge" id="sampleBadge">样本 —</span>
   <span class="badge" id="routeBadge">路由 —</span>
+  <span class="badge" id="vecBadge">向量 —</span>
   <span class="badge" id="dsBadge">数据集 —</span>
   <nav>
     <a href="/hud/index.html">驾驶舱</a>
@@ -66,7 +68,7 @@
 
 <main>
   <section>
-    <h3>固定基准：规则规划器 vs 规则 + 学到的路由（训练用说法，验收用没见过的原句）</h3>
+    <h3>固定基准：规则 / 规则+字面路由 / 规则+向量混合（训练用说法，验收用没见过的原句）</h3>
     <div class="row">
       <button id="scan">① 回填历史样本</button>
       <button id="demo" title="把基准集的说法灌成样本，仅用于演示管线">载入示范样本（demo）</button>
@@ -76,11 +78,12 @@
     </div>
     <div class="bars">
       <div class="bar" id="barBase"><i></i><span>规则</span><em></em></div>
-      <div class="bar" id="barEvo"><i class="evo"></i><span>规则 + 学到</span><em></em></div>
+      <div class="bar" id="barEvo"><i class="evo"></i><span>规则 + 字面路由</span><em></em></div>
+      <div class="bar" id="barVec"><i class="vec"></i><span>规则 + 向量混合</span><em></em></div>
     </div>
     <table>
       <thead><tr><th style="width:88px">用例</th><th>用户原句</th><th style="width:120px">期望技能</th>
-        <th style="width:54px">规则</th><th style="width:54px">进化</th></tr></thead>
+        <th style="width:50px">规则</th><th style="width:50px">字面</th><th style="width:50px">向量</th></tr></thead>
       <tbody id="rows"><tr><td colspan="5" class="q">还没跑基准</td></tr></tbody>
     </table>
     <p class="note" id="verdict"></p>
@@ -89,8 +92,13 @@
   <section>
     <h3>学到的路由</h3>
     <div id="routes" class="note">还没有。先去副驾聊几句，或点「回填历史样本」。</div>
-    <h3 style="margin-top:18px">为什么是路由而不是微调</h3>
+    <h3 style="margin-top:18px">第三路：本机句向量（R29）</h3>
     <p class="note">
+      同一个 GGUF 用 <span class="mono">llama.cpp</span> 的 embedding 模式再开一个实例（mean pooling，1536 维，单句约 440 ms），
+      与字面相似度按 55/45 混合后取最近邻。<b>向量单用很差</b>（12 例只对 6 例，且整体余弦虚高到 0.84–0.94），
+      last-token pooling 更差（1/12）——所以它只做"字面之外的第二票"，从不单独决定。
+    </p>
+    <h3 style="margin-top:18px">为什么是路由而不是微调</h3>    <p class="note">
       本机只有 llama.cpp 推理运行时（<span class="mono">llama-cpp-python</span>），没有 torch/peft，
       1.5B 的 LoRA 在这台机器上既训不动也验不准。所以这一轮先把进化的**数据面**做通：
       每次工具调用都落样本 → 收敛成路由 → 在固定基准上比命中率，涨了多少写进 <span class="mono">evolve_runs</span>。
@@ -125,15 +133,23 @@
   };
   let last = null;
 
-  function bars(base, evo, total) {
+  function bars(base, evo, vec, total) {
     const set = (id, hits, label) => {
       const el = $(id), i = el.querySelector('i'), em = el.querySelector('em');
+      if (hits === null || hits === undefined) {
+        i.style.width = '2%'; em.textContent = `未测 · ${label}`; return;
+      }
       i.style.width = Math.max(2, (hits / total) * 100) + '%';
       em.textContent = `${hits}/${total} · ${Math.round(hits / total * 100)}% · ${label}`;
     };
     set('barBase', base, '规则');
-    set('barEvo', evo, '规则 + 学到');
+    set('barEvo', evo, '规则 + 字面路由');
+    set('barVec', vec, '规则 + 向量混合');
   }
+
+  const mark = (hit) => hit === null || hit === undefined
+    ? '<td class="q">—</td>'
+    : `<td class="${hit ? 'y' : 'n'}">${hit ? '✓' : '✗'}</td>`;
 
   function table(rows) {
     $('rows').innerHTML = rows.map(r => `
@@ -141,8 +157,7 @@
         <td class="mono">${r.id}</td>
         <td>${r.text}</td>
         <td class="mono">${r.expect}</td>
-        <td class="${r.base_hit ? 'y' : 'n'}">${r.base_hit ? '✓' : '✗'}</td>
-        <td class="${r.evo_hit ? 'y' : 'n'}">${r.evo_hit ? '✓' : '✗'}</td>
+        ${mark(r.base_hit)}${mark(r.evo_hit)}${mark(r.vec_hit)}
       </tr>`).join('');
   }
 
@@ -151,6 +166,9 @@
       const s = await api('/api/evolve/stats');
       $('sampleBadge').textContent = `样本 ${s.samples}（成功 ${s.samples_ok} · ${s.utterances} 种说法）`;
       $('routeBadge').textContent = `路由 ${s.routes}`;
+      $('vecBadge').textContent = s.vectors
+        ? `向量 ${s.vectors}/${s.routes} · ${s.vector_dim} 维`
+        : (s.embed_ready ? '向量 未建索引' : '向量 不可用');
       $('dsBadge').textContent = `数据集 ${s.dataset_rows} 行`;
       $('dl').href = '/api/evolve/learning-set';
       if (s.last_run && !last) $('verdict').textContent =
@@ -195,16 +213,19 @@
   };
   $('run').onclick = async () => {
     $('run').disabled = true;
+    $('verdict').textContent = '跑基准中（向量那一路要先给路由算向量，本机 CPU 约 10–20 s）…';
     try {
       const r = await api('/api/evolve/eval', { learn: true });
       last = r;
-      bars(r.base_hits, r.evo_hits, r.total);
+      bars(r.base_hits, r.evo_hits, r.vec_hits, r.total);
       table(r.rows);
       await stats(); await routes();
+      const vecPart = r.vec_hits === null
+        ? `向量未测（${r.vec_note || '模型不可用'}）`
+        : `规则+向量 ${r.vec_hits}/${r.total}（${r.vec_delta >= 0 ? '+' : ''}${r.vec_delta}）`;
       $('verdict').textContent =
-        `规则 ${r.base_hits}/${r.total} → 规则+学到 ${r.evo_hits}/${r.total}（${r.delta >= 0 ? '+' : ''}${r.delta}）。` +
-        ` 数据集摘要 ${r.digest}，本回合首次调用来自 ${r.planner_sample_source}。`;
-      $('barEvo').querySelector('em').textContent += '';
+        `规则 ${r.base_hits}/${r.total} → 规则+字面 ${r.evo_hits}/${r.total}（${r.delta >= 0 ? '+' : ''}${r.delta}）` +
+        ` → ${vecPart}。摘要 ${r.digest}。`;
     } catch (e) { $('verdict').textContent = '基准失败：' + e.message; }
     $('run').disabled = false;
   };

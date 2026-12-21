@@ -37,3 +37,6 @@ def seed_order(client):
         r = client.post("/api/commerce/orders", json=body)
         return r.json()
     return _seed
+
+# R29：测试固定走字面路径，向量一路单独用假 embed 验证
+os.environ.setdefault('EVOLVE_EMBED', '0')

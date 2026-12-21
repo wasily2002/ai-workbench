@@ -154,3 +154,7 @@
 | POST | /api/evolve/eval | {learn:true} 先重学再跑基准，返回逐例对比与 digest |
 | GET | /api/evolve/runs | 历史基准 |
 | GET | /api/evolve/learning-set | JSONL（X-Dataset-Rows / X-Dataset-Digest） |
+
+R28 补充（R29）：
+| POST | /api/evolve/vectors?force= | 给路由建/刷新句向量索引（本机 GGUF） |
+| GET | /api/evolve/vectors/status | 路由数 / 向量数 / embed 运行时状态 |

@@ -945,3 +945,11 @@ node $env:TEMP\uni_shot2.mjs "http://127.0.0.1:8010/hud/universe3d.html?token=<t
 
 本机没有 torch/peft，这一轮**不假装**训过权重：先把评测集与数据面立起来，训练留给有 GPU 的节点，
 而同一份评测集随时可复跑。页面 `/hud/evolve.html`，详见 `docs/EVOLVE.md`，截图 `evolve-benchmark.png`。
+
+## 第二十九轮：换表征（2026-12-21）
+
+同一个 GGUF 再开一个 embedding 实例（mean pooling，1536 维，单句 ~440 ms），与字面相似度
+0.55/0.45 混合后取最近邻，作为规划器的第三路信号。固定基准：规则 4/12 → 字面 7/12 → **向量混合 8/12**。
+
+两个否定结论一并记下：向量单用只有 6/12（且整体余弦虚高到 0.84–0.94），last-token pooling 只有 1/12。
+详见 `docs/EVOLVE.md` §9，截图 `evolve-vectors.png`。

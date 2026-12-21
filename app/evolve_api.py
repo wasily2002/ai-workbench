@@ -58,6 +58,19 @@ def post_learn():
     return {"ok": True, **evolve.rebuild_routes()}
 
 
+@router.post("/vectors")
+def post_vectors(force: bool = False):
+    """给路由建/刷新句向量索引（本机 GGUF，mean pooling）。"""
+    return {"ok": True, **evolve.build_vectors(force=force)}
+
+
+@router.get("/vectors/status")
+def get_vectors_status():
+    from app import ai_local
+    return {"routes": evolve.stats()["routes"], "vectors": evolve.stats()["vectors"],
+            "embed": ai_local.embed_status()}
+
+
 @router.post("/eval")
 def post_eval(b: EvalBody | None = None):
     """固定基准：规则规划器 vs 规则+学到的路由。learn=true 时先重建路由。"""
