@@ -54,6 +54,21 @@
   .surfhud .srow{display:flex;align-items:center;gap:10px;padding:2px 0}
   .surfhud .srow b:first-child{color:#e0f2fe}
   .surfhud .snote{color:var(--muted);font-size:11px;line-height:1.6;margin-top:3px}
+  .geopanel{position:absolute;right:16px;bottom:200px;width:252px;z-index:23;padding:10px 12px;
+    border:1px solid var(--border);border-radius:12px;background:rgba(6,12,24,.92);display:none;font-size:12px}
+  .geopanel.on{display:block}
+  .geopanel h4{margin:0 0 8px;font-size:12px;color:#e0f2fe;font-weight:600}
+  .geopanel h4 span{color:var(--muted);font-weight:400}
+  .geopanel .grow{display:flex;align-items:center;gap:8px;margin-bottom:7px}
+  .geopanel .grow>span{color:var(--muted);width:28px;flex:none}
+  .geopanel input{flex:1;min-width:0;background:rgba(13,24,44,.9);border:1px solid rgba(96,165,250,.26);
+    border-radius:8px;color:#dbeafe;font:inherit;padding:5px 7px;outline:none}
+  .geopanel input:focus{border-color:#2f6bff}
+  .geopanel .gbtns{display:flex;gap:8px;margin-top:2px}
+  .geopanel button{flex:1;font:inherit;color:#dbeafe;background:rgba(47,107,255,.22);cursor:pointer;
+    border:1px solid rgba(96,165,250,.3);border-radius:8px;padding:5px 0}
+  .geopanel button.ghost{background:rgba(15,27,48,.7)}
+  .geopanel .gnote{color:var(--muted);font-size:11px;line-height:1.55;margin-top:8px}
   body.surface-mode .status,body.surface-mode .detail,body.surface-mode .events,
   body.surface-mode .missions,body.surface-mode .lockbar,body.surface-mode .actionbar,
   body.surface-mode .hint,body.surface-mode .lodtip,body.surface-mode .radar-wrap{display:none}
@@ -195,7 +210,15 @@
     <div class="srow"><span class="k">高度</span><b id="surfAlt">—</b><span class="k">速度</span><b id="surfSpd">—</b></div>
     <div class="snote" id="surfTierNote">—</div>
     <div class="snote" id="surfQuest">—</div>
-    <div class="snote" id="surfHint">WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道</div>
+    <div class="snote" id="surfHint">WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · <b>L</b> 坐标定位 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道</div>
+  </div>
+
+  <div class="geopanel" id="geoPanel">
+    <h4>坐标定位 <span>L</span></h4>
+    <div class="grow"><span>纬度</span><input id="geoLat" inputmode="decimal" placeholder="23.1115" autocomplete="off"></div>
+    <div class="grow"><span>经度</span><input id="geoLon" inputmode="decimal" placeholder="114.4152" autocomplete="off"></div>
+    <div class="gbtns"><button id="geoGo">前往</button><button id="geoHome" class="ghost">回城中心</button></div>
+    <div class="gnote" id="geoNote">—</div>
   </div>
 </div>
 <div class="flash" id="flash"></div>
@@ -1776,6 +1799,13 @@
     ShiftLeft: 'boost', ShiftRight: 'boost', Space: 'brake',
   };
   addEventListener('keydown', e => {
+    // 定位面板的输入框里打字时，不要把 WASD/空格 当成移动键
+    const gp = $('geoPanel');
+    if (gp && gp.classList.contains('on') && e.target && e.target.tagName === 'INPUT') {
+      if (e.code === 'Escape') { gp.classList.remove('on'); e.target.blur(); e.preventDefault(); }
+      else if (e.code === 'Enter') { gotoGeo($('geoLat').value, $('geoLon').value); e.preventDefault(); }
+      return;
+    }
     if (surface.active) {
       if (e.code === 'Escape') {
         if (surface.driving) { toggleDrive(false); e.preventDefault(); return; }
@@ -1784,6 +1814,7 @@
       if (e.code === 'KeyF' && surface.mode === 'ground') { toggleDrive(); e.preventDefault(); return; }
       if (e.code === 'KeyC' && surface.driving) { cycleCamMode(); e.preventDefault(); return; }
       if (e.code === 'KeyE' && surface.mode === 'ground') { scanForward(); e.preventDefault(); return; }
+      if (e.code === 'KeyL' && surface.mode === 'ground') { toggleGeoPanel(); e.preventDefault(); return; }
       if (e.code === 'KeyG' && surface.mode === 'ground' && surface.geo) {
         const g = localToGeo(surface.px, surface.pz);
         toast(`当前位置 ${fmtGeo(g)} · ${surface.geo.name}`);
@@ -2431,6 +2462,49 @@
   }
   const fmtGeo = (p) => `${Math.abs(p.lat).toFixed(4)}°${p.lat >= 0 ? 'N' : 'S'} ${Math.abs(p.lon).toFixed(4)}°${p.lon >= 0 ? 'E' : 'W'}`;
 
+  // 输入任意经纬 → 直接站到那一点。地表坐标本身就是「相对城市中心的等距圆柱偏移」，
+  // 所以定位只是换一套 px/pz：地形、城市、交通都不动，人（或车）被放到对应米数上。
+  // 目标在城市半径外时放开活动边界（roamR），否则下一帧就会被夹回城里。
+  function gotoGeo(lat, lon, opts) {
+    const g = surface.geo;
+    if (!g) return { ok: false, why: '这颗星体没有真实经纬锚点（半径需 ≥ 5000 km）' };
+    lat = Number(lat); lon = Number(lon);
+    if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 89.9 || Math.abs(lon) > 180)
+      return { ok: false, why: '经纬度不合法：纬度 −89.9–89.9，经度 −180–180' };
+    const p = geoToLocal(lat, lon);
+    const need = Math.hypot(p.x, p.z);
+    surface.roamR = Math.max(surface.cityR + 60, need + 600);
+    surface.px = p.x; surface.pz = p.z;
+    surface.py = groundY(p.x, p.z) + surface.eye;
+    surface.vy = 0; surface.grounded = true; surface.jump = false;
+    if (surface.car) { surface.car.x = p.x; surface.car.z = p.z; surface.car.v = 0; surface.car.slip = 0; }
+    surface.lastPlayerPos = { x: p.x, z: p.z };
+    const res = { ok: true, lat, lon, x: +p.x.toFixed(1), z: +p.z.toFixed(1), dist: Math.round(need),
+                  inCity: need <= surface.cityR };
+    if (!opts || !opts.quiet) {
+      toast(`已定位 ${fmtGeo({ lat, lon })} · 距城中心 ${res.dist} m${res.inCity ? '' : '（城市范围外）'}`);
+    }
+    return res;
+  }
+
+  function toggleGeoPanel(on) {
+    const p = $('geoPanel');
+    if (!p) return;
+    const want = on != null ? on : !p.classList.contains('on');
+    if (want && !surface.geo) { toast('这颗星体没有真实经纬锚点（半径需 ≥ 5000 km）'); return; }
+    p.classList.toggle('on', want);
+    if (!want) return;
+    const g = localToGeo(surface.px, surface.pz);
+    if (g) { $('geoLat').value = g.lat.toFixed(4); $('geoLon').value = g.lon.toFixed(4); }
+    $('geoNote').textContent = `锚点 ${surface.geo.name} ${fmtGeo(surface.geo)} · 城市半径 ${Math.round(surface.cityR)} m`;
+    setTimeout(() => { const el = $('geoLat'); el.focus(); el.select(); }, 30);
+  }
+  $('geoGo').addEventListener('click', () => gotoGeo($('geoLat').value, $('geoLon').value));
+  $('geoHome').addEventListener('click', () => {
+    gotoGeo(surface.geo.lat, surface.geo.lon);
+    surface.roamR = surface.cityR + 60;
+  });
+
   function buildCity(tier, kind, look, group) {
     const buildings = [];
     if (!look.city) return buildings;
@@ -2735,7 +2809,8 @@
   }
   // 车到自己这一向的下一路口还有多远（返回停车线之前的有符号距离）
   function nextStopGap(c) {
-    const step = CITY_ROAD_STEP, stop = 9;
+    // 停车线放在路口中心外 12 m：斑马线在 ±8.6 m，停下后还留 3.4 m，不压线
+    const step = CITY_ROAD_STEP, stop = 12;
     const ahead = c.dir > 0
       ? Math.ceil((c.t + stop) / step) * step
       : Math.floor((c.t - stop) / step) * step;
@@ -2754,7 +2829,7 @@
       if (!g) { g = []; groups.set(k, g); }
       g.push(c);
     }
-    for (const c of list) c.v = c.v0;
+    for (const c of list) { c.v = c.v0; c.yieldingPed = false; }
     // 红灯停：算出到停车线的距离，红灯/黄灯就在线前刹住；绿灯正常走
     const ph = signalPhase(performance.now());
     for (const c of list) {
@@ -2773,6 +2848,22 @@
         const ahead = (pz - cz) * c.dir * (c.alongZ ? 1 : 0) + (px - cx) * c.dir * (c.alongZ ? 0 : 1);
         const side = Math.abs((px - cx) * (c.alongZ ? 1 : 0) + (pz - cz) * (c.alongZ ? 0 : 1));
         if (ahead > 0 && ahead < 9 && side < 3.2) c.v = Math.min(c.v, Math.max(0, (ahead - 3) * 1.2));
+      }
+      // 让过街行人：斑马线上真有人横穿这条路，车到线前 18 m 内就减速、5 m 内刹停。
+      // 行人只在「本向红灯」时下路缘，所以这条规则真正起作用的是灯刚转绿、人还在路面上那一两秒。
+      if (surface.peds) {
+        for (let k = 0; k < surface.peds.length; k++) {
+          const p = surface.peds[k];
+          if (!p.cross || p.alongZ !== c.alongZ || p.road !== c.road) continue;
+          const off = p.side * (6.4 - p.cross.prog);
+          if (Math.abs(off) > 7.4) continue;                  // 还在人行道上，不用让
+          const ahead = (p.cross.at - c.t) * c.dir;            // 人到自己车头的纵向距离
+          if (ahead > 0.4 && ahead < 30) {
+            c.yieldingPed = true;                              // 被斑马线上的人拦住（可能本来就在等红灯）
+            const target = ahead < 9 ? 0 : (ahead - 9) * 0.7;
+            c.v = Math.min(c.v, Math.max(0, target));
+          }
+        }
       }
     }
     for (const g of groups.values()) {
@@ -3251,6 +3342,7 @@
     const km = (t && t.radiusKm) || 2100;
     surface.cityScale = clamp(Math.sqrt(km / 2100), 1, 3);
     surface.cityR = 560 * surface.cityScale;
+    surface.roamR = surface.cityR + 60;   // 定位到城外时会被 gotoGeo 放大
     surface.geo = earthAnchor(t, R);
     const scene2 = new THREE.Scene();
     scene2.fog = new THREE.FogExp2(new THREE.Color(look.horizon).getHex(), tier.fog);
@@ -3574,6 +3666,7 @@
     surface.active = false;
     surface.mode = 'idle';
     setSurfaceMode(false);
+    { const gp = $('geoPanel'); if (gp) gp.classList.remove('on'); }
     keys.clear();
     try { document.exitPointerLock && document.exitPointerLock(); } catch (_) {}
     renderer.shadowMap.enabled = false;
@@ -3724,7 +3817,7 @@
         car.v *= -0.25;
       }
     }
-    const r = Math.hypot(fx, fz), lim = surface.cityR + 60;
+    const r = Math.hypot(fx, fz), lim = surface.roamR || (surface.cityR + 60);
     car.x = r > lim ? fx * lim / r : fx;
     car.z = r > lim ? fz * lim / r : fz;
     if (r > lim) car.v = 0;
@@ -3815,7 +3908,8 @@
     let nz = surface.pz + (-cy * f - sy * s) * spd * norm * dt;
     [nx, nz] = collideBuildings(nx, nz);
     const r = Math.hypot(nx, nz);
-    if (r > surface.cityR + 60) { const kk = (surface.cityR + 60) / r; nx *= kk; nz *= kk; }
+    const roam = surface.roamR || (surface.cityR + 60);
+    if (r > roam) { const kk = roam / r; nx *= kk; nz *= kk; }
     surface.px = nx; surface.pz = nz;
 
     const gy = groundY(nx, nz) + surface.eye;
@@ -4039,8 +4133,9 @@
                                              last: surface.lap.last, best: surface.lap.best,
                                              pads: surface.lap.pads.length } : null),
                  scan: scanForward,
-                 trafficRaw: () => surface.traffic.map(c => ({ az: c.alongZ, t: +c.t.toFixed(0), dir: c.dir,
-                                                                gap: +nextStopGap(c).toFixed(0), v: +c.v.toFixed(1) })),
+                 trafficRaw: () => surface.traffic.map(c => ({ az: c.alongZ, road: c.road, t: +c.t.toFixed(0), dir: c.dir,
+                                                                gap: +nextStopGap(c).toFixed(0), v: +c.v.toFixed(1),
+                                                                y: !!c.yieldingPed })),
                  pedList: (n) => (surface.peds || []).slice(0, n || 5).map(p => {
                                   let x, z;
                                   if (p.cross) {
@@ -4061,11 +4156,14 @@
                                    peds: surface.peds ? surface.peds.length : 0,
                                    pedWaiting: surface.peds ? surface.peds.filter(p => p.wait > 0.3).length : 0,
                                    pedCrossing: surface.peds ? surface.peds.filter(p => !!p.cross).length : 0,
+                                   pedYield: surface.traffic.filter(c => c.yieldingPed).length,
                                    phase: signalPhase(performance.now()) }),
                  scale: () => ({ k: +surface.cityScale.toFixed(2), cityR: +surface.cityR.toFixed(0),
                                  buildings: surface.buildings.length, peds: surface.peds ? surface.peds.length : 0,
                                  signal: signalPhase(performance.now()) }),
                  geo: (lat, lon) => { const p = geoToLocal(lat, lon); return p ? { x: +p.x.toFixed(1), z: +p.z.toFixed(1) } : null; },
+                 gotoGeo: (lat, lon) => gotoGeo(lat, lon, { quiet: true }),
+                 roamR: () => surface.roamR,
                  latlon: () => { const p = localToGeo(surface.px, surface.pz); return p ? { lat: +p.lat.toFixed(5), lon: +p.lon.toFixed(5), name: surface.geo.name } : null; },
                  anchor: () => surface.geo,
                  landmarks: () => (surface.landmarks || []).map(m => ({ name: m.name, x: m.x, z: m.z, h: m.h,
