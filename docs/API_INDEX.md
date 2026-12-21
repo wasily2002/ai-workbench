@@ -142,3 +142,15 @@
 | POST | /api/fs/mkdir | 建目录（幂等） |
 | GET | /api/fs/history?path= | 该文件编辑审计（倒序） |
 | POST | /api/ai/sessions/{id}/messages | 副驾含 `file.read` / `file.write` 技能（后者需确认） |
+
+## 自我进化（R28）
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | /api/evolve/stats | 样本/成功/说法数、路由数、数据集行数、上次基准 |
+| POST | /api/evolve/capture | 手工喂一条样本（外部 agent 也能喂） |
+| POST | /api/evolve/scan?limit= | 从 ai_actions 回填历史样本 |
+| POST | /api/evolve/demo-seed | 灌基准集说法（source=demo，演示管线） |
+| POST | /api/evolve/learn | 重建路由 |
+| POST | /api/evolve/eval | {learn:true} 先重学再跑基准，返回逐例对比与 digest |
+| GET | /api/evolve/runs | 历史基准 |
+| GET | /api/evolve/learning-set | JSONL（X-Dataset-Rows / X-Dataset-Digest） |

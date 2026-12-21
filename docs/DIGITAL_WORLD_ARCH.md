@@ -99,6 +99,6 @@ Agent 侧能力已经具备（读写/编辑/搜索本机任意授权路径）。
 | R25 | 室内/中观：房间几何 + 导航图 | R19 | **已完成**（`docs/INDOOR.md`：BSP 平面图（门洞必连通 + 全楼共用楼梯井）、0.25 m 行走网格、8 邻接 A*（禁切墙角、竖向只走楼梯、起点吸附）、路径拉直；`/api/indoor/*` 5 端点 + `hud/indoor.html` 2D 顶视；副驾 +2 技能 `room.list`/`room.route`。测试 +8，全量 218 passed。缺口：只有 2D、无语义、无动态障碍、卫星城的楼还点不进去） |
 | R26 | 微观：刚体物理 + 抓取约束（厘米级） | R25 | **已完成**（`docs/MICRO.md`：六轴 FK、多起点 DLS 逆解（36 个网格目标最差 <1 mm）、五段抓放（抓取误差 >5 mm 判抓空）、桌面/障碍 2 cm 采样碰撞、段间轨迹校验；`/api/micro/*` 5 端点 + `hud/micro.html` 等距投影（前端指尖与后端 fk 差 0.2 mm）；副驾 +1 技能 `arm.pick`。测试 +9，全量 227 passed。缺口：无力矩/摩擦、无动力学时序、无视觉伺服） |
 | R27 | 工作台文件编辑 UI | 已有 agent 文件能力 | **已完成**（`docs/FILE_EDIT.md`：`/api/fs/*` 7 端点（roots/list/read/write/mkdir/history），根目录白名单 + resolve 后必须落在根内（拦 `..`/软链/根外绝对路径）、覆盖前备份到 `~/.ai-workbench/filebackup/`、`file_edits` 审计（改前改后摘要与字节）、`expect_digest` 不符 → 409 不覆盖、二进制 415、512 KB 上限只读；`hud/files.html` 目录树 + 编辑器 + Ctrl+S + 历史；副驾 +2 技能 `file.read`/`file.write`（后者需确认）。测试 +9，全量 236 passed。缺口：无删除/改名/移动（刻意）、无目录级锁与冲突合并、无语法高亮与 diff） |
-| R28 | 轨迹 → LoRA 微调 → 回放基准评估 | R18 回放、R23 副驾、R27 数据 | 计划 |
+| R28 | 样本 → 路由学习 → 固定基准（微调的数据面） | R23 副驾、R24 轨迹 | **已完成**（`docs/EVOLVE.md`：`evolve_samples` 采集每次工具调用、`learned_routes` 收敛路由（规范化键 + 字符二元组 max(cos,dice)）、三级覆盖策略（无解 0.45 / 有解 0.90 / 带槽位 0.65）、12 例基准训练与验收分离，规则 4/12 → 规则+学到 7/12（+3）、`evolve_runs` 每次落库、`/api/evolve/learning-set` 导出 SFT JSONL 给将来的 LoRA；`hud/evolve.html`。测试 +8，全量 244 passed。缺口：字符相似度不懂语义省略，5 例仍错；本机无 torch/peft，权重训练未做） |
 
 **边界（现在明确不做）**：不发币；不做跨工作台的实时同场景联机（只做瓦片/帧级外包）；不在没有物理求解器的前提下声称「真实碰撞」（当前车与人是规则驱动的运动学，碰撞只体现在「让行/停线」这类判定上）。

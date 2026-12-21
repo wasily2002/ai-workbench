@@ -370,6 +370,19 @@ def plan(message: str) -> list[dict]:
     return calls
 
 
+def plan_any(message: str) -> tuple[list[dict], str]:
+    """规划入口：先问 R28 学到的路由，再退回规则。返回 (calls, 来源)。
+
+    进化层失败（表不存在、样本坏掉）必须退回规则，不能让副驾整体不可用。
+    """
+    try:
+        from app import evolve
+        r = evolve.plan_evolved(message)
+        return r["calls"], r["source"]
+    except Exception:
+        return plan(message), "rules"
+
+
 SYSTEM = ("你是「AI 工作台」里的助手，说话简短、只讲事实。"
           "下面给你已经执行过的工具结果，请用 1-2 句中文总结给用户，不要编造工具里没有的数字。")
 
@@ -460,8 +473,9 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
       done   → 助手消息落库后的完整对象
     """
     t0 = time.time()
-    calls = plan(message)
-    yield {"type": "plan", "calls": [{"tool": c["tool"], "args": c.get("args") or {}} for c in calls]}
+    calls, source = plan_any(message)
+    yield {"type": "plan", "calls": [{"tool": c["tool"], "args": c.get("args") or {}} for c in calls],
+           "source": source}
 
     risky = [c for c in calls if SKILLS.get(c.get("tool"), {}).get("side_effect")]
     if risky and not confirm:
@@ -481,6 +495,13 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
     for c in calls:
         item = run_one(session_id, c)
         tools.append(item)
+        # R28：成功与失败都留成样本，成不成是进化层要学的信号
+        try:
+            from app import evolve
+            evolve.capture(message, c["tool"], c.get("args") or {}, ok=item["ok"],
+                           source="run", session_id=session_id)
+        except Exception:
+            pass
         yield {"type": "tool", **item}
 
     answer = _template_answer(message, tools)

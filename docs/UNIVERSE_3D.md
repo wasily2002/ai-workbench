@@ -936,3 +936,12 @@ node $env:TEMP\uni_shot2.mjs "http://127.0.0.1:8010/hud/universe3d.html?token=<t
 
 副驾新增 `file.read` / `file.write`（后者走确认条），技能 13 → 15。导航条各页补 `文件` 入口。
 详见 `docs/FILE_EDIT.md`，截图 `files-editor.png` / `files-save.png`。
+
+## 第二十八轮：自我进化（2026-12-21）
+
+副驾的每一次工具调用都落成样本（`evolve_samples`），成功样本收敛成路由（`learned_routes`），
+再用 12 个"训练时没见过"的原句比两个规划器：纯规则 4/12 → 规则+学到 7/12。
+每次基准差值写进 `evolve_runs`，`/api/evolve/learning-set` 直接导出 SFT JSONL 给将来的 LoRA。
+
+本机没有 torch/peft，这一轮**不假装**训过权重：先把评测集与数据面立起来，训练留给有 GPU 的节点，
+而同一份评测集随时可复跑。页面 `/hud/evolve.html`，详见 `docs/EVOLVE.md`，截图 `evolve-benchmark.png`。

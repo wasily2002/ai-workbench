@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI 工作台 · 进化（样本 → 路由 → 基准）</title>
+<style>
+  :root{--bg:#060b14;--panel:#0b1524;--line:#1b2b45;--line2:#22374f;--text:#e6eefb;
+        --muted:#8ba0bd;--accent:#2f6bff;--ok:#7ee2b8;--bad:#ffb4b4;--warn:#ffd166}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;font-size:13px}
+  header{height:48px;display:flex;align-items:center;gap:10px;padding:0 16px;
+    border-bottom:1px solid var(--line);background:#070e19}
+  header b{font-size:14px;letter-spacing:.5px}
+  .badge{font-size:11px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:3px 9px}
+  nav{margin-left:auto;display:flex;gap:13px;font-size:12px}
+  nav a{color:var(--muted);text-decoration:none}
+  nav a.on{color:#fff;border-bottom:2px solid var(--accent);padding-bottom:2px}
+  main{display:grid;grid-template-columns:1.15fr .85fr;gap:0;height:calc(100% - 48px)}
+  section{padding:14px 16px;overflow:auto}
+  section+section{border-left:1px solid var(--line);background:var(--panel)}
+  h3{font-size:12px;color:var(--muted);font-weight:500;margin:0 0 9px;letter-spacing:.6px}
+  button{background:#0f1d31;color:var(--text);border:1px solid var(--line2);border-radius:8px;
+    padding:5px 10px;font-size:12px;cursor:pointer;font-family:inherit}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button:disabled{opacity:.45;cursor:default}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+  .bars{display:grid;gap:8px;margin-bottom:14px}
+  .bar{position:relative;height:22px;border-radius:6px;background:#0b1524;border:1px solid var(--line)}
+  .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;background:#1d3b6e}
+  .bar i.evo{background:linear-gradient(90deg,#2f6bff,#5b8cff)}
+  .bar span{position:absolute;left:9px;top:0;line-height:20px;font-size:11.5px;color:#dce8f8}
+  .bar em{position:absolute;right:9px;top:0;line-height:20px;font-size:11.5px;font-style:normal;color:#9fb6d6}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th{text-align:left;color:var(--muted);font-weight:500;padding:5px 6px;border-bottom:1px solid var(--line)}
+  td{padding:5px 6px;border-bottom:1px solid #101d2f;color:#c7d7ee;vertical-align:top}
+  td.y{color:var(--ok)} td.n{color:var(--bad)}
+  td.q{color:#8ba0bd;font-size:11.5px}
+  .route{display:flex;gap:8px;align-items:baseline;padding:6px 0;border-bottom:1px solid #101d2f}
+  .route code{font:11.5px "Cascadia Mono",Consolas,monospace;color:#8fb8ff;background:#0a1626;
+    border:1px solid #17293f;border-radius:5px;padding:1px 6px}
+  .route span{color:#c7d7ee;flex:1;font-size:12px}
+  .route em{font-style:normal;color:var(--muted);font-size:11px}
+  .note{font-size:11.5px;color:var(--muted);line-height:1.75}
+  .note b{color:var(--warn);font-weight:500}
+  a.dl{color:#8fb8ff;text-decoration:none;font-size:12px}
+  .mono{font-family:"Cascadia Mono",Consolas,monospace;font-size:11px;color:#8ba0bd}
+</style>
+</head>
+<body>
+<header>
+  <b>AI 工作台 · 进化</b>
+  <span class="badge" id="sampleBadge">样本 —</span>
+  <span class="badge" id="routeBadge">路由 —</span>
+  <span class="badge" id="dsBadge">数据集 —</span>
+  <nav>
+    <a href="/hud/index.html">驾驶舱</a>
+    <a href="/hud/universe3d.html">星图 3D</a>
+    <a href="/hud/indoor.html">室内</a>
+    <a href="/hud/micro.html">微观</a>
+    <a href="/hud/copilot.html">副驾</a>
+    <a href="/hud/files.html">文件</a>
+    <a href="/hud/evolve.html" class="on">进化</a>
+  </nav>
+</header>
+
+<main>
+  <section>
+    <h3>固定基准：规则规划器 vs 规则 + 学到的路由（训练用说法，验收用没见过的原句）</h3>
+    <div class="row">
+      <button id="scan">① 回填历史样本</button>
+      <button id="demo" title="把基准集的说法灌成样本，仅用于演示管线">载入示范样本（demo）</button>
+      <button id="learn">② 重学路由</button>
+      <button class="primary" id="run">③ 跑基准</button>
+      <a class="dl" id="dl" href="/api/evolve/learning-set" download="learning-set.jsonl">导出学习集 JSONL</a>
+    </div>
+    <div class="bars">
+      <div class="bar" id="barBase"><i></i><span>规则</span><em></em></div>
+      <div class="bar" id="barEvo"><i class="evo"></i><span>规则 + 学到</span><em></em></div>
+    </div>
+    <table>
+      <thead><tr><th style="width:88px">用例</th><th>用户原句</th><th style="width:120px">期望技能</th>
+        <th style="width:54px">规则</th><th style="width:54px">进化</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="5" class="q">还没跑基准</td></tr></tbody>
+    </table>
+    <p class="note" id="verdict"></p>
+  </section>
+
+  <section>
+    <h3>学到的路由</h3>
+    <div id="routes" class="note">还没有。先去副驾聊几句，或点「回填历史样本」。</div>
+    <h3 style="margin-top:18px">为什么是路由而不是微调</h3>
+    <p class="note">
+      本机只有 llama.cpp 推理运行时（<span class="mono">llama-cpp-python</span>），没有 torch/peft，
+      1.5B 的 LoRA 在这台机器上既训不动也验不准。所以这一轮先把进化的**数据面**做通：
+      每次工具调用都落样本 → 收敛成路由 → 在固定基准上比命中率，涨了多少写进 <span class="mono">evolve_runs</span>。
+      上面的「导出学习集 JSONL」就是将来喂 LoRA 的同一份数据（SFT 三段式），
+      换到有 GPU 的节点上只要接 <span class="mono">peft</span> 训练即可，评测集不用改。
+    </p>
+    <h3 style="margin-top:18px">已知边界</h3>
+    <p class="note">
+      字符二元组只认"说法相近"，不认"省略"：<b>「最近谁在帮我算高程」「还有哪些活儿没人领」</b>
+      这类把宾语省掉的句子仍然落空——那需要语义向量或微调，属于下一轮。
+      保守策略也会挡掉一部分正确答案（模糊 0.65 以下不改写规则结论），宁可漏也不乱调技能。
+    </p>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const q = new URLSearchParams(location.search);
+  if (q.get('token')) localStorage.setItem('wb_token', q.get('token'));
+  const token = () => localStorage.getItem('wb_token') || '';
+  const api = async (path, body) => {
+    const h = {};
+    if (body) h['Content-Type'] = 'application/json';
+    if (token()) h['Authorization'] = 'Bearer ' + token();
+    const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: h,
+                                 body: body ? JSON.stringify(body) : undefined });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || (path + ' ' + r.status));
+    return d;
+  };
+  let last = null;
+
+  function bars(base, evo, total) {
+    const set = (id, hits, label) => {
+      const el = $(id), i = el.querySelector('i'), em = el.querySelector('em');
+      i.style.width = Math.max(2, (hits / total) * 100) + '%';
+      em.textContent = `${hits}/${total} · ${Math.round(hits / total * 100)}% · ${label}`;
+    };
+    set('barBase', base, '规则');
+    set('barEvo', evo, '规则 + 学到');
+  }
+
+  function table(rows) {
+    $('rows').innerHTML = rows.map(r => `
+      <tr>
+        <td class="mono">${r.id}</td>
+        <td>${r.text}</td>
+        <td class="mono">${r.expect}</td>
+        <td class="${r.base_hit ? 'y' : 'n'}">${r.base_hit ? '✓' : '✗'}</td>
+        <td class="${r.evo_hit ? 'y' : 'n'}">${r.evo_hit ? '✓' : '✗'}</td>
+      </tr>`).join('');
+  }
+
+  async function stats() {
+    try {
+      const s = await api('/api/evolve/stats');
+      $('sampleBadge').textContent = `样本 ${s.samples}（成功 ${s.samples_ok} · ${s.utterances} 种说法）`;
+      $('routeBadge').textContent = `路由 ${s.routes}`;
+      $('dsBadge').textContent = `数据集 ${s.dataset_rows} 行`;
+      $('dl').href = '/api/evolve/learning-set';
+      if (s.last_run && !last) $('verdict').textContent =
+        `上次基准：规则 ${s.last_run.base.hits ?? '—'} → 进化 ${s.last_run.evo.hits ?? '—'}（摘要 ${s.last_run.digest}）`;
+    } catch (e) { $('sampleBadge').textContent = '引擎离线'; }
+  }
+
+  async function routes() {
+    const d = await api('/api/evolve/routes?limit=80');
+    if (!d.routes.length) return;
+    $('routes').innerHTML = d.routes.map(r => `
+      <div class="route">
+        <code>${r.tool}</code>
+        <span>${r.text}</span>
+        <em>×${r.hits}</em>
+      </div>`).join('');
+  }
+
+  $('scan').onclick = async () => {
+    $('scan').disabled = true;
+    try { const r = await api('/api/evolve/scan', { limit: 500 }); await stats(); await routes();
+      $('verdict').textContent = `回填：扫了 ${r.scanned} 条动作，新增 ${r.added} 条样本。`; }
+    catch (e) { $('verdict').textContent = '回填失败：' + e.message; }
+    $('scan').disabled = false;
+  };
+  $('demo').onclick = async () => {
+    $('demo').disabled = true;
+    try { const r = await api('/api/evolve/demo-seed', {});
+      const l = await api('/api/evolve/learn', {});
+      await stats(); await routes();
+      $('verdict').textContent = `已灌入 ${r.seeded} 条示范样本（标记 demo），学成 ${l.routes} 条路由。点③看基准。`; }
+    catch (e) { $('verdict').textContent = '示范样本失败：' + e.message; }
+    $('demo').disabled = false;
+  };
+  $('learn').onclick = async () => {
+    $('learn').disabled = true;
+    try { const r = await api('/api/evolve/learn', {}); await stats(); await routes();
+      $('verdict').textContent = `学到 ${r.routes} 条路由：` +
+        Object.entries(r.by_tool).map(([k, v]) => `${k}×${v}`).join('  '); }
+    catch (e) { $('verdict').textContent = '学习失败：' + e.message; }
+    $('learn').disabled = false;
+  };
+  $('run').onclick = async () => {
+    $('run').disabled = true;
+    try {
+      const r = await api('/api/evolve/eval', { learn: true });
+      last = r;
+      bars(r.base_hits, r.evo_hits, r.total);
+      table(r.rows);
+      await stats(); await routes();
+      $('verdict').textContent =
+        `规则 ${r.base_hits}/${r.total} → 规则+学到 ${r.evo_hits}/${r.total}（${r.delta >= 0 ? '+' : ''}${r.delta}）。` +
+        ` 数据集摘要 ${r.digest}，本回合首次调用来自 ${r.planner_sample_source}。`;
+      $('barEvo').querySelector('em').textContent += '';
+    } catch (e) { $('verdict').textContent = '基准失败：' + e.message; }
+    $('run').disabled = false;
+  };
+
+  window.__evolve = { stats, routes, posts: { scan: () => $('scan').click(), run: () => $('run').click() },
+                      last: () => last };
+
+  (async () => { await stats(); await routes(); })();
+})();
+</script>
+</body>
+</html>
