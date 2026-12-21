@@ -16,11 +16,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 
 MAX_BYTES = 512 * 1024          # 单文件读取上限（超过只读前 512 KB 并提示）
 BACKUP_DIR = Path.home() / ".ai-workbench" / "filebackup"
+TRASH_DIR = Path.home() / ".ai-workbench" / "filedelete"
 
 
 class FsError(Exception):
@@ -41,7 +43,13 @@ def roots() -> list[Path]:
             out.append(Path(p).expanduser().resolve())
         except OSError:
             continue
-    return out
+    # 默认根会嵌套（D:/wasily-work 与 cwd 下的仓库），不收敛就会把同一个文件数两遍
+    keep = []
+    for r in sorted(out, key=lambda x: len(str(x))):
+        if any(k == r or k in r.parents for k in keep):
+            continue
+        keep.append(r)
+    return keep
 
 
 def resolve(path: str, must_exist: bool = False) -> Path:
@@ -162,6 +170,160 @@ def mkdir(path: str, actor: str = "workbench") -> dict:
                      "VALUES (?, 'mkdir', 0, 0, ?)", (str(p), actor))
         conn.commit()
     return {"path": str(p), "ok": True}
+
+
+def find(name: str, limit: int = 40) -> list[dict]:
+    """按文件名在授权根里找（R36）。用户嘴上说的是 `notes.md`，不是绝对路径。"""
+    q = (name or "").strip().strip('"').strip("'")
+    if not q or len(q) < 2:
+        return []
+    hits = []
+    low = q.lower()
+    for root in roots():
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames
+                           if d not in {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache"}]
+            for fn in filenames:
+                if low in fn.lower():
+                    p = Path(dirpath) / fn
+                    try:
+                        st = p.stat()
+                    except OSError:
+                        continue
+                    sp = str(p)
+                    if any(h["path"] == sp for h in hits):
+                        continue
+                    try:
+                        rel = str(p.relative_to(root))
+                    except ValueError:
+                        rel = fn
+                    hits.append({"name": fn, "path": sp, "rel": rel, "size": st.st_size,
+                                 "exact": fn.lower() == low, "mtime": int(st.st_mtime)})
+                    if len(hits) >= limit:
+                        return hits
+    hits.sort(key=lambda x: (not x["exact"], -x["mtime"]))
+    return hits
+
+
+def resolve_lenient(path: str, must_exist: bool = True) -> Path:
+    """先按原样解析；只是个文件名（没有分隔符）时，去授权根里找同名的那个。
+    R36 之前「读一下 README.md」这种说法在副驾里永远执行不了，因为槽位只认盘符路径。
+    """
+    raw = (path or "").strip().strip('"').strip("'")
+    if not raw:
+        raise FsError("path_required")
+    if re.match(r"^[A-Za-z]:", raw):
+        return resolve(raw, must_exist=must_exist)
+    if os.sep in raw or (os.altsep and os.altsep in raw):
+        try:
+            return resolve(raw, must_exist=must_exist)
+        except FsError as e:
+            # outside_roots 也是"这个相对路径猜错了"（相对路径按 cwd 拼出来的）
+            if e.code not in ("not_found", "outside_roots") or not must_exist:
+                raise
+            # 模型常把相对路径写错（`docs/README.md`）：先按路径尾巴找，
+            # 再退一步只按文件名找，别让一句"读一下 README.md"死在拼路径上。
+            tail = raw.replace("\\", "/").lstrip("./").lower()
+            hits = [h for h in find(os.path.basename(raw))
+                    if h["path"].replace("\\", "/").lower().endswith("/" + tail)]
+            if hits:
+                return resolve(hits[0]["path"], must_exist=must_exist)
+            return resolve_lenient(os.path.basename(raw), must_exist=must_exist)
+    hits = find(raw)
+    exact = [h for h in hits if h["exact"]]
+    cands = exact or hits
+    if not cands:
+        raise FsError("not_found", f"授权根里找不到 {raw}")
+    # 同名多处时先按"离我近"排序：当前工作目录里的、层级浅的优先；
+    # 只有名次打平（真的分不出该读哪一个）才报 ambiguous。
+    cwd = Path(os.getcwd()).resolve()
+    def _rank(h):
+        p = Path(h["path"]).resolve()
+        near = 0 if (cwd == p.parent or cwd in p.parents) else 1
+        return (near, len(p.parts), -h["mtime"])
+    cands = sorted(cands, key=_rank)
+    if len(cands) > 1 and _rank(cands[0])[:2] == _rank(cands[1])[:2]:
+        raise FsError("ambiguous", "同名文件不止一个：" + "；".join(h["path"] for h in cands[:4]))
+    return resolve(cands[0]["path"], must_exist=must_exist)
+
+
+def rename(path: str, new_name: str, actor: str = "workbench") -> dict:
+    """重命名（同目录内）。目标已存在就拒绝，绝不静默覆盖。"""
+    src = resolve(path, must_exist=True)
+    if src.is_dir():
+        raise FsError("is_a_dir", "目录暂不支持重命名")
+    name = (new_name or "").strip().strip('"')
+    if not name or any(ch in name for ch in '\\/:*?"<>|'):
+        raise FsError("bad_name", f"名字不合法：{name!r}")
+    dst = resolve(str(src.parent / name), must_exist=False)
+    if dst.exists():
+        raise FsError("exists", f"目标已存在：{dst.name}")
+    src.rename(dst)
+    _record(str(dst), "rename", actor=actor,
+            extra={"bytes_before": src.stat().st_size if src.exists() else 0,
+                   "from_path": str(src)})
+    return {"path": str(dst), "from": str(src), "name": dst.name, "ok": True}
+
+
+def move(path: str, dest_dir: str, actor: str = "workbench") -> dict:
+    """移动/另存到另一个目录（目标目录必须在授权根内）。"""
+    src = resolve(path, must_exist=True)
+    dst_dir = resolve(dest_dir, must_exist=True)
+    if not dst_dir.is_dir():
+        raise FsError("not_a_dir", f"不是目录：{dst_dir}")
+    dst = dst_dir / src.name
+    if dst.exists():
+        raise FsError("exists", f"目标已存在：{dst}")
+    src.replace(dst)
+    _record(str(dst), "move", actor=actor, extra={"from_path": str(src)})
+    return {"path": str(dst), "from": str(src), "ok": True}
+
+
+def delete(path: str, actor: str = "workbench") -> dict:
+    """删除 = 移进本地回收站（`~/.ai-workbench/filedelete/`），可用 restore 拿回来。
+    真删不可逆，工作台里不给这个按钮。"""
+    src = resolve(path, must_exist=True)
+    if src.is_dir():
+        raise FsError("is_a_dir", "目录删除请在文件管理器里做")
+    TRASH_DIR.mkdir(parents=True, exist_ok=True)
+    raw = src.read_bytes()
+    dest = TRASH_DIR / f"{int(time.time())}_{digest_bytes(raw)}_{src.name}"
+    src.replace(dest)
+    eid = _record(str(src), "delete", actor=actor, backup=str(dest),
+                  extra={"bytes_before": len(raw)})
+    return {"ok": True, "path": str(src), "trash": str(dest), "edit_id": eid}
+
+
+def restore(edit_id: int, actor: str = "workbench") -> dict:
+    """把 delete 掉的文件放回原位（目标存在就拒绝，不覆盖别人）。"""
+    from app.db import get_conn
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM file_edits WHERE id=?", (edit_id,)).fetchone()
+    if not row or row["action"] != "delete" or not row["backup_path"]:
+        raise FsError("not_restorable", "这条记录不是可恢复的删除")
+    trash = Path(row["backup_path"])
+    if not trash.exists():
+        raise FsError("not_found", f"回收站里已经没有：{trash.name}")
+    dst = resolve(row["path"], must_exist=False)
+    if dst.exists():
+        raise FsError("exists", f"原位置已经有同名文件：{dst}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    trash.replace(dst)
+    _record(str(dst), "restore", actor=actor, extra={"from_path": str(trash)})
+    return {"ok": True, "path": str(dst)}
+
+
+def _record(path: str, action: str, actor: str = "workbench", backup: str | None = None,
+            extra: dict | None = None) -> int:
+    from app.db import get_conn
+    ex = extra or {}
+    with get_conn() as conn:
+        eid = conn.execute(
+            "INSERT INTO file_edits(path, action, bytes_before, bytes_after, backup_path, actor) "
+            "VALUES (?,?,?,?,?,?)",
+            (path, action, ex.get("bytes_before", 0), ex.get("bytes_after", 0), backup, actor)).lastrowid
+        conn.commit()
+    return int(eid)
 
 
 def history(path: str = "", limit: int = 50) -> list[dict]:

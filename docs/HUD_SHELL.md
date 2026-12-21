@@ -104,8 +104,8 @@ control     links=15  exc=0  cerr=0  bad=
 
 | 优先级 | 问题 | 说明 |
 |---|---|---|
-| P0 | 文件编辑器缺删除 / 改名 / 移动 | 现在只能读一个、写一个，`files.html` 只有「打开 ↑」；真拿它当本机编辑器会立刻卡住 |
-| P0 | `file.read` / `file.write` 槽位不认裸文件名 | 副驾说「读一下 README.md」，槽位只在「盘符路径或含分隔符带扩展名」时成立 |
+| P0（R36 已修） | 文件编辑器缺删除 / 改名 / 移动 | 现在只能读一个、写一个，`files.html` 只有「打开 ↑」；真拿它当本机编辑器会立刻卡住 |
+| P0（R36 已修） | `file.read` / `file.write` 槽位不认裸文件名 | 副驾说「读一下 README.md」，槽位只在「盘符路径或含分隔符带扩展名」时成立 |
 | P1 | 编辑器无语法高亮、无 diff | 保存覆盖前看不到改了什么；至少要有"改前/改后"对照 |
 | P1 | 卫星城的楼点不进室内场景 | 两套坐标（世界坐标 / 室内平面）没打通，点楼只会飞过去，进不去房间 |
 | P1 | 副驾会话不持久 | 刷新即丢上下文，豆包式「历史会话」还没有 |
@@ -120,3 +120,12 @@ control     links=15  exc=0  cerr=0  bad=
   `nav.js` 单源、favicon 不再是 404、`app.js` 从 URL 取 token 且发 Bearer、
   `/api/pc/roots` 根内可列 / 根外 403、图书馆切换器不再重复后缀。
 - 全量 **317 passed**（R34 297 + 20）。
+
+## R36 回填：P0 两条已修
+
+| 原问题 | 现在的状态 |
+|---|---|
+| 文件编辑器缺删除 / 改名 / 移动 | `fs_edit.rename/move/delete/restore` + `POST /api/fs/{rename,move,delete,restore}`；删除是软删进 `~/.ai-workbench/filedelete/`，页面状态行可点「撤销」 |
+| `file.read` / `file.write` 不认裸文件名 | `resolve_lenient`：纯文件名按名找、相对路径写错按尾巴回退、同名多处按「近/浅/新」排序，打平才报 `ambiguous`；槽位识别 `notes.md` 这类裸文件名 |
+
+顺手在 P1 里拿掉一项：保存前有行级 diff（`+n/−n` 与逐行着色），见 `docs/FILE_EDIT.md` §9。剩下的 P1/P2/P3 不变：卫星城楼点不进室内、副驾会话不持久、2D/3D 手感、移动端、`find` 未建索引。

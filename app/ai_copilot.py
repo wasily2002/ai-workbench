@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -181,7 +182,7 @@ def s_file_read(args: dict):
     if not p:
         return {"text": "给我一个文件路径（例如 D:\\wasily-work\\ai-workbench\\README.md）。", "card": None}
     try:
-        d = fs_edit.read_text(p)
+        d = fs_edit.read_text(str(fs_edit.resolve_lenient(p)))
     except fs_edit.FsError as e:
         return {"text": f"读不了：{e.message}", "card": None}
     head = d["text"][:600]
@@ -200,7 +201,15 @@ def s_file_write(args: dict):
     if not p or content is None:
         return {"text": "要改哪个文件、改成什么？给我 path 和 content。", "card": None}
     try:
-        d = fs_edit.write_text(p, str(content), actor="copilot")
+        # 只给了文件名（notes.md）时先落到授权根里已有同名文件，找不到就当新文件建在第一个根
+        try:
+            target = str(fs_edit.resolve_lenient(p))
+        except fs_edit.FsError as e:
+            if e.code == "not_found" and p and not os.path.isabs(p) and "/" not in p and "\\" not in p:
+                target = str(fs_edit.roots()[0] / p)
+            else:
+                raise
+        d = fs_edit.write_text(target, str(content), actor="copilot")
     except fs_edit.FsError as e:
         return {"text": f"写入失败：{e.message}", "card": None}
     return {"text": f"{'已创建' if d['created'] else '已保存'} {d['path']}（{d['bytes']} 字节，摘要 {d['digest']}，"

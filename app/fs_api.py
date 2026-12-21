@@ -14,7 +14,10 @@ def _wrap(fn, *a, **kw):
         return fn(*a, **kw)
     except fs_edit.FsError as e:
         code = {"not_found": 404, "outside_roots": 403, "digest_mismatch": 409,
-                "binary": 415, "path_required": 400, "is_a_dir": 400, "not_a_dir": 400}.get(e.code, 400)
+                "binary": 415, "path_required": 400, "is_a_dir": 400, "not_a_dir": 400,
+                # R36：重名/目标已存在属于冲突，回收站里没有/不是删除记录属于没找到
+                "exists": 409, "ambiguous": 409, "bad_name": 400,
+                "not_restorable": 400}.get(e.code, 400)
         raise HTTPException(code, e.code)
 
 
@@ -52,3 +55,35 @@ def mkdir(body: dict):
 @router.get("/history")
 def history(path: str = "", limit: int = 50):
     return {"edits": fs_edit.history(path, limit)}
+
+
+# ---------------- R36：重命名 / 移动 / 删除（软删进回收站）/ 找文件 ----------------
+
+@router.get("/find")
+def find(name: str, limit: int = 20):
+    """按文件名找（不带路径也行），给编辑器与副驾共用。"""
+    return {"name": name, "hits": fs_edit.find(name, limit)}
+
+
+@router.post("/rename")
+def rename(body: dict):
+    return _wrap(fs_edit.rename, (body.get("path") or "").strip(),
+                 (body.get("name") or "").strip(), actor=body.get("actor") or "workbench")
+
+
+@router.post("/move")
+def move(body: dict):
+    return _wrap(fs_edit.move, (body.get("path") or "").strip(),
+                 (body.get("dest_dir") or "").strip(), actor=body.get("actor") or "workbench")
+
+
+@router.post("/delete")
+def delete(body: dict):
+    return _wrap(fs_edit.delete, (body.get("path") or "").strip(),
+                 actor=body.get("actor") or "workbench")
+
+
+@router.post("/restore")
+def restore(body: dict):
+    return _wrap(fs_edit.restore, int(body.get("edit_id") or 0),
+                 actor=body.get("actor") or "workbench")

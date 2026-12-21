@@ -791,8 +791,12 @@ def _slot_publish(text: str) -> dict | None:
     return {"span": run.group(0), "args": {"cx": float(run.group(1)), "cz": float(run.group(2))}}
 
 
+_BARE_FILE = r"[\w\-]+\.[A-Za-z0-9]{1,6}"
+
+
 def _slot_path(text: str) -> dict | None:
-    m = re.search(r"([A-Za-z]:\\[^\s，。]+|[\w.\-]+(?:[\\/][\w.\-]+)+\.[A-Za-z0-9]{1,6})", text)
+    # R36：`notes.md` 这种裸文件名也算参数——用户不会每次都打字盘符路径
+    m = re.search(r"([A-Za-z]:\\[^\s，。]+|[\w.\-]+(?:[\\/][\w.\-]+)+\.[A-Za-z0-9]{1,6}|" + _BARE_FILE + r"\b)", text)
     if not m:
         return None
     return {"span": m.group(1), "args": {"path": m.group(1)}}

@@ -95,10 +95,53 @@ write(p, "我后写的",   expect_digest=stale)   # 409，文件仍是"别人先
 - 截图 `docs/screenshots/files-editor.png`（打开 `MICRO.md`，摘要 `aace12fee48508e4 · 4746 B · utf-8`）、`files-save.png`（页面内改完 Ctrl+S：状态"已保存 · 备份 有"，历史三行 `create/write/write`，徽章"编辑 3 次 · 涉及 1 个文件"）。
 - 前端自检钩子 `window.__files.{ls,openFile,save,state()}`，无头截图靠它驱动，不用猜选择器。
 
-## 8. 这一轮之后还缺什么
+## 8. 这一轮之后还缺什么（R27 时的口径，R36 已补齐前两条）
 
-- 没有删除/改名/移动——知道该有，但风险与收益不对称，等"回收站 + 可撤销"一起做；
+- ~~没有删除/改名/移动~~ → R36 已补，见 §9；
 - 没有目录级锁与三向合并，多端同时改同一文件只能靠 409 让人重来；
 - 编辑器没有语法高亮、没有 diff 视图，"改了什么"目前看审计摘要而不是看行级差异。
 
 下一步（R28）：把副驾的交互轨迹（提问 → 计划 → 工具调用 → 结果 → 用户是否确认）沉淀成训练样本，对本机 Qwen2.5-1.5B 跑 LoRA，再用固定回放基准比较微调前后的计划命中率——这才是"自我进化"的可验收形态。
+
+## 9. R36：把"一个真编辑器"该有的动作补齐
+
+R35 巡检里文件编辑是唯一的 P0：能读一个、能写一个，但用户说「把 notes.md 删掉」「读一下 README.md」都不成立。
+
+### 9.1 五个新动作，都在授权根内
+
+| 动作 | 语义 | 拒绝条件 |
+|---|---|---|
+| `rename(path, new_name)` | 同目录改名，内容与 mtime 不动 | 目标已存在（`exists`）、名字含 `\/:*?"<>|`（`bad_name`）、传目录（`is_a_dir`） |
+| `move(path, dest_dir)` | 换目录，仍必须在某个授权根内 | 目标同名已在（`exists`）、目标不是目录（`not_a_dir`） |
+| `delete(path)` | **软删**：移到 `~/.ai-workbench/filedelete/<时间>_<摘要>_<名字>`，原位置消失 | 目录（`is_a_dir`） |
+| `restore(edit_id)` | 从回收站放回原路径，只对 `action='delete'` 有效 | 原路径已被占（`exists`）、记录不是删除（`not_restorable`）、回收站里没了（`not_found`） |
+| `find(name)` | 在授权根里按文件名子串找，精确命中优先、按 mtime 倒序，跳过 `.git/.venv/node_modules/__pycache__/.pytest_cache` | 名字短于 2 字返回空 |
+
+每一次成功动作都写一条 `file_edits`（`action` = `rename|move|delete|restore`，`backup_path` 指向备份或回收站文件），所以 `/api/fs/history` 与页面「编辑 N 次」全程连续。
+
+### 9.2 裸文件名与时序陷阱
+
+R27 的槽位只认 `D:\...` 这种盘符路径，所以副驾对「读一下 README.md」永远执行不了。R36 加 `resolve_lenient`：
+
+1. 盘符路径 → 原样 `resolve`（根外照样 403）；
+2. 带分隔符的相对路径 → 先按原样试，失败**不等于**读不到：先按「路径尾巴」匹配（`docs/README.md` 能命中最深的那层同名），再退化成只按文件名找；
+3. 纯文件名 → `find` 找同名；同名多处时按「是否在当前工作目录下 → 路径层级 → mtime」排序，`(近, 层)` 打平才报 `ambiguous` 并把候选路径列出来。
+
+`roots()` 也顺手收敛了嵌套根：默认根是 `D:\wasily-work` 加 `os.getcwd()`，两者本来就重叠，不收敛会把同一个 README 数两遍、还让一句话被误判成「同名文件不止一个」。
+
+实测：`读一下 README.md` → 副驾 `file.read` 成功读到 `D:\wasily-work\ai-workbench\README.md`（10353 字节、166 行）；槽位 `写进 notes.md` → `{path: "notes.md"}`；文件不存在时新建落 `roots()[0]`。
+
+### 9.3 页面：先看 diff 再落盘
+
+`hud/files.html` 的保存从「点一下直接写」改成两段：`save()` → `showDiff()` 出面板（`+n 行 / −n 行`、逐行 `+/-` 着色、`确认写入` / `取消`）→ `doSave()` 才真的 PUT。删除后状态行变成可点的「撤销」，点一下调 `/api/fs/restore`。左栏新增「按文件名找」，结果两行式（名字 + 相对路径 + 大小），不再是一列看不出谁是谁的同名文件。工具栏「重命名 / 删除」在没打开文件前是禁用的。
+
+截图：`docs/screenshots/r36-files-diff.png`（README.md 加一行 → 面板 `+2 行 / −0 行`）、`r36-files-find.png`（`README.md` 命中 6 个，各带相对路径）。
+
+### 9.4 验收
+
+- `tests/test_fs_ops.py` 11 例：改名内容不动、目标已存在拒、非法字符拒；移动跨目录、同名拒；软删真的移走且撤销后字节一模一样、重复撤销报 `not_found`、目标被占时拒恢复；`find` 精确/模糊、重名报 `ambiguous`；副驾裸文件名读、写新文件落第一个根；槽位接受裸文件名；五个 HTTP 端点回路 + 删目录 400。
+- 全量 **328 passed**（R35 317 → +11）。线上手验：五个端点全部按预期，`/api/ai/ask` 的「读一下 README.md」返回真实文件信息。
+
+### 9.5 仍然缺
+
+语法高亮（编辑器是纯 textarea）；三向合并（多端并发只能 409 重来）；`find` 是全根 `os.walk`，根目录很大时会慢（README.md 在 `D:\wasily-work` 下 ~0.9 s），后续应落 SQLite FTS 索引；回收站没有保留期与容量上限。

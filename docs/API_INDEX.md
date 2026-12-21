@@ -141,6 +141,11 @@
 | POST | /api/fs/write | `{path, content, expect_digest?, actor?}`，先备份再写 + 审计；旧摘要 409 |
 | POST | /api/fs/mkdir | 建目录（幂等） |
 | GET | /api/fs/history?path= | 该文件编辑审计（倒序） |
+| GET | /api/fs/find?name=&limit= | 按文件名在授权根里找（精确优先、mtime 倒序，带 `rel` 相对路径） |
+| POST | /api/fs/rename | `{path, name}` 同目录改名；目标已存在 409、名字非法 400 |
+| POST | /api/fs/move | `{path, dest_dir}` 换目录；同名已在 409 |
+| POST | /api/fs/delete | `{path}` 软删进 `~/.ai-workbench/filedelete/`，返回 `trash` 与 `edit_id` |
+| POST | /api/fs/restore | `{edit_id}` 从回收站放回；原路径被占 409、非删除记录 400 |
 | POST | /api/ai/sessions/{id}/messages | 副驾含 `file.read` / `file.write` 技能（后者需确认） |
 
 ## 自我进化（R28）

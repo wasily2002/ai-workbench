@@ -33,6 +33,10 @@
   .ent i{color:var(--muted);font-style:normal;font-size:11px;margin-left:auto}
   .ent.d .ic{color:#ffd166}
   .ent .ic{color:#8ba0bd}
+  .ent.hit{display:block}
+  .ent.hit .hit-main{display:flex;gap:7px;align-items:center}
+  .ent.hit .hit-sub{color:var(--muted);font-size:11px;padding-left:18px;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis;margin-top:1px}
   section.editor{flex:1;display:flex;flex-direction:column;min-width:0}
   .toolbar{display:flex;align-items:center;gap:9px;padding:9px 14px;border-bottom:1px solid var(--line);
     background:#08101d;font-size:12px;color:var(--muted)}
@@ -45,6 +49,14 @@
   .foot{display:flex;gap:14px;padding:8px 14px;border-top:1px solid var(--line);
     background:#08101d;font-size:11.5px;color:var(--muted)}
   .foot .ok{color:#7ee2b8}.foot .bad{color:#ffb4b4}
+  .diff{display:none;border-bottom:1px solid var(--line);background:#0a1421;max-height:230px;overflow:auto}
+  .diff .bar{display:flex;align-items:center;gap:8px;padding:7px 14px;border-bottom:1px solid var(--line);
+    font-size:12px;color:var(--muted);position:sticky;top:0;background:#0a1421}
+  .diff pre{margin:0;padding:8px 14px;font:12px/1.6 "Cascadia Mono","Consolas",monospace;white-space:pre-wrap}
+  .diff .add{color:#7ee2b8}.diff .del{color:#ffb4b4}.diff .keep{color:#5f7396}
+  .findbar{display:flex;gap:6px;padding:0 10px 8px;border-bottom:1px solid var(--line)}
+  .findbar input{flex:1;min-width:0;padding:5px 7px;border-radius:7px;border:1px solid var(--line2);
+    background:#081020;color:var(--text);font-size:12px}
   .hist{padding:8px 14px;border-top:1px solid var(--line);max-height:132px;overflow:auto;background:#070e19}
   .hist div{font-size:11.5px;color:var(--muted);padding:2px 0}
   .hist b{color:#c7d7ee;font-weight:500}
@@ -67,6 +79,10 @@
       <button id="go">打开</button>
       <button id="up" title="上一级">↑</button>
     </div>
+    <div class="findbar">
+      <input id="find" placeholder="按文件名找（如 README.md）">
+      <button id="btn-find">找</button>
+    </div>
     <div class="list" id="list"></div>
   </aside>
 
@@ -76,9 +92,13 @@
       <span class="dirty" id="dirty"></span>
       <span class="sp"></span>
       <span id="digestBadge"></span>
+      <button id="new">新建文件</button>
+      <button id="rename" disabled>重命名</button>
+      <button id="del" disabled>删除</button>
       <button id="reload">重新读取</button>
       <button class="primary" id="save" disabled>保存（Ctrl+S）</button>
     </div>
+    <div class="diff" id="diff"></div>
     <textarea id="code" spellcheck="false" placeholder="左边点一个文件开始编辑。保存前会先备份原文件，并记一条审计。"></textarea>
     <div class="foot">
       <span id="status">就绪</span>
@@ -145,6 +165,7 @@
       $('digestBadge').textContent = '摘要 ' + d.digest + ' · ' + d.bytes + ' B · ' + d.encoding;
       $('code').value = d.text;
       $('code').disabled = false;
+      $('rename').disabled = false; $('del').disabled = false;
       markDirty();
       setStatus(d.truncated ? '文件过大，只读前 512 KB（不可保存）' : '已读取', d.truncated ? 'bad' : 'ok');
       if (d.truncated) { digest = null; $('save').disabled = true; }
@@ -155,7 +176,46 @@
     } catch (e) { setStatus('读不了：' + e.message, 'bad'); }
   }
 
+  // ---- R36：改了多少行，先给人看一眼再落盘 ----
+  function diffLines(a, b) {
+    const A = a.split('\n'), B = b.split('\n');
+    let head = 0;
+    while (head < A.length && head < B.length && A[head] === B[head]) head++;
+    let tail = 0;
+    while (tail < A.length - head && tail < B.length - head &&
+           A[A.length - 1 - tail] === B[B.length - 1 - tail]) tail++;
+    const keep = (t) => ({ t: ' ', s: t });
+    const out = [];
+    A.slice(0, head).slice(-1).forEach(t => out.push(keep(t)));
+    A.slice(head, A.length - tail).forEach(t => out.push({ t: '-', s: t }));
+    B.slice(head, B.length - tail).forEach(t => out.push({ t: '+', s: t }));
+    B.slice(B.length - tail).slice(0, 1).forEach(t => out.push(keep(t)));
+    return out;
+  }
+
+  function showDiff() {
+    if (!cur) return;
+    const rows = diffLines(savedText, $('code').value);
+    const plus = rows.filter(r => r.t === '+').length;
+    const minus = rows.filter(r => r.t === '-').length;
+    if (!plus && !minus) { setStatus('没有改动', 'ok'); return; }
+    $('diff').style.display = 'block';
+    $('diff').innerHTML = `<div class="bar"><b>写入前确认</b>
+      <span>+${plus} 行 / −${minus} 行</span><span class="sp" style="flex:1"></span>
+      <button class="primary" id="diff-ok">确认写入</button>
+      <button id="diff-cancel">取消</button></div>
+      <pre>${rows.map(r => `<span class="${r.t === '+' ? 'add' : r.t === '-' ? 'del' : 'keep'}">${
+        esc(r.t + ' ' + r.s)}</span>`).join('\n')}</pre>`;
+    $('diff-ok').onclick = async () => { $('diff').style.display = 'none'; await doSave(); };
+    $('diff-cancel').onclick = () => { $('diff').style.display = 'none'; };
+  }
+
   async function save() {
+    if (!cur || !digest) return;
+    showDiff();
+  }
+
+  async function doSave() {
     if (!cur || !digest) return;
     try {
       const d = await api('/api/fs/write', { path: cur, content: $('code').value, expect_digest: digest });
@@ -190,6 +250,76 @@
     } catch (_) {}
   }
 
+  async function doRename() {
+    if (!cur) return setStatus('先打开一个文件', 'bad');
+    const name = prompt('新文件名（同目录内）', cur.split(/[\\/]/).pop());
+    if (!name) return;
+    try {
+      const d = await api('/api/fs/rename', { path: cur, name });
+      setStatus('已重命名为 ' + d.name, 'ok');
+      await ls(d.path.replace(/[\\/][^\\/]+$/, ''));
+      await openFile(d.path);
+    } catch (e) { setStatus('重命名失败：' + e.message, 'bad'); }
+  }
+
+  async function doDelete() {
+    if (!cur) return setStatus('先打开一个文件', 'bad');
+    if (!confirm(`把 ${cur.split(/[\\/]/).pop()} 移入回收站？（可用「撤销」恢复）`)) return;
+    try {
+      const d = await api('/api/fs/delete', { path: cur });
+      const dir = cur.replace(/[\\/][^\\/]+$/, '');
+      cur = null; digest = null; savedText = ''; $('code').value = '';
+      $('fname').textContent = '（没打开文件）';
+      $('save').disabled = true; $('dirty').textContent = '';
+      $('rename').disabled = true; $('del').disabled = true;
+      await ls(dir);
+      setStatus('已移入回收站：' + d.trash.split(/[\\/]/).pop() + `（撤销：点这条）`, 'ok');
+      $('status').style.cursor = 'pointer';
+      $('status').onclick = async () => {
+        try { await api('/api/fs/restore', { edit_id: d.edit_id }); setStatus('已恢复', 'ok');
+              $('status').style.cursor = 'default'; $('status').onclick = null; await ls(dir); }
+        catch (e) { setStatus('恢复失败：' + e.message, 'bad'); }
+      };
+    } catch (e) { setStatus('删除失败：' + e.message, 'bad'); }
+  }
+
+  async function newFile() {
+    const dir = $('path').value.trim();
+    if (!dir) return setStatus('先在左边打开一个目录', 'bad');
+    const name = prompt('新文件名（建在 ' + dir + '）', 'notes.md');
+    if (!name) return;
+    const full = dir.replace(/[\\/]$/, '') + '/' + name;
+    try {
+      await api('/api/fs/write', { path: full, content: '' });
+      await ls(dir);
+      await openFile(full);
+      setStatus('已创建并打开 ' + name, 'ok');
+    } catch (e) { setStatus('新建失败：' + e.message, 'bad'); }
+  }
+
+  async function findFile() {
+    const q = $('find').value.trim();
+    if (!q) return;
+    try {
+      const d = await api('/api/fs/find?name=' + encodeURIComponent(q));
+      if (!d.hits.length) return setStatus('没找到匹配的文件', 'bad');
+      $('list').innerHTML = d.hits.map(h => `
+        <div class="ent hit" data-path="${esc(h.path)}" data-dir="false" title="${esc(h.path)}">
+          <div class="hit-main"><span class="ic">⌕</span>${esc(h.name)}
+            <i>${h.size > 1024 ? (h.size / 1024).toFixed(1) + ' KB' : h.size + ' B'}</i></div>
+          <div class="hit-sub">${esc(h.rel || '')}</div>
+        </div>`).join('');
+      $('list').querySelectorAll('.ent[data-path]').forEach(el =>
+        el.addEventListener('click', () => openFile(el.dataset.path)));
+      setStatus(`找到 ${d.hits.length} 个（点一个打开；改路径框再「打开」回到目录浏览）`, 'ok');
+    } catch (e) { setStatus('查找失败：' + e.message, 'bad'); }
+  }
+
+  $('new').addEventListener('click', newFile);
+  $('rename').addEventListener('click', doRename);
+  $('del').addEventListener('click', doDelete);
+  $('btn-find').addEventListener('click', findFile);
+  $('find').addEventListener('keydown', (e) => { if (e.key === 'Enter') findFile(); });
   $('go').addEventListener('click', () => ls($('path').value.trim()));
   $('up').addEventListener('click', () => {});
   $('save').addEventListener('click', save);
@@ -205,7 +335,9 @@
   });
 
   // 自检钩子：无头截图与手测都靠它，不用去猜 DOM 选择器
-  window.__files = { ls, openFile, save, state: () => ({ cur, digest, dirty: $('code').value !== savedText }) };
+  window.__files = { ls, openFile, save, doSave, showDiff, newFile, doRename, doDelete, findFile,
+                     diffLines,
+                     state: () => ({ cur, digest, dirty: $('code').value !== savedText }) };
 
   (async () => {
     await refreshStats();
