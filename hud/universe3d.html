@@ -2863,6 +2863,156 @@
     return { group, buildings };
   }
 
+  // 卫星城的车流与行人：交通系统从「全局数组」拆成「按地块各管一段」
+  // 车的坐标本来就在世界坐标上（road 是 120 的整数倍、t 是沿轴绝对米数），
+  // 所以只要把 road 换成 a.ax + 偏移、把 t 的回绕范围限定在地块内，同一套动力学就能复用。
+  function buildAreaTraffic(a, tier) {
+    const rnd = areaRng(a.key + ':traffic');
+    const n = 12 + Math.round(tier.buildings * 0.018);
+    const body = new THREE.InstancedMesh(new THREE.BoxGeometry(1.9, 0.8, 4.4),
+      new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.4 }), n);
+    const top = new THREE.InstancedMesh(new THREE.BoxGeometry(1.6, 0.55, 2.1),
+      new THREE.MeshStandardMaterial({ color: 0x18222e, roughness: 0.25, metalness: 0.5 }), n);
+    body.frustumCulled = false; top.frustumCulled = false;
+    const palette = [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x1f2937, 0xb98a2a, 0x2f7d5a];
+    const col = new THREE.Color();
+    const kN = Math.floor(AREA_R / CITY_ROAD_STEP);
+    const roads = [];
+    for (let i = -kN; i <= kN; i++) roads.push(i * CITY_ROAD_STEP);
+    const lim = AREA_R * 0.9;
+    const list = [];
+    for (let i = 0; i < n; i++) {
+      const alongZ = rnd() < 0.5;
+      const rel = roads[Math.floor(rnd() * roads.length)];
+      const road = (alongZ ? a.ax : a.az) + rel;
+      const dir = rnd() < 0.5 ? 1 : -1;
+      const lane = alongZ ? (dir > 0 ? 3.5 : -3.5) : (dir > 0 ? -3.5 : 3.5);
+      const c0 = alongZ ? a.az : a.ax;
+      list.push({ alongZ, road, lane, dir, t: c0 + (rnd() - 0.5) * 2 * lim,
+                  lo: c0 - lim, hi: c0 + lim, v0: 8 + rnd() * 7, v: 0,
+                  area: a.key });
+      body.setColorAt(i, col.setHex(palette[Math.floor(rnd() * palette.length)]));
+    }
+    if (body.instanceColor) body.instanceColor.needsUpdate = true;
+    a.group.add(body); a.group.add(top);
+    a.traffic = { list, body, top };
+  }
+  function stepAreaTraffic(dt) {
+    if (!surface.areas || surface.areas.size === 0) return;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v3 = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    const upv = new THREE.Vector3(0, 1, 0);
+    const px = surface.driving && surface.car ? surface.car.x : surface.px;
+    const pz = surface.driving && surface.car ? surface.car.z : surface.pz;
+    for (const [, a] of surface.areas) {
+      const tr = a.traffic;
+      if (!tr) continue;
+      const list = tr.list;
+      for (const c of list) c.v = c.v0;
+      // 让玩家（与主城同一条规则：正前方 9 m、侧向 3.2 m 内压到 0）
+      for (const c of list) {
+        const cx = c.alongZ ? c.road + c.lane : c.t;
+        const cz = c.alongZ ? c.t : c.road + c.lane;
+        const ahead = (pz - cz) * c.dir * (c.alongZ ? 1 : 0) + (px - cx) * c.dir * (c.alongZ ? 0 : 1);
+        const side = Math.abs((px - cx) * (c.alongZ ? 1 : 0) + (pz - cz) * (c.alongZ ? 0 : 1));
+        if (ahead > 0 && ahead < 9 && side < 3.2) c.v = Math.min(c.v, Math.max(0, (ahead - 3) * 1.2));
+      }
+      // 跟车：同路同向按行进方向排序，间距不足就压速
+      const groups = new Map();
+      for (const c of list) {
+        const k = (c.alongZ ? 'z' : 'x') + c.road + (c.dir > 0 ? '+' : '-');
+        let g = groups.get(k);
+        if (!g) { g = []; groups.set(k, g); }
+        g.push(c);
+      }
+      for (const g of groups.values()) {
+        if (g.length < 2) continue;
+        g.sort((a2, b2) => (b2.t - a2.t) * b2.dir);
+        for (let i = 1; i < g.length; i++) {
+          const lead = g[i - 1], me = g[i];
+          const gap = (lead.t - me.t) * me.dir;
+          if (gap < 16 && gap > -4) me.v = Math.min(me.v, lead.v * clamp(gap / 16, 0.12, 1) + 1.5);
+        }
+      }
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        c.t += c.v * c.dir * dt;
+        if (c.t > c.hi) c.t = c.lo;
+        if (c.t < c.lo) c.t = c.hi;
+        const x = c.alongZ ? c.road + c.lane : c.t;
+        const z = c.alongZ ? c.t : c.road + c.lane;
+        const yaw = c.alongZ ? (c.dir > 0 ? Math.PI : 0) : (c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+        q.setFromAxisAngle(upv, yaw);
+        const y = groundY(x, z) + 0.42;
+        m.compose(v3.set(x, y, z), q, one);
+        tr.body.setMatrixAt(i, m);
+        m.compose(v3.set(x, y + 0.66, z), q, one);
+        tr.top.setMatrixAt(i, m);
+      }
+      tr.body.instanceMatrix.needsUpdate = true;
+      tr.top.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  function buildAreaPeds(a, tier) {
+    const rnd = areaRng(a.key + ':peds');
+    const n = 10 + Math.round(tier.buildings * 0.03);
+    const geo = new THREE.BoxGeometry(0.42, 1.28, 0.28);
+    geo.translate(0, 0.64, 0);
+    const inst = new THREE.InstancedMesh(geo,
+      new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.04 }), n);
+    const headGeo = new THREE.SphereGeometry(0.125, 8, 6);
+    headGeo.translate(0, 1.41, 0);
+    const heads = new THREE.InstancedMesh(headGeo,
+      new THREE.MeshStandardMaterial({ color: 0xd8b393, roughness: 0.8, metalness: 0.02 }), n);
+    inst.frustumCulled = false; heads.frustumCulled = false;
+    const palette = [0xb4634f, 0x3f4c63, 0xd8d2c6, 0x2c4034, 0x8b3f52, 0xcdb37a];
+    const col = new THREE.Color();
+    const kN = Math.floor(AREA_R / CITY_ROAD_STEP);
+    const lim = AREA_R * 0.88;
+    const list = [];
+    for (let i = 0; i < n; i++) {
+      const alongZ = rnd() < 0.5;
+      const rel = Math.round((rnd() * 2 - 1) * kN) * CITY_ROAD_STEP;
+      const road = (alongZ ? a.ax : a.az) + rel;
+      const side = rnd() < 0.5 ? 1 : -1;
+      const dir = rnd() < 0.5 ? 1 : -1;
+      const c0 = alongZ ? a.az : a.ax;
+      list.push({ alongZ, road, side, lane: side * 6.4, dir,
+                  t: c0 + (rnd() - 0.5) * 2 * lim, lo: c0 - lim, hi: c0 + lim,
+                  v: 1.1 + rnd() * 0.7, area: a.key });
+      inst.setColorAt(i, col.setHex(palette[Math.floor(rnd() * palette.length)]));
+    }
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    a.group.add(inst); a.group.add(heads);
+    a.peds = { list, inst, heads };
+  }
+  function stepAreaPeds(dt) {
+    if (!surface.areas || surface.areas.size === 0) return;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v3 = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    const upv = new THREE.Vector3(0, 1, 0);
+    const clock = performance.now() / 1000;
+    for (const [, a] of surface.areas) {
+      const pd = a.peds;
+      if (!pd) continue;
+      for (let i = 0; i < pd.list.length; i++) {
+        const p = pd.list[i];
+        p.t += p.v * p.dir * dt;
+        if (p.t > p.hi) { p.t = p.hi; p.dir = -1; p.side = -p.side; p.lane = p.side * 6.4; }
+        if (p.t < p.lo) { p.t = p.lo; p.dir = 1; p.side = -p.side; p.lane = p.side * 6.4; }
+        const x = p.alongZ ? p.road + p.lane : p.t;
+        const z = p.alongZ ? p.t : p.road + p.lane;
+        const yaw = p.alongZ ? (p.dir > 0 ? Math.PI : 0) : (p.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+        q.setFromAxisAngle(upv, yaw);
+        const y = groundY(x, z) + Math.abs(Math.sin(clock * 5 + i)) * 0.03;
+        m.compose(v3.set(x, y, z), q, one);
+        pd.inst.setMatrixAt(i, m);
+        pd.heads.setMatrixAt(i, m);
+      }
+      pd.inst.instanceMatrix.needsUpdate = true;
+      pd.heads.instanceMatrix.needsUpdate = true;
+    }
+  }
+
   function areaAnchor(x, z) {
     return { ax: Math.floor(x / AREA_TILE) * AREA_TILE + AREA_TILE / 2,
              az: Math.floor(z / AREA_TILE) * AREA_TILE + AREA_TILE / 2 };
@@ -2878,6 +3028,10 @@
     const built = buildCityPatch(ax, az, surface.tier, key);
     const a = { key, ax, az, group: built.group, buildings: built.buildings, at: performance.now() };
     (surface.detail || surface.scene).add(a.group);
+    try {
+      buildAreaTraffic(a, surface.tier);    // 车与人都挂在地块组里，卸载时一起 dispose
+      buildAreaPeds(a, surface.tier);
+    } catch (e) { if (window.console) console.warn('area traffic build failed', e); }
     surface.areas.set(key, a);
     surface.areaBuildings = (surface.areaBuildings || []).concat(a.buildings);
     return a;
@@ -2889,7 +3043,9 @@
     areaT = now;
     const x = surface.driving && surface.car ? surface.car.x : surface.px;
     const z = surface.driving && surface.car ? surface.car.z : surface.pz;
-    const cur = ensureArea(x, z);
+    const outside = !!surface.geo && Math.hypot(x, z) > surface.cityR + 300;
+    let cur = null;
+    try { cur = ensureArea(x, z); } catch (e) { if (window.console) console.warn('area build failed', e); }
     if (!surface.areas) return;
     for (const [k, a] of [...surface.areas]) {
       if (Math.hypot(a.ax - x, a.az - z) < AREA_KEEP) continue;
@@ -2897,8 +3053,15 @@
       surface.areas.delete(k);
       surface.areaBuildings = (surface.areaBuildings || []).filter(b => b.area !== k);
     }
-    surface.areaNear = cur ? { key: cur.key, ax: cur.ax, az: cur.az,
-                               dist: Math.round(Math.hypot(cur.ax - x, cur.az - z)) } : null;
+    // 最近地块直接由吸附格算出来，不依赖「这一帧是否刚好建成功」——HUD 与验收脚本才稳定
+    if (outside) {
+      const { ax, az } = areaAnchor(x, z);
+      surface.areaNear = { key: `patch:${ax}:${az}`, ax, az,
+                           dist: Math.round(Math.hypot(ax - x, az - z)),
+                           built: !!cur && cur.key === `patch:${ax}:${az}` };
+    } else {
+      surface.areaNear = null;
+    }
   }
 
   // ---------- 载具 ----------
@@ -3360,23 +3523,34 @@
     scan(surface.buildings);
     scan(surface.areaBuildings || []);
     let ct = 0, cf = 0;
-    for (const c of (surface.traffic || [])) {
-      ct++;
-      const x = c.alongZ ? c.road + c.lane : c.t, z = c.alongZ ? c.t : c.road + c.lane;
-      sph.center.set(x, groundY(x, z) + 0.8, z); sph.radius = 2.6;
-      if (fr.intersectsSphere(sph)) cf++;
-    }
+    const carScan = (list) => {
+      for (const c of list) {
+        ct++;
+        const x = c.alongZ ? c.road + c.lane : c.t, z = c.alongZ ? c.t : c.road + c.lane;
+        sph.center.set(x, groundY(x, z) + 0.8, z); sph.radius = 2.6;
+        if (fr.intersectsSphere(sph)) cf++;
+      }
+    };
+    carScan(surface.traffic || []);
+    if (surface.areas) for (const [, a] of surface.areas) if (a.traffic) carScan(a.traffic.list);
     let pt = 0, pf = 0;
-    for (const p of (surface.peds || [])) {
-      pt++;
-      const x = p.cross ? (p.alongZ ? p.road + p.side * (6.4 - p.cross.prog) : p.cross.at)
-                        : (p.alongZ ? p.road + p.lane : p.t);
-      const z = p.cross ? (p.alongZ ? p.cross.at : p.road + p.side * (6.4 - p.cross.prog))
-                        : (p.alongZ ? p.t : p.road + p.lane);
-      sph.center.set(x, groundY(x, z) + 1.0, z); sph.radius = 1.1;
-      if (fr.intersectsSphere(sph)) pf++;
-    }
-    return { draw: Math.round(draw), buildings: [bd, bf, bt], cars: [cf, ct], peds: [pf, pt] };
+    const pedScan = (list) => {
+      for (const p of list) {
+        pt++;
+        const x = p.cross ? (p.alongZ ? p.road + p.side * (6.4 - p.cross.prog) : p.cross.at)
+                          : (p.alongZ ? p.road + p.lane : p.t);
+        const z = p.cross ? (p.alongZ ? p.cross.at : p.road + p.side * (6.4 - p.cross.prog))
+                          : (p.alongZ ? p.t : p.road + p.lane);
+        sph.center.set(x, groundY(x, z) + 1.0, z); sph.radius = 1.1;
+        if (fr.intersectsSphere(sph)) pf++;
+      }
+    };
+    pedScan(surface.peds || []);
+    if (surface.areas) for (const [, a] of surface.areas) if (a.peds) pedScan(a.peds.list);
+    return { draw: Math.round(draw), buildings: [bd, bf, bt], cars: [cf, ct], peds: [pf, pt],
+             areas: surface.areas ? surface.areas.size : 0,
+             areaCars: (() => { let n = 0; if (surface.areas) for (const [, a] of surface.areas) if (a.traffic) n += a.traffic.list.length; return n; })(),
+             areaPeds: (() => { let n = 0; if (surface.areas) for (const [, a] of surface.areas) if (a.peds) n += a.peds.list.length; return n; })() };
   }
 
 
@@ -4303,6 +4477,8 @@
 
     // 卫星城流式加载/卸载：站在哪里，哪里就长出一座城
     updateAreas();
+    try { stepAreaTraffic(dt); stepAreaPeds(dt); }
+    catch (e) { if (window.console && !stepAreaTraffic.warned) { stepAreaTraffic.warned = true; console.warn('area step failed', e); } }
 
     if (surface.driving) {
       stepCar(dt); applySurfaceCamera();
@@ -4616,6 +4792,23 @@
                                     near: surface.areaNear }),
                  areaAt: (x, z) => { const a = ensureArea(x, z);
                                      return a ? { key: a.key, ax: a.ax, az: a.az, buildings: a.buildings.length } : null; },
+                 areaCars: () => { const out = [];
+                                   if (surface.areas) for (const [, a] of surface.areas) {
+                                     if (!a.traffic) continue;
+                                     for (const c of a.traffic.list) out.push({
+                                       x: +(c.alongZ ? c.road + c.lane : c.t).toFixed(1),
+                                       z: +(c.alongZ ? c.t : c.road + c.lane).toFixed(1),
+                                       v: +c.v.toFixed(2), area: c.area });
+                                   }
+                                   return out; },
+                 areaPeds: () => { const out = [];
+                                   if (surface.areas) for (const [, a] of surface.areas) {
+                                     if (!a.peds) continue;
+                                     for (const p of a.peds.list) out.push({
+                                       x: +(p.alongZ ? p.road + p.lane : p.t).toFixed(1),
+                                       z: +(p.alongZ ? p.t : p.road + p.lane).toFixed(1), area: p.area });
+                                   }
+                                   return out; },
                  areaDispose: () => { if (surface.areas) for (const [, a] of surface.areas) disposeGroup(a.group);
                                       if (surface.areas) surface.areas.clear(); surface.areaBuildings = []; return true; },
                  anchor: () => surface.geo,
