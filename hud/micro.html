@@ -13,10 +13,16 @@
     border-bottom:1px solid var(--line);background:#070e19}
   header b{font-size:14px;letter-spacing:.5px}
   .badge{font-size:11px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:3px 9px}
+  .trail{display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 16px;
+    border-bottom:1px solid var(--line2);font-size:12px;color:var(--muted);background:rgba(9,18,35,.7)}
+  .trail.on{display:flex}
+  .trail b{color:#dbeafe;font-weight:600}
+  .trail a{margin-left:auto;color:#8fb8ff;text-decoration:none;border-bottom:1px dashed rgba(143,184,255,.45)}
   nav{margin-left:auto;display:flex;gap:14px;font-size:12px}
   nav a{color:var(--muted);text-decoration:none}
   nav a.on{color:#fff;border-bottom:2px solid var(--accent);padding-bottom:2px}
-  main{display:flex;height:calc(100% - 48px)}
+  body{display:flex;flex-direction:column;overflow:hidden}
+  main{display:flex;flex:1;min-height:0;overflow:hidden}
   aside{width:280px;border-right:1px solid var(--line);background:var(--panel);padding:14px;overflow:auto}
   .row{display:flex;gap:8px;margin-bottom:8px}
   .row label{flex:1;color:var(--muted);font-size:11px}
@@ -46,8 +52,9 @@
   <b>AI 工作台 · 微观</b>
   <span class="badge" id="armBadge">臂 · 6 轴</span>
   <span class="badge" id="tolBadge">抓取阈值 5 mm</span>
-  
+  <span class="badge" id="benchBadge" style="display:none"></span>
 </header>
+<div class="trail" id="trail"></div>
 
 <main>
   <aside>
@@ -97,6 +104,8 @@
 
   const cv = $('cv'), ctx = cv.getContext('2d');
   let plan = null, boxes = [], jointCache = null;
+  // R43：从室内某张工位跳进来时，抓放请求带上 bench_id —— 任务记录才知道这活是给哪张桌子干的
+  let bench = null;
 
   // 等距投影：世界 (x,y,z) → 屏幕。z 向上，视线从西南上方看。
   function proj(p) {
@@ -233,6 +242,7 @@
       goal: [Number($('gx').value), Number($('gy').value), Number($('gz').value)],
       boxes
     };
+    if (bench) body.bench_id = bench.id;
     try {
       plan = await api('/api/micro/pick', body);
       setResult(plan); setHud(plan); draw();
@@ -255,8 +265,33 @@
       $('tolBadge').textContent = `抓取阈值 ${a.tol_mm} mm`;
     } catch (_) {}
     resize();
+    await loadBench();
     await run();
   })();
+
+  async function loadBench() {
+    const bid = q.get('bench');
+    if (!bid) return;
+    try {
+      bench = await api('/api/micro/benches/' + Number(bid));
+    } catch (e) {
+      $('hud').textContent = '工位打不开：' + e.message + '（可以回室内重新钉一张）';
+      return;
+    }
+    const sc = bench.scene || {};
+    $('benchBadge').style.display = '';
+    $('benchBadge').textContent = '工位 #' + bench.id;
+    const parts = ['<span>宏观 星图</span>', '<b>' + esc(bench.world_id || 'local') + '</b>',
+                   '<b>' + esc(sc.name || '楼 #' + bench.scene_id) + '</b>',
+                   'F' + bench.floor, '<b>' + esc(bench.room) + '</b>'];
+    if (bench.geo && bench.geo.text) parts.push(esc(bench.geo.text));
+    const back = new URLSearchParams({ scene: String(bench.scene_id) });
+    if (token()) back.set('token', token());
+    const bar = $('trail');
+    bar.innerHTML = parts.join('<span>·</span>') +
+      '<a href="/hud/indoor.html?' + back.toString() + '">← 回室内（这间房）</a>';
+    bar.classList.add('on');
+  }
 })();
 </script>
 </body>

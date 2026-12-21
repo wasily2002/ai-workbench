@@ -343,6 +343,33 @@ def _latest_world_id() -> str | None:
     return row["world_id"] if row else None
 
 
+@skill("bench.pin", "在最近的楼的某间房里钉一张工位（中观→微观），给出抓取的深链", "room, floor?", "⌗")
+def s_bench_pin(args: dict):
+    scene = _latest_scene()
+    if not scene:
+        return {"text": "还没有室内场景，先建一栋楼（室内页「建楼」或让我进楼）。", "card": None}
+    rooms = scene["plan"]["floors_data"][0]["rooms"]
+    key = (args.get("room") or "").strip()
+    hit = next((r for r in rooms if key and (key in r["name"] or key in r["label"])), None)
+    if not hit:
+        names = "、".join(r["name"] for r in rooms[:5])
+        return {"text": f"这栋楼一层有：{names}。要钉在哪一间？", "card": None}
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO micro_benches(scene_id, room, floor, label, world_id, lat, lon) "
+            "VALUES (?,?,?,?,?,?,?) ON CONFLICT(scene_id, room) DO UPDATE SET floor=excluded.floor",
+            (scene["id"], hit["name"], 1, f"{scene['name']} · {hit['name']}", None, None, None))
+        conn.commit()
+        row = conn.execute("SELECT id FROM micro_benches WHERE scene_id=? AND room=?",
+                           (scene["id"], hit["name"])).fetchone()
+    link = f"/hud/micro.html?bench={row['id']}"
+    return {"text": (f"已在「{scene['name']}」的「{hit['name']}」钉好工位 #{row['id']}：这张桌子的"
+                     f"厘米级抓放会记在同一条链路上。去抓东西：{link}"),
+            "card": _kv("工位（中观→微观）", [
+                ("楼", scene["name"]), ("房间", hit["name"]), ("工位", f"#{row['id']}"),
+                ("面积", f"{hit['area']} m²"), ("链接", link)])}
+
+
 @skill("room.route", "在最近的楼里导航到某个房间（米级，A* 穿门穿层）", "room, floor", "⇢")
 def s_room_route(args: dict):
     from app import indoor
@@ -408,6 +435,16 @@ def plan(message: str) -> list[dict]:
         return calls
 
     # 室内（中观）：导航优先于"列房间"，否则"带我去哪间房"会被"房间"抢走
+    # R43：钉工位必须排在导航/列房间之前——「在房间5钉一张工位」含「房间」
+    if "工位" in m:
+        rm = re.search(r"([^\s，。]{1,8})(?:钉|放|加|来)(?:一张|个)?工位", m)
+        room = re.sub(r"^(在|到|给|这间|这里|这)", "", (rm.group(1) or "").strip()).strip()
+        if not room:
+            rm2 = re.search(r"(主厅|房间\s*\d+)", m)
+            room = rm2.group(1).replace(" ", "") if rm2 else ""
+        calls.append({"tool": "bench.pin", "args": {"room": room} if room else {}})
+        return calls
+
     if any(k in m for k in ("带我去", "怎么走", "导航", "走到", "领我去", "去趟")):
         hit = re.search(r"(主厅|房间\s*\d+|第\s*[一二三四五六七八九十\d]+\s*个?房间)", m)
         room = hit.group(1).replace(" ", "") if hit else "主厅"
@@ -426,6 +463,8 @@ def plan(message: str) -> list[dict]:
         if lat < lon and abs(lat) <= 90 and abs(lon) <= 180:
             calls.append({"tool": "world.locate", "args": {"lat": lat, "lon": lon}})
             return calls
+
+    # R43：钉工位（中观→微观）。实现在上面的中观段，这里不再重复匹配，避免两次规则抢同一句
 
     # R42：进楼（宏观→中观）。先于「检索/看看」，否则「进 17 号楼看看」会被当成搜文件
     if re.search(r"(进|进入|打开).{0,14}(楼|室内)", m) or "进这栋楼" in m or "进楼" in m:
@@ -480,7 +519,7 @@ def plan_any(message: str) -> tuple[list[dict], str]:
     # 强意图（新技能 + 写库动作）先走规则：进化路由还没有「进楼」这类样本，
     # 交给它只会被当成 files.search，用户看到「没有检索到进 main:17」。
     strong = plan(message)
-    if any(c.get("tool") in ("bldg.enter", "file.write") for c in strong):
+    if any(c.get("tool") in ("bldg.enter", "bench.pin", "file.write") for c in strong):
         return strong, "rules:strong"
     try:
         from app import evolve

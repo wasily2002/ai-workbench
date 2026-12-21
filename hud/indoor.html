@@ -36,6 +36,9 @@
     border-radius:7px;cursor:pointer;background:#091223}
   .room:hover{border-color:var(--accent)}
   .room b{font-weight:600}
+  .room .bench{margin-left:auto;background:transparent;border-style:solid;font-size:10.5px;color:#7ea6e0;padding:1px 5px;
+    border:1px solid rgba(126,166,224,.35);border-radius:5px;line-height:1.35}
+  .room .bench:hover{color:#fff;border-color:var(--accent);background:rgba(47,107,255,.18)}
   .room span{margin-left:auto;color:var(--muted);font-size:11px}
   h4{margin:14px 0 6px;font-size:11px;color:var(--muted);font-weight:500;letter-spacing:.6px}
   .stage{flex:1;position:relative;display:flex;align-items:center;justify-content:center;background:#050a12}
@@ -200,12 +203,25 @@
   function renderRooms() {
     if (!plan) { $('rooms').innerHTML = ''; return; }
     const rooms = plan.floors_data[floor - 1].rooms;
+    // R43：每间房都能钉一张工位（桌子），钉完直接跳微观去抓东西
     $('rooms').innerHTML = rooms.map(r =>
       `<div class="room" data-name="${r.name}"><b>${r.name}</b>
-         <span>${r.bearing} · ${r.area} m²</span></div>`).join('');
-    $('rooms').querySelectorAll('.room').forEach(el => el.addEventListener('click', async () => {
+         <span>${r.bearing} · ${r.area} m²</span>
+         <span class="bench" data-bench="${r.name}" title="在${r.name}钉一张工位 → 去微观抓取" style="margin-left:auto;color:#7ea6e0;font-size:10.5px;line-height:1.4;padding:1px 5px;border:1px solid rgba(126,166,224,.35);border-radius:5px;background:transparent">工位</span></div>`).join('');
+    $('rooms').querySelectorAll('.room').forEach(el => el.addEventListener('click', async (ev) => {
+      if (ev.target.classList.contains('bench')) { await openBench(ev.target.dataset.bench); return; }
       await goRoom(el.dataset.name, floor);
     }));
+  }
+
+  async function openBench(room) {
+    if (!scene) return;
+    try {
+      const b = await api('/api/micro/benches', { scene_id: scene.id, room, floor });
+      const p = new URLSearchParams({ bench: String(b.id) });
+      if (token()) p.set('token', token());
+      location.href = '/hud/micro.html?' + p.toString();
+    } catch (e) { setHud({ ok: false, message: '钉工位失败：' + e.message }); }
   }
 
   async function goRoom(name, fl) {

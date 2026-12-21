@@ -211,3 +211,10 @@ R42 补充：
 | POST | /api/indoor/scenes/{id}/route | R42：`from` 可用 `{"entry": true}` 表示「从南门进」，返回体带 `entry`/`lift` |
 R42 副驾：
 | （技能） | bldg.enter | 「进 main:3 号楼」→ 建/开这栋楼室内，kv 卡 + 可点 `/hud/indoor.html?...` 链接；`plan_any` 对 `bldg.enter`/`file.write` 走 `rules:strong`（进化路由尚无这类样本） |
+R43 补充：
+| POST | /api/micro/benches | {scene_id, room, floor?} → 幂等钉工位（`(scene_id, room)` 唯一）；400 `bad_scene_id`/`room_required`，404 `scene_not_found` |
+| GET | /api/micro/benches?scene_id=&limit= | 列工位 |
+| GET | /api/micro/benches/{id} | 工位 + `scene{...}` + `geo{text,anchor_name}`，供微观页面包屑 |
+| POST | /api/micro/pick | 增 `bench_id`（404 `bench_not_found` / 400 `bad_bench_id`），任务表记 `bench_id` |
+R43 副驾：
+| （技能） | bench.pin | 「在房间5钉一张工位」→ 钉工位 + `/hud/micro.html?bench=` 深链；强意图走 `rules:strong` |
