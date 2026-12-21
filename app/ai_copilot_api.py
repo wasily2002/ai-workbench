@@ -89,7 +89,8 @@ def truncate_session(sid: int, body: dict):
 def message_feedback(mid: int, body: dict):
     """👍 / 👎 / 取消（1 / -1 / 0）。答得好不好要能回流，不能只靠缺口清单。"""
     try:
-        return ai_copilot.set_feedback(mid, int((body or {}).get("score", 0)))
+        return ai_copilot.set_feedback(mid, int((body or {}).get("score", 0)),
+                                      learn=bool((body or {}).get("learn", True)))
     except ValueError:
         raise HTTPException(400, "bad_score")
     except KeyError:

@@ -198,3 +198,6 @@ R35 补充：
 R39 补充：
 | GET | /api/ai/models | 本机权重清单：`models[{name,gb,current,vision}]` + `current` |
 | POST | /api/ai/models/use | {name} 切换模型（模糊匹配；只改选择、下一条消息重载；找不到 404 `model_not_found`） |
+R40 补充：
+| POST | /api/ai/messages/{mid}/feedback | R40：body 增 `learn`（默认 true）。👍 → 记 `source=feedback` 样本并重建路由（已存在则把来源升级为 feedback）；👎 → 记负样本，无规划时补缺口；返回 `learn{captured,confirmed,tools,routes?,gap?}` |
+| （配置） | OCR_WARMUP=0 | 关掉启动时的 OCR 预热线程（默认开） |

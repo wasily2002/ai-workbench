@@ -1,5 +1,4 @@
-"""R39：PDF / docx 摘要抽取（doc_read）与本机模型清单切换（ai_local）。"""
-import os
+"""R39/R40：PDF / docx / 图片的正文抽取与 OCR，以及本机模型清单切换。"""
 import zipfile
 
 import pytest
@@ -32,6 +31,40 @@ def _docx(path, lines):
             '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/'
             f'wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>',
         )
+
+
+def _png(path, text):
+    import fitz
+    doc = fitz.open()
+    page = doc.new_page()
+    font = fitz.Font(fontfile=r"C:\Windows\Fonts\msyh.ttc")
+    tw = fitz.TextWriter(page.rect)
+    tw.append((72, 120), text, font=font, fontsize=20)
+    tw.write_text(page)
+    page.get_pixmap(dpi=150).save(str(path))
+    doc.close()
+
+
+def _scan_pdf(path, lines):
+    """造一份「扫描件」：先把字画成图，再把图塞进 PDF —— 没有文本层。"""
+    import fitz
+    font = fitz.Font(fontfile=r"C:\Windows\Fonts\msyh.ttc")
+    src = fitz.open()
+    sp = src.new_page()
+    tw = fitz.TextWriter(sp.rect)
+    y = 100
+    for t in lines:
+        tw.append((72, y), t, font=font, fontsize=14)
+        y += 34
+    tw.write_text(sp)
+    png = str(path) + ".png"
+    sp.get_pixmap(dpi=150).save(png)
+    out = fitz.open()
+    op = out.new_page(width=sp.rect.width, height=sp.rect.height)
+    op.insert_image(op.rect, filename=png)
+    out.save(str(path))
+    out.close()
+    src.close()
 
 
 def test_pdf_text(tmp_path):
@@ -74,7 +107,31 @@ def test_garbage_pdf(tmp_path):
     p.write_bytes(b"%PDF-1.4 not really a pdf")
     with pytest.raises(doc_read.DocError) as e:
         doc_read.extract(str(p))
-    assert e.value.code in ("bad_pdf", "no_pdf_engine")
+    assert e.value.code in ("bad_pdf", "no_pdf_engine", "no_ocr_engine")
+
+
+def test_image_ocr(tmp_path):
+    """图片走 OCR：造一张 PNG，能认出关键数字即可。"""
+    png = tmp_path / "shot.png"
+    _png(png, "Total 4620 CNY")
+    d = doc_read.extract(str(png))
+    assert d["kind"] == "image" and d["ocr"] is True
+    assert "4620" in d["text"].replace(" ", "")
+
+
+def test_scanned_pdf_uses_ocr(tmp_path):
+    p = tmp_path / "scan.pdf"
+    _scan_pdf(p, ["Quote 2024-1123", "Total 4620"])
+    d = doc_read.extract(str(p))
+    assert d["kind"] == "pdf" and d["ocr"] is True
+    assert "4620" in d["text"].replace(" ", "")
+
+
+def test_scanned_pdf_without_ocr(tmp_path):
+    p = tmp_path / "scan2.pdf"
+    _scan_pdf(p, ["x 1"])
+    d = doc_read.extract(str(p), ocr=False)
+    assert d["scanned"] is True and not d.get("ocr")
 
 
 def test_models_list_and_use(tmp_path, monkeypatch):
@@ -88,8 +145,7 @@ def test_models_list_and_use(tmp_path, monkeypatch):
     names = [m["name"] for m in ai_local.list_models()]
     assert "c-mmproj-f16.gguf" not in names          # 视觉投影层不当模型
     assert "a-1.5b.gguf" in names and "b-3b.gguf" in names
-    cur = [m["name"] for m in ai_local.list_models() if m["current"]]
-    assert cur == ["a-1.5b.gguf"]                    # 默认挑 1.5b
+    assert [m["name"] for m in ai_local.list_models() if m["current"]] == ["a-1.5b.gguf"]
     assert [m for m in ai_local.list_models() if m["name"] == "d-moondream.gguf"][0]["vision"] is True
 
     r = ai_local.use_model("3b")

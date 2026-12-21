@@ -194,15 +194,15 @@ def s_file_read(args: dict):
                                {"k": "开头", "v": head[:200].replace("\n", " ⏎ ")}]}}
 
 
-@skill("doc.read", "读 PDF / docx 的正文（扫描件会告诉你需要 OCR）", "path", "▤")
+@skill("doc.read", "读 PDF / docx / 图片的正文（扫描件与图片自动 OCR）", "path", "▤")
 def s_doc_read(args: dict):
     from app import doc_read, fs_edit
     raw = (args.get("path") or "").strip()
     if not raw:
-        return {"text": "给我一个文档路径（PDF 或 docx）。", "card": None}
+        return {"text": "给我一个文档路径（PDF / docx / 图片）。", "card": None}
     try:
         path = fs_edit.resolve_lenient(raw)
-        d = doc_read.extract(str(path))
+        d = doc_read.extract(str(path), ocr=bool(args.get("ocr", True)))
     except doc_read.DocError as e:
         return {"text": f"读不了：{e.message}", "card": None}
     except fs_edit.FsError as e:
@@ -213,6 +213,9 @@ def s_doc_read(args: dict):
         {"k": "页数", "v": d.get("pages") or "—"},
         {"k": "正文", "v": f"{len(d['text'])} 字" + ("（扫描件无文本层）" if d.get("scanned") else "")},
     ]}
+    if d.get("ocr"):
+        more = f"，只 OCR 了前 {d['ocr_pages']} 页" if d.get("truncated_pages") else ""
+        card["items"].append({"k": "OCR", "v": f"已识别 {d['ocr_pages']} 页{more}"})
     # 正文先给"读到什么"，路径只放卡片里——回答里刷一屏路径没人看
     text = doc_read.summary(d)
     if d.get("scanned"):
@@ -435,7 +438,7 @@ def plan_any(message: str) -> tuple[list[dict], str]:
 _ATTACH_RE = re.compile(r"[A-Za-z]:\\[^\n，。；]*(?:ai_uploads)[^\n，。；]*?\.\w{1,6}")
 
 
-_DOC_EXT = (".pdf", ".docx", ".doc")
+_DOC_EXT = (".pdf", ".docx", ".doc") + (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 
 
 def _attachment_calls(message: str) -> list[dict]:
@@ -672,8 +675,27 @@ def pin_session(session_id: int, pinned: bool = True) -> dict:
     return {"ok": True, "id": session_id, "pinned": bool(pinned)}
 
 
-def set_feedback(message_id: int, score: int) -> dict:
-    """点赞 / 点踩 / 取消。存在消息上，不进 meta——进化层要能一条 SQL 取到。"""
+def _feedback_sample(message_id: int) -> tuple[str, list[dict], int | None]:
+    """取这条助手消息对应的「用户原话 + 用过的工具」。附件块剥掉，避免把路径训进路由。"""
+    with get_conn() as conn:
+        row = conn.execute("SELECT session_id, meta_json FROM ai_messages WHERE id=? AND role='assistant'",
+                           (message_id,)).fetchone()
+        if not row:
+            raise KeyError("message_not_found")
+        u = conn.execute("SELECT content FROM ai_messages WHERE session_id=? AND role='user' AND id<? "
+                         "ORDER BY id DESC LIMIT 1", (row["session_id"], message_id)).fetchone()
+    meta = json.loads(row["meta_json"] or "{}")
+    text = ((u["content"] if u else "") or "").split("\n\n附件：")[0].strip()
+    return text, (meta.get("tools") or []), row["session_id"]
+
+
+def set_feedback(message_id: int, score: int, learn: bool = True) -> dict:
+    """点赞 / 点踩 / 取消。存在消息上，并把人工判断回流成训练样本。
+
+    - 👍：这句话+这个工具记一条成功样本（source=feedback），重建路由——下次同样说法更倾向它。
+    - 👎：记一条负样本；如果这一轮压根没规划出工具，顺手记一条缺口，等人在进化页确认。
+    - 取消（0）：只清标记，不学。
+    """
     if score not in (-1, 0, 1):
         raise ValueError("bad_score")
     with get_conn() as conn:
@@ -682,7 +704,46 @@ def set_feedback(message_id: int, score: int) -> dict:
         if not cur.rowcount:
             raise KeyError("message_not_found")
         conn.commit()
-    return {"ok": True, "id": message_id, "feedback": score}
+    out: dict = {"ok": True, "id": message_id, "feedback": score}
+    if score == 0 or not learn:
+        return out
+    from app import evolve
+    text, tools, sid = _feedback_sample(message_id)
+    if not text:
+        out["learn"] = {"captured": 0, "why": "no_user_text"}
+        return out
+    captured = confirmed = 0
+    for t in tools:
+        tool = t.get("tool")
+        if not tool:
+            continue
+        key = evolve.normalize(text)
+        with get_conn() as conn:
+            dup = conn.execute(
+                "SELECT id, source FROM evolve_samples WHERE text_key=? AND tool=? AND ok=? LIMIT 1",
+                (key, tool, 1 if score > 0 else 0)).fetchone()
+            if dup and dup["source"] != "feedback":
+                # 自动采集的样本被人工确认了：升级来源，权重更高，也让"哪些是真人认可的"可查
+                conn.execute("UPDATE evolve_samples SET source='feedback' WHERE id=?", (dup["id"],))
+                conn.commit()
+                dup = None
+                confirmed += 1
+                continue
+        if dup:
+            continue                          # 已经人工确认过，不重复学
+        evolve.capture(text, tool, t.get("args") or {}, ok=score > 0, source="feedback", session_id=sid)
+        captured += 1
+    info: dict = {"captured": captured, "confirmed": confirmed,
+                  "tools": [t.get("tool") for t in tools if t.get("tool")]}
+    if score > 0 and (captured or confirmed):
+        info["routes"] = evolve.rebuild_routes()
+    if score < 0 and not tools:
+        try:
+            info["gap"] = evolve.record_miss(text)["id"]
+        except Exception:                        # 缺口只是提醒，不该让点赞接口 500
+            info["gap"] = None
+    out["learn"] = info
+    return out
 
 
 def truncate_after(session_id: int, message_id: int) -> dict:

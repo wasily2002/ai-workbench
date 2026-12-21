@@ -1,4 +1,4 @@
-import importlib, logging, os, pkgutil
+import importlib, logging, os, pkgutil, threading
 import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Response
@@ -33,6 +33,21 @@ async def lifespan(app):
         plugin_tick = asyncio.create_task(tick_loop())
     except Exception as e:
         logger.warning("plugin tick loop skip: %s", e)
+    try:
+        # R40：OCR 首次调用要初始化 onnxruntime（实测冷启动 ~45 s），
+        # 放到后台线程预热，别让第一个拖扫描件的人白等
+        if os.getenv("OCR_WARMUP", "1") not in ("0", "false"):
+            def _warm():
+                try:
+                    from app import doc_read
+                    if doc_read.ocr_ready():
+                        doc_read._engine()
+                        logger.info("ocr engine warmed")
+                except Exception as e:
+                    logger.warning("ocr warmup skip: %s", e)
+            threading.Thread(target=_warm, daemon=True).start()
+    except Exception as e:
+        logger.warning("ocr warmup setup skip: %s", e)
     try:
         yield
     finally:
