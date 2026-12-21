@@ -194,6 +194,7 @@
     <div class="srow"><b id="surfPlanet">—</b><span class="badge on" id="surfTier">地表</span></div>
     <div class="srow"><span class="k">高度</span><b id="surfAlt">—</b><span class="k">速度</span><b id="surfSpd">—</b></div>
     <div class="snote" id="surfTierNote">—</div>
+    <div class="snote" id="surfQuest">—</div>
     <div class="snote" id="surfHint">WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道</div>
   </div>
 </div>
@@ -1782,6 +1783,13 @@
       }
       if (e.code === 'KeyF' && surface.mode === 'ground') { toggleDrive(); e.preventDefault(); return; }
       if (e.code === 'KeyC' && surface.driving) { cycleCamMode(); e.preventDefault(); return; }
+      if (e.code === 'KeyE' && surface.mode === 'ground') { scanForward(); e.preventDefault(); return; }
+      if (e.code === 'KeyT' && surface.mode === 'ground') {
+        const q = surface.quest || (surface.quest = { idx: 0, t0: performance.now(), done: [], total: 0 });
+        q.idx = (q.idx + 1) % (QUEST_LIST.length + 1);
+        toast(q.idx < QUEST_LIST.length ? `切到任务 ${q.idx + 1} · ${QUEST_LIST[q.idx].hint}` : '任务清单已走完');
+        e.preventDefault(); return;
+      }
       if (e.code === 'Space') { surface.jump = true; surface.grounded && (surface.vy = 5.4, surface.grounded = false); e.preventDefault(); return; }
       const sk = KEYMAP[e.code];
       if (sk) { keys.add(sk); e.preventDefault(); }
@@ -2795,6 +2803,38 @@
     return marks;
   }
 
+  // ---------- 可玩性：任务点、扫描、赛道圈速 ----------
+  const QUEST_LIST = [
+    { name: '星塔基座', x: -430, z: -430, r: 60, hint: '走到 468 m 星塔脚下' },
+    { name: '双子塔连廊', x: 430, z: -430, r: 42, hint: '两塔之间的连廊下方' },
+    { name: '体育场看台', x: 40, z: 1250, r: 95, hint: '环形体育场外圈入口' },
+    { name: '回到中央广场', x: 0, z: 0, r: 40, hint: '返回出发的广场' },
+  ];
+  // 赛道：沿城市路网走的 960 × 960 m 方形环线，8 个检查点都在路口上
+  const LAP_PATH = [[0, 480], [480, 480], [480, 0], [480, -480], [0, -480], [-480, -480], [-480, 0], [-480, 480]];
+
+  function buildCourse(group) {
+    const pads = [];
+    const geo = new THREE.TorusGeometry(7, 0.7, 6, 28);
+    for (let i = 0; i < LAP_PATH.length; i++) {
+      const [x, z] = LAP_PATH[i];
+      const g = new THREE.Group();
+      const ring = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffcd4d }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(x, groundY(x, z) + 1.4, z);
+      g.add(ring);
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2.6, 46, 8, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0xffcd4d, transparent: true, opacity: 0.16,
+                                      blending: THREE.AdditiveBlending, depthWrite: false }));
+      beam.position.set(x, groundY(x, z) + 23, z);
+      g.add(beam);
+      group.add(g);
+      pads.push({ ring, beam, x, z });
+    }
+    surface.lap = { pads, idx: 0, on: false, t0: 0, last: 0, best: null, laps: 0 };
+    return pads;
+  }
+
   function buildStreet(tier, group) {
     const step = CITY_ROAD_STEP;
     const nodes = [];
@@ -3109,6 +3149,7 @@
     buildOuterRoads(tier, detail);
     buildSprawl(tier, detail);
     buildTraffic(tier, detail);
+    buildCourse(detail);
     // 玩家载具：停在右侧车道，走到旁边按 F 上车
     surface.car = { x: 3.6, z: 90, yaw: 0, v: 0, steer: 0 };
     surface.carMesh = carMesh(0x2f6bff);
@@ -3560,6 +3601,91 @@
     }
   }
 
+  // ---------- 任务 / 扫描 / 圈速 ----------
+  const fmtT = (ms) => {
+    const s = ms / 1000;
+    return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+  };
+  function updatePlay() {
+    if (!surface.quest) { surface.quest = { idx: 0, t0: performance.now(), done: [], total: 0 }; }
+    const q = surface.quest;
+    const ground = surface.mode === 'ground';
+    const px = surface.driving && surface.car ? surface.car.x : surface.px;
+    const pz = surface.driving && surface.car ? surface.car.z : surface.pz;
+    let line = '';
+    if (ground && q.idx < QUEST_LIST.length) {
+      const t = QUEST_LIST[q.idx];
+      const d = Math.hypot(px - t.x, pz - t.z);
+      if (d < t.r) {
+        q.idx++;
+        q.done.push({ name: t.name, at: performance.now() - q.t0 });
+        toast(`任务完成 · ${t.name}（${fmtT(q.done[q.done.length - 1].at)}）`);
+        if (q.idx >= QUEST_LIST.length) {
+          q.total = performance.now() - q.t0;
+          toast(`全部任务完成 · 总用时 ${fmtT(q.total)}`);
+        }
+      } else {
+        // 方位：以 +z 为前，atan2 得相对正北的角，再按当前朝向折算「左/右」
+        const ang = Math.atan2(t.x - px, -(t.z - pz)) - surface.yaw;
+        const deg = ((ang * 180 / Math.PI) % 360 + 540) % 360 - 180;
+        const arrow = Math.abs(deg) < 20 ? '↑' : Math.abs(deg) > 160 ? '↓' : deg > 0 ? '→' : '←';
+        line = `任务 ${q.idx + 1}/${QUEST_LIST.length} ${arrow} ${t.name} ${d < 1000 ? d.toFixed(0) + ' m' : (d / 1000).toFixed(1) + ' km'}`;
+      }
+    } else if (ground) {
+      line = `任务 全部完成 · ${fmtT(q.total)}`;
+    }
+    // 赛道圈速只在开车时计时：按顺序穿过 8 个检查点，回到起点算一圈
+    const lap = surface.lap;
+    if (lap) {
+      if (ground) {
+        const pad = lap.pads[lap.idx];
+        if (Math.hypot(px - pad.x, pz - pad.z) < 17) {
+          if (lap.idx === 0) {
+            if (!lap.on) { lap.on = true; lap.t0 = performance.now(); toast('圈速开始'); }
+            else {
+              lap.last = performance.now() - lap.t0;
+              lap.best = lap.best == null ? lap.last : Math.min(lap.best, lap.last);
+              lap.laps++; lap.t0 = performance.now();
+              toast(`第 ${lap.laps} 圈 ${fmtT(lap.last)}${lap.best === lap.last ? ' · 最快' : ''}`);
+            }
+          }
+          lap.idx = (lap.idx + 1) % lap.pads.length;
+        }
+        lap.pads.forEach((p, i) => {
+          const on = i === lap.idx;
+          p.ring.material.color.setHex(on ? 0x2f6bff : 0xffcd4d);
+          p.ring.scale.setScalar(on ? 1.25 : 1);
+          p.beam.material.color.setHex(on ? 0x2f6bff : 0xffcd4d);
+          p.beam.material.opacity = on ? 0.3 : 0.1;
+        });
+        const cur = lap.on ? performance.now() - lap.t0 : 0;
+        line += `　|　赛道 ${lap.on ? fmtT(cur) : '未开始'}${lap.best != null ? ' · 最快 ' + fmtT(lap.best) : ''} · 检查点 ${lap.idx + 1}/${lap.pads.length}`;
+      }
+    }
+    $('surfQuest').textContent = line || '—';
+  }
+  // E 扫描：对准 700 m 内的地标，回报真实尺寸信息
+  function scanForward() {
+    if (surface.mode !== 'ground' || !surface.landmarks) return;
+    const cam = surface.camera;
+    const dir = new THREE.Vector3();
+    cam.getWorldDirection(dir);
+    const eye = cam.position;
+    let best = null, bestDot = 0.8;
+    for (const m of surface.landmarks) {
+      const v = new THREE.Vector3(m.x - eye.x, (surface.cityY + m.h * 0.55) - eye.y, m.z - eye.z);
+      const d = v.length();
+      if (d > 700) continue;
+      const dot = v.normalize().dot(dir);
+      if (dot > bestDot) { bestDot = dot; best = { m, d }; }
+    }
+    if (best) {
+      toast(`扫描 · ${best.m.name} · 高 ${best.m.h} m · 距离 ${best.d.toFixed(0)} m`);
+    } else {
+      toast('扫描 · 700 m 内没有对准的地标');
+    }
+  }
+
   function updateSurfaceHud() {
     if (!surface.active) return;
     const t = surface.planet;
@@ -3578,7 +3704,7 @@
       + ` · ${perfSnapshot().fps.toFixed(0)} fps / ${(perfSnapshot().tris / 1000).toFixed(0)}k 面`;
     // 地标名牌只在中近距离显示，并且按距离放大，保证屏幕上字号基本恒定
     if (surface.landmarks) {
-      const camP = surface.camera ? surface.camera.position : null;
+      updatePlay();      const camP = surface.camera ? surface.camera.position : null;
       const far = surface.alt > 14000;
       for (const m of surface.landmarks) {
         if (!m.label) continue;
@@ -3666,6 +3792,12 @@
                  surfaceCam: () => (surface.camera ? { p: surface.camera.position.toArray().map(v => +v.toFixed(1)),
                                                        r: [+surface.camera.rotation.x.toFixed(2), +surface.camera.rotation.y.toFixed(2)],
                                                        fov: surface.camera.fov } : null),
+                 quest: () => (surface.quest ? { idx: surface.quest.idx, total: surface.quest.total,
+                                                done: surface.quest.done.map(d => d.name), list: QUEST_LIST.map(q => q.name) } : null),
+                 lap: () => (surface.lap ? { idx: surface.lap.idx, on: surface.lap.on, laps: surface.lap.laps,
+                                             last: surface.lap.last, best: surface.lap.best,
+                                             pads: surface.lap.pads.length } : null),
+                 scan: scanForward,
                  landmarks: () => (surface.landmarks || []).map(m => ({ name: m.name, x: m.x, z: m.z, h: m.h,
                                                                        ground: +groundY(m.x, m.z).toFixed(1) })) };
 })();
