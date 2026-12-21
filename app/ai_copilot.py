@@ -584,6 +584,60 @@ def list_sessions(limit: int = 30) -> list[dict]:
             "FROM ai_sessions s ORDER BY s.updated_at DESC, s.id DESC LIMIT ?", (limit,)).fetchall()]
 
 
+def drop_last_assistant(session_id: int) -> int:
+    """重新生成前把上一条助手消息删掉，别把两版答案都留在历史里。"""
+    with get_conn() as conn:
+        row = conn.execute("SELECT id FROM ai_messages WHERE session_id=? AND role='assistant' "
+                           "ORDER BY id DESC LIMIT 1", (session_id,)).fetchone()
+        if not row:
+            return 0
+        conn.execute("DELETE FROM ai_messages WHERE id=?", (row["id"],))
+        conn.commit()
+    return row["id"]
+
+
+def rename_session(session_id: int, title: str) -> dict:
+    """改标题。空标题拒绝——侧栏里一排「新对话」等于没有侧栏。"""
+    name = (title or "").strip()
+    if not name:
+        raise ValueError("title_required")
+    with get_conn() as conn:
+        cur = conn.execute("UPDATE ai_sessions SET title=?, updated_at=datetime('now') WHERE id=?",
+                           (name[:60], session_id))
+        if not cur.rowcount:
+            raise KeyError("session_not_found")
+        conn.commit()
+        return dict(conn.execute("SELECT * FROM ai_sessions WHERE id=?", (session_id,)).fetchone())
+
+
+def delete_session(session_id: int) -> dict:
+    """删会话连同它的消息与动作记录（审计另有 ai_actions 之外的账，这里只清对话本身）。"""
+    with get_conn() as conn:
+        n = conn.execute("SELECT COUNT(*) AS c FROM ai_messages WHERE session_id=?", (session_id,)).fetchone()["c"]
+        conn.execute("DELETE FROM ai_messages WHERE session_id=?", (session_id,))
+        conn.execute("DELETE FROM ai_actions WHERE session_id=?", (session_id,))
+        cur = conn.execute("DELETE FROM ai_sessions WHERE id=?", (session_id,))
+        conn.commit()
+    if not cur.rowcount:
+        raise KeyError("session_not_found")
+    return {"ok": True, "deleted": session_id, "messages": n}
+
+
+def search_sessions(q: str = "", limit: int = 30) -> list[dict]:
+    """按标题或消息正文找会话——用户记得的是「那次查算力的对话」，不是标题。"""
+    kw = (q or "").strip()
+    with get_conn() as conn:
+        if not kw:
+            return list_sessions(limit)
+        like = "%" + kw + "%"
+        rows = conn.execute(
+            "SELECT s.*, (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id=s.id) AS msgs "
+            "FROM ai_sessions s WHERE s.title LIKE ? OR EXISTS ("
+            "  SELECT 1 FROM ai_messages m2 WHERE m2.session_id=s.id AND m2.content LIKE ?) "
+            "ORDER BY s.updated_at DESC, s.id DESC LIMIT ?", (like, like, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+
 def history(session_id: int, limit: int = 50) -> list[dict]:
     with get_conn() as conn:
         rows = [dict(r) for r in conn.execute(

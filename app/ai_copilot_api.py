@@ -37,8 +37,27 @@ def create_session(body: dict | None = None):
 
 
 @router.get("/sessions")
-def list_sessions(limit: int = 30):
-    return {"sessions": ai_copilot.list_sessions(limit)}
+def list_sessions(limit: int = 30, q: str = ""):
+    return {"sessions": ai_copilot.search_sessions(q, limit)}
+
+
+@router.patch("/sessions/{sid}")
+def rename_session(sid: int, body: dict):
+    """改标题。侧栏里能改名字，对话才像资产而不是流水。"""
+    try:
+        return ai_copilot.rename_session(sid, (body or {}).get("title", ""))
+    except ValueError:
+        raise HTTPException(400, "title_required")
+    except KeyError:
+        raise HTTPException(404, "session_not_found")
+
+
+@router.delete("/sessions/{sid}")
+def delete_session(sid: int):
+    try:
+        return ai_copilot.delete_session(sid)
+    except KeyError:
+        raise HTTPException(404, "session_not_found")
 
 
 @router.get("/sessions/{sid}")
@@ -70,8 +89,16 @@ def stream_message(sid: int, body: dict):
     text = (body.get("text") or "").strip()
     deep = bool(body.get("deep"))
     confirm = bool(body.get("confirm"))
+    regen = bool(body.get("regen"))
     _require_session(sid)
-    if text:
+    if regen and not text:
+        # 重新生成：沿用上一条用户消息，不重复入库，也不把旧答案留在历史里
+        last_user = [m for m in ai_copilot.history(sid, limit=8) if m["role"] == "user"]
+        if not last_user:
+            raise HTTPException(400, "text_required")
+        text = last_user[-1]["content"]
+        ai_copilot.drop_last_assistant(sid)
+    elif text:
         ai_copilot.add_user_message(sid, text)
     elif confirm:
         # 「确认执行」是一次新的 POST，但没有新话要说：沿用该会话最后一条用户消息重新规划

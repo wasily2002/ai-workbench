@@ -147,6 +147,10 @@
 | POST | /api/fs/delete | `{path}` 软删进 `~/.ai-workbench/filedelete/`，返回 `trash` 与 `edit_id` |
 | POST | /api/fs/restore | `{edit_id}` 从回收站放回；原路径被占 409、非删除记录 400 |
 | POST | /api/ai/sessions/{id}/messages | 副驾含 `file.read` / `file.write` 技能（后者需确认） |
+| GET | /api/ai/sessions?limit=&q= | 会话列表；`q` 同时搜标题与消息正文（R37） |
+| PATCH | /api/ai/sessions/{sid} | `{title}` 改会话标题；空标题 400、不存在 404（R37） |
+| DELETE | /api/ai/sessions/{sid} | 删会话（连消息与动作记录），返回删除条数；不存在 404（R37） |
+| POST | /api/ai/sessions/{sid}/stream | SSE：`plan/tool/delta/pending/done`；`{regen:true}` 重新生成（沿用上条提问、替换旧答案） |
 
 ## 自我进化（R28）
 | 方法 | 路径 | 说明 |
