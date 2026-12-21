@@ -150,6 +150,10 @@
 | GET | /api/ai/sessions?limit=&q= | 会话列表；`q` 同时搜标题与消息正文（R37） |
 | PATCH | /api/ai/sessions/{sid} | `{title}` 改会话标题；空标题 400、不存在 404（R37） |
 | DELETE | /api/ai/sessions/{sid} | 删会话（连消息与动作记录），返回删除条数；不存在 404（R37） |
+| PATCH | /api/ai/sessions/{sid}/pin | `{pinned}` 置顶/取消；列表按 pinned 优先（R38） |
+| POST | /api/ai/sessions/{sid}/truncate | `{after_id}` 删掉这条之后的全部消息（改问重发用）（R38） |
+| POST | /api/ai/messages/{mid}/feedback | `{score: 1/-1/0}` 点赞/点踩/取消，落 `ai_messages.feedback`（R38） |
+| POST | /api/ai/upload | multipart `session_id`+`file`，存 `~/.ai-workbench/ai_uploads/<会话>/`，上限 10 MB（R38） |
 | POST | /api/ai/sessions/{sid}/stream | SSE：`plan/tool/delta/pending/done`；`{regen:true}` 重新生成（沿用上条提问、替换旧答案） |
 
 ## 自我进化（R28）

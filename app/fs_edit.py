@@ -37,6 +37,10 @@ def roots() -> list[Path]:
     items = [p for p in raw.split(";" if os.name == "nt" else ":") if p.strip()]
     if not items:
         items = [r"D:\wasily-work", os.getcwd()]
+        # R38：副驾的附件落在 ~/.ai-workbench/ai_uploads，得让它读得到
+        up = Path(os.path.expanduser("~/.ai-workbench/ai_uploads"))
+        if up.exists():
+            items.append(str(up))
     out = []
     for p in items:
         try:

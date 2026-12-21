@@ -147,6 +147,23 @@
   body.busy #stop{display:inline-block}
   body.busy #send{display:none}
 
+  /* 附件条 */
+  .files{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+  .files:empty{display:none}
+  .fchip{display:flex;align-items:center;gap:6px;font-size:11.5px;color:#bfdbfe;border:1px solid var(--line2);
+         border-radius:8px;padding:3px 8px;background:rgba(30,64,175,.14);max-width:260px}
+  .fchip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fchip i{font-style:normal;color:var(--muted);cursor:pointer}
+  .fchip i:hover{color:#fecaca}
+  /* 点赞 / 点踩 */
+  .acts b.on{color:#a7f3d0;border-color:rgba(52,211,153,.5)}
+  .acts b.down.on{color:#fecaca;border-color:rgba(248,113,113,.5)}
+  /* 编辑提问 */
+  .editbox{width:100%}
+  .editbox textarea{width:100%;min-height:64px;border:1px solid var(--line);border-radius:8px;
+    background:rgba(4,8,16,.8);color:var(--txt);font:inherit;padding:8px;outline:none}
+  .editbox .er{display:flex;gap:6px;margin-top:6px}
+
   .pill{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);border:1px solid var(--line);
         background:rgba(8,16,30,.95);border-radius:999px;padding:5px 12px;font-size:12px;color:#bfdbfe;
         cursor:pointer;display:none}
@@ -195,9 +212,12 @@
 
     <div class="composer"><div class="box">
       <div class="chips" id="chips"></div>
+      <div class="files" id="files"></div>
       <div class="inputrow">
         <textarea id="input" rows="1" placeholder="问点什么，或直接让我去做：读一下 README.md / 工作台里有什么 / 定位 22.5431 114.0579"></textarea>
         <div class="actions">
+          <button id="attach" class="ghost" title="加附件（也可拖进来）" style="padding:5px 10px">📎</button>
+          <input type="file" id="file" multiple style="display:none">
           <label class="toggle"><input type="checkbox" id="deep"> 深度思考（本机模型）</label>
           <div class="sp"></div>
           <button id="stop" class="ghost">■ 停止</button>
@@ -325,20 +345,39 @@
   const bindTools = (root) => root.querySelectorAll('.tool .th').forEach(h =>
     h.addEventListener('click', () => h.parentElement.classList.toggle('open')));
 
-  function msgEl(role, content, meta) {
+  // 用户气泡：正文 + 附件芯片（附件清单不进正文，免得一屏都是路径）
+  function userHtml(content) {
+    const str = String(content || '');
+    const cut = str.indexOf('\n\n附件：');
+    if (cut < 0) return esc(str);
+    const main = str.slice(0, cut);
+    const files = str.slice(cut + 5).trim().split('\n')
+      .map(l => l.replace(/^-\s*/, '')).filter(Boolean)
+      .map(l => l.split('→').map(x => x.trim()));
+    return esc(main) + '<div class="files" style="margin-top:8px">' +
+      files.map(([n, p]) => `<div class="fchip"><span title="${esc(p || '')}">${esc(n)}</span></div>`).join('') + '</div>';
+  }
+
+  function msgEl(role, content, meta, mid, fb) {
     const el = document.createElement('div');
     el.className = 'msg ' + role;
+    if (mid) el.dataset.mid = String(mid);
     const tools = (meta && meta.tools) || [];
-    const body = role === 'user' ? esc(content)
+    const body = role === 'user' ? userHtml(content)
       : `<div class="md">${md(content)}</div>${tools.map(toolHtml).join('')}`;
     const m = meta || {};
     const metaTxt = role === 'assistant' && (m.elapsed_ms != null)
       ? `<div class="meta">${m.model ? esc(m.model) + ' · ' : ''}${m.elapsed_ms ?? 0} ms${m.degraded
           ? ' · 模型未加载，已降级为工具摘要' : ''}</div>` : '';
     el.dataset.text = content || '';
+    const acts = role === 'user'
+      ? `<b data-act="copy">复制</b><b data-act="edit">编辑</b>`
+      : `<b data-act="copy">复制</b>
+         <b data-act="up" class="${fb === 1 ? 'on' : ''}" title="答得好">👍</b>
+         <b data-act="down" class="down${fb === -1 ? 'on' : ''}" title="答得不好">👎</b>`;
     el.innerHTML = `<div class="ava">${role === 'user' ? '我' : 'AI'}</div>
       <div class="bubble">${body}${metaTxt}
-        <div class="acts"><b data-act="copy">复制</b></div></div>`;
+        <div class="acts">${acts}</div></div>`;
     bindTools(el);
     return el;
   }
@@ -362,15 +401,18 @@
       return;
     }
     $('sessions').innerHTML = list.map(s => `
-      <div class="sitem${s.id === sessionId ? ' on' : ''}" data-id="${s.id}" data-title="${esc(s.title || '新对话')}">
-        <b title="${esc(s.title || '新对话')}">${esc(s.title || '新对话')}</b>
+      <div class="sitem${s.id === sessionId ? ' on' : ''}" data-id="${s.id}" data-pin="${s.pinned ? 1 : 0}"
+           data-title="${esc(s.title || '新对话')}">
+        <b title="${esc(s.title || '新对话')}">${s.pinned ? '★ ' : ''}${esc(s.title || '新对话')}</b>
         <span>${s.msgs} 条 · ${esc((s.updated_at || '').slice(5, 16))}</span>
-        <div class="ops"><i class="rn" data-op="rename" title="改名">✎</i><i data-op="del" title="删除">✕</i></div>
+        <div class="ops"><i class="rn" data-op="pin" title="置顶">${s.pinned ? '★' : '☆'}</i>
+          <i class="rn" data-op="rename" title="改名">✎</i><i data-op="del" title="删除">✕</i></div>
       </div>`).join('');
     $('sessions').querySelectorAll('.sitem[data-id]').forEach(el => {
       const id = Number(el.dataset.id);
       el.addEventListener('click', (ev) => {
         const op = ev.target.dataset && ev.target.dataset.op;
+        if (op === 'pin') { ev.stopPropagation(); pinSession(id, el.dataset.pin !== '1'); return; }
         if (op === 'rename') { ev.stopPropagation(); renameSession(id, el.dataset.title); return; }
         if (op === 'del') { ev.stopPropagation(); deleteSession(id, el.dataset.title); return; }
         openSession(id); document.body.classList.remove('drawer');
@@ -383,6 +425,10 @@
       const d = await api('/api/ai/sessions?limit=40' + (kw ? '&q=' + encodeURIComponent(kw) : ''));
       renderSessions(d.sessions || []);
     } catch (_) { /* 引擎离线 */ }
+  }
+  async function pinSession(id, on) {
+    try { await api('/api/ai/sessions/' + id + '/pin', { pinned: on }, 'PATCH'); await refreshSessions(); }
+    catch (e) { alert('置顶失败：' + e.message); }
   }
   async function renameSession(id, old) {
     const t = prompt('会话标题', old || '');
@@ -404,7 +450,7 @@
     const d = await api('/api/ai/sessions/' + id);
     stream.innerHTML = '<div class="wrap" id="wrap"></div>';
     const wrap = $('wrap');
-    for (const m of d.messages || []) wrap.appendChild(msgEl(m.role, m.content, m.meta));
+    for (const m of d.messages || []) wrap.appendChild(msgEl(m.role, m.content, m.meta, m.id, m.feedback));
     const users = (d.messages || []).filter(m => m.role === 'user');
     lastUserText = users.length ? users[users.length - 1].content : '';
     markLast(); toBottom(true);
@@ -442,15 +488,20 @@
   /* ---------- 一轮流式 ---------- */
   async function send(textArg, opts) {
     const o = opts || {};
-    const text = (textArg != null ? textArg : $('input').value).trim();
+    let text = (textArg != null ? textArg : $('input').value).trim();
     if (!text && !o.regen) return;
     if (!o.regen && !sessionId) { const s = await api('/api/ai/sessions', {}); sessionId = s.id; localStorage.setItem(SID_KEY, String(s.id)); }
     if (!o.regen) {
       if (stream.querySelector('.hero')) stream.innerHTML = '<div class="wrap" id="wrap"></div>';
       const wrap = $('wrap') || stream;
-      wrap.appendChild(msgEl('user', text));
+      const atts = takeAttachments();
+      const full = atts.length
+        ? text + '\n\n附件：\n' + atts.map(a => `- ${a.name} → ${a.path}`).join('\n')
+        : text;
+      wrap.appendChild(msgEl('user', full));
       $('input').value = ''; autoGrow();
       lastUserText = text;
+      text = full;
     }
     await streamTurn({ text: o.regen ? '' : text, deep: $('deep').checked,
                        ...(o.regen ? { regen: true } : {}), ...(o.confirm ? { confirm: true } : {}) },
@@ -467,7 +518,9 @@
       <div class="md"><p class="ph" style="color:var(--muted)">正在规划…</p></div>
       <div class="tools"></div>
       <div class="meta"></div>
-      <div class="acts"><b data-act="copy">复制</b><b data-act="regen">重新生成</b></div></div>`;
+      <div class="acts"><b data-act="copy">复制</b>
+        <b data-act="up" title="答得好">👍</b><b data-act="down" class="down" title="答得不好">👎</b>
+        <b data-act="regen">重新生成</b></div></div>`;
     wrap.appendChild(el);
     const mdEl = el.querySelector('.md'), toolsEl = el.querySelector('.tools'), metaEl = el.querySelector('.meta');
     let raw = '', got = false, needScroll = true;
@@ -539,6 +592,7 @@
             metaEl.textContent = (m.model ? m.model + ' · ' : '') + (m.elapsed_ms ?? 0) + ' ms'
               + (m.degraded ? ' · 模型未加载，已降级为工具摘要' : '');
             el.dataset.text = reply.content || raw;
+            if (reply.id) el.dataset.mid = String(reply.id);
             if ((m.tools || []).length && !got) {
               toolsEl.innerHTML = m.tools.map(toolHtml).join('');
               bindTools(toolsEl);
@@ -592,6 +646,47 @@
     }));
   }
 
+  /* ---------- 附件 ---------- */
+  let pending = [];            // [{name, path, size}]
+  function renderFiles() {
+    $('files').innerHTML = pending.map((f, i) =>
+      `<div class="fchip"><span title="${esc(f.path)}">${esc(f.name)}</span>
+        <i data-i="${i}" title="移除">✕</i></div>`).join('');
+    $('files').querySelectorAll('i').forEach(el => el.addEventListener('click', () => {
+      pending.splice(Number(el.dataset.i), 1); renderFiles();
+    }));
+  }
+  function takeAttachments() { const a = pending.slice(); pending = []; renderFiles(); return a; }
+  async function uploadFiles(list) {
+    for (const f of list) {
+      const fd = new FormData();
+      fd.append('session_id', String(sessionId || 0));
+      fd.append('file', f, f.name);
+      try {
+        const r = await fetch('/api/ai/upload', { method: 'POST', headers: { Authorization: 'Bearer ' + token() }, body: fd });
+        if (!r.ok) throw new Error('HTTP ' + r.status + (r.status === 413 ? '（超过 10 MB）' : ''));
+        const d = await r.json();
+        pending.push({ name: d.name, path: d.path, size: d.size });
+        renderFiles();
+      } catch (e) { alert('上传失败：' + f.name + ' · ' + e.message); }
+    }
+  }
+  $('attach').addEventListener('click', () => $('file').click());
+  $('file').addEventListener('change', async (e) => {
+    const list = [...e.target.files]; e.target.value = '';
+    await uploadFiles(list);
+  });
+  // 拖进来 / 粘进来
+  document.addEventListener('dragover', (e) => { e.preventDefault(); });
+  document.addEventListener('drop', async (e) => {
+    if (!e.dataTransfer || !e.dataTransfer.files.length) return;
+    e.preventDefault(); await uploadFiles([...e.dataTransfer.files]);
+  });
+  document.addEventListener('paste', async (e) => {
+    const files = [...(e.clipboardData?.files || [])];
+    if (files.length) { e.preventDefault(); await uploadFiles(files); }
+  });
+
   /* ---------- 输入区 ---------- */
   function autoGrow() {
     const t = $('input');
@@ -622,6 +717,37 @@
     const act = e.target.dataset && e.target.dataset.act;
     if (!act) return;
     const msg = e.target.closest('.msg');
+    if (act === 'up' || act === 'down') {
+      const mid = msg.dataset.mid;
+      if (!mid) return;
+      const want = act === 'up' ? 1 : -1;
+      const upBtn = msg.querySelector('[data-act="up"]'), dnBtn = msg.querySelector('[data-act="down"]');
+      const now = upBtn.classList.contains('on') ? 1 : dnBtn.classList.contains('on') ? -1 : 0;
+      const score = now === want ? 0 : want;
+      try {
+        await api('/api/ai/messages/' + mid + '/feedback', { score });
+        upBtn.classList.toggle('on', score === 1);
+        dnBtn.classList.toggle('on', score === -1);
+      } catch (e) { alert('反馈没存上：' + e.message); }
+      return;
+    }
+    if (act === 'edit') {
+      if (document.body.classList.contains('busy')) return;
+      const mid = Number(msg.dataset.mid || 0);
+      const bubble = msg.querySelector('.bubble');
+      const old = msg.dataset.text || '';
+      bubble.innerHTML = `<div class="editbox"><textarea></textarea>
+        <div class="er"><button class="primary sm">保存并重发</button><button class="ghost sm">取消</button></div></div>`;
+      const ta = bubble.querySelector('textarea'); ta.value = old; ta.focus();
+      bubble.querySelector('.ghost.sm').addEventListener('click', () => openSession(sessionId));
+      bubble.querySelector('.primary.sm').addEventListener('click', async () => {
+        const next = ta.value.trim();
+        if (!next) return;
+        if (mid) await api('/api/ai/sessions/' + sessionId + '/truncate', { after_id: mid - 1 });
+        openSession(sessionId).then(() => send(next));
+      });
+      return;
+    }
     if (act === 'copy') {
       await copyText(msg.dataset.text || '');
       e.target.textContent = '已复制';
@@ -649,7 +775,8 @@
 
   // 调试钩子：无头截图与自检用，不用猜选择器
   window.__ai = {
-    md, send, newSession, openSession, state: () => ({ sessionId, busy: document.body.classList.contains('busy'),
+    md, send, newSession, openSession, attach: uploadFiles, files: () => pending.slice(),
+    state: () => ({ sessionId, busy: document.body.classList.contains('busy'),
       msgs: stream.querySelectorAll('.msg').length, lastUserText })
   };
 

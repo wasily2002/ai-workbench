@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
 
 from app import ai_copilot, ai_local
@@ -50,6 +50,46 @@ def rename_session(sid: int, body: dict):
         raise HTTPException(400, "title_required")
     except KeyError:
         raise HTTPException(404, "session_not_found")
+
+
+@router.patch("/sessions/{sid}/pin")
+def pin_session(sid: int, body: dict | None = None):
+    """置顶：常看的那条会话不该被新对话挤下去。"""
+    try:
+        return ai_copilot.pin_session(sid, bool((body or {}).get("pinned", True)))
+    except KeyError:
+        raise HTTPException(404, "session_not_found")
+
+
+@router.post("/sessions/{sid}/truncate")
+def truncate_session(sid: int, body: dict):
+    """编辑某句提问后重发：把这条之后的内容删掉。"""
+    mid = int((body or {}).get("after_id") or 0)
+    if mid <= 0:
+        raise HTTPException(400, "after_id_required")
+    _require_session(sid)
+    return ai_copilot.truncate_after(sid, mid)
+
+
+@router.post("/messages/{mid}/feedback")
+def message_feedback(mid: int, body: dict):
+    """👍 / 👎 / 取消（1 / -1 / 0）。答得好不好要能回流，不能只靠缺口清单。"""
+    try:
+        return ai_copilot.set_feedback(mid, int((body or {}).get("score", 0)))
+    except ValueError:
+        raise HTTPException(400, "bad_score")
+    except KeyError:
+        raise HTTPException(404, "message_not_found")
+
+
+@router.post("/upload")
+async def upload(session_id: int = Form(0), file: UploadFile = File(...)):
+    """附件：存到 ~/.ai-workbench/ai_uploads/<会话>/，回路径，副驾用 file.read 就能读。"""
+    data = await file.read()
+    try:
+        return ai_copilot.save_upload(session_id, file.filename or "file", data)
+    except ValueError as e:
+        raise HTTPException(413 if str(e) == "too_large" else 400, str(e))
 
 
 @router.delete("/sessions/{sid}")

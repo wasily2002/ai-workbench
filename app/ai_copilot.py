@@ -20,6 +20,7 @@ import os
 import re
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 from app import ai_local
 from app.db import get_conn
@@ -384,6 +385,7 @@ def plan_any(message: str) -> tuple[list[dict], str]:
 
     进化层失败（表不存在、样本坏掉）必须退回规则，不能让副驾整体不可用。
     """
+    attached = _attachment_calls(message)
     try:
         from app import evolve
         if evolve.embed_ready() and evolve.has_vectors():   # R29/R30：向量索引可用时走（已标定的）混合路由
@@ -393,9 +395,29 @@ def plan_any(message: str) -> tuple[list[dict], str]:
                 r = evolve.plan_hybrid(message)
         else:
             r = evolve.plan_evolved(message)
-        return r["calls"], r["source"]
+        calls = r["calls"]
+        # R38：话里带着刚上传的附件路径，就先把它读出来——不然模型只能对着路径瞎猜。
+        # 同时丢掉 files.search：拿一长串路径去检索只会检索出噪声。
+        if attached:
+            calls = attached + [c for c in calls if c.get("tool") not in ("file.read", "files.search")]
+        return calls, r["source"]
     except Exception:
-        return plan(message), "rules"
+        return attached + plan(message), "rules"
+
+
+_ATTACH_RE = re.compile(r"[A-Za-z]:\\[^\n，。；]*(?:ai_uploads)[^\n，。；]*?\.\w{1,6}")
+
+
+def _attachment_calls(message: str) -> list[dict]:
+    """从「附件：xxx → D:\\...\\ai_uploads\\...\\a.md」里挑出可读的文件。"""
+    out, seen = [], set()
+    for m in _ATTACH_RE.finditer(message or ""):
+        path = m.group(0).strip().strip("`'\"")
+        if path in seen:
+            continue
+        seen.add(path)
+        out.append({"tool": "file.read", "args": {"path": path}})
+    return out[:3]
 
 
 SYSTEM = ("你是「AI 工作台」里的助手，说话简短、只讲事实。"
@@ -437,8 +459,11 @@ def _template_answer(message: str, tools: list[dict]) -> str:
                 "列星体（「有哪些世界」）、经纬换算（「定位 22.5431 114.0579」）、"
                 "算力账本（「算力积分」）、发布任务单（「发布一块高程瓦片 0 0」）。"
                 "打开「深度思考」我会调本机 qwen2.5-1.5b 用自己的话总结。")
-    parts = [t["text"] for t in tools if t.get("text")]
-    return " ".join(parts)
+    parts = [(t.get("text") or "").strip() for t in tools if t.get("text")]
+    if len(parts) == 1:
+        return parts[0]
+    # 多步：一行一步，前面挂技能名。拼成一长串读起来像机器吐的错误日志
+    return "\n".join(f"- **{t['tool']}**：{(t.get('text') or '').strip()}" for t in tools if t.get("text"))
 
 
 def _deep_answer(message: str, tools: list[dict], history: list[dict]) -> tuple[str, dict]:
@@ -581,7 +606,7 @@ def list_sessions(limit: int = 30) -> list[dict]:
     with get_conn() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT s.*, (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id=s.id) AS msgs "
-            "FROM ai_sessions s ORDER BY s.updated_at DESC, s.id DESC LIMIT ?", (limit,)).fetchall()]
+            "FROM ai_sessions s ORDER BY s.pinned DESC, s.updated_at DESC, s.id DESC LIMIT ?", (limit,)).fetchall()]
 
 
 def drop_last_assistant(session_id: int) -> int:
@@ -594,6 +619,58 @@ def drop_last_assistant(session_id: int) -> int:
         conn.execute("DELETE FROM ai_messages WHERE id=?", (row["id"],))
         conn.commit()
     return row["id"]
+
+
+def pin_session(session_id: int, pinned: bool = True) -> dict:
+    with get_conn() as conn:
+        cur = conn.execute("UPDATE ai_sessions SET pinned=? WHERE id=?", (1 if pinned else 0, session_id))
+        if not cur.rowcount:
+            raise KeyError("session_not_found")
+        conn.commit()
+    return {"ok": True, "id": session_id, "pinned": bool(pinned)}
+
+
+def set_feedback(message_id: int, score: int) -> dict:
+    """点赞 / 点踩 / 取消。存在消息上，不进 meta——进化层要能一条 SQL 取到。"""
+    if score not in (-1, 0, 1):
+        raise ValueError("bad_score")
+    with get_conn() as conn:
+        cur = conn.execute("UPDATE ai_messages SET feedback=? WHERE id=? AND role='assistant'",
+                           (score, message_id))
+        if not cur.rowcount:
+            raise KeyError("message_not_found")
+        conn.commit()
+    return {"ok": True, "id": message_id, "feedback": score}
+
+
+def truncate_after(session_id: int, message_id: int) -> dict:
+    """改完一句话重发：把它之后的消息全删掉（含自己重问的那条由前端再造）。"""
+    with get_conn() as conn:
+        n = conn.execute("SELECT COUNT(*) AS c FROM ai_messages WHERE session_id=? AND id>?",
+                         (session_id, message_id)).fetchone()["c"]
+        conn.execute("DELETE FROM ai_messages WHERE session_id=? AND id>?", (session_id, message_id))
+        conn.execute("UPDATE ai_sessions SET updated_at=datetime('now') WHERE id=?", (session_id,))
+        conn.commit()
+    return {"ok": True, "deleted": n}
+
+
+UPLOAD_DIR = Path(os.path.expanduser("~/.ai-workbench/ai_uploads"))
+MAX_UPLOAD = 10 * 1024 * 1024
+
+
+def save_upload(session_id: int, filename: str, data: bytes) -> dict:
+    """把附件落盘，路径回给页面；之后副驾用 file.read 就能读它（脚本/图纸说明/表格导出）。"""
+    name = os.path.basename((filename or "file").replace("\\", "/")).strip() or "file"
+    if len(data) > MAX_UPLOAD:
+        raise ValueError("too_large")
+    if not data:
+        raise ValueError("empty")
+    d = UPLOAD_DIR / (str(session_id) if session_id else "0")
+    d.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    target = d / f"{stamp}_{name}"
+    target.write_bytes(data)
+    return {"name": name, "path": str(target), "size": len(data)}
 
 
 def rename_session(session_id: int, title: str) -> dict:
@@ -634,7 +711,7 @@ def search_sessions(q: str = "", limit: int = 30) -> list[dict]:
             "SELECT s.*, (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id=s.id) AS msgs "
             "FROM ai_sessions s WHERE s.title LIKE ? OR EXISTS ("
             "  SELECT 1 FROM ai_messages m2 WHERE m2.session_id=s.id AND m2.content LIKE ?) "
-            "ORDER BY s.updated_at DESC, s.id DESC LIMIT ?", (like, like, limit)).fetchall()
+            "ORDER BY s.pinned DESC, s.updated_at DESC, s.id DESC LIMIT ?", (like, like, limit)).fetchall()
         return [dict(r) for r in rows]
 
 
@@ -656,7 +733,9 @@ def add_user_message(session_id: int, text: str) -> dict:
                            (session_id, text)).lastrowid
         row = conn.execute("SELECT title FROM ai_sessions WHERE id=?", (session_id,)).fetchone()
         if row and (row["title"] in ("", "新对话")):
-            conn.execute("UPDATE ai_sessions SET title=? WHERE id=?", (text[:24], session_id))
+            # 标题只取第一行、并且不要附件清单——侧栏里「看看这个附件 附件： -r38-...」没法看
+            head = (text.split("\n\n附件：")[0].strip().splitlines() or [""])[0]
+            conn.execute("UPDATE ai_sessions SET title=? WHERE id=?", (head[:24] or "新对话", session_id))
         conn.execute("UPDATE ai_sessions SET updated_at=datetime('now') WHERE id=?", (session_id,))
         conn.commit()
     return {"role": "user", "id": mid, "content": text}

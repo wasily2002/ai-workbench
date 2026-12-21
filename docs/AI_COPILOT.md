@@ -190,3 +190,38 @@ R24 有了流式和确认条，但对话本身还停留在"一张纸"：答案�
 ### 10.4 仍然缺（下一轮的口径）
 
 附件/图片输入、消息编辑后重发、多模型切换（现在只有本机 GGUF + 降级）、答案点赞/点踩回流训练样本、会话分组与置顶、长会话滚动虚拟化、流式过程中的 markdown 代码块逐字高亮。
+
+## 11. R38：附件、改问重发、点赞点踩、置顶
+
+上一轮把"看起来像对话产品"补齐了，这一轮补的是"用久了以后才知道缺"的四件事。
+
+### 11.1 附件真的能读
+
+- `POST /api/ai/upload`（multipart，`session_id` + `file`）→ `~/.ai-workbench/ai_uploads/<会话>/<时间>_<原名>`，返回 `{name, path, size}`；单文件上限 10 MB（413），空文件 400。
+- 页面：`📎` 选择、拖进窗口、直接粘贴都行；待发附件显示成芯片，可逐个移除；发送时正文后面追加 `附件：- 名字 → 路径`。
+- **副驾会自动读**：`plan_any` 先用 `_attachment_calls()` 从消息里揪出 `ai_uploads` 路径，把 `file.read` 插到计划最前面，并丢掉 `files.search`（拿一长串路径去全文检索只会出噪声）。实测 `file.read ok · 17 ms`。
+- `fs_edit.roots()` 把 `~/.ai-workbench/ai_uploads` 也算一个授权根，否则副驾只会回"不在授权根内"。
+- 用户气泡里附件渲染成芯片，路径不占正文；会话标题只取第一行、并剥掉附件清单（否则侧栏全是"看看这个附件 附件： -r38-…"）。
+
+### 11.2 改一句话重发
+
+用户消息 hover 出「编辑」→ 原地变 textarea →「保存并重发」：先 `POST /sessions/{sid}/truncate {after_id: mid-1}` 把这条及之后全删，再按新内容重跑。半截历史不会留下，也不会多出一条重复提问。
+
+### 11.3 点赞 / 点踩
+
+助手消息 hover 出 👍 👎，落到 `ai_messages.feedback`（迁移 080：`1 / -1 / 0`，再点一次取消）。存字段不存 meta —— 进化层要能一条 SQL 取到"哪些答得不好"，才能变成训练信号。用户消息不接受反馈（404）。
+
+### 11.4 置顶
+
+侧栏 hover `☆` → 置顶，列表按 `pinned DESC, updated_at DESC` 排；常看的那条不会被新对话挤下去。
+
+### 11.5 验收
+
+- `tests/test_ai_chat_r38.py` 7 例：置顶排到最前 / 取消置顶 / 不存在 404；反馈 1/-1/0 生效、非法分值 400、用户消息 404；`truncate` 清掉该轮之后 4 条、`after_id=0` 400；`save_upload` 落盘内容一致、按会话分目录、超限与空文件报错；带附件时计划里 `file.read` 在最前且没有 `files.search`；`~/.ai-workbench/ai_uploads` 能被 `fs_edit` 解析并读出内容（Windows 上 `expanduser` 认 `USERPROFILE`，用例里两个都设）；页面能力断言（`attach / uploadFiles / pin / up / down / edit / truncate / userHtml / takeAttachments`）。
+- 全量 **342 passed**（R37 335 → +7）。
+- 无头实测：上传 `r38-brief.md` → 芯片 1 个 → 发送后芯片清空、正文带路径；副驾 `file.read ok`；👍 落库（`feedback=1`）；会话出现 `★`。
+- 截图：`docs/screenshots/r38-copilot-attach-feedback.png`（附件芯片 + 工具卡 + ★ 置顶）。
+
+### 11.6 仍然缺
+
+图片/PDF 的视觉理解（现在只当文件读文本）、附件大小与清理策略、点赞数据真正喂给微调（现在只落库）、多模型切换、会话分组标签、超长会话虚拟滚动。
