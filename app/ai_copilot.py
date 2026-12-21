@@ -174,6 +174,27 @@ def s_now(args: dict):
                                 ("时区", now.tzname() or "local")])}
 
 
+@skill("arm.pick", "让六轴臂把物块从一个点搬到另一个点（厘米级，会判抓没抓住）", "start[3], goal[3]", "✋")
+def s_arm_pick(args: dict):
+    from app import micro
+    s = args.get("start") or []
+    g = args.get("goal") or []
+    if len(s) != 3 or len(g) != 3:
+        return {"text": "给我六个坐标：起点 x y z 和终点 x y z（米，例如 0.35 0 0.02 → 0.15 0.25 0.02）。",
+                "card": None}
+    plan = micro.plan_pick([float(v) for v in s], [float(v) for v in g])
+    if not plan["ok"]:
+        return {"text": f"抓放失败：{plan['reason']}", "card": _kv("抓放", [
+            ("结果", "失败"), ("原因", plan["reason"]),
+            ("走到", f"{len(plan.get('steps', []))}/5 段")])}
+    return {"text": (f"抓住并搬到目标：末端最大误差 {plan['max_err_mm']} mm"
+                     f"（阈值 {micro.ERR_TOL_MM} mm），5 段动作全部到位。"),
+            "card": _kv("抓放", [
+                ("结果", "成功"), ("末端误差", f"{plan['max_err_mm']} mm"),
+                ("段数", len(plan["steps"])), ("起点", " / ".join(f"{v:.2f}" for v in s)),
+                ("终点", " / ".join(f"{v:.2f}" for v in g))])}
+
+
 @skill("room.list", "看室内场景（楼）和房间（中观）", "", "⌂")
 def s_room_list(args: dict):
     import json as _json
@@ -243,6 +264,11 @@ def plan(message: str) -> list[dict]:
         if len(nums) >= 2:
             args["cx"], args["cz"] = nums[0], nums[1]
         calls.append({"tool": "compute.publish", "args": args})
+        return calls
+
+    # 微观：抓放（数字顺序 = 起点 xyz + 终点 xyz）
+    if any(k in m for k in ("搬", "抓", "夹取", "拿过去", "摞起来")) and len(nums) >= 6:
+        calls.append({"tool": "arm.pick", "args": {"start": nums[0:3], "goal": nums[3:6]}})
         return calls
 
     # 室内（中观）：导航优先于"列房间"，否则"带我去哪间房"会被"房间"抢走

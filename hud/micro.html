@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI 工作台 · 微观（厘米级抓放）</title>
+<style>
+  :root{--bg:#060b14;--panel:#0b1524;--line:#1b2b45;--line2:#22374f;--text:#e6eefb;
+        --muted:#8ba0bd;--accent:#2f6bff}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;font-size:13px}
+  header{height:48px;display:flex;align-items:center;gap:12px;padding:0 16px;
+    border-bottom:1px solid var(--line);background:#070e19}
+  header b{font-size:14px;letter-spacing:.5px}
+  .badge{font-size:11px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:3px 9px}
+  nav{margin-left:auto;display:flex;gap:14px;font-size:12px}
+  nav a{color:var(--muted);text-decoration:none}
+  nav a.on{color:#fff;border-bottom:2px solid var(--accent);padding-bottom:2px}
+  main{display:flex;height:calc(100% - 48px)}
+  aside{width:280px;border-right:1px solid var(--line);background:var(--panel);padding:14px;overflow:auto}
+  .row{display:flex;gap:8px;margin-bottom:8px}
+  .row label{flex:1;color:var(--muted);font-size:11px}
+  .row input{width:100%;margin-top:3px;padding:5px 7px;border-radius:7px;border:1px solid var(--line2);
+    background:#081020;color:var(--text);font-size:12px}
+  button{background:#0f1d31;color:var(--text);border:1px solid var(--line2);border-radius:8px;
+    padding:6px 10px;font-size:12px;cursor:pointer;font-family:inherit}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.wide{width:100%;margin-top:4px}
+  h4{margin:16px 0 6px;font-size:11px;color:var(--muted);font-weight:500;letter-spacing:.6px}
+  table{width:100%;border-collapse:collapse;font-size:11.5px}
+  td{padding:4px 2px;border-bottom:1px solid var(--line);color:#c7d7ee}
+  td:first-child{color:var(--muted)}
+  td.r{text-align:right;font-variant-numeric:tabular-nums}
+  .stage{flex:1;position:relative;background:#050a12}
+  canvas{display:block;width:100%;height:100%}
+  .hud{position:absolute;left:16px;bottom:16px;font-size:12px;color:var(--muted);line-height:1.75;
+    background:rgba(6,11,20,.88);border:1px solid var(--line);border-radius:9px;padding:9px 12px}
+  .hud b{color:#e6eefb}
+  .ok{color:#7ee2b8}.bad{color:#ffb4b4}.warn{color:#ffd166}
+</style>
+</head>
+<body>
+<header>
+  <b>AI 工作台 · 微观</b>
+  <span class="badge" id="armBadge">臂 · 6 轴</span>
+  <span class="badge" id="tolBadge">抓取阈值 5 mm</span>
+  <nav>
+    <a href="/hud/index.html">驾驶舱</a>
+    <a href="/hud/universe3d.html">星图 3D</a>
+    <a href="/hud/indoor.html">室内</a>
+    <a href="/hud/copilot.html">副驾</a>
+    <a href="/hud/micro.html" class="on">微观</a>
+  </nav>
+</header>
+
+<main>
+  <aside>
+    <div class="row"><label>起点 x<input id="sx" value="0.35"></label>
+      <label>y<input id="sy" value="0"></label><label>z<input id="sz" value="0.02"></label></div>
+    <div class="row"><label>终点 x<input id="gx" value="0.15"></label>
+      <label>y<input id="gy" value="0.25"></label><label>z<input id="gz" value="0.02"></label></div>
+    <button class="primary wide" id="run">规划抓放（接近→抓→抬→过→放）</button>
+    <button class="wide" id="obstacle">加/去一个障碍（挡住终点上方）</button>
+
+    <h4>结果</h4>
+    <table id="result"><tr><td>还没有跑</td><td></td></tr></table>
+
+    <h4>关节（度）</h4>
+    <table id="joints"></table>
+
+    <h4>说明</h4>
+    <div style="color:var(--muted);font-size:11.5px;line-height:1.75">
+      末端误差 &gt; 5 mm 判「抓空」，够不着就直说不可达，不拿偏几厘米的姿态去抓。<br>
+      撞桌面（z&lt;0）或撞障碍一律驳回，并保留已经走通的前几段。
+    </div>
+  </aside>
+
+  <section class="stage">
+    <canvas id="cv"></canvas>
+    <div class="hud" id="hud">左侧点「规划抓放」。</div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const q = new URLSearchParams(location.search);
+  if (q.get('token')) localStorage.setItem('wb_token', q.get('token'));
+  const token = () => localStorage.getItem('wb_token') || '';
+  const api = async (path, body) => {
+    const h = {};
+    if (body) h['Content-Type'] = 'application/json';
+    if (token()) h['Authorization'] = 'Bearer ' + token();
+    const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: h,
+                                  body: body ? JSON.stringify(body) : undefined });
+    if (!r.ok) throw new Error(path + ' ' + r.status);
+    return r.json();
+  };
+  const esc = (s) => String(s ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+  const cv = $('cv'), ctx = cv.getContext('2d');
+  let plan = null, boxes = [], jointCache = null;
+
+  // 等距投影：世界 (x,y,z) → 屏幕。z 向上，视线从西南上方看。
+  function proj(p) {
+    const s = 320, cx = cv.width * 0.5, cy = cv.height * 0.62;
+    const sx = cx + (p[0] - p[1]) * s * 0.87;
+    const sy = cy + ((p[0] + p[1]) * 0.5 - p[2] * 1.6) * s * 0.6;
+    return [sx, sy];
+  }
+
+  function resize() {
+    const r = cv.getBoundingClientRect();
+    cv.width = Math.round(r.width); cv.height = Math.round(r.height);
+    draw();
+  }
+
+  function draw() {
+    ctx.fillStyle = '#050a12'; ctx.fillRect(0, 0, cv.width, cv.height);
+    // 桌面网格 1 m × 1 m
+    ctx.strokeStyle = 'rgba(70,100,140,.35)'; ctx.lineWidth = 1;
+    for (let i = -6; i <= 6; i++) {
+      const a = proj([i * 0.25, -1.0, 0]), b = proj([i * 0.25, 1.0, 0]);
+      ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke();
+      const c = proj([-1.0, i * 0.25, 0]), d = proj([1.0, i * 0.25, 0]);
+      ctx.beginPath(); ctx.moveTo(...c); ctx.lineTo(...d); ctx.stroke();
+    }
+    // 障碍
+    ctx.strokeStyle = 'rgba(255,209,102,.8)';
+    boxes.forEach(bx => {
+      const [[x0, y0, z0], [x1, y1, z1]] = bx;
+      const pts = [[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]];
+      ctx.beginPath();
+      pts.forEach((p, i) => { const s = proj(p); i ? ctx.lineTo(...s) : ctx.moveTo(...s); });
+      ctx.closePath(); ctx.stroke();
+      const base = proj([x0, y0, 0]), top = proj([x0, y0, z1]);
+      ctx.beginPath(); ctx.moveTo(...base); ctx.lineTo(...top); ctx.stroke();
+    });
+    // 物块与目标
+    if (plan) {
+      const o = plan.object;
+      ctx.fillStyle = 'rgba(126,226,184,.9)';
+      let s = proj(o.from); ctx.fillRect(s[0] - 4, s[1] - 4, 8, 8);
+      ctx.fillStyle = 'rgba(255,209,102,.9)';
+      s = proj(o.to); ctx.fillRect(s[0] - 5, s[1] - 5, 10, 10);
+    }
+    // 臂：用最后一个姿态 + 五段末端轨迹
+    drawTipPath();
+    const q = jointCache || [0, 20, -35, 0, -90, 0];
+    drawArm(q);
+  }
+
+  function drawArm(q) {
+    // 与后端 fk 完全同一套：Rz(θ1) → Ry(θ2)·Tx(L1) → Ry(θ3)·Tx(L2) → Ry(θ4)·Tx(L3) → 腕点竖直向下 0.18
+    const B = 0.35, L1 = 0.40, L2 = 0.35, L3 = 0.12, TOOL = 0.18;
+    const d2r = (d) => d * Math.PI / 180;
+    const mul = (A, Bm) => {
+      const C = new Array(16).fill(0);
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++)
+        for (let k = 0; k < 4; k++) C[i * 4 + j] += A[i * 4 + k] * Bm[k * 4 + j];
+      return C;
+    };
+    const I = () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const Tz = (d) => { const m = I(); m[11] = d; return m; };
+    const Tx = (d) => { const m = I(); m[3] = d; return m; };
+    const Ry = (deg) => { const t = d2r(deg), c = Math.cos(t), s = Math.sin(t);
+      return [c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, 0, 0, 0, 1]; };
+    const Rz = (deg) => { const t = d2r(deg), c = Math.cos(t), s = Math.sin(t);
+      return [c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; };
+    const pos = (m) => [m[3], m[7], m[11]];
+    let T = I();
+    const pts = [pos(T)];
+    T = mul(T, Tz(B)); pts.push(pos(T));
+    T = mul(T, Rz(q[0])); pts.push(pos(T));
+    T = mul(T, Ry(q[1])); T = mul(T, Tx(L1)); pts.push(pos(T));
+    T = mul(T, Ry(q[2])); T = mul(T, Tx(L2)); pts.push(pos(T));
+    T = mul(T, Ry(q[3])); T = mul(T, Tx(L3)); pts.push(pos(T));
+    const w = pos(T);
+    pts.push([w[0], w[1], w[2] - TOOL]);
+    ctx.lineWidth = 5; ctx.lineCap = 'round';
+    for (let i = 0; i < pts.length - 1; i++) {
+      ctx.strokeStyle = i < 2 ? '#3b567c' : '#2f6bff';
+      ctx.beginPath(); ctx.moveTo(...proj(pts[i])); ctx.lineTo(...proj(pts[i + 1])); ctx.stroke();
+    }
+    ctx.fillStyle = '#9ec1ff';
+    pts.forEach(p => { const s = proj(p); ctx.beginPath(); ctx.arc(s[0], s[1], 3, 0, 7); ctx.fill(); });
+    const t = proj(pts[pts.length - 1]);
+    window.__microTip = pts[pts.length - 1];     // 供自检：应与后端返回的 tip 一致
+    ctx.strokeStyle = '#7ee2b8'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(t[0] - 7, t[1]); ctx.lineTo(t[0] + 7, t[1]); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(t[0], t[1] - 4); ctx.lineTo(t[0], t[1] + 4); ctx.stroke();
+  }
+
+  // 五个姿态的末端轨迹（接近→抓→抬→过→放），让"走位"可见
+  function drawTipPath() {
+    if (!plan || !plan.steps) return;
+    ctx.strokeStyle = 'rgba(158,193,255,.7)'; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    plan.steps.forEach((s, i) => {
+      const p = proj(s.tip || s.target);
+      i ? ctx.lineTo(...p) : ctx.moveTo(...p);
+    });
+    ctx.stroke();
+    plan.steps.forEach((s, i) => {
+      const p = proj(s.tip || s.target);
+      ctx.fillStyle = i === 1 ? '#ffd166' : 'rgba(158,193,255,.8)';
+      ctx.beginPath(); ctx.arc(p[0], p[1], i === 1 ? 3.5 : 2.2, 0, 7); ctx.fill();
+    });
+  }
+
+  function setResult(p) {
+    const rows = [['结果', p.ok ? '<span class="ok">抓住并搬到位</span>' : '<span class="bad">失败</span>'],
+      ['末端最大误差', (p.max_err_mm ?? '—') + ' mm'],
+      ['原因', p.reason || '—'],
+      ['已走段数', (p.steps || []).length + ' / 5'],
+      ['摘要', (p.plan_digest || '').slice(0, 12) + '…']];
+    $('result').innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td class="r">${v}</td></tr>`).join('');
+    const last = (p.steps || [])[p.steps.length - 1];
+    jointCache = last ? last.joints : null;
+    $('joints').innerHTML = (jointCache || [0, 20, -35, 0, -90, 0]).map((v, i) =>
+      `<tr><td>θ${i + 1}</td><td class="r">${v.toFixed(1)}°</td></tr>`).join('');
+  }
+
+  function setHud(p) {
+    if (!p) { $('hud').textContent = '左侧点「规划抓放」。'; return; }
+    $('hud').innerHTML = p.ok
+      ? `<b class="ok">成功</b> · 末端最大误差 ${p.max_err_mm} mm · ${p.steps.length} 段动作<br>
+         <span>${p.steps.map(s => s.name).join(' → ')}</span>`
+      : `<b class="bad">失败</b> · ${esc(p.reason)}<br>
+         <span>${(p.steps || []).map(s => s.name).join(' → ') || '（一步都没走成）'}</span>`;
+  }
+
+  async function run() {
+    const body = {
+      start: [Number($('sx').value), Number($('sy').value), Number($('sz').value)],
+      goal: [Number($('gx').value), Number($('gy').value), Number($('gz').value)],
+      boxes
+    };
+    try {
+      plan = await api('/api/micro/pick', body);
+      setResult(plan); setHud(plan); draw();
+    } catch (e) { $('hud').textContent = '调用失败：' + e.message; }
+  }
+
+  $('run').addEventListener('click', run);
+  $('obstacle').addEventListener('click', () => {
+    boxes = boxes.length ? [] : [[[0.10, 0.20, 0.0], [0.20, 0.30, 0.50]]];
+    plan = null; setHud(null); draw();
+    $('hud').textContent = boxes.length ? '已加障碍：终点上方 10 cm 处有 10×10×50 cm 的箱子，再点规划试试。'
+                                        : '障碍已移除。';
+  });
+  window.addEventListener('resize', resize);
+
+  (async () => {
+    try {
+      const a = await api('/api/micro/arm');
+      $('armBadge').textContent = `臂 · ${a.joints.length} 轴 · 可达 ${a.envelope.r_max_m} m`;
+      $('tolBadge').textContent = `抓取阈值 ${a.tol_mm} mm`;
+    } catch (_) {}
+    resize();
+    await run();
+  })();
+})();
+</script>
+</body>
+</html>
