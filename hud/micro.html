@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta charset="utf-8">
 <title>AI 工作台 · 微观（厘米级抓放）</title>
 <style>
@@ -24,6 +25,17 @@
   body{display:flex;flex-direction:column;overflow:hidden}
   main{display:flex;flex:1;min-height:0;overflow:hidden}
   aside{width:280px;border-right:1px solid var(--line);background:var(--panel);padding:14px;overflow:auto}
+  @media (max-width:860px){
+    main{flex-direction:column}
+    aside{width:100%;max-height:40vh;border-right:none;border-bottom:1px solid var(--line);padding:10px 12px}
+    .trail{overflow-x:auto;white-space:nowrap;padding:6px 12px}
+    .trail::-webkit-scrollbar{display:none}
+    .trail a{margin-left:8px;flex:0 0 auto}
+    header{padding:0 12px;gap:8px;overflow-x:auto}
+    header b{white-space:nowrap}
+    .stage{min-height:0}
+    .hud{left:8px;right:8px;bottom:8px;font-size:11px}
+  }
   .row{display:flex;gap:8px;margin-bottom:8px}
   .row label{flex:1;color:var(--muted);font-size:11px}
   .row input{width:100%;margin-top:3px;padding:5px 7px;border-radius:7px;border:1px solid var(--line2);

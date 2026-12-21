@@ -218,3 +218,7 @@ R43 补充：
 | POST | /api/micro/pick | 增 `bench_id`（404 `bench_not_found` / 400 `bad_bench_id`），任务表记 `bench_id` |
 R43 副驾：
 | （技能） | bench.pin | 「在房间5钉一张工位」→ 钉工位 + `/hud/micro.html?bench=` 深链；强意图走 `rules:strong` |
+
+R44 补充：`GET /api/indoor/scenes` 每行多了 `dist_m`/`bearing_text`/`in_view`（距世界锚点，
+`in_view = dist_m <= IN_VIEW_M`），返回体多 `in_view_m`（2 000 m）；无经纬的行三者均为 `null`。
+室内页侧栏「最近进过的楼」用它做换楼与「视野外」标记。

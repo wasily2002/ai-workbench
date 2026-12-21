@@ -16,6 +16,10 @@ from app.db import get_conn
 
 router = APIRouter(prefix="/api/indoor", tags=["indoor"])
 
+# 视野半径：星图里地表相机站定后能看清这一圈楼；更远的属于卫星城，
+# 走开了会被整组卸载。列表用它区分「还在眼前」与「已离开视野」。
+IN_VIEW_M = 2000.0
+
 
 def _load(sid: int) -> dict:
     with get_conn() as conn:
@@ -95,15 +99,35 @@ def from_world(body: dict | None = None):
 
 @router.get("/scenes")
 def list_scenes(limit: int = 20):
+    """最近进过的楼。带上「距锚点多远 / 还在不在视野内」——
+    卫星城的楼走远后会被星图卸载，室内场景仍在库里，列表必须把这件事说出来，
+    否则用户看到一排楼不知道哪些还在眼前。"""
     with get_conn() as conn:
         rows = [dict(r) for r in conn.execute(
             "SELECT id, name, seed, width_m, depth_m, floors, plan_digest, created_at, "
             "lat, lon, world_id, building_key, building_label, building_kind, source, anchor_name "
             "FROM indoor_scenes ORDER BY id DESC LIMIT ?", (limit,)).fetchall()]
+    anchors: dict[str, dict | None] = {}
     for r in rows:
-        if r.get("lat") is not None:
-            r["geo_text"] = geo.fmt_geo(r["lat"], r["lon"])
-    return {"scenes": rows}
+        if r.get("lat") is None:
+            r["geo_text"] = None
+            r["dist_m"] = None
+            r["in_view"] = None
+            continue
+        r["geo_text"] = geo.fmt_geo(r["lat"], r["lon"])
+        wid = r.get("world_id") or ""
+        if wid not in anchors:
+            anchors[wid] = bldg.world_anchor(wid or None)
+        a = anchors[wid]
+        if not a:
+            r["dist_m"] = None
+            r["in_view"] = None
+            continue
+        off = geo.geo_to_offset(a["lat"], a["lon"], r["lat"], r["lon"], a.get("radius_km"))
+        r["dist_m"] = off["dist_m"]
+        r["bearing_text"] = geo.fmt_bearing(off["bearing_deg"])
+        r["in_view"] = off["dist_m"] <= IN_VIEW_M
+    return {"scenes": rows, "in_view_m": IN_VIEW_M}
 
 
 @router.get("/scenes/{sid}")

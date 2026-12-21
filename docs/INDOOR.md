@@ -155,3 +155,36 @@ R42 把**门、竖向井、世界锚点**这三件真实世界的东西补上。
 
 **实测**：`main:3`（`w_lib_t_7f786d4b`，x=120 / z=-40 m）→ `23.1111°N 114.4164°E`，
 距锚点 126 m 正东；4 层 18 间、入口在主厅南墙、电梯厅贯通 F1–F4；全量 **378 passed**。
+
+
+## 9. 最近进过的楼 / 视野边界 / 手机（R44）
+
+**视野半径 `IN_VIEW_M = 2000.0`**（`app/indoor_api.py`）：地表相机站定后能看清的一圈楼。
+更远的属于卫星城，走开了会被星图整组卸载；但**室内场景不会跟着删**——这是这套系统
+一直的取舍（楼可以反复进，不破坏已有工位与任务）。
+
+于是列表必须把「还在不在眼前」说出来，否则用户看到一排楼会以为都能走过去：
+
+| 字段 | 含义 |
+| --- | --- |
+| `dist_m` | 该楼到所在世界锚点的地面距离（m）；没有经纬的行是 `None` |
+| `bearing_text` | 八向罗盘（`东北`/`正东`…） |
+| `in_view` | `dist_m <= IN_VIEW_M`；`None` = 没有锚点或没有经纬，无法判断 |
+| `in_view_m` | 返回体顶层，当前阈值（2 000 m） |
+
+**室内页「最近进过的楼」**（`hud/indoor.html` `renderSceneList()`）：侧栏建楼按钮下方列最近 8 栋，
+一行 = 一栋楼，右侧写「138 m 东北」或「本机」；超出视野的行右侧标红并带「· 视野外」。
+点一行直接换楼（`GET /api/indoor/scenes/{id}` → `load()`），面包屑与工位按钮随之刷新。
+名字后带 `#id`：同一栋城市楼会被 `from_world` 反复命中，光看名字分不出是哪一条。
+
+**手机（≤860 px）**：`main` 转纵向、侧栏变顶部抽屉（`max-height:42vh` 自带滚动）、
+面包屑 `overflow-x:auto` 单行横滑（不再 `flex-wrap` 折行挤掉平面图高度）。
+
+本轮真正的根因不是 CSS：`hud/indoor.html`、`micro.html`、`files.html`、`evolve.html`
+**都缺 `<meta name="viewport">`**，手机浏览器按 980 px 虚拟宽度渲染，任何媒体查询都不生效
+（无头浏览器实测 `innerWidth=980`）。补上 viewport 后 `innerWidth=390`、`matchMedia('(max-width:860px)')`
+为 true，布局才真的变过来。
+
+**实测**：`城市楼 17`（`w_lib_t_7f786d4b`，x=120/z=68）→ `23.1121°N 114.4164°E`、距锚点 138 m 东北、`in_view=true`；
+9 000 m 外的楼 `in_view=false`；手工建的楼 `dist_m=null`。全量 **387 passed**。
+截图：`docs/screenshots/r44-indoor-scenes.png`、`r44-mobile-indoor.png`。
