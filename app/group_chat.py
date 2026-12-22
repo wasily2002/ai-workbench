@@ -1,0 +1,283 @@
+"""群聊里的 AI 员工（R52）。
+
+对标用户给的那个视频：「我把 Codex 拉进了群聊，终于在聊天里用上 AI 了」。
+这里不是做一个假的聊天框，而是让 AI 成员**真的是工作台上的那套能力**：
+
+- 每个 AI 成员背后是一个 `ai_sessions` 会话（副驾的同一套技能规划 / 副作用确认 / 进化样本）；
+- 人类说话里 `@名字` 才算点名；`@所有人`（或 `@AI`）点名全部 AI 成员；
+- 没被点名的 AI **一句都不许多说**——群里最烦的就是机器人抢话；
+- 每个 AI 成员可以挂不同的权重（R51 的会话级模型），在同一个群里让 1.5B 和 3B 各答一句做对比。
+
+为什么要用「会话」而不是直接调 `ai_local.chat`：副驾的价值在工具（查文件、列世界、算力账本、
+进楼、走路线…），裸模型只会聊天。群里 @ 它要能真去查、真去改，还得留下可回放的 action 记录。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timezone
+
+from app import ai_copilot
+from app.db import get_conn
+
+MAX_CONTEXT = 12          # 每次给 AI 的群聊上下文条数（够接话，又不至于把 2048 ctx 撑爆）
+HUE_POOL = (210, 265, 150, 20, 320, 95, 185, 40)
+
+
+class GroupError(Exception):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+# ---------------- 群 ----------------
+
+def create_group(name: str = "", topic: str = "") -> dict:
+    name = (name or "").strip()[:40] or "新群"
+    topic = (topic or "").strip()[:120]
+    with get_conn() as conn:
+        gid = conn.execute("INSERT INTO chat_groups(name, topic) VALUES (?,?)", (name, topic)).lastrowid
+        # 建群默认拉一个人类成员 + 一个 AI 员工：第一次点进来就能直接说话，不用先读文档
+        conn.execute("INSERT INTO chat_members(group_id, kind, name, hue) VALUES (?,?,?,?)",
+                     (gid, "human", "我", 210))
+        _add_ai(conn, gid, "AI 助手", "", 265)
+        conn.commit()
+    return group_detail(gid)
+
+
+def _add_ai(conn, gid: int, name: str, model: str, hue: int) -> int:
+    sid = conn.execute("INSERT INTO ai_sessions(title, model) VALUES (?,?)",
+                       (f"群聊·{name}", model or None)).lastrowid
+    mid = conn.execute(
+        "INSERT INTO chat_members(group_id, kind, name, model, session_id, hue) VALUES (?,?,?,?,?,?)",
+        (gid, "ai", name, model or None, sid, hue)).lastrowid
+    return mid
+
+
+def list_groups(limit: int = 30) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT g.*, (SELECT COUNT(*) FROM chat_members m WHERE m.group_id=g.id) AS members,"
+            " (SELECT COUNT(*) FROM group_messages x WHERE x.group_id=g.id) AS msgs"
+            " FROM chat_groups g ORDER BY g.updated_at DESC, g.id DESC LIMIT ?", (limit,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def members(gid: int) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM chat_members WHERE group_id=? ORDER BY kind DESC, id",
+                            (gid,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def group_detail(gid: int) -> dict:
+    with get_conn() as conn:
+        g = conn.execute("SELECT * FROM chat_groups WHERE id=?", (gid,)).fetchone()
+        if not g:
+            raise GroupError("group_not_found")
+        msgs = conn.execute(
+            "SELECT m.*, b.name AS member_name, b.kind AS member_kind, b.hue AS hue"
+            " FROM group_messages m LEFT JOIN chat_members b ON b.id=m.member_id"
+            " WHERE m.group_id=? ORDER BY m.id LIMIT 300", (gid,)).fetchall()
+    out = []
+    for r in msgs:
+        d = dict(r)
+        try:
+            d["meta"] = json.loads(d.pop("meta_json") or "{}")
+        except Exception:
+            d["meta"] = {}
+        out.append(d)
+    return {"group": dict(g), "members": members(gid), "messages": out}
+
+
+def delete_group(gid: int) -> dict:
+    with get_conn() as conn:
+        row = conn.execute("SELECT id FROM chat_groups WHERE id=?", (gid,)).fetchone()
+        if not row:
+            raise GroupError("group_not_found")
+        for r in conn.execute("SELECT session_id FROM chat_members WHERE group_id=? AND session_id IS NOT NULL",
+                              (gid,)).fetchall():
+            conn.execute("DELETE FROM ai_messages WHERE session_id=?", (r["session_id"],))
+            conn.execute("DELETE FROM ai_actions WHERE session_id=?", (r["session_id"],))
+            conn.execute("DELETE FROM ai_sessions WHERE id=?", (r["session_id"],))
+        conn.execute("DELETE FROM group_messages WHERE group_id=?", (gid,))
+        conn.execute("DELETE FROM chat_members WHERE group_id=?", (gid,))
+        conn.execute("DELETE FROM chat_groups WHERE id=?", (gid,))
+        conn.commit()
+    return {"ok": True, "id": gid}
+
+
+def add_member(gid: int, name: str, kind: str = "ai", model: str = "") -> dict:
+    name = (name or "").strip()[:24]
+    if not name:
+        raise GroupError("name_required")
+    kind = "ai" if kind != "human" else "human"
+    if kind == "ai" and model:
+        if not ai_copilot_has_model(model):
+            raise GroupError("model_not_found")
+    with get_conn() as conn:
+        if not conn.execute("SELECT id FROM chat_groups WHERE id=?", (gid,)).fetchone():
+            raise GroupError("group_not_found")
+        used = {r["hue"] for r in conn.execute("SELECT hue FROM chat_members WHERE group_id=?",
+                                               (gid,)).fetchall()}
+        hue = next((h for h in HUE_POOL if h not in used), HUE_POOL[len(used) % len(HUE_POOL)])
+        if kind == "ai":
+            mid = _add_ai(conn, gid, name, model, hue)
+        else:
+            mid = conn.execute("INSERT INTO chat_members(group_id, kind, name, hue) VALUES (?,?,?,?)",
+                               (gid, "human", name, hue)).lastrowid
+        conn.commit()
+    return {"id": mid, "members": members(gid)}
+
+
+def ai_copilot_has_model(name: str) -> bool:
+    try:
+        from app import ai_local
+        return ai_local.resolve_model(name) is not None
+    except Exception:
+        return False
+
+
+def remove_member(gid: int, mid: int) -> dict:
+    with get_conn() as conn:
+        r = conn.execute("SELECT * FROM chat_members WHERE id=? AND group_id=?", (mid, gid)).fetchone()
+        if not r:
+            raise GroupError("member_not_found")
+        if r["session_id"]:
+            conn.execute("DELETE FROM ai_messages WHERE session_id=?", (r["session_id"],))
+            conn.execute("DELETE FROM ai_actions WHERE session_id=?", (r["session_id"],))
+            conn.execute("DELETE FROM ai_sessions WHERE id=?", (r["session_id"],))
+        conn.execute("DELETE FROM chat_members WHERE id=?", (mid,))
+        conn.commit()
+    return {"ok": True, "members": members(gid)}
+
+
+# ---------------- 消息 ----------------
+
+_AT = re.compile(r"@([^\s@，。,.!?？:：]{1,24})")
+
+
+def _ai_members(gid: int) -> list[dict]:
+    return [m for m in members(gid) if m["kind"] == "ai"]
+
+
+_ALL_ALIASES = ("所有人", "全体", "all", "大家")
+
+
+def mentions(text: str, ais: list[dict]) -> list[dict]:
+    """谁被点名了。
+
+    `@所有人`/`@全体` 才算「全部 AI 成员」。**不把 `@AI` 当全体**：
+    默认成员本来就叫「AI 助手」，把 @AI 解释成全体会让每次点名都变成全员刷屏。
+    先按成员名匹配（允许只打一部分，群里没人会打全名），匹配不到才看全体别名。
+    """
+    names = [m.group(1) for m in _AT.finditer(text or "")]
+    if not names:
+        return []
+    hit = []
+    for a in ais:
+        low = (a["name"] or "").lower()
+        if any(n.lower() == low or n.lower() in low or low in n.lower() for n in names):
+            hit.append(a)
+    if hit:
+        return hit
+    if any(n.lower() in _ALL_ALIASES for n in names):
+        return list(ais)
+    return []
+
+
+def _context(gid: int, limit: int = MAX_CONTEXT) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT m.role, m.content, m.member_id, b.name AS who FROM group_messages m"
+            " LEFT JOIN chat_members b ON b.id=m.member_id WHERE m.group_id=?"
+            " ORDER BY m.id DESC LIMIT ?", (gid, limit)).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
+def _prompt(member: dict, text: str, ctx: list[dict]) -> str:
+    lines = []
+    for c in ctx:
+        who = "我" if c["role"] == "human" else (c.get("who") or "AI")
+        lines.append(f"{who}：{(c['content'] or '')[:220]}")
+    body = "\n".join(lines)
+    return (f"（这是工作台的群聊。你在群里的名字是「{member['name']}」。"
+            f"只有被 @ 到时才开口，回答要像同事在群里说话：先说结论，别客套。）\n"
+            f"群聊最近几条：\n{body}\n\n现在被点名的问题是：{text}")
+
+
+def post_message(gid: int, text: str, as_member: int | None = None) -> dict:
+    """存一条人类消息，然后让被 @ 的 AI 依次回答。返回 {message, replies}。"""
+    text = (text or "").strip()
+    if not text:
+        raise GroupError("text_required")
+    ais = _ai_members(gid)
+    with get_conn() as conn:
+        if not conn.execute("SELECT id FROM chat_groups WHERE id=?", (gid,)).fetchone():
+            raise GroupError("group_not_found")
+        if as_member is None:
+            row = conn.execute("SELECT id FROM chat_members WHERE group_id=? AND kind='human'"
+                               " ORDER BY id LIMIT 1", (gid,)).fetchone()
+            as_member = row["id"] if row else None
+        mid = conn.execute("INSERT INTO group_messages(group_id, member_id, role, content) VALUES (?,?,?,?)",
+                           (gid, as_member, "human", text)).lastrowid
+        conn.execute("UPDATE chat_groups SET updated_at=datetime('now') WHERE id=?", (gid,))
+        conn.commit()
+
+    ctx = _context(gid)
+    replies = []
+    for a in mentions(text, ais):
+        replies.append(_ask(a, text, ctx, gid))
+    return {"message": {"id": mid, "role": "human", "content": text, "member_id": as_member},
+            "replies": replies, "members": members(gid)}
+
+
+def _ask(member: dict, text: str, ctx: list[dict], gid: int) -> dict:
+    """让一个 AI 成员回答一句。任何异常都变成群里的一句人话，不让整条消息失败。"""
+    from app import ai_copilot as cp
+    sid = member.get("session_id")
+    if not sid:
+        return {"ok": False, "member_id": member["id"], "name": member["name"],
+                "content": "（这个成员背后没有会话，删掉重拉一次）"}
+    prompt = _prompt(member, text, ctx)
+    try:
+        reply = cp.respond(int(sid), prompt, deep=bool(member.get("model")))
+        content = (reply.get("content") or "").strip()
+        meta = reply.get("meta") or {}
+    except Exception as e:
+        content = f"（我这会儿没法回答：{type(e).__name__}: {e}）"
+        meta = {"error": str(e)}
+    if not content:
+        content = "（没想出内容）"
+    # 副驾会在回答尾部挂「（本机 xxx.gguf，9505 ms）」——那是面板信息，群里刷出来像机器味
+    content = re.sub(r"\n*（本机 [^）]*）\s*$", "", content).strip() or content
+    with get_conn() as conn:
+        gmid = conn.execute(
+            "INSERT INTO group_messages(group_id, member_id, role, content, meta_json) VALUES (?,?,?,?,?)",
+            (gid, member["id"], "ai", content, json.dumps(meta, ensure_ascii=False))).lastrowid
+        conn.execute("UPDATE chat_groups SET updated_at=datetime('now') WHERE id=?", (gid,))
+        conn.commit()
+    return {"ok": True, "id": gmid, "member_id": member["id"], "name": member["name"],
+            "content": content, "meta": meta}
+
+
+def set_member_model(gid: int, mid: int, model: str) -> dict:
+    """换某个 AI 成员的权重（群里做「同一个问题，两个模型各答一句」的对比）。"""
+    name = (model or "").strip()
+    if name and not ai_copilot_has_model(name):
+        raise GroupError("model_not_found")
+    with get_conn() as conn:
+        r = conn.execute("SELECT * FROM chat_members WHERE id=? AND group_id=? AND kind='ai'",
+                         (mid, gid)).fetchone()
+        if not r:
+            raise GroupError("member_not_found")
+        conn.execute("UPDATE chat_members SET model=? WHERE id=?", (name or None, mid))
+        if r["session_id"]:
+            conn.execute("UPDATE ai_sessions SET model=? WHERE id=?", (name or None, r["session_id"]))
+        conn.commit()
+    return {"ok": True, "members": members(gid)}

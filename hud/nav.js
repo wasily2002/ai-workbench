@@ -16,6 +16,7 @@
     ['planet.html', '我的星球'],
     ['world.html', '图书馆'],
     ['copilot.html', '副驾'],
+    ['group.html', '群聊'],
     ['indoor.html', '室内'],
     ['micro.html', '微观'],
     ['files.html', '文件'],
@@ -77,6 +78,13 @@ html.hudnav-shrink body{height:calc(100vh - 44px) !important;box-sizing:border-b
     if (!el || el.dataset.ready === '1') return;
     el.dataset.ready = '1';
 
+    // 窄屏（手机/竖屏平板）放不下 11 个入口：只在前排留 3 个最常用，
+    // 其余全部折进「更多」。以前是直接溢出屏幕被裁掉——群聊、副驾在手机上根本点不到。
+    const narrow = window.innerWidth <= 900;
+    el.dataset.narrow = narrow ? '1' : '0';
+    const front = narrow ? CORE.slice(0, 3) : CORE;
+    const rest = narrow ? CORE.slice(3) : [];
+
     const style = document.createElement('style');
     style.textContent = CSS;
     document.head.appendChild(style);
@@ -86,8 +94,9 @@ html.hudnav-shrink body{height:calc(100vh - 44px) !important;box-sizing:border-b
 
     el.innerHTML =
       `<a class="brand" href="/hud/index.html">AI <em>工作台</em></a>` +
-      CORE.map(([h, t]) => link(h, t)).join('') +
+      front.map(([h, t]) => link(h, t)).join('') +
       `<span class="more"><span>更多 ▾</span><div class="menu">` +
+      rest.map(([h, t]) => link(h, t)).join('') +
       MORE.map(([h, t]) => link(h, t)).join('') + `</div></span>` +
       `<span class="spacer"></span><span class="tip">工作台 — 宇宙 — 世界</span>`;
 
@@ -110,4 +119,21 @@ html.hudnav-shrink body{height:calc(100vh - 44px) !important;box-sizing:border-b
   } else {
     build();
   }
+
+  // 转屏/拉窗跨过 900px 时重建一次，否则会停留在另一种布局
+  let rt = 0;
+  window.addEventListener('resize', () => {
+    const el = document.getElementById('hudNav');
+    if (!el) return;
+    const wasNarrow = el.dataset.narrow === '1';
+    if (wasNarrow === (window.innerWidth <= 900)) return;
+    clearTimeout(rt);
+    rt = setTimeout(() => {
+      el.dataset.ready = '0';
+      el.innerHTML = '';
+      document.body.classList.remove('hudnav-pad');
+      document.documentElement.classList.remove('hudnav-shrink');
+      build();
+    }, 150);
+  });
 })();

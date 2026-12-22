@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 工作台 · 群聊</title>
+<style>
+  :root{
+    --bg:#05080f; --panel:rgba(6,12,24,.92); --line:rgba(96,165,250,.22); --line2:rgba(96,165,250,.12);
+    --txt:#dbeafe; --muted:#8aa0bd; --accent:#2f6bff; --ok:#34d399; --warn:#fbbf24; --bad:#f87171;
+    --ai:#0b1526; --code:#070d18;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:"Noto Sans SC",system-ui,-apple-system,sans-serif;
+       font-size:13.5px;line-height:1.7;overflow:hidden}
+  a{color:#93c5fd}
+  button,.btn{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);
+              background:rgba(47,107,255,.14);color:#dbeafe;padding:6px 12px}
+  button:hover,.btn:hover{background:rgba(47,107,255,.24)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.ghost{background:transparent;border-color:var(--line2);color:var(--muted)}
+  input,select{font:inherit;color:var(--txt);background:rgba(8,16,30,.9);border:1px solid var(--line2);
+               border-radius:8px;padding:7px 10px;outline:none}
+  input:focus,select:focus{border-color:var(--line)}
+
+  main{display:flex;height:100%;min-height:0}
+
+  /* 左：群列表 */
+  aside{width:228px;flex:0 0 228px;border-right:1px solid var(--line2);display:flex;flex-direction:column;
+        background:var(--panel);min-height:0}
+  aside .top{padding:12px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line2)}
+  aside .title{font-weight:600;color:#eaf1ff}
+  aside .title em{font-style:normal;color:var(--accent)}
+  .glist{flex:1;overflow:auto;padding:6px 8px 12px}
+  .gitem{padding:9px 10px;border-radius:9px;cursor:pointer;border:1px solid transparent}
+  .gitem:hover{background:rgba(47,107,255,.1)}
+  .gitem.on{background:rgba(47,107,255,.16);border-color:var(--line)}
+  .gitem b{display:block;font-weight:500;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .gitem span{font-size:11px;color:var(--muted)}
+
+  /* 中：聊天 */
+  .chat{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+  .chead{display:flex;align-items:center;gap:10px;padding:11px 16px;border-bottom:1px solid var(--line2);
+         background:rgba(6,12,24,.7)}
+  .chead .sp{flex:1}
+  .chead h1{margin:0;font-size:14px;font-weight:600;color:#eaf1ff;white-space:nowrap}
+  .chead .topic{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .chead button{white-space:nowrap;flex:0 0 auto}
+  .stream{flex:1;overflow:auto;padding:16px 16px 8px;min-height:0}
+  .msg{display:flex;gap:9px;margin-bottom:14px;align-items:flex-start}
+  .msg.me{flex-direction:row-reverse}
+  .ava{width:30px;height:30px;flex:0 0 30px;border-radius:9px;display:flex;align-items:center;justify-content:center;
+       font-size:12.5px;font-weight:600;color:#031024;background:#93c5fd}
+  /* white-space:pre-wrap 只能放在正文（.txt）上：
+     放在 .bub 上会把模板里标签之间的换行与缩进也画出来，气泡里凭空多出一片空白 */
+  .bub{max-width:min(680px,78%);padding:9px 12px;border-radius:11px;border:1px solid var(--line2);
+       background:var(--ai);word-break:break-word}
+  .bub .txt{white-space:pre-wrap}
+  .msg.me .bub{background:rgba(30,64,175,.24);border-color:var(--line)}
+  .who{font-size:11.5px;color:var(--muted);margin-bottom:2px}
+  .msg.me .who{text-align:right}
+  .bub code{background:var(--code);border-radius:4px;padding:1px 5px;font-family:ui-monospace,Consolas,monospace;font-size:12px}
+  .bub .at{color:#93c5fd}
+  .tools{margin-top:7px;display:flex;flex-wrap:wrap;gap:6px}
+  .tchip{font-size:11px;border:1px solid var(--line2);border-radius:7px;padding:2px 7px;color:var(--muted)}
+  .tchip.ok{color:#a7f3d0;border-color:rgba(52,211,153,.4)}
+  .tchip.fail{color:#fca5a5;border-color:rgba(248,113,113,.4)}
+  .tips{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 8px}
+  .chip{font-size:12px;border:1px solid var(--line2);border-radius:999px;padding:3px 10px;color:var(--muted);cursor:pointer}
+  .chip:hover{color:#dbe6ff;border-color:var(--line)}
+  .composer{border-top:1px solid var(--line2);padding:10px 16px 12px;display:flex;gap:8px;align-items:flex-end;
+            background:rgba(6,12,24,.75)}
+  .composer textarea{flex:1;resize:none;min-height:42px;max-height:150px;overflow-y:auto;font:inherit;color:var(--txt);
+                     background:rgba(8,16,30,.9);border:1px solid var(--line2);border-radius:10px;padding:9px 11px;outline:none}
+  .composer textarea:focus{border-color:var(--line)}
+  .hint{color:var(--muted);font-size:11.5px;padding:0 16px 8px}
+
+  /* 右：成员 */
+  .side{width:212px;flex:0 0 212px;border-left:1px solid var(--line2);background:var(--panel);
+        display:flex;flex-direction:column;min-height:0}
+  .side .h{padding:11px 12px;border-bottom:1px solid var(--line2);color:var(--muted);font-size:12px;
+           display:flex;align-items:center;gap:6px}
+  .side .h b{color:#eaf1ff;font-weight:500}
+  .side .h .sp{flex:1}
+  .mlist{flex:1;overflow:auto;padding:8px}
+  .mrow{display:flex;align-items:center;gap:8px;padding:7px;border-radius:9px}
+  .mrow:hover{background:rgba(47,107,255,.1)}
+  .mrow .n{flex:1;min-width:0}
+  .mrow .n b{display:block;font-weight:500;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mrow .n i{font-style:normal;font-size:11px;color:var(--muted);display:block;
+             overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mrow .x{opacity:0;color:var(--muted);cursor:pointer;font-size:12px}
+  .mrow:hover .x{opacity:1}
+  .mfoot{padding:9px 12px;border-top:1px solid var(--line2)}
+  .mfoot button{width:100%}
+
+  /* 弹层 */
+  .mask{position:fixed;inset:0;background:rgba(2,6,14,.6);display:none;z-index:500}
+  .mask.on{display:block}
+  .dlg{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(400px,94vw);
+       background:#060c18;border:1px solid var(--line);border-radius:12px;padding:16px;display:none;z-index:510}
+  .dlg.on{display:block}
+  .dlg h2{margin:0 0 10px;font-size:14px;font-weight:600;color:#eaf1ff}
+  .dlg label{display:block;font-size:12px;color:var(--muted);margin:9px 0 4px}
+  .dlg input,.dlg select{width:100%}
+  .dlg .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+  .empty{color:var(--muted);text-align:center;padding:40px 10px}
+  .empty b{display:block;color:#eaf1ff;font-size:14px;margin-bottom:6px;font-weight:600}
+
+  @media (max-width:900px){
+    aside{position:fixed;left:0;top:44px;bottom:0;z-index:450;transform:translateX(-100%);
+          transition:transform .16s;height:auto}
+    body.drawer aside{transform:none}
+    .side{position:fixed;right:0;top:44px;bottom:0;z-index:450;transform:translateX(100%);
+          transition:transform .16s;height:auto}
+    body.drawer2 .side{transform:none}
+    .bub{max-width:86%}
+  }
+</style>
+</head>
+<body>
+<nav id="hudNav"></nav><script src="nav.js" defer></script>
+<main>
+  <aside>
+    <div class="top">
+      <div class="title">AI <em>群聊</em></div>
+      <button id="newGroup" class="primary">＋ 新建群</button>
+    </div>
+    <div class="glist" id="glist"></div>
+  </aside>
+
+  <section class="chat">
+    <div class="chead">
+      <button id="menu" class="ghost" style="padding:4px 10px">≡</button>
+      <h1 id="gname">群聊</h1>
+      <div class="topic" id="gtopic"></div>
+      <span class="sp"></span>
+      <button id="who" class="ghost" style="padding:4px 10px">成员</button>
+    </div>
+    <div class="stream" id="stream"></div>
+    <div class="tips" id="tips"></div>
+    <div class="composer">
+      <textarea id="input" rows="1" placeholder="说点什么；@ 谁，谁才回答（@所有人 叫全体 AI）"></textarea>
+      <button id="send" class="primary">发送</button>
+    </div>
+    <div class="hint">Enter 发送 · Shift+Enter 换行 · 只有被 @ 的 AI 会开口</div>
+  </section>
+
+  <div class="side">
+    <div class="h"><b id="mcount">成员</b><span class="sp"></span></div>
+    <div class="mlist" id="mlist"></div>
+    <div class="mfoot"><button id="addAI">＋ 拉一个 AI 进群</button></div>
+  </div>
+</main>
+
+<div class="mask" id="mask"></div>
+<div class="dlg" id="dlgAdd">
+  <h2>拉 AI 进群</h2>
+  <label>它在群里的名字</label>
+  <input id="aiName" placeholder="比如 报价助手 / 图纸小哥" autocomplete="off">
+  <label>用哪个本机权重</label>
+  <select id="aiModel"><option value="">跟随默认</option></select>
+  <div class="row"><button class="ghost" data-close="1">取消</button><button id="aiOk" class="primary">拉进群</button></div>
+</div>
+<div class="dlg" id="dlgGroup">
+  <h2>新建群</h2>
+  <label>群名</label>
+  <input id="gNameInput" placeholder="比如 报价群 / 车间调度" autocomplete="off">
+  <label>这个群干什么用（可空）</label>
+  <input id="gTopicInput" placeholder="一句话，给 AI 一点背景" autocomplete="off">
+  <div class="row"><button class="ghost" data-close="1">取消</button><button id="gOk" class="primary">建群</button></div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const token = () => localStorage.getItem('wb_token') || '';
+  const hdr = (body) => {
+    const h = { Authorization: 'Bearer ' + token() };
+    if (body) h['Content-Type'] = 'application/json';
+    return h;
+  };
+  const api = async (path, body, method) => {
+    const r = await fetch(path, { method: method || (body ? 'POST' : 'GET'),
+                                  headers: hdr(!!body), body: body ? JSON.stringify(body) : undefined });
+    if (!r.ok) throw new Error(path + ' ' + r.status);
+    return r.json();
+  };
+
+  const stream = $('stream');
+  let groupId = Number(localStorage.getItem('wb_group_id') || 0) || null;
+  let detail = { group: null, members: [], messages: [] };
+  let busy = false;
+
+  const avatar = (name, hue) =>
+    `<div class="ava" style="background:hsl(${hue} 72% 72%)">${esc((name || '?').slice(0, 1))}</div>`;
+
+  const fmt = (t) => (t || '').replace('T', ' ').slice(5, 16);
+
+  // 群列表
+  function renderGroups(list) {
+    $('glist').innerHTML = list.length ? list.map(g => `
+      <div class="gitem${g.id === groupId ? ' on' : ''}" data-id="${g.id}">
+        <b>${esc(g.name)}</b><span>${g.members} 人 · ${g.msgs} 条</span>
+      </div>`).join('') : '<div class="empty" style="padding:20px 8px">还没有群，点上面新建</div>';
+    $('glist').querySelectorAll('.gitem').forEach(el =>
+      el.addEventListener('click', () => openGroup(Number(el.dataset.id))));
+  }
+  async function refreshGroups() {
+    try { renderGroups((await api('/api/group/groups')).groups || []); } catch (_) {}
+  }
+
+  function renderMembers() {
+    const ms = detail.members || [];
+    $('mcount').textContent = `成员 · ${ms.length}`;
+    $('mlist').innerHTML = ms.map(m => `
+      <div class="mrow" data-id="${m.id}">
+        ${avatar(m.name, m.hue)}
+        <div class="n"><b>${esc(m.name)}</b><i>${m.kind === 'ai' ? (m.model ? m.model.replace('.gguf', '') : 'AI · 跟随默认') : '人'}</i></div>
+        ${m.kind === 'ai' ? `<span class="x" data-del="${m.id}" title="移出群">✕</span>` : ''}
+      </div>`).join('');
+    $('mlist').querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', async () => {
+      if (!confirm('把它移出群？它自己的会话记录也会删掉。')) return;
+      await api(`/api/group/groups/${groupId}/members/${el.dataset.del}`, null, 'DELETE').catch(e => alert(e.message));
+      await openGroup(groupId);
+    }));
+    // 输入框 @ 提示用
+    $('tips').innerHTML = ms.filter(m => m.kind === 'ai')
+      .map(m => `<span class="chip" data-at="${esc(m.name)}">@${esc(m.name)}</span>`).join('') +
+      (ms.some(m => m.kind === 'ai') ? '<span class="chip" data-at="所有人">@所有人（全部 AI）</span>' : '');
+    $('tips').querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+      const t = $('input');
+      t.value = (t.value.replace(/\s*$/, '') + ' @' + c.dataset.at + ' ').replace(/^\s+/, '');
+      t.focus();
+    }));
+  }
+
+  function bubble(m) {
+    const me = m.role === 'human';
+    const tools = (m.meta && m.meta.tools) || [];
+    return `<div class="msg${me ? ' me' : ''}">
+      ${avatar(me ? (m.member_name || '我') : (m.member_name || 'AI'), m.hue ?? (me ? 210 : 265))}
+      <div class="bub">
+        <div class="who">${esc(m.member_name || (me ? '我' : 'AI'))} · ${fmt(m.created_at)}</div>
+        <div class="txt">${renderText(m.content)}</div>
+        ${tools.length ? `<div class="tools">${tools.map(t =>
+          `<span class="tchip ${t.ok ? 'ok' : 'fail'}">${esc(t.tool)} · ${t.elapsed_ms ?? 0}ms</span>`).join('')}</div>` : ''}
+      </div></div>`;
+  }
+  // 群里只做最小排版：代码、@、换行。表格之类请去副驾看，群里塞表格刷屏
+  function renderText(t) {
+    return esc(t).replace(/`([^`]+)`/g, '<code>$1</code>')
+                 .replace(/@([^\s@，。,.!?？:：]{1,24})/g, '<span class="at">@$1</span>');
+  }
+
+  function paint() {
+    if (!detail.group) { stream.innerHTML = '<div class="empty"><b>这里还没有群</b>左边点「新建群」，会自带一个 AI 助手。</div>'; return; }
+    stream.innerHTML = (detail.messages || []).map(bubble).join('') ||
+      `<div class="empty"><b>${esc(detail.group.name)}</b>先 @ 一下 AI，让它干活。</div>`;
+    stream.scrollTop = stream.scrollHeight;
+  }
+
+  async function openGroup(id) {
+    groupId = id;
+    localStorage.setItem('wb_group_id', String(id));
+    detail = await api('/api/group/groups/' + id);
+    $('gname').textContent = detail.group.name;
+    $('gtopic').textContent = detail.group.topic || '';
+    document.title = 'AI 工作台 · ' + detail.group.name;
+    renderMembers(); paint(); refreshGroups();
+    $('input').focus();
+  }
+
+  async function send() {
+    const t = $('input').value.trim();
+    if (!t || busy) return;
+    if (!groupId) { alert('先建个群'); return; }
+    busy = true;
+    $('input').value = ''; autoGrow();
+    const asked = /@\S+/.test(t);
+    detail.messages.push({ role: 'human', content: t, member_name: '我', created_at: new Date().toISOString(), hue: 210 });
+    paint();
+    if (asked) {
+      stream.insertAdjacentHTML('beforeend',
+        '<div class="msg" id="thinking"><div class="ava" style="background:#64748b">…</div>' +
+        '<div class="bub"><div class="who">AI</div>正在想…</div></div>');
+      stream.scrollTop = stream.scrollHeight;
+    }
+    try {
+      const r = await api(`/api/group/groups/${groupId}/messages`, { text: t });
+      detail.members = r.members || detail.members;
+      for (const rep of r.replies || []) {
+        detail.messages.push({ role: 'ai', content: rep.content, member_name: rep.name,
+                               meta: rep.meta || {}, created_at: new Date().toISOString() });
+      }
+      if (r.replies && r.replies.length) {
+        const a = detail.members.find(m => m.kind === 'ai');
+        // 补上每人自己的色相，别全都是同一个颜色
+        detail.messages.forEach(msg => {
+          if (msg.role === 'ai' && msg.hue == null) {
+            const mem = detail.members.find(m => m.name === msg.member_name);
+            msg.hue = mem ? mem.hue : 265;
+          }
+        });
+        void a;
+      }
+    } catch (e) {
+      detail.messages.push({ role: 'ai', content: '发不出去：' + e.message, member_name: '系统', hue: 0 });
+    } finally {
+      busy = false; paint(); renderMembers(); refreshGroups();
+    }
+  }
+
+  function autoGrow() {
+    const t = $('input');
+    t.style.height = 'auto';
+    const h = Math.min(150, Math.max(42, t.scrollHeight));
+    t.style.height = h + 'px';
+    t.style.overflowY = t.scrollHeight > 150 ? 'auto' : 'hidden';   // 不撑满时别挂着一条滚动条
+  }
+  $('input').addEventListener('input', autoGrow);
+  $('input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  });
+  $('send').addEventListener('click', send);
+  $('menu').addEventListener('click', () => document.body.classList.toggle('drawer'));
+  $('who').addEventListener('click', () => document.body.classList.toggle('drawer2'));
+
+  /* 弹层 */
+  const openDlg = (id) => { $('mask').classList.add('on'); $(id).classList.add('on'); };
+  const closeDlg = () => {
+    $('mask').classList.remove('on');
+    document.querySelectorAll('.dlg').forEach(d => d.classList.remove('on'));
+  };
+  $('mask').addEventListener('click', closeDlg);
+  document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', closeDlg));
+
+  $('newGroup').addEventListener('click', () => { $('gNameInput').value = ''; $('gTopicInput').value = ''; openDlg('dlgGroup'); });
+  $('gOk').addEventListener('click', async () => {
+    try {
+      const g = await api('/api/group/groups', { name: $('gNameInput').value, topic: $('gTopicInput').value });
+      closeDlg(); await openGroup(g.group.id);
+    } catch (e) { alert('建群失败：' + e.message); }
+  });
+
+  $('addAI').addEventListener('click', async () => {
+    try {
+      const d = await api('/api/ai/models');
+      const cur = d.current || '';
+      $('aiModel').innerHTML = '<option value="">跟随默认（' + esc((cur || '无').replace('.gguf', '')) + '）</option>' +
+        (d.models || []).filter(m => !m.vision).map(m =>
+          `<option value="${esc(m.name)}">${esc(m.name.replace('.gguf', ''))} · ${m.gb} GB</option>`).join('');
+    } catch (_) {}
+    $('aiName').value = '';
+    openDlg('dlgAdd');
+    $('aiName').focus();
+  });
+  $('aiOk').addEventListener('click', async () => {
+    const name = $('aiName').value.trim();
+    if (!name) { alert('给它起个名字'); return; }
+    try {
+      await api(`/api/group/groups/${groupId}/members`, { name, kind: 'ai', model: $('aiModel').value });
+      closeDlg(); await openGroup(groupId);
+    } catch (e) { alert('拉人失败：' + e.message); }
+  });
+
+  // 调试钩子（无头验收用）
+  window.__group = {
+    open: openGroup, send, state: () => ({ groupId, busy,
+      msgs: (detail.messages || []).length, members: (detail.members || []).map(m => m.name),
+      last: (detail.messages || []).slice(-1)[0] || null }),
+    tips: () => $('tips').textContent,
+  };
+
+  (async () => {
+    autoGrow();
+    await refreshGroups();
+    const list = (await api('/api/group/groups').catch(() => ({ groups: [] }))).groups || [];
+    if (groupId && list.some(g => g.id === groupId)) await openGroup(groupId);
+    else if (list.length) await openGroup(list[0].id);
+    else paint();
+  })();
+})();
+</script>
+</body>
+</html>
