@@ -370,22 +370,66 @@ def open_message(gid: int, text: str, as_member: int | None = None) -> dict:
             "targets": mentions(text, ais), "members": members(gid)}
 
 
-def post_stream(gid: int, text: str, as_member: int | None = None):
-    """流式发一条：人类消息 → 被 @ 的 AI 逐个「边想边说」。
+def post_stream(gid: int, text: str, as_member: int | None = None, parallel: bool = True):
+    """流式发一条：人类消息 → 被 @ 的 AI「边想边说」。
 
     视频里那个体验的关键不是「能答」，而是**看得到它在动**：先出计划、再出工具结果、
     再逐字吐回答；要动文件/跑命令的那一步停下来等一句确认。这里把这些都变成事件。
+
+    R55：被 @ 到两个以上成员时**并行**跑（各占一个线程，事件带 member_id 交错吐出来），
+    而不是排队等前一个人说完。前端按 member_id 分气泡，所以交错是安全的；
+    只有一个成员时走同一条路径也等价于原来的串行。
     """
     op = open_message(gid, text, as_member)
     yield {"type": "human", "message": {k: op[k] for k in ("id", "role", "content", "member_id")},
            "members": op["members"]}
     ctx = _context(gid)
-    for a in op["targets"]:
+    targets = list(op["targets"])
+    if not targets:
+        yield {"type": "done"}
+        return
+    for a in targets:
         yield {"type": "start", "member_id": a["id"], "name": a["name"], "hue": a["hue"]}
-        for ev in _ask_events(a, text, ctx, gid, confirm=False):
-            yield ev
-        yield {"type": "end", "member_id": a["id"]}
+    if not parallel or len(targets) == 1:
+        for a in targets:
+            for ev in _ask_events(a, text, ctx, gid, confirm=False):
+                yield ev
+            yield {"type": "end", "member_id": a["id"]}
+        yield {"type": "done"}
+        return
+    for ev in _parallel_events(targets, text, ctx, gid):
+        yield ev
     yield {"type": "done"}
+
+
+def _parallel_events(targets: list[dict], text: str, ctx: list[dict], gid: int):
+    """多成员并行：每个成员一个线程，各自的事件丢进同一个队列，主线程按到达顺序吐。"""
+    import queue as _q
+    import threading
+
+    q: "_q.Queue" = _q.Queue()
+    done_token = object()
+
+    def worker(member: dict) -> None:
+        try:
+            for ev in _ask_events(member, text, ctx, gid, confirm=False):
+                q.put(ev)
+        except Exception as e:                     # 兜底：一个成员崩了不许拖死整轮
+            q.put({"type": "delta", "member_id": member["id"],
+                   "text": f"（我这会儿没法回答：{type(e).__name__}: {e}）"})
+        finally:
+            q.put({"type": "end", "member_id": member["id"]})
+            q.put(done_token)
+
+    for a in targets:
+        threading.Thread(target=worker, args=(a,), daemon=True).start()
+    left = len(targets)
+    while left:
+        ev = q.get()
+        if ev is done_token:
+            left -= 1
+            continue
+        yield ev
 
 
 def _ask_events(member: dict, text: str, ctx: list[dict], gid: int, confirm: bool = False):
