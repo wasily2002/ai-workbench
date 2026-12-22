@@ -239,3 +239,6 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 | `GET /api/group/groups/{gid}/events` | R56 实时订阅该群（SSE：message / members / group_updated） |
 | `PATCH /api/group/groups/{gid}/join-code` | R56 设 / 清面对面建群口令 |
 | `POST /api/group/groups/join` | R56 面对面建群：同 4 位数字进同一个群 |
+| `POST /api/group/groups/{gid}/messages/{mid}/revoke` | R57 撤回（本人 2 分钟 / 管理员 2 小时，留痕不删除） |
+| `GET /api/group/groups/{gid}/unread` | R57 未读与 @ 我的数量 |
+| `POST /api/group/groups/{gid}/read` | R57 已读位置（只进不退） |

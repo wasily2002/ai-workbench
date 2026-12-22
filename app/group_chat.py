@@ -94,20 +94,38 @@ def _add_ai(conn, gid: int, name: str, model: str, hue: int,
     return mid
 
 
-def list_groups(limit: int = 30) -> list[dict]:
-    """联系人列表（微信那种）：除了群名，还要「最后一句说了什么 + 什么时候」，否则列表没信息量。"""
+def list_groups(limit: int = 30, as_member: int | None = None) -> list[dict]:
+    """联系人列表（微信那种）：除了群名，还要「最后一句说了什么 + 什么时候」，以及未读数。
+
+    未读按「我读到哪」算：只看别人发的、没被撤回的；`@我` 单独再数一遍，
+    这样列表上能区分「有 3 条消息」和「有人点你名」。
+    """
+    me_sub = ("(SELECT m2.id FROM chat_members m2 WHERE m2.group_id=g.id AND m2.kind='human'"
+              " ORDER BY m2.id LIMIT 1)")
+    last_sub = ("(SELECT COALESCE(m3.last_read_id,0) FROM chat_members m3 WHERE m3.group_id=g.id"
+                " AND m3.kind='human' ORDER BY m3.id LIMIT 1)")
+    unread_sql = (
+        " (SELECT COUNT(*) FROM group_messages x WHERE x.group_id=g.id AND x.revoked_at IS NULL"
+        "   AND x.id > COALESCE(" + last_sub + ",0)"
+        "   AND (x.member_id IS NULL OR x.member_id <> COALESCE(" + me_sub + ",0))) AS unread,")
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT g.*, (SELECT COUNT(*) FROM chat_members m WHERE m.group_id=g.id) AS members,"
             " (SELECT COUNT(*) FROM group_messages x WHERE x.group_id=g.id) AS msgs,"
+            + unread_sql +
             " (SELECT x.content FROM group_messages x WHERE x.group_id=g.id ORDER BY x.id DESC LIMIT 1) AS last,"
             " (SELECT x.created_at FROM group_messages x WHERE x.group_id=g.id ORDER BY x.id DESC LIMIT 1) AS last_at"
             " FROM chat_groups g ORDER BY g.updated_at DESC, g.id DESC LIMIT ?", (limit,)).fetchall()
-    out = []
-    for r in rows:
-        d = dict(r)
-        d["last"] = (d.get("last") or "").replace("\n", " ")[:40]
-        out.append(d)
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["last"] = (d.get("last") or "").replace("\n", " ")[:40]
+            d["unread"] = int(d.get("unread") or 0)
+            d["at_me"] = 0
+            if d["unread"]:
+                u = unread(d["id"], as_member)
+                d["at_me"] = u["at_me"]
+            out.append(d)
     return out
 
 
@@ -354,6 +372,90 @@ def join_by_code(code: str, name: str = "") -> dict:
     return create_group(f"面对面 {code}", "", owner=name or "我", join_code=code)
 
 
+def revoke_message(gid: int, mid: int, by_member: int | None = None) -> dict:
+    """撤回一条消息：本人 2 分钟内可撤，群主/管理员 2 小时内可撤（对方已经读过的对话也删不干净，
+    所以留痕——气泡变成「XX 撤回了一条消息」，而不是凭空消失）。"""
+    window_self, window_admin = 120, 7200
+    with get_conn() as conn:
+        r = conn.execute("SELECT * FROM group_messages WHERE id=? AND group_id=?", (mid, gid)).fetchone()
+        if not r:
+            raise GroupError("message_not_found")
+        if r["revoked_at"]:
+            return {"ok": True, "already": True, "message_id": mid}
+        actor = by_member
+        if actor is None:
+            row = conn.execute("SELECT id FROM chat_members WHERE group_id=? AND kind='human'"
+                               " ORDER BY id LIMIT 1", (gid,)).fetchone()
+            actor = row["id"] if row else None
+        me = conn.execute("SELECT * FROM chat_members WHERE id=? AND group_id=?", (actor, gid)).fetchone()
+        g_row = conn.execute("SELECT owner_mid FROM chat_groups WHERE id=?", (gid,)).fetchone()
+        owner_mid = g_row["owner_mid"] if g_row else None
+        rank = (me["rank"] if me else None) or (
+            "owner" if owner_mid and int(owner_mid) == int(actor or 0) else "member")
+        author = r["member_id"] is not None and int(r["member_id"]) == int(actor or 0)
+        try:
+            age = (datetime.now(timezone.utc) - datetime.fromisoformat(r["created_at"])).total_seconds()
+        except Exception:
+            age = 0
+        if author:
+            if age > window_self and rank not in ("owner", "admin"):
+                raise GroupError("revoke_too_late")
+        elif rank in ("owner", "admin"):
+            if age > window_admin:
+                raise GroupError("revoke_too_late")
+        else:
+            raise GroupError("not_allowed")
+        conn.execute("UPDATE group_messages SET revoked_at=?, revoked_by=? WHERE id=?",
+                     (_now(), actor, mid))
+        conn.execute("UPDATE chat_groups SET updated_at=datetime('now') WHERE id=?", (gid,))
+        conn.commit()
+    _broadcast(gid, mid)
+    return {"ok": True, "message_id": mid, "by": actor}
+
+
+def mark_read(gid: int, mid: int | None = None, as_member: int | None = None) -> dict:
+    """把「读到哪」往前推。读到的位置只进不退，否则历史消息会重新变未读。"""
+    with get_conn() as conn:
+        if as_member is None:
+            row = conn.execute("SELECT id FROM chat_members WHERE group_id=? AND kind='human'"
+                               " ORDER BY id LIMIT 1", (gid,)).fetchone()
+            as_member = row["id"] if row else None
+        if not as_member:
+            raise GroupError("member_not_found")
+        if mid is None:
+            row = conn.execute("SELECT MAX(id) AS m FROM group_messages WHERE group_id=?",
+                               (gid,)).fetchone()
+            mid = (row["m"] if row else 0) or 0
+        conn.execute("UPDATE chat_members SET last_read_id=MAX(COALESCE(last_read_id,0), ?) WHERE id=?",
+                     (int(mid), as_member))
+        conn.commit()
+    return {"ok": True, "last_read_id": int(mid)}
+
+
+def unread(gid: int, as_member: int | None = None) -> dict:
+    with get_conn() as conn:
+        if as_member is None:
+            row = conn.execute("SELECT id FROM chat_members WHERE group_id=? AND kind='human'"
+                               " ORDER BY id LIMIT 1", (gid,)).fetchone()
+            as_member = row["id"] if row else None
+        if not as_member:
+            return {"unread": 0, "at_me": 0}
+        me = conn.execute("SELECT * FROM chat_members WHERE id=?", (as_member,)).fetchone()
+        last = (me["last_read_id"] if me else 0) or 0
+        rows = conn.execute("SELECT member_id, content FROM group_messages WHERE group_id=? AND id>?"
+                            " AND revoked_at IS NULL", (gid, last)).fetchall()
+    mine = me["name"] if me else "我"
+    n = 0
+    at = 0
+    for r in rows:
+        if r["member_id"] is not None and int(r["member_id"]) == int(as_member):
+            continue
+        n += 1
+        if f"@{mine}" in (r["content"] or ""):
+            at += 1
+    return {"unread": n, "at_me": at}
+
+
 def remove_member(gid: int, mid: int) -> dict:
     with get_conn() as conn:
         r = conn.execute("SELECT * FROM chat_members WHERE id=? AND group_id=?", (mid, gid)).fetchone()
@@ -407,6 +509,7 @@ def _context(gid: int, limit: int = MAX_CONTEXT) -> list[dict]:
         rows = conn.execute(
             "SELECT m.role, m.content, m.member_id, b.name AS who FROM group_messages m"
             " LEFT JOIN chat_members b ON b.id=m.member_id WHERE m.group_id=?"
+            " AND m.revoked_at IS NULL"
             " ORDER BY m.id DESC LIMIT ?", (gid, limit)).fetchall()
     return [dict(r) for r in reversed(rows)]
 

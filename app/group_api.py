@@ -17,7 +17,8 @@ router = APIRouter(prefix="/api/group", tags=["group-chat"])
 _CODES = {"group_not_found": 404, "member_not_found": 404, "model_not_found": 404,
           "name_required": 400, "text_required": 400, "nothing_pending": 409,
           "code_required": 400, "bad_rank": 400, "owner_locked": 409,
-          "nothing_to_update": 400}
+          "nothing_to_update": 400, "message_not_found": 404,
+          "revoke_too_late": 409, "not_allowed": 403}
 
 
 def _err(e: group_chat.GroupError):
@@ -199,6 +200,32 @@ def update_group(gid: int, body: dict):
 def set_rank(gid: int, mid: int, body: dict):
     try:
         return group_chat.set_rank(gid, mid, (body or {}).get("rank", ""))
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.get("/groups/{gid}/unread")
+def unread(gid: int, as_member: int | None = None):
+    try:
+        group_chat.group_detail(gid)
+        return group_chat.unread(gid, as_member)
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.post("/groups/{gid}/read")
+def mark_read(gid: int, body: dict | None = None):
+    b = body or {}
+    try:
+        return group_chat.mark_read(gid, b.get("last_id"), b.get("as_member"))
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.post("/groups/{gid}/messages/{mid}/revoke")
+def revoke(gid: int, mid: int, body: dict | None = None):
+    try:
+        return group_chat.revoke_message(gid, mid, (body or {}).get("as_member"))
     except group_chat.GroupError as e:
         _err(e)
 

@@ -207,3 +207,29 @@ AI 成员没变——它还是「角色 + 技能」，只是现在跟人一样�
 `tests/test_r56_im.py`(12)：群资料与群主、管理员与群主锁定、图片缩略与取回、路径穿越、文件消息、
 空上传、消息广播、设置广播、同口令同群、口令设置与清除、events 首帧 hello、UI 断言、媒体越权。
 截图：`docs/screenshots/r56-im-desktop.png`、`r56-im-image.png`（图片气泡）、`r56-im-mobile.png`（390×844）。
+
+## R57：撤回、未读红点、@ 我
+
+IM 里最容易被忽略、一缺就露馅的三件事：发错了要能收、别人发的没看要有红点、有人点你名要能看见。
+
+### 撤回
+- `POST /api/group/groups/{gid}/messages/{mid}/revoke`：本人 **2 分钟**内可撤；群主/管理员 **2 小时**内可撤别人的；
+- 越权 403 `not_allowed`，超时 409 `revoke_too_late`，重复撤是幂等（回 `already`）；
+- **不是删除，是留痕**：库里写 `revoked_at/revoked_by`，气泡变成虚线「撤回了一条消息」；
+- 撤回后**不再进 AI 上下文**（`_context` 过滤 `revoked_at IS NULL`），也不计入未读；
+- 广播一条 `message` 事件，别人页面上的那条就地变成「已撤回」。
+
+### 未读与 @ 我
+- `chat_members.last_read_id`：每个人读到哪；
+- `POST /api/group/groups/{gid}/read`（`last_id` 只进不退，避免历史消息重新变未读）；
+- `GET /api/group/groups/{gid}/unread` → `{unread, at_me}`：别人的消息才算未读，撤回了的不算，内容含 `@我` 的单独计数；
+- 群列表每行带 `unread` / `at_me`：红点数字，`@` 过你的用橙色 `@3` 区分；
+- 页面：进群、重绘、收到新消息都会把已读位置推到最新（400 ms 防抖，避免每帧都打接口）。
+
+### 升级注意
+老库里的历史消息一次性视为「已读」（否则一升级所有群都是 99+），这条 UPDATE 写在 `087_group_unread.sql` 末尾。
+
+### 测试与截图
+`tests/test_r57_unread.py`(11)：本人窗口内撤回、超时拒绝、群主撤他人、普通成员越权 403、撤回不进上下文、
+未读只算别人/不算撤回、@我 单独计数、已读只进不退、列表带未读与 @、撤回广播、UI 断言。
+截图：`docs/screenshots/r57-revoke-unread.png`（撤回虚线气泡）、`r57-unread-list.png`（橙色 @3 红点）。
