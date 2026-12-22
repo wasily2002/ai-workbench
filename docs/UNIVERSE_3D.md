@@ -1006,3 +1006,42 @@ node $env:TEMP\uni_shot2.mjs "http://127.0.0.1:8010/hud/universe3d.html?token=<t
 `docs/screenshots/r47-drive-entry.png`（驾驶舱首屏入口卡）。
 
 测试：`tests/test_r47_drive_entry.py`（5 例）。
+
+
+## R48 · 星球换成真图（2026-12-22）
+
+一句话：**地球不再用程序化噪声生成，直接挂真实卫星影像。**
+
+### 1. 贴图
+
+`hud/tex/` 随仓库自带，来源 three.js 示例库里的 NASA Blue Marble 系列
+（`earth_atmos_2048.jpg` 漫反射、`earth_normal_2048.jpg` 法线、`earth_clouds_1024.png` 云层、
+`earth_lights_2048.png` 城市夜景）。共约 2 MB，`TextureLoader` 与星图并行加载，
+加载失败只 `console.warn`，不挡首屏（退回程序化贴图）。
+
+### 2. 材质
+
+`applyEarthTextures(job)`：
+
+- `map` = 真彩地表（`SRGBColorSpace`），`color` 拉回白色，避免二次压暗；
+- `normalMap` + `normalScale(0.9)` 取代原来的 BumpMap —— 山脉/海沟有真实光照起伏；
+- `emissiveMap` = 夜景灯光 + `emissiveIntensity 0.55`，夜半球能看到城市灯；
+- 云层球（R×1.015）`map` = 云图，`opacity 0.92`、`depthWrite:false`。
+
+`pumpPlanetJobs()` 对 `kind === 'earth'` 先试真图，成功就直接 `return`，不再花 CPU
+生成 1024×512 的程序化贴图（原来十颗星球要排十几秒）。
+
+### 3. 与「链上快照」的关系不变
+
+远景看的仍是 `bakeChainSnapshot()` 烘焙的那张方图，只是**烘焙源换成了真图**，
+所以「远处是上链图片、靠近切引擎实时渲染」这条链路在视觉上是连续的。
+
+### 4. 验收
+
+- 无头实测：`mesh.material.map.image.width === 2048`、`normalMap` 存在、云层有 `map`；
+- 真机画面：美洲大陆 + 云系 + 大气边缘光，见 `docs/screenshots/r48-earth-real.png`；
+  中距离 `docs/screenshots/r48-earth-orbit.png`。
+- 测试：`tests/test_r48_earth_textures.py`（3 例，含静态贴图可访问）。
+
+非地球类型（`ocean/ice/gas/desert/volcanic`）仍是程序化生成：它们没有唯一「真图」，
+硬贴地球图会更假。

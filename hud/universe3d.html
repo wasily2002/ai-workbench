@@ -476,6 +476,64 @@
     volcanic: { atmo: 0xff8a5c, clouds: false, ring: false },
   };
 
+  // ---------- 真实地球贴图（NASA Blue Marble 系列，随仓库自带） ----------
+  // 之前的程序化贴图能看出「蓝绿球」，但和用户给的实拍图差得远：
+  // 海岸线是噪声、没有云系、没有城市夜景、没有地形起伏光照。
+  // 这里直接用真实卫星影像，按「远景链上快照 → 近景引擎实时」两条路都换成真图。
+  const EARTH_TEX = { ready: false, map: null, clouds: null, lights: null, normal: null };
+  const EARTH_TEX_URLS = {
+    map: '/hud/tex/earth_atmos_2048.jpg',
+    clouds: '/hud/tex/earth_clouds_1024.png',
+    lights: '/hud/tex/earth_lights_2048.png',
+    normal: '/hud/tex/earth_normal_2048.jpg',
+  };
+  const earthRefs = [];        // 已建好的地球材质，贴图到位后统一替换
+  function loadEarthTextures() {
+    const L = new THREE.TextureLoader();
+    const load = (u, srgb) => new Promise((res, rej) => {
+      L.load(u, (t) => { if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; res(t); }, undefined, rej);
+    });
+    return Promise.all([
+      load(EARTH_TEX_URLS.map, true),
+      load(EARTH_TEX_URLS.clouds, true),
+      load(EARTH_TEX_URLS.lights, true),
+      load(EARTH_TEX_URLS.normal, false),
+    ]).then(([map, clouds, lights, normal]) => {
+      Object.assign(EARTH_TEX, { ready: true, map, clouds, lights, normal });
+      earthRefs.forEach(applyEarthTextures);
+      return true;
+    }).catch((err) => { console.warn('earth textures failed', err); return false; });
+  }
+  // 把真图挂到一颗地球上：漫反射 + 法线（地形光照）+ 夜景自发光 + 云层
+  function applyEarthTextures(job) {
+    if (!EARTH_TEX.ready || !job || !job.mat) return false;
+    const m = job.mat;
+    m.map = EARTH_TEX.map;
+    m.bumpMap = null;
+    m.normalMap = EARTH_TEX.normal;
+    m.normalScale = new THREE.Vector2(0.9, 0.9);
+    m.roughnessMap = null;
+    m.roughness = 0.88;
+    m.metalness = 0.0;
+    m.emissiveMap = EARTH_TEX.lights;
+    m.emissive = new THREE.Color(0xffffff);
+    m.emissiveIntensity = 0.55;
+    m.color.setRGB(1, 1, 1);
+    m.needsUpdate = true;
+    if (job.cloudMat) {
+      job.cloudMat.map = EARTH_TEX.clouds;
+      job.cloudMat.transparent = true;
+      job.cloudMat.opacity = 0.92;
+      job.cloudMat.depthWrite = false;
+      job.cloudMat.needsUpdate = true;
+    }
+    if (job.chain && job.earthMapImg) {
+      job.chain.material.map = bakeChainSnapshot(job.earthMapImg, job.worldId, job.kind);
+      job.chain.material.needsUpdate = true;
+    }
+    return true;
+  }
+
   const planetTexCache = new Map();
   function planetTextures(kind, seedStr, res) {
     const W = Math.max(128, Math.min(1024, Math.round(res || 512))), H = Math.round(W / 2);
@@ -654,6 +712,11 @@
     const job = planetJobs.shift();
     if (!job) return;
     try {
+      if (job.kind === 'earth' && applyEarthTextures(job)) {
+        // 真图就绪：直接用卫星影像，不再花 CPU 生成程序化贴图
+        if (planetJobs.length) planetPumpTimer = setTimeout(pumpPlanetJobs, 60);
+        return;
+      }
       const tex = planetTextures(job.kind, job.seed, job.res);
       job.mat.map = tex.map;
       job.mat.bumpMap = tex.bump;
@@ -1106,7 +1169,12 @@
       if (ringMesh) ringMesh.visible = false;
       group.add(chain);
       // 贴图按帧队列生成，避免一次性阻塞主线程（首屏先给基础色，随后逐颗细化）
-      planetJobs.push({ mat, cloudMat, chain, kind, seed: wid, worldId: wid, res: texRes });
+      const job = { mat, cloudMat, chain, kind, seed: wid, worldId: wid, res: texRes };
+      planetJobs.push(job);
+      if (kind === 'earth') {
+        job.earthMapImg = EARTH_TEX.map ? EARTH_TEX.map.image : null;
+        earthRefs.push(job);
+      }
       scene.add(group);
       // 轨道参考线：细、暗，不再抢星球视觉
       const orbit = new THREE.Mesh(
@@ -5018,6 +5086,7 @@
   buildShip();
   renderMissions();
   bindSurfaceActions();
+  loadEarthTextures();          // 真地球贴图与星图并行加载，谁先到都不影响首屏
   (async () => {
     await loadUniverse();
     await loadState();
