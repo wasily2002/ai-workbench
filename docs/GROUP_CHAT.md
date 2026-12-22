@@ -282,3 +282,55 @@ IM 里最容易被忽略、一缺就露馅的三件事：发错了要能收、�
 ### 这轮顺手修的 UI bug
 `composer` 的 `textarea` 没有 `min-width:0`，加了第三个按钮后窄屏下把整列撑宽，
 导致「成员」「发送」被挤出屏幕——已修（窄屏另外收窄附件按钮、红包卡允许换行）。
+
+---
+
+## R59 群任务卡（R59）
+
+把「一句话交代的事」变成群里有状态的卡片，AI 和人都能推动它，时间线留证据。
+
+### 数据
+`089_group_tasks.sql`：
+- `group_tasks`：`title`、`brief`（要什么）、`owner_mid`、`status`(`todo|doing|blocked|done`)、
+  `priority`(`low|normal|high|urgent`)、`due_at`、`created_by`。
+- `group_task_events`：`kind`(`created|accepted|status|note|ask|reply`)、`text`、`member_id`、
+  `message_id`（把群里那条消息当证据挂进来）。
+
+### 业务规则
+- 建卡同时往群里落一条 `kind='task'` 的消息（`media` 只带 `task_id`），群里立刻看到卡；
+- 列表排序：进行中 → 待开始 → 卡住了 → 已完成（同档按截止时间、创建时间）；
+- 「让 AI 接手」= `claim`：负责人改自己 + `todo→doing`，写一条 `accepted` 事件；
+- 在群里接着说话带 `task_id` 时：落一条 `ask` 事件，AI 回答落库后自动挂 `reply` 证据，
+  `todo` 自动推到 `doing`；这条链路只记一次人类消息（顺手修掉 R53 起 `/stream` 双写的 bug）；
+- 「随手记」只进卡片时间线，不刷群；
+- `sweep_status` 能生成「@负责人 任务《X》…做到哪一步了」的催办话术。
+
+### 接口
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/group/groups/{gid}/tasks` | 建卡（标题必填） |
+| GET | `/api/group/groups/{gid}/tasks` | 列表（按状态排） |
+| GET | `/api/group/groups/{gid}/tasks/{tid}` | 详情 + 时间线 |
+| PATCH | `/api/group/groups/{gid}/tasks/{tid}` | 改状态/负责人/标题/优先级/截止 |
+| POST | `/api/group/groups/{gid}/tasks/{tid}/claim` | 让 AI（或某人）接手 |
+| POST | `/api/group/groups/{gid}/tasks/{tid}/notes` | 随手记（不进群） |
+| GET | `/api/group/groups/{gid}/tasks/{tid}/prompt` | 生成催办/提示话术 |
+
+### 页面
+- 顶栏多一个「任务」按钮，右栏三页签：成员 / 任务 / 群设置，标题跟着变（`成员 · n`、`任务 · n`）；
+- 右栏任务页签列出所有卡 + 「＋ 新建任务卡」；
+- 群里的卡：标题、状态胶囊（待开始/进行中/卡住了/已完成）、负责人、`n 条记录`、`要 周五 · 急`、最后一条事件；
+- 点卡开详情：四个状态按钮 + 「让 AI 接手」+ 时间线（几点谁做了什么）+ 随手记 + 「在群里接着说」；
+- 选了某张卡再说话，输入框上方出现「正在为任务《X》说话」，这条消息自动挂到该卡；
+- 深链：`?gid=2&task=<id>` 开详情，`&panel=task` 右栏直接开任务页签。
+
+### 测试与截图
+`tests/test_r59_tasks.py`(13)：建卡落消息、标题必填、排序、状态流转与非法状态、
+claim 推 doing、note 不发群、带 task_id 的流式提问记 ask 并推 doing、
+`/stream` 不重复落人类消息（R53 回归）、reply 挂证据、404、广播、prompt 文案、页面元素齐全。
+全量 518 passed。
+
+截图：`docs/screenshots/r59-task-card.png`（两张卡：进行中 / AI 助手 / 4 条记录 / 要 周五 · 急）、
+`r59-task-panel.png`（右栏任务页签 + 新建）、`r59-task-detail.png`（状态按钮 + 时间线 + 随手记）、
+`r59-task-mobile.png`（窄屏 500px）。
+

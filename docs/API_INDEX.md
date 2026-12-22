@@ -242,3 +242,12 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 | `POST /api/group/groups/{gid}/messages/{mid}/revoke` | R57 撤回（本人 2 分钟 / 管理员 2 小时，留痕不删除） |
 | `GET /api/group/groups/{gid}/unread` | R57 未读与 @ 我的数量 |
 | `POST /api/group/groups/{gid}/read` | R57 已读位置（只进不退） |
+
+### R59 群任务卡
+- `POST /api/group/groups/{gid}/tasks` 建卡
+- `GET /api/group/groups/{gid}/tasks` 列表
+- `GET /api/group/groups/{gid}/tasks/{tid}` 详情 + 时间线
+- `PATCH /api/group/groups/{gid}/tasks/{tid}` 改状态/负责人
+- `POST /api/group/groups/{gid}/tasks/{tid}/claim` 让 AI 接手
+- `POST /api/group/groups/{gid}/tasks/{tid}/notes` 随手记
+- `GET /api/group/groups/{gid}/tasks/{tid}/prompt` 催办话术

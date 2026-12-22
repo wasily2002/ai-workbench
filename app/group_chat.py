@@ -600,8 +600,16 @@ def set_member_model(gid: int, mid: int, model: str) -> dict:
 # ---------------- 流式（R53） ----------------
 
 def open_message(gid: int, text: str, as_member: int | None = None,
-                 kind: str = "text", media: dict | None = None) -> dict:
-    """只把这一句落库，并算清谁被点名。流式端点与普通端点共用这一段。"""
+                 kind: str = "text", media: dict | None = None,
+                 task_id: int | None = None, dry: bool = False) -> dict:
+    """只把这一句落库，并算清谁被点名。流式端点与普通端点共用这一段。
+
+    R59：带 `task_id` 时，这句人类问题会进该任务卡的时间线（`ask` 事件）——
+    卡片因此知道「有人已经在为它说话了」，不用谁手工点「开始」。
+
+    `dry=True` 只校验不落库：`/stream` 端点先校验一次（非法就 400、不开流），
+    真正落库留给 `post_stream`——否则一条消息会落两遍（R53 起就存在的重复消息 bug）。
+    """
     text = (text or "").strip()
     if not text and kind == "text":
         raise GroupError("text_required")
@@ -613,13 +621,25 @@ def open_message(gid: int, text: str, as_member: int | None = None,
             row = conn.execute("SELECT id FROM chat_members WHERE group_id=? AND kind='human'"
                                " ORDER BY id LIMIT 1", (gid,)).fetchone()
             as_member = row["id"] if row else None
-        mid = _insert_msg(conn, gid, as_member, "human", text, kind, media)
+        if dry:
+            return {"id": None, "role": "human", "content": text, "member_id": as_member,
+                    "kind": kind, "media": media, "task_id": task_id,
+                    "targets": mentions(text, ais), "members": members(gid)}
+        mid = _insert_msg(conn, gid, as_member, "human", text, kind, media,
+                          {"task_id": task_id} if task_id else None)
+    if task_id:
+        from app import group_task
+        try:
+            group_task.link_message(gid, task_id, mid, "ask", text, as_member)
+        except GroupError:
+            pass
     return {"id": mid, "role": "human", "content": text, "member_id": as_member,
-            "kind": kind, "media": media,
+            "kind": kind, "media": media, "task_id": task_id,
             "targets": mentions(text, ais), "members": members(gid)}
 
 
-def post_stream(gid: int, text: str, as_member: int | None = None, parallel: bool = True):
+def post_stream(gid: int, text: str, as_member: int | None = None, parallel: bool = True,
+                task_id: int | None = None):
     """流式发一条：人类消息 → 被 @ 的 AI「边想边说」。
 
     视频里那个体验的关键不是「能答」，而是**看得到它在动**：先出计划、再出工具结果、
@@ -629,7 +649,7 @@ def post_stream(gid: int, text: str, as_member: int | None = None, parallel: boo
     而不是排队等前一个人说完。前端按 member_id 分气泡，所以交错是安全的；
     只有一个成员时走同一条路径也等价于原来的串行。
     """
-    op = open_message(gid, text, as_member)
+    op = open_message(gid, text, as_member, task_id=task_id)
     yield {"type": "human", "message": {k: op[k] for k in ("id", "role", "content", "member_id")},
            "members": op["members"]}
     ctx = _context(gid)
@@ -641,17 +661,18 @@ def post_stream(gid: int, text: str, as_member: int | None = None, parallel: boo
         yield {"type": "start", "member_id": a["id"], "name": a["name"], "hue": a["hue"]}
     if not parallel or len(targets) == 1:
         for a in targets:
-            for ev in _ask_events(a, text, ctx, gid, confirm=False):
+            for ev in _ask_events(a, text, ctx, gid, confirm=False, task_id=task_id):
                 yield ev
             yield {"type": "end", "member_id": a["id"]}
         yield {"type": "done"}
         return
-    for ev in _parallel_events(targets, text, ctx, gid):
+    for ev in _parallel_events(targets, text, ctx, gid, task_id=task_id):
         yield ev
     yield {"type": "done"}
 
 
-def _parallel_events(targets: list[dict], text: str, ctx: list[dict], gid: int):
+def _parallel_events(targets: list[dict], text: str, ctx: list[dict], gid: int,
+                    task_id: int | None = None):
     """多成员并行：每个成员一个线程，各自的事件丢进同一个队列，主线程按到达顺序吐。"""
     import queue as _q
     import threading
@@ -661,7 +682,7 @@ def _parallel_events(targets: list[dict], text: str, ctx: list[dict], gid: int):
 
     def worker(member: dict) -> None:
         try:
-            for ev in _ask_events(member, text, ctx, gid, confirm=False):
+            for ev in _ask_events(member, text, ctx, gid, confirm=False, task_id=task_id):
                 q.put(ev)
         except Exception as e:                     # 兜底：一个成员崩了不许拖死整轮
             q.put({"type": "delta", "member_id": member["id"],
@@ -681,7 +702,8 @@ def _parallel_events(targets: list[dict], text: str, ctx: list[dict], gid: int):
         yield ev
 
 
-def _ask_events(member: dict, text: str, ctx: list[dict], gid: int, confirm: bool = False):
+def _ask_events(member: dict, text: str, ctx: list[dict], gid: int, confirm: bool = False,
+                task_id: int | None = None):
     """把一个 AI 成员的一轮事件翻译成群聊事件，并在结束时把它落成群消息。"""
     from app import ai_copilot as cp
     sid = member.get("session_id")
@@ -727,6 +749,12 @@ def _ask_events(member: dict, text: str, ctx: list[dict], gid: int, confirm: boo
     content = "".join(acc)
     content = re.sub(r"\n*（本机 [^）]*）\s*$", "", content).strip() or "（没想出内容）"
     gmid = _save_group_msg(gid, mid, content, meta)
+    if task_id:
+        from app import group_task
+        try:
+            group_task.link_message(gid, task_id, gmid, "reply", content[:200], mid)
+        except GroupError:
+            pass
     yield {"type": "msg", "id": gmid, "member_id": mid, "name": member["name"],
            "content": content, "meta": meta, "pending": pending}
 
@@ -772,3 +800,4 @@ def confirm_member(gid: int, mid: int) -> dict:
     events = list(_ask_events(dict(m), text, ctx, gid, confirm=True))
     msg = next((e for e in events if e["type"] == "msg"), None)
     return {"ok": True, "message": msg, "events": events}
+

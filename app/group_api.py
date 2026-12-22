@@ -22,7 +22,9 @@ _CODES = {"group_not_found": 404, "member_not_found": 404, "model_not_found": 40
           # R58 红包
           "redpacket_not_found": 404, "amount_required": 400, "amount_too_large": 400,
           "amount_too_small": 400, "count_out_of_range": 400, "balance_low": 409,
-          "cannot_grab_own": 409, "redpacket_empty": 409, "redpacket_expired": 409}
+          "cannot_grab_own": 409, "redpacket_empty": 409, "redpacket_expired": 409,
+          # R59 任务卡
+          "task_not_found": 404, "title_required": 400, "bad_status": 400, "bad_priority": 400}
 
 
 def _err(e: group_chat.GroupError):
@@ -111,14 +113,17 @@ def post_stream(gid: int, body: dict):
     text = b.get("text", "")
     kind = b.get("kind") or "text"
     media = b.get("media")
+    task_id = b.get("task_id")
     try:
-        group_chat.open_message(gid, text, b.get("as_member"), kind=kind, media=media)  # 非法就 400，不开流
+        group_chat.open_message(gid, text, b.get("as_member"), kind=kind, media=media,
+                                task_id=task_id, dry=True)  # 只校验：非法就 400，不开流；落库由 post_stream 做
     except group_chat.GroupError as e:
         _err(e)
 
     def gen():
         try:
-            for ev in group_chat.post_stream(gid, text, b.get("as_member"), parallel=True):
+            for ev in group_chat.post_stream(gid, text, b.get("as_member"), parallel=True,
+                                             task_id=task_id):
                 yield _sse(ev)
         except Exception as e:   # 流里出错也要给前端一句人话，否则页面停在「正在想…」
             yield _sse({"type": "error", "error": f"{type(e).__name__}: {e}"})
@@ -256,6 +261,88 @@ def join_by_code(body: dict):
 def confirm_member(gid: int, mid: int):
     try:
         return group_chat.confirm_member(gid, mid)
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+# ---------------- 任务卡（R59） ----------------
+
+@router.post("/groups/{gid}/tasks")
+def create_task(gid: int, body: dict):
+    """建一张任务卡：一条任务对应群里一条 `kind='task'` 的消息。"""
+    from app import group_task
+
+    b = body or {}
+    try:
+        return group_task.create(gid, b.get("title", ""), b.get("brief", ""),
+                                 b.get("owner_mid"), b.get("priority", "normal"),
+                                 b.get("due_at"), b.get("as_member"))
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.get("/groups/{gid}/tasks")
+def list_tasks(gid: int, status: str | None = None, limit: int = 50):
+    from app import group_task
+
+    try:
+        group_chat.group_detail(gid)
+        return {"tasks": group_task.list_tasks(gid, status, limit)}
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.get("/groups/{gid}/tasks/{tid}")
+def task_detail(gid: int, tid: int):
+    from app import group_task
+
+    try:
+        return group_task.detail(gid, tid)
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.patch("/groups/{gid}/tasks/{tid}")
+def update_task(gid: int, tid: int, body: dict):
+    from app import group_task
+
+    b = body or {}
+    try:
+        return group_task.update(gid, tid, b.get("status"), b.get("owner_mid"), b.get("title"),
+                                 b.get("brief"), b.get("priority"), b.get("due_at"),
+                                 b.get("as_member"))
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.post("/groups/{gid}/tasks/{tid}/claim")
+def claim_task(gid: int, tid: int, body: dict | None = None):
+    from app import group_task
+
+    try:
+        return group_task.claim(gid, tid, (body or {}).get("as_member"))
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.post("/groups/{gid}/tasks/{tid}/notes")
+def task_note(gid: int, tid: int, body: dict):
+    from app import group_task
+
+    b = body or {}
+    try:
+        return group_task.note(gid, tid, b.get("text", ""), b.get("as_member"))
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.get("/groups/{gid}/tasks/{tid}/prompt")
+def task_prompt(gid: int, tid: int):
+    """「让 AI 接手」要发的那句话（前端拿去填输入框，人还能改）。"""
+    from app import group_task
+
+    try:
+        return group_task.sweep_status(gid, tid)
     except group_chat.GroupError as e:
         _err(e)
 

@@ -186,6 +186,41 @@
   .wal b{color:#ffd6a5;font-size:13px}
   .wal button{font-size:11px;padding:2px 8px}
 
+  /* R59：任务卡（一张卡一条时间线） */
+  .tcard{display:block;border:1px solid rgba(47,107,255,.45);border-radius:10px;padding:9px 11px;
+         min-width:240px;max-width:320px;background:rgba(20,38,70,.78);cursor:pointer}
+  .tcard:hover{border-color:var(--accent);background:rgba(30,58,110,.85)}
+  .tcard .tt{display:flex;gap:8px;align-items:center}
+  .tcard .tt b{flex:1;font-size:12.5px;font-weight:600;color:#eaf1ff;overflow:hidden;
+               text-overflow:ellipsis;white-space:nowrap}
+  .st{font-size:10.5px;border-radius:999px;padding:1px 7px;border:1px solid var(--line2);
+      color:#c7d6f5;flex:0 0 auto;line-height:1.6}
+  .st.doing{color:#93c5fd;border-color:rgba(147,197,253,.5);background:rgba(47,107,255,.18)}
+  .st.blocked{color:#fca5a5;border-color:rgba(248,113,113,.45)}
+  .st.done{color:#a7f3d0;border-color:rgba(52,211,153,.45)}
+  .tcard .tm2{font-size:11px;color:var(--muted);margin-top:5px}
+  .tcard .last{font-size:11.5px;color:#c7d6f5;margin-top:6px;border-top:1px solid var(--line2);
+               padding-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tcard .last i{font-style:normal;color:var(--muted)}
+  .titem{padding:8px;border-radius:9px;cursor:pointer;border:1px solid transparent}
+  .titem:hover{background:rgba(47,107,255,.1)}
+  .titem .r1{display:flex;gap:6px;align-items:center}
+  .titem .r1 b{flex:1;font-size:12.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;
+               white-space:nowrap;color:#eaf1ff}
+  .titem .r2{font-size:11px;color:var(--muted);margin-top:3px}
+  .taskbar{display:flex;align-items:center;gap:8px;padding:6px 16px;font-size:11.5px;
+           color:var(--muted);border-top:1px solid var(--line2);background:rgba(47,107,255,.08)}
+  .taskbar b{color:#93c5fd;font-weight:500}
+  .taskbar .x{cursor:pointer;margin-left:auto;padding:0 4px}
+  .tl{margin-top:10px;max-height:250px;overflow:auto;border-top:1px solid var(--line2)}
+  .tl .ev{display:flex;gap:8px;padding:7px 2px;border-bottom:1px solid var(--line2);font-size:12px}
+  .tl .ev i{font-style:normal;color:var(--muted);flex:0 0 42px;font-size:11px}
+  .tl .ev b{font-weight:500;color:#93c5fd;flex:0 0 auto}
+  .tl .ev span{flex:1;min-width:0;color:#dbe6ff;word-break:break-word}
+  .statrow{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+  .statrow button{font-size:11.5px;padding:3px 9px}
+  .statrow button.on{border-color:var(--accent);background:rgba(47,107,255,.22);color:#eaf1ff}
+
   .plist{display:flex;flex-direction:column;gap:7px;max-height:44vh;overflow:auto;margin-top:4px}
   .pcard{border:1px solid var(--line2);border-radius:9px;padding:9px 10px;cursor:pointer;
          display:flex;gap:9px;align-items:flex-start}
@@ -259,11 +294,13 @@
       <h1 id="gname">群聊</h1>
       <div class="topic" id="gtopic"></div>
       <span class="sp"></span>
+      <button id="taskBtn" class="ghost" style="padding:4px 10px">任务</button>
       <button id="who" class="ghost" style="padding:4px 10px">成员</button>
     </div>
     <div class="notice" id="gnotice" style="display:none"></div>
     <div class="stream" id="stream"></div>
     <div class="tips" id="tips"></div>
+    <div class="taskbar" id="taskbar" style="display:none">正在为任务 <b id="tbTitle"></b> 说话 <span class="x" id="tbClose" title="不再关联">✕</span></div>
     <div class="composer">
       <div class="attach">
         <button class="ib" id="pickImg" title="发图片">🖼</button>
@@ -282,11 +319,16 @@
     <div class="h"><b id="mcount">成员</b><span class="sp"></span><span class="x" id="closePanel" title="收起">✕</span></div>
     <div class="tabs">
       <button id="tabMem" class="on">成员</button>
+      <button id="tabTask">任务</button>
       <button id="tabSet">群设置</button>
     </div>
     <div class="pane on" id="paneMem">
       <div class="mlist" id="mlist"></div>
       <div class="mfoot"><button id="addAI" class="primary">＋ 添加成员（选角色）</button></div>
+    </div>
+    <div class="pane" id="paneTask">
+      <div class="mlist" id="tlist"></div>
+      <div class="mfoot"><button id="addTask" class="primary">＋ 新建任务卡</button></div>
     </div>
     <div class="pane" id="paneSet">
       <div class="setrow">
@@ -356,6 +398,30 @@
   <div class="row"><button class="ghost" data-close="1">关闭</button><button id="rpClaim" class="primary">拆红包</button></div>
 </div>
 
+<div class="dlg" id="dlgTask">
+  <h2>新建任务卡</h2>
+  <div class="hint" style="padding:0;margin:0 0 6px">一张卡 = 一条任务。做法、结论、产出都挂在它下面，不用在聊天记录里翻。</div>
+  <label>任务</label>
+  <input id="tkTitle" placeholder="比如：核对 3 号图纸的孔位公差" autocomplete="off" maxlength="80">
+  <label>要什么产出（可空）</label>
+  <textarea id="tkBrief" placeholder="比如：给一份差异清单，标出超差的孔" style="width:100%;min-height:60px;font:inherit;font-size:12.5px;color:var(--txt);background:rgba(8,16,30,.9);border:1px solid var(--line2);border-radius:8px;padding:7px 9px"></textarea>
+  <label>谁负责</label>
+  <select id="tkOwner"><option value="">先不指定</option></select>
+  <label>优先级 / 什么时候要</label>
+  <div style="display:flex;gap:8px">
+    <select id="tkPri" style="flex:1">
+      <option value="normal">普通</option><option value="high">急</option><option value="low">不急</option>
+    </select>
+    <input id="tkDue" style="flex:1" placeholder="比如 周五 / 12-25" autocomplete="off">
+  </div>
+  <div class="row"><button class="ghost" data-close="1">取消</button><button id="tkOk" class="primary">建卡</button></div>
+</div>
+<div class="dlg" id="dlgTaskView">
+  <h2 id="tkTitleView">任务</h2>
+  <div id="tkBody"></div>
+  <div class="row"><button class="ghost" data-close="1">关闭</button><button id="tkFollow" class="primary">在群里接着说</button></div>
+</div>
+
 <script>
 (() => {
   'use strict';
@@ -387,6 +453,7 @@
   let detail = { group: null, members: [], messages: [] };
   let busy = false;
   let rpDeep = Number(new URLSearchParams(location.search).get('rp') || 0) || null;
+  let taskDeep = Number(new URLSearchParams(location.search).get('task') || 0) || null;
 
   const avatar = (name, hue) =>
     `<div class="ava" style="background:hsl(${hue} 72% 72%)">${esc((name || '?').slice(0, 1))}</div>`;
@@ -514,6 +581,8 @@
            <i>${(m.media.size / 1024).toFixed(0)} KB</i></span><span>↓</span></a>`
       : m.kind === 'redpacket' && m.media
       ? rpCard(m)
+      : m.kind === 'task' && m.media
+      ? taskCard(m)
       : `<div class="txt">${renderText(m.content)}</div>`;
     // 撤回：本人 2 分钟内、群主/管理员 2 小时内（后端说了算，这里只给入口）
     const rev = me && m.id ? `<span class="rev" data-rev="${m.id}">撤回</span>` : '';
@@ -592,7 +661,12 @@
     renderMembers(); paint(); refreshGroups();
     liveSub(id);
     hydrateRp();
+    await loadTasks(); renderTaskList(); paint();   // 先拿到任务状态再画，否则卡片停在「0 条记录」
     if (rpDeep) { const r0 = rpDeep; rpDeep = null; openRp(r0); }   // 深链：?gid=2&rp=3 直接开红包详情
+    if (taskDeep) { const t0 = taskDeep; taskDeep = null; openTaskView(t0); }  // 深链：?task=7
+    if (new URLSearchParams(location.search).get('panel') === 'task') {        // 深链：?panel=task 直接开任务面板
+      openPanel(true); setPanelTab('task'); renderTaskList();
+    }
     if (new URLSearchParams(location.search).get('rpsend')) openRpSend();   // 深链：&rpsend=1 开「发红包」
     $('input').focus();
   }
@@ -642,6 +716,12 @@
               const el = (detail.messages || []).find(m => m.media && m.media.rp_id === ev.rp_id);
               if (el) { el.media = Object.assign({}, el.media, ev.state); paint(); }
               if (rpCur === ev.rp_id && $('dlgRpView').classList.contains('on')) renderRp(ev.state);
+            } else if (ev.type === 'task' && ev.group_id === groupId && ev.task) {
+              // 任务状态变了（谁接了、推到哪一步）：卡片和右栏列表同时更新
+              TASKS[ev.task_id] = ev.task;
+              paint();
+              if (document.body.classList.contains('panel')) renderTaskList();
+              if (curTask === ev.task_id && $('dlgTaskView').classList.contains('on')) openTaskView(ev.task_id);
             }
           }
         }
@@ -716,7 +796,9 @@
       return;
     }
     const rp = e.target.closest('[data-rp]');
-    if (rp && rp.dataset.rp) openRp(Number(rp.dataset.rp));
+    if (rp && rp.dataset.rp) { openRp(Number(rp.dataset.rp)); return; }
+    const tk = e.target.closest('[data-task]');
+    if (tk && tk.dataset.task) openTaskView(Number(tk.dataset.task));
   });
   function handleEvent(ev) {
     if (ev.type === 'start') { liveBubble(ev.member_id, ev.name, ev.hue); return; }
@@ -777,7 +859,8 @@
     paint();
     try {
       const r = await fetch(`/api/group/groups/${groupId}/stream`, {
-        method: 'POST', headers: hdr(true), body: JSON.stringify({ text: t, kind, media }),
+        method: 'POST', headers: hdr(true),
+        body: JSON.stringify({ text: t, kind, media, task_id: activeTask }),
       });
       if (!r.ok) throw new Error('stream ' + r.status);
       const rd = r.body.getReader();
@@ -959,6 +1042,125 @@
     }
   });
 
+  // ---------- 任务卡（R59） ----------
+  let TASKS = {};            // id -> 服务端最新的卡片状态（唯一来源）
+  let activeTask = null;     // 输入框当前关联的任务
+  let curTask = null;        // 详情里正在看的任务
+  const stLabel = (s) => ({ todo: '待开始', doing: '进行中', blocked: '卡住了', done: '已完成' }[s] || s);
+
+  function taskCard(m) {
+    const id = (m.media && m.media.task_id) || null;
+    const t = TASKS[id] || { title: String(m.content || '').replace('[任务] ', ''), status: 'todo',
+                             status_label: '待开始', events: 0, last: [] };
+    const last = (t.last && t.last.length) ? t.last[t.last.length - 1] : null;
+    return `<div class="tcard" data-task="${id}">
+      <div class="tt"><b>${esc(t.title)}</b>
+        <span class="st ${esc(t.status)}">${esc(t.status_label || stLabel(t.status))}</span></div>
+      <div class="tm2">${esc(t.owner || '未指定负责人')} · ${t.events || 0} 条记录${
+        t.due_at ? ' · 要 ' + esc(t.due_at) : ''}${t.priority === 'high' ? ' · 急' : ''}</div>
+      ${last ? `<div class="last"><i>${esc(last.name || '系统')}：</i>${esc(last.text)}</div>` : ''}</div>`;
+  }
+
+  async function loadTasks() {
+    try {
+      const d = await api(`/api/group/groups/${groupId}/tasks`);
+      TASKS = {};
+      (d.tasks || []).forEach(t => { TASKS[t.id] = t; });
+    } catch (_) {}
+  }
+  function renderTaskList() {
+    const list = Object.values(TASKS).sort((a, b) => (a.status === 'done') - (b.status === 'done'));
+    $('tlist').innerHTML = list.length ? list.map(t => `
+      <div class="titem" data-task="${t.id}">
+        <div class="r1"><b>${esc(t.title)}</b><span class="st ${esc(t.status)}">${esc(t.status_label)}</span></div>
+        <div class="r2">${esc(t.owner || '未指定')} · ${t.events || 0} 条</div>
+      </div>`).join('') : '<div class="empty" style="padding:20px 8px">还没有任务卡，点下面新建</div>';
+    $('tlist').querySelectorAll('[data-task]').forEach(el =>
+      el.addEventListener('click', () => openTaskView(Number(el.dataset.task))));
+  }
+  function setActiveTask(t) {
+    activeTask = t ? t.id : null;
+    $('taskbar').style.display = activeTask ? 'flex' : 'none';
+    if (activeTask) $('tbTitle').textContent = `《${t.title}》`;
+  }
+  async function openTaskView(tid) {
+    curTask = tid;
+    try {
+      const d = await api(`/api/group/groups/${groupId}/tasks/${tid}`);
+      $('tkTitleView').textContent = d.title;
+      const ev = (d.timeline || []).map(e => `<div class="ev"><i>${fmt(e.created_at).slice(6)}</i>
+        <b>${esc(e.name || '系统')}</b><span>${esc(e.text)}</span></div>`).join('');
+      $('tkBody').innerHTML = `
+        <div class="tm2" style="color:var(--muted);font-size:11.5px">负责人 ${esc(d.owner || '未指定')}
+          · 优先级 ${d.priority === 'high' ? '急' : d.priority === 'low' ? '不急' : '普通'}
+          ${d.due_at ? ' · 要 ' + esc(d.due_at) : ''}${d.brief ? '<br>要什么：' + esc(d.brief) : ''}</div>
+        <div class="statrow">
+          ${['todo', 'doing', 'blocked', 'done'].map(s =>
+            `<button data-st="${s}" class="${d.status === s ? 'on' : ''}">${stLabel(s)}</button>`).join('')}
+          <button data-ai="1" class="ghost">让 AI 接手</button>
+        </div>
+        <div class="tl">${ev || '<div class="ev"><span>还没有记录</span></div>'}</div>
+        <label style="display:block;font-size:11.5px;color:var(--muted);margin:9px 0 4px">随手记一条（只进这张卡，不刷群）</label>
+        <input id="tkNote" placeholder="比如：孔位差 0.08，等图纸小哥确认" style="width:100%">
+        <div class="row" style="margin-top:8px"><button id="tkNoteOk" class="ghost">记下</button></div>`;
+      $('tkBody').querySelectorAll('[data-st]').forEach(b => b.addEventListener('click', async () => {
+        try {
+          const r = await api(`/api/group/groups/${groupId}/tasks/${tid}`, { status: b.dataset.st }, 'PATCH');
+          TASKS[tid] = r.task; paint(); renderTaskList(); openTaskView(tid);
+        } catch (e) { alert('改不了状态：' + e.message); }
+      }));
+      const ai = $('tkBody').querySelector('[data-ai]');
+      if (ai) ai.addEventListener('click', async () => {
+        try {
+          const p = await api(`/api/group/groups/${groupId}/tasks/${tid}/prompt`);
+          closeDlg(); setActiveTask(TASKS[tid] || { id: tid, title: d.title });
+          $('input').value = p.text; $('input').focus(); autoGrow();
+        } catch (e) { alert(e.message); }
+      });
+      const ok = $('tkBody').querySelector('#tkNoteOk');
+      if (ok) ok.addEventListener('click', async () => {
+        const v = ($('tkNote').value || '').trim();
+        if (!v) return;
+        try {
+          const r = await api(`/api/group/groups/${groupId}/tasks/${tid}/notes`, { text: v });
+          TASKS[tid] = r.task; paint(); renderTaskList(); openTaskView(tid);
+        } catch (e) { alert('记不下：' + e.message); }
+      });
+      openDlg('dlgTaskView');
+    } catch (e) { alert('任务打不开：' + e.message); }
+  }
+
+  $('taskBtn').addEventListener('click', async () => {
+    setPanelTab('task'); openPanel(true);
+    await loadTasks(); renderTaskList();
+  });
+  $('addTask').addEventListener('click', () => {
+    $('tkTitle').value = ''; $('tkBrief').value = ''; $('tkPri').value = 'normal'; $('tkDue').value = '';
+    $('tkOwner').innerHTML = '<option value="">先不指定</option>' + (detail.members || [])
+      .map(m => `<option value="${m.id}">${esc(m.name)}${m.kind === 'ai' ? '（AI）' : ''}</option>`).join('');
+    openDlg('dlgTask'); $('tkTitle').focus();
+  });
+  $('tkOk').addEventListener('click', async () => {
+    const title = ($('tkTitle').value || '').trim();
+    if (!title) { alert('给任务起个名字'); return; }
+    try {
+      await api(`/api/group/groups/${groupId}/tasks`, {
+        title, brief: $('tkBrief').value.trim(), priority: $('tkPri').value,
+        owner_mid: Number($('tkOwner').value) || null, due_at: $('tkDue').value.trim(),
+      });
+      closeDlg();
+      detail = await api('/api/group/groups/' + groupId);
+      await loadTasks(); renderTaskList(); paint();
+    } catch (e) { alert('建卡失败：' + e.message); }
+  });
+  $('tbClose').addEventListener('click', () => setActiveTask(null));
+  $('tkFollow').addEventListener('click', () => {
+    const t = TASKS[curTask];
+    closeDlg();
+    if (t) setActiveTask(t);
+    $('input').focus();
+  });
+
   function autoGrow() {
     const t = $('input');
     t.style.height = 'auto';
@@ -976,12 +1178,18 @@
   // 面板分页：成员 / 群设置
   const setPanelTab = (which) => {
     const mem = which === 'mem';
+    const task = which === 'task';
     $('tabMem').classList.toggle('on', mem);
-    $('tabSet').classList.toggle('on', !mem);
+    $('tabTask').classList.toggle('on', task);
+    $('tabSet').classList.toggle('on', !mem && !task);
     $('paneMem').classList.toggle('on', mem);
-    $('paneSet').classList.toggle('on', !mem);
+    $('paneTask').classList.toggle('on', task);
+    $('paneSet').classList.toggle('on', !mem && !task);
+    $('mcount').textContent = mem ? `成员 · ${(detail.members || []).length}`
+      : task ? `任务 · ${Object.keys(TASKS).length}` : '群设置';
   };
   $('tabMem').addEventListener('click', () => setPanelTab('mem'));
+  $('tabTask').addEventListener('click', async () => { setPanelTab('task'); await loadTasks(); renderTaskList(); });
   $('tabSet').addEventListener('click', () => setPanelTab('set'));
 
   $('saveGroup').addEventListener('click', async () => {
@@ -1102,6 +1310,10 @@
                  cards: [...document.querySelectorAll('[data-rp]')].map(el => ({
                    rp_id: Number(el.dataset.rp), text: el.textContent.replace(/\s+/g, ' ').trim() })) }),
     openRp, openRpSend, wallet: () => api(`/api/group/groups/${groupId}/wallet`),
+    tasks: () => Object.values(TASKS).map(t => ({ id: t.id, title: t.title, status: t.status,
+                                                  owner: t.owner, events: t.events })),
+    taskCards: () => [...document.querySelectorAll('[data-task]')].map(el => Number(el.dataset.task)),
+    openTask: openTaskView, activeTask: () => activeTask, setTask: setActiveTask,
   };
 
   (async () => {
