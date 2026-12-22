@@ -232,3 +232,10 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 | `POST /api/group/groups/{gid}/stream` | R53 流式发消息（SSE：human/start/plan/tool/delta/pending/msg/end/done） |
 | `POST /api/group/groups/{gid}/members/{mid}/confirm` | R53 确认执行上一次待确认的副作用（非待确认 → 409 nothing_pending） |
 | `GET /api/group/presets` | R54 岗位花名册（7 个角色的职责与技能）；加人时 `preset` 优先 |
+| `PATCH /api/group/groups/{gid}` | R56 改群名 / 话题 / 公告 |
+| `PATCH /api/group/groups/{gid}/members/{mid}/rank` | R56 设 / 收回管理员（群主锁定 409） |
+| `POST /api/group/groups/{gid}/upload` | R56 上传图片/文件，返回 media（图片带缩略图） |
+| `GET /api/group/groups/{gid}/media/{name}` | R56 取群内媒体（限本群目录） |
+| `GET /api/group/groups/{gid}/events` | R56 实时订阅该群（SSE：message / members / group_updated） |
+| `PATCH /api/group/groups/{gid}/join-code` | R56 设 / 清面对面建群口令 |
+| `POST /api/group/groups/join` | R56 面对面建群：同 4 位数字进同一个群 |

@@ -110,6 +110,46 @@
   .mfoot{padding:9px 12px;border-top:1px solid var(--line2)}
   .mfoot button{width:100%}
 
+  /* R56：图片 / 文件消息 */
+  .bub .pic{display:block;max-width:min(320px,60vw);max-height:260px;border-radius:8px;border:1px solid var(--line2);
+            cursor:zoom-in;background:#0a1424}
+  .bub .pic + .cap{margin-top:5px;font-size:11.5px;color:var(--muted)}
+  .file{display:flex;align-items:center;gap:9px;border:1px solid var(--line2);border-radius:9px;
+        padding:8px 10px;margin-top:2px;min-width:180px;text-decoration:none;color:#dbe6ff}
+  .file:hover{border-color:var(--line);background:rgba(47,107,255,.1)}
+  .file .fi{width:30px;height:30px;flex:0 0 30px;border-radius:8px;background:rgba(47,107,255,.22);
+            display:flex;align-items:center;justify-content:center;font-size:13px}
+  .file .fn{flex:1;min-width:0}
+  .file .fn b{display:block;font-weight:500;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .file .fn i{font-style:normal;font-size:11px;color:var(--muted)}
+  .attach{display:flex;gap:6px;align-items:flex-end}
+  .attach .ib{width:38px;height:42px;border:1px solid var(--line2);border-radius:10px;background:transparent;
+              color:var(--muted);cursor:pointer;font-size:15px}
+  .attach .ib:hover{color:#dbe6ff;border-color:var(--line)}
+
+  /* R56：面板分页（成员 / 群设置） */
+  .tabs{display:flex;gap:6px;padding:8px 10px 0}
+  .tabs button{flex:1;font:inherit;font-size:12px;padding:6px 0;border:1px solid var(--line2);border-radius:8px;
+               background:transparent;color:var(--muted);cursor:pointer}
+  .tabs button.on{color:#eaf1ff;border-color:var(--accent);background:rgba(47,107,255,.16)}
+  .pane{display:none}
+  .pane.on{display:block}
+  .setrow{padding:6px 12px}
+  .setrow label{display:block;font-size:11.5px;color:var(--muted);margin:6px 0 4px}
+  .setrow input,.setrow textarea{width:100%;font:inherit;font-size:12.5px;color:var(--txt);
+    background:rgba(8,16,30,.9);border:1px solid var(--line2);border-radius:8px;padding:7px 9px;outline:none}
+  .setrow textarea{resize:vertical;min-height:72px}
+  .setrow .row2{display:flex;gap:8px;margin-top:8px}
+  .setrow .row2 button{flex:1}
+  .notice{padding:0 16px 8px;color:#c7d6f5;font-size:12px;white-space:pre-wrap}
+  .notice b{color:#93c5fd;font-weight:500}
+  .rk{font-size:10px;border:1px solid var(--line2);border-radius:5px;padding:0 5px;color:#c7d6f5;margin-left:4px}
+  .rk.owner{color:#fde68a;border-color:rgba(253,230,138,.35)}
+  .rk.admin{color:#93c5fd;border-color:rgba(147,197,253,.35)}
+  .rbtn{font-size:10.5px;border:1px solid var(--line2);border-radius:6px;background:transparent;color:var(--muted);
+        padding:1px 6px;cursor:pointer;margin-left:4px}
+  .rbtn:hover{color:#dbe6ff;border-color:var(--line)}
+
   /* 花名册（加人时选角色） */
   .plist{display:flex;flex-direction:column;gap:7px;max-height:44vh;overflow:auto;margin-top:4px}
   .pcard{border:1px solid var(--line2);border-radius:9px;padding:9px 10px;cursor:pointer;
@@ -168,6 +208,9 @@
       <div class="title">AI <em>群聊</em></div>
       <button id="newGroup" class="primary">＋ 新建群</button>
     </div>
+    <div class="top" style="padding-top:0">
+      <button id="joinFace" class="ghost" style="flex:1">⌨ 面对面建群</button>
+    </div>
     <div class="glist" id="glist"></div>
   </aside>
 
@@ -179,19 +222,46 @@
       <span class="sp"></span>
       <button id="who" class="ghost" style="padding:4px 10px">成员</button>
     </div>
+    <div class="notice" id="gnotice" style="display:none"></div>
     <div class="stream" id="stream"></div>
     <div class="tips" id="tips"></div>
     <div class="composer">
-      <textarea id="input" rows="1" placeholder="说点什么；@ 谁，谁才回答（@所有人 叫全体 AI）"></textarea>
+      <div class="attach">
+        <button class="ib" id="pickImg" title="发图片">🖼</button>
+        <button class="ib" id="pickFile" title="发文件">📎</button>
+      </div>
+      <input type="file" id="fImg" accept="image/*" multiple hidden>
+      <input type="file" id="fFile" multiple hidden>
+      <textarea id="input" rows="1" placeholder="说点什么；@ 谁，谁才回答（@所有人 叫全体 AI）；可直接粘贴图片"></textarea>
       <button id="send" class="primary">发送</button>
     </div>
-    <div class="hint">Enter 发送 · Shift+Enter 换行 · 只有被 @ 的 AI 会开口</div>
+    <div class="hint">Enter 发送 · Shift+Enter 换行 · 只有被 @ 的 AI 会开口 · 图片/文件不 @ 也照发</div>
   </section>
 
   <div class="side">
     <div class="h"><b id="mcount">成员</b><span class="sp"></span><span class="x" id="closePanel" title="收起">✕</span></div>
-    <div class="mlist" id="mlist"></div>
-    <div class="mfoot"><button id="addAI" class="primary">＋ 添加成员（选角色）</button></div>
+    <div class="tabs">
+      <button id="tabMem" class="on">成员</button>
+      <button id="tabSet">群设置</button>
+    </div>
+    <div class="pane on" id="paneMem">
+      <div class="mlist" id="mlist"></div>
+      <div class="mfoot"><button id="addAI" class="primary">＋ 添加成员（选角色）</button></div>
+    </div>
+    <div class="pane" id="paneSet">
+      <div class="setrow">
+        <label>群名</label>
+        <input id="setName" autocomplete="off">
+        <label>这个群干什么用</label>
+        <input id="setTopic" autocomplete="off">
+        <label>群公告（显示在对话上方）</label>
+        <textarea id="setNotice" placeholder="比如：报价单一律先 @报价助手 核对"></textarea>
+        <div class="row2"><button id="saveGroup" class="primary">保存</button></div>
+        <label>面对面口令（同一个 4 位数字进来就是同一个群）</label>
+        <input id="setCode" inputmode="numeric" maxlength="4" placeholder="四位数字，留空表示不开">
+        <div class="row2"><button id="saveCode" class="ghost">保存口令</button></div>
+      </div>
+    </div>
   </div>
 </main>
 
@@ -213,6 +283,16 @@
   <label>这个群干什么用（可空）</label>
   <input id="gTopicInput" placeholder="一句话，给 AI 一点背景" autocomplete="off">
   <div class="row"><button class="ghost" data-close="1">取消</button><button id="gOk" class="primary">建群</button></div>
+</div>
+
+<div class="dlg" id="dlgFace">
+  <h2>面对面建群</h2>
+  <div class="hint" style="padding:0;margin:0 0 6px">和同事对同一个 4 位数字；先到的人建群，后到的人自动进同一个群。</div>
+  <label>四位数字</label>
+  <input id="faceCode" inputmode="numeric" maxlength="4" placeholder="比如 3721" autocomplete="off">
+  <label>你的名字（可空，默认「我」）</label>
+  <input id="faceName" placeholder="我" autocomplete="off">
+  <div class="row"><button class="ghost" data-close="1">取消</button><button id="faceOk" class="primary">进去</button></div>
 </div>
 
 <script>
@@ -276,19 +356,33 @@
                      : '<span class="sk">全部工具</span>')
         : '';
       const model = m.kind === 'ai' && m.model ? `<span class="sk">${esc(m.model.replace('.gguf', ''))}</span>` : '';
+      const rk = m.rank === 'owner' ? '<span class="rk owner">群主</span>'
+        : m.rank === 'admin' ? '<span class="rk admin">管理员</span>' : '';
+      const rbtn = m.rank === 'owner' ? ''
+        : `<button class="rbtn" data-rank="${m.id}" data-to="${m.rank === 'admin' ? 'member' : 'admin'}">${m.rank === 'admin' ? '收回管理员' : '设为管理员'}</button>`;
       return `<div class="mrow" data-id="${m.id}">
         <div class="top2">
           ${avatar(m.name, m.hue)}
-          <div class="n"><b>${esc(m.name)}</b><i>${esc(line2)}</i></div>
+          <div class="n"><b>${esc(m.name)}${rk}</b><i>${esc(line2)}</i></div>
           ${m.kind === 'ai' ? `<span class="x" data-del="${m.id}" title="移出群">✕</span>` : ''}
         </div>
-        <div class="rows">${chips}${model}</div>
+        <div class="rows">${chips}${model}${rbtn}</div>
       </div>`;
     }).join('');
     // 点一下展开「它到底会什么」，再点收起
     $('mlist').querySelectorAll('.mrow').forEach(el => el.addEventListener('click', (e) => {
       if (e.target.dataset.del) return;
+      if (e.target.dataset.rank) return;
       el.classList.toggle('open');
+    }));
+    $('mlist').querySelectorAll('[data-rank]').forEach(el => el.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        await api(`/api/group/groups/${groupId}/members/${el.dataset.rank}/rank`,
+                  { rank: el.dataset.to }, 'PATCH');
+        await openGroup(groupId);
+        setPanelTab('mem');
+      } catch (err) { alert('改不了：' + err.message); }
     }));
     $('mlist').querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', async () => {
       if (!confirm('把它移出群？它自己的会话记录也会删掉。')) return;
@@ -310,6 +404,15 @@
     const me = m.role === 'human';
     const tools = (m.meta && m.meta.tools) || [];
     const pending = (m.meta && m.meta.needs_confirm) ? (m.meta.pending || []) : [];
+    const body = m.kind === 'image' && m.media
+      ? `<a href="${esc(m.media.url)}" target="_blank" rel="noopener">
+           <img class="pic" src="${esc(m.media.thumb_url || m.media.url)}" alt="${esc(m.media.name || '图片')}"></a>`
+        + (m.content ? `<div class="cap">${renderText(m.content)}</div>` : '')
+      : m.kind === 'file' && m.media
+      ? `<a class="file" href="${esc(m.media.url)}" download="${esc(m.media.name || '')}">
+           <span class="fi">📄</span><span class="fn"><b>${esc(m.media.name || '文件')}</b>
+           <i>${(m.media.size / 1024).toFixed(0)} KB</i></span><span>↓</span></a>`
+      : `<div class="txt">${renderText(m.content)}</div>`;
     // 待确认的按钮必须画在气泡里（而不是临时插进 DOM），否则下一次重绘就把它抹掉了
     const conf = pending.length ? `
       <div class="conf"><span>要动本机（${esc(pending.map(c => c.tool).join('、'))}）</span>
@@ -318,7 +421,7 @@
       ${avatar(me ? (m.member_name || '我') : (m.member_name || 'AI'), m.hue ?? (me ? 210 : 265))}
       <div class="bub">
         <div class="who">${esc(m.member_name || (me ? '我' : 'AI'))} · ${fmt(m.created_at)}</div>
-        <div class="txt">${renderText(m.content)}</div>
+        ${body}
         ${tools.length ? `<div class="tools">${tools.map(t =>
           `<span class="tchip ${t.ok ? 'ok' : 'fail'}">${esc(t.tool)} · ${t.elapsed_ms ?? 0}ms</span>`).join('')}</div>` : ''}
         ${conf}
@@ -360,9 +463,58 @@
     detail = await api('/api/group/groups/' + id);
     $('gname').textContent = detail.group.name;
     $('gtopic').textContent = detail.group.topic || '';
+    const nt = (detail.group.notice || '').trim();
+    $('gnotice').style.display = nt ? 'block' : 'none';
+    $('gnotice').innerHTML = nt ? `<b>群公告</b> ${esc(nt)}` : '';
+    $('setName').value = detail.group.name || '';
+    $('setTopic').value = detail.group.topic || '';
+    $('setNotice').value = nt;
+    $('setCode').value = detail.group.join_code || '';
     document.title = 'AI 工作台 · ' + detail.group.name;
     renderMembers(); paint(); refreshGroups();
+    liveSub(id);
     $('input').focus();
+  }
+
+  // ---------- 实时（R56）：别人发的消息、成员变动，自动到页面上 ----------
+  let liveCtl = null;
+  function liveSub(id) {
+    if (liveCtl) { try { liveCtl.abort(); } catch (_) {} liveCtl = null; }
+    const ctl = new AbortController();
+    liveCtl = ctl;
+    (async () => {
+      try {
+        const r = await fetch(`/api/group/groups/${id}/events`,
+                              { headers: hdr(false), signal: ctl.signal });
+        if (!r.ok || !r.body) return;
+        const rd = r.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await rd.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const parts = buf.split('\n\n');
+          buf = parts.pop() || '';
+          for (const part of parts) {
+            const line = part.split('\n').find(l => l.startsWith('data: '));
+            if (!line) continue;
+            let ev = null;
+            try { ev = JSON.parse(line.slice(6)); } catch (_) { continue; }
+            if (ev.type === 'message' && ev.group_id === groupId && ev.message) {
+              const m = ev.message;
+              if ((detail.messages || []).some(x => x.id === m.id)) continue;
+              detail.messages.push(m);
+              paint(); refreshGroups();
+            } else if (ev.type === 'members' && ev.members) {
+              detail.members = ev.members; renderMembers();
+            } else if (ev.type === 'group_updated' && ev.group_id === groupId) {
+              openGroup(groupId);
+            }
+          }
+        }
+      } catch (_) { /* 页面切走或断线：重进群会重新订阅 */ }
+    })();
   }
 
   // ---------- 流式（R53）：边跑边显示，要动文件的那一步停下来等确认 ----------
@@ -467,18 +619,20 @@
     }
   }
 
-  async function send() {
+  async function send(extra) {
     const t = $('input').value.trim();
-    if (!t || busy) return;
+    const kind = (extra && extra.kind) || 'text';
+    const media = (extra && extra.media) || null;
+    if ((!t && kind === 'text') || busy) return;
     if (!groupId) { alert('先建个群'); return; }
     busy = true;
     $('input').value = ''; autoGrow();
-    detail.messages.push({ role: 'human', content: t, member_name: '我',
-                           created_at: new Date().toISOString(), hue: 210 });
+    detail.messages.push({ role: 'human', content: t, member_name: '我', kind,
+                           media, created_at: new Date().toISOString(), hue: 210 });
     paint();
     try {
       const r = await fetch(`/api/group/groups/${groupId}/stream`, {
-        method: 'POST', headers: hdr(true), body: JSON.stringify({ text: t }),
+        method: 'POST', headers: hdr(true), body: JSON.stringify({ text: t, kind, media }),
       });
       if (!r.ok) throw new Error('stream ' + r.status);
       const rd = r.body.getReader();
@@ -497,7 +651,13 @@
           if (payload === '[DONE]') continue;
           let ev = null;
           try { ev = JSON.parse(payload); } catch (_) { continue; }
-          if (ev.type === 'human' && ev.members) detail.members = ev.members;
+          if (ev.type === 'human') {
+            if (ev.members) detail.members = ev.members;
+            // 用服务端落库的 id 回填到本地那条，免得实时流又把同一条补一遍
+            const last = detail.messages[detail.messages.length - 1];
+            if (last && last.role === 'human' && last.id == null) last.id = ev.message && ev.message.id;
+            continue;
+          }
           handleEvent(ev);
         }
       }
@@ -507,6 +667,44 @@
       busy = false; paint(); renderMembers(); refreshGroups();
     }
   }
+
+  // 上图/上文件：先 POST 上传拿 media，再当成一条 kind 消息发出去
+  async function uploadAndSend(file) {
+    if (!groupId) { alert('先建个群'); return; }
+    const fd = new FormData();
+    fd.append('file', file, file.name || 'file');
+    try {
+      const r = await fetch(`/api/group/groups/${groupId}/upload`, {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token() }, body: fd,
+      });
+      if (!r.ok) throw new Error('upload ' + r.status);
+      const d = await r.json();
+      await send({ kind: d.kind, media: d.media });
+    } catch (e) {
+      alert('传不上去：' + e.message);
+    }
+  }
+  $('pickImg').addEventListener('click', () => $('fImg').click());
+  $('pickFile').addEventListener('click', () => $('fFile').click());
+  $('fImg').addEventListener('change', async (e) => {
+    for (const f of Array.from(e.target.files || [])) await uploadAndSend(f);
+    e.target.value = '';
+  });
+  $('fFile').addEventListener('change', async (e) => {
+    for (const f of Array.from(e.target.files || [])) await uploadAndSend(f);
+    e.target.value = '';
+  });
+  // 截图直接粘进来（微信那种手感）
+  $('input').addEventListener('paste', async (e) => {
+    const items = Array.from((e.clipboardData && e.clipboardData.items) || []);
+    const imgs = items.filter(it => it.kind === 'file' && /^image\//.test(it.type));
+    if (!imgs.length) return;
+    e.preventDefault();
+    for (const it of imgs) {
+      const f = it.getAsFile();
+      if (f) await uploadAndSend(new File([f], f.name || ('粘贴图片' + Date.now() + '.png'), { type: f.type }));
+    }
+  });
 
   function autoGrow() {
     const t = $('input');
@@ -519,8 +717,52 @@
   $('input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
-  $('send').addEventListener('click', send);
+  $('send').addEventListener('click', () => send());
   $('menu').addEventListener('click', () => document.body.classList.toggle('drawer'));
+
+  // 面板分页：成员 / 群设置
+  const setPanelTab = (which) => {
+    const mem = which === 'mem';
+    $('tabMem').classList.toggle('on', mem);
+    $('tabSet').classList.toggle('on', !mem);
+    $('paneMem').classList.toggle('on', mem);
+    $('paneSet').classList.toggle('on', !mem);
+  };
+  $('tabMem').addEventListener('click', () => setPanelTab('mem'));
+  $('tabSet').addEventListener('click', () => setPanelTab('set'));
+
+  $('saveGroup').addEventListener('click', async () => {
+    try {
+      await api(`/api/group/groups/${groupId}`,
+                { name: $('setName').value, topic: $('setTopic').value, notice: $('setNotice').value },
+                'PATCH');
+      await openGroup(groupId); setPanelTab('set');
+    } catch (e) { alert('保存失败：' + e.message); }
+  });
+  $('saveCode').addEventListener('click', async () => {
+    const code = ($('setCode').value || '').replace(/\D/g, '').slice(0, 4);
+    if (code && code.length !== 4) { alert('口令要四位数字'); return; }
+    try {
+      // 口令复用群设置接口：这里用一种更直白的写法——单独打一个「设口令」的补丁
+      await api(`/api/group/groups/${groupId}/join-code`, { code }, 'PATCH');
+      await openGroup(groupId); setPanelTab('set');
+      alert(code ? `口令已设为 ${code}，同事输同样四个数字就进这个群` : '口令已清除');
+    } catch (e) { alert('保存失败：' + e.message); }
+  });
+
+  $('joinFace').addEventListener('click', () => {
+    $('faceCode').value = ''; $('faceName').value = '';
+    openDlg('dlgFace'); $('faceCode').focus();
+  });
+  $('faceOk').addEventListener('click', async () => {
+    const code = ($('faceCode').value || '').replace(/\D/g, '');
+    if (code.length !== 4) { alert('输四位数字'); return; }
+    try {
+      const g = await api('/api/group/groups/join', { code, name: $('faceName').value.trim() });
+      closeDlg(); await openGroup(g.group.id);
+    } catch (e) { alert('进不去：' + e.message); }
+  });
+
   // 右栏平时不占地方：点「成员」才滑出来，再点「✕」或点对话区收回去
   const openPanel = (on) => document.body.classList.toggle('panel', on !== undefined ? on : !document.body.classList.contains('panel'));
   $('who').addEventListener('click', () => openPanel());
@@ -609,7 +851,9 @@
     autoGrow();
     await refreshGroups();
     const list = (await api('/api/group/groups').catch(() => ({ groups: [] }))).groups || [];
-    if (groupId && list.some(g => g.id === groupId)) await openGroup(groupId);
+    const qg = Number(new URLSearchParams(location.search).get('gid') || 0) || null;   // 深链：?gid=3
+    if (qg && list.some(g => g.id === qg)) await openGroup(qg);
+    else if (groupId && list.some(g => g.id === groupId)) await openGroup(groupId);
     else if (list.length) await openGroup(list[0].id);
     else paint();
   })();

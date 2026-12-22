@@ -169,3 +169,41 @@ human → start → plan → (tool) → delta* → (pending) → msg → end →
 
 测试：`tests/test_r55_parallel.py`(3)——两人同时跑（总耗时 < 单人的两倍）、delta 交错但按 member_id 分开、
 关掉并行回到严格串行。
+
+## R56：把群聊补到 IM 的基线（群管理 / 图片文件 / 实时 / 面对面）
+
+参那篇「假如你来设计微信群聊」的骨架：群要有资料与公告、成员要有身份、消息要有类型、
+新消息要能自己到别人屏幕上、拉人除了拉好友还有「当面输一个数字」的入口。
+AI 成员没变——它还是「角色 + 技能」，只是现在跟人一样占一个成员位、能看见附件、能被 @。
+
+### 群与成员
+- `chat_groups` 增 `notice`（公告，显示在对话上方）、`owner_mid`（群主）、`join_code`（面对面口令）；
+- `chat_members` 增 `rank`：`owner` / `admin` / `member`；建群者自动是群主，群主不能被改；
+- `PATCH /api/group/groups/{gid}`：改群名 / 话题 / 公告（空群名 400，什么都不传 400）；
+- `PATCH /api/group/groups/{gid}/members/{mid}/rank`：设 / 收回管理员（动群主 → 409 `owner_locked`）；
+- 右栏分两页：**成员**（看职责、技能 chips、设管理员、移出群）、**群设置**（群名/话题/公告/口令）。
+
+### 消息类型
+- `group_messages` 增 `kind`（text/image/file）与 `media_json`；**二进制不进库**；
+- `POST /api/group/groups/{gid}/upload`（multipart，20 MB 上限）→ 落 `~/.ai-workbench/group_media/<gid>/`，
+  图片用 Pillow 生成缩略图（520 px 内）并回 `w/h/thumb_url`；坏图不拦，退化成文件；
+- `GET /api/group/groups/{gid}/media/{name}`：只认本群目录，`../` 直接 404；
+- 页面：输入框左边 🖼 / 📎，支持多选、**直接粘贴截图**；图片气泡点开看原图，文件气泡可下载；
+  图片/文件不 @ 也照发（不会有 AI 抢答）。
+
+### 实时
+- `app/group_bus.py`：进程内发布订阅（一个群 = 一个主题），`publish` / `subscribe` 两个函数就是
+  将来换 Redis/消息队列的那条缝；
+- 每落一条消息、成员变动、群设置改动都广播；`GET /api/group/groups/{gid}/events` 用 SSE 推给页面
+  （15 s 心跳），页面用 fetch + ReadableStream 读，断线重进群自动重订阅；
+- 意义：两个标签页 / 两台机器看同一个群，别人发的消息会自己出现，不用刷新。
+
+### 面对面建群
+- `POST /api/group/groups/join`：同一个 4 位数字进同一个群；先来的建群并成为群主；
+- `PATCH /api/group/groups/{gid}/join-code`：给已有群设 / 清口令；
+- 名字重复自动加后缀（我 / 我2），不会撞 UNIQUE。
+
+### 测试与截图
+`tests/test_r56_im.py`(12)：群资料与群主、管理员与群主锁定、图片缩略与取回、路径穿越、文件消息、
+空上传、消息广播、设置广播、同口令同群、口令设置与清除、events 首帧 hello、UI 断言、媒体越权。
+截图：`docs/screenshots/r56-im-desktop.png`、`r56-im-image.png`（图片气泡）、`r56-im-mobile.png`（390×844）。

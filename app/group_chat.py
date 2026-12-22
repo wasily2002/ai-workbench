@@ -66,14 +66,16 @@ def _now() -> str:
 
 # ---------------- 群 ----------------
 
-def create_group(name: str = "", topic: str = "") -> dict:
+def create_group(name: str = "", topic: str = "", owner: str = "我", join_code: str = "") -> dict:
     name = (name or "").strip()[:40] or "新群"
     topic = (topic or "").strip()[:120]
     with get_conn() as conn:
-        gid = conn.execute("INSERT INTO chat_groups(name, topic) VALUES (?,?)", (name, topic)).lastrowid
+        gid = conn.execute("INSERT INTO chat_groups(name, topic, join_code) VALUES (?,?,?)",
+                           (name, topic, join_code or None)).lastrowid
         # 建群默认拉一个人类成员 + 一个 AI 员工：第一次点进来就能直接说话，不用先读文档
-        conn.execute("INSERT INTO chat_members(group_id, kind, name, hue) VALUES (?,?,?,?)",
-                     (gid, "human", "我", 210))
+        me = conn.execute("INSERT INTO chat_members(group_id, kind, name, hue, rank) VALUES (?,?,?,?,?)",
+                          (gid, "human", owner or "我", 210, "owner")).lastrowid
+        conn.execute("UPDATE chat_groups SET owner_mid=? WHERE id=?", (me, gid))
         base = _preset("assistant") or {"role": "", "skills": []}
         _add_ai(conn, gid, "AI 助手", "", 265, base["role"], base["skills"])
         conn.commit()
@@ -120,6 +122,7 @@ def members(gid: int) -> list[dict]:
             d["skills"] = json.loads(d.get("skills") or "[]")
         except Exception:
             d["skills"] = []
+        d["rank"] = d.get("rank") or ("owner" if d["kind"] == "human" else "member")
         out.append(d)
     return out
 
@@ -140,8 +143,15 @@ def group_detail(gid: int) -> dict:
             d["meta"] = json.loads(d.pop("meta_json") or "{}")
         except Exception:
             d["meta"] = {}
+        try:
+            d["media"] = json.loads(d.pop("media_json") or "{}") or None
+        except Exception:
+            d["media"] = None
+        d["kind"] = d.get("kind") or "text"
         out.append(d)
-    return {"group": dict(g), "members": members(gid), "messages": out}
+    gd = dict(g)
+    gd["owner_mid"] = gd.get("owner_mid")
+    return {"group": gd, "members": members(gid), "messages": out}
 
 
 def delete_group(gid: int) -> dict:
@@ -202,6 +212,146 @@ def ai_copilot_has_model(name: str) -> bool:
         return ai_local.resolve_model(name) is not None
     except Exception:
         return False
+
+
+def _msg_event(gid: int, mid: int) -> dict | None:
+    """把刚落库的那条读成「别人也能直接渲染」的形状，用于广播。"""
+    with get_conn() as conn:
+        r = conn.execute(
+            "SELECT m.*, b.name AS member_name, b.kind AS member_kind, b.hue AS hue"
+            " FROM group_messages m LEFT JOIN chat_members b ON b.id=m.member_id"
+            " WHERE m.id=?", (mid,)).fetchone()
+    if not r:
+        return None
+    d = dict(r)
+    try:
+        d["meta"] = json.loads(d.pop("meta_json") or "{}")
+    except Exception:
+        d["meta"] = {}
+    try:
+        d["media"] = json.loads(d.pop("media_json") or "{}") or None
+    except Exception:
+        d["media"] = None
+    d["kind"] = d.get("kind") or "text"
+    return {"type": "message", "group_id": gid, "message": d}
+
+
+def _broadcast(gid: int, gmid: int) -> None:
+    from app import group_bus
+    ev = _msg_event(gid, gmid)
+    if ev:
+        group_bus.publish(gid, ev)
+
+
+def _insert_msg(conn, gid: int, member_id: int | None, role: str, content: str,
+                kind: str = "text", media: dict | None = None, meta: dict | None = None) -> int:
+    gmid = conn.execute(
+        "INSERT INTO group_messages(group_id, member_id, role, content, kind, media_json, meta_json)"
+        " VALUES (?,?,?,?,?,?,?)",
+        (gid, member_id, role, content, kind or "text",
+         json.dumps(media, ensure_ascii=False) if media else None,
+         json.dumps(meta or {}, ensure_ascii=False))).lastrowid
+    conn.execute("UPDATE chat_groups SET updated_at=datetime('now') WHERE id=?", (gid,))
+    conn.commit()
+    _broadcast(gid, gmid)
+    return gmid
+
+
+# ---------------- 群设置（R56） ----------------
+
+def update_group(gid: int, name: str | None = None, topic: str | None = None,
+                 notice: str | None = None) -> dict:
+    """改群名 / 话题 / 公告。传 None 表示这一项不动。"""
+    sets, args = [], []
+    if name is not None:
+        v = (name or "").strip()[:40]
+        if not v:
+            raise GroupError("name_required")
+        sets.append("name=?"); args.append(v)
+    if topic is not None:
+        sets.append("topic=?"); args.append((topic or "").strip()[:120])
+    if notice is not None:
+        sets.append("notice=?"); args.append((notice or "").strip()[:2000])
+    if not sets:
+        raise GroupError("nothing_to_update")
+    with get_conn() as conn:
+        if not conn.execute("SELECT id FROM chat_groups WHERE id=?", (gid,)).fetchone():
+            raise GroupError("group_not_found")
+        conn.execute(f"UPDATE chat_groups SET {', '.join(sets)}, updated_at=datetime('now') WHERE id=?",
+                     (*args, gid))
+        conn.commit()
+    from app import group_bus
+    group_bus.publish(gid, {"type": "group_updated", "group_id": gid})
+    return group_detail(gid)
+
+
+_RANKS = ("owner", "admin", "member")
+
+
+def set_rank(gid: int, mid: int, rank: str) -> dict:
+    """设管理员 / 收回（群主不能被改）。"""
+    rank = (rank or "").strip()
+    if rank not in _RANKS:
+        raise GroupError("bad_rank")
+    with get_conn() as conn:
+        r = conn.execute("SELECT * FROM chat_members WHERE id=? AND group_id=?", (mid, gid)).fetchone()
+        if not r:
+            raise GroupError("member_not_found")
+        g = conn.execute("SELECT owner_mid FROM chat_groups WHERE id=?", (gid,)).fetchone()
+        if g and g["owner_mid"] and int(g["owner_mid"]) == int(mid):
+            raise GroupError("owner_locked")
+        conn.execute("UPDATE chat_members SET rank=? WHERE id=?", (rank, mid))
+        conn.commit()
+    from app import group_bus
+    group_bus.publish(gid, {"type": "members", "group_id": gid, "members": members(gid)})
+    return {"ok": True, "members": members(gid)}
+
+
+def set_join_code(gid: int, code: str) -> dict:
+    """设/清面对面口令。清空 = 关掉这个群的面对面入口。"""
+    code = re.sub(r"\D", "", code or "")
+    if code and len(code) != 4:
+        raise GroupError("code_required")
+    with get_conn() as conn:
+        if not conn.execute("SELECT id FROM chat_groups WHERE id=?", (gid,)).fetchone():
+            raise GroupError("group_not_found")
+        conn.execute("UPDATE chat_groups SET join_code=?, updated_at=datetime('now') WHERE id=?",
+                     (code or None, gid))
+        conn.commit()
+    from app import group_bus
+    group_bus.publish(gid, {"type": "group_updated", "group_id": gid})
+    return {"ok": True, "join_code": code or None}
+
+
+def join_by_code(code: str, name: str = "") -> dict:
+    """面对面建群：输同样的 4 位数字就进同一个群；没有就直接建（你是群主）。
+
+    数字只当「碰面口令」，不带身份信息，所以它只在几分钟内有意义——过期由调用方决定，
+    这里不设有效期，避免当面建群时被时间卡住。
+    """
+    code = re.sub(r"\D", "", code or "")
+    if len(code) != 4:
+        raise GroupError("code_required")
+    with get_conn() as conn:
+        row = conn.execute("SELECT id FROM chat_groups WHERE join_code=? ORDER BY id DESC LIMIT 1",
+                           (code,)).fetchone()
+    if row:
+        gid = row["id"]
+        base = (name or "").strip() or "我"
+        with get_conn() as conn:
+            used = {r["name"] for r in conn.execute("SELECT name FROM chat_members WHERE group_id=?",
+                                                    (gid,)).fetchall()}
+            nm, i = base, 2
+            while nm in used:
+                nm = f"{base}{i}"
+                i += 1
+            conn.execute("INSERT INTO chat_members(group_id, kind, name, hue, rank) VALUES (?,?,?,?,?)",
+                         (gid, "human", nm, 210, "member"))
+            conn.commit()
+        from app import group_bus
+        group_bus.publish(gid, {"type": "members", "group_id": gid, "members": members(gid)})
+        return group_detail(gid)
+    return create_group(f"面对面 {code}", "", owner=name or "我", join_code=code)
 
 
 def remove_member(gid: int, mid: int) -> dict:
@@ -276,10 +426,11 @@ def _prompt(member: dict, text: str, ctx: list[dict]) -> str:
             f"群聊最近几条：\n{body}\n\n现在被点名的问题是：{text}")
 
 
-def post_message(gid: int, text: str, as_member: int | None = None) -> dict:
+def post_message(gid: int, text: str, as_member: int | None = None,
+                 kind: str = "text", media: dict | None = None) -> dict:
     """存一条人类消息，然后让被 @ 的 AI 依次回答。返回 {message, replies}。"""
     text = (text or "").strip()
-    if not text:
+    if not text and kind == "text":
         raise GroupError("text_required")
     ais = _ai_members(gid)
     with get_conn() as conn:
@@ -289,8 +440,7 @@ def post_message(gid: int, text: str, as_member: int | None = None) -> dict:
             row = conn.execute("SELECT id FROM chat_members WHERE group_id=? AND kind='human'"
                                " ORDER BY id LIMIT 1", (gid,)).fetchone()
             as_member = row["id"] if row else None
-        mid = conn.execute("INSERT INTO group_messages(group_id, member_id, role, content) VALUES (?,?,?,?)",
-                           (gid, as_member, "human", text)).lastrowid
+        mid = _insert_msg(conn, gid, as_member, "human", text, kind, media)
         conn.execute("UPDATE chat_groups SET updated_at=datetime('now') WHERE id=?", (gid,))
         conn.commit()
 
@@ -298,7 +448,8 @@ def post_message(gid: int, text: str, as_member: int | None = None) -> dict:
     replies = []
     for a in mentions(text, ais):
         replies.append(_ask(a, text, ctx, gid))
-    return {"message": {"id": mid, "role": "human", "content": text, "member_id": as_member},
+    return {"message": {"id": mid, "role": "human", "content": text, "member_id": as_member,
+                        "kind": kind, "media": media},
             "replies": replies, "members": members(gid)}
 
 
@@ -322,11 +473,7 @@ def _ask(member: dict, text: str, ctx: list[dict], gid: int) -> dict:
     # 副驾会在回答尾部挂「（本机 xxx.gguf，9505 ms）」——那是面板信息，群里刷出来像机器味
     content = re.sub(r"\n*（本机 [^）]*）\s*$", "", content).strip() or content
     with get_conn() as conn:
-        gmid = conn.execute(
-            "INSERT INTO group_messages(group_id, member_id, role, content, meta_json) VALUES (?,?,?,?,?)",
-            (gid, member["id"], "ai", content, json.dumps(meta, ensure_ascii=False))).lastrowid
-        conn.execute("UPDATE chat_groups SET updated_at=datetime('now') WHERE id=?", (gid,))
-        conn.commit()
+        gmid = _insert_msg(conn, gid, member["id"], "ai", content, meta=meta)
     return {"ok": True, "id": gmid, "member_id": member["id"], "name": member["name"],
             "content": content, "meta": meta}
 
@@ -349,10 +496,11 @@ def set_member_model(gid: int, mid: int, model: str) -> dict:
 
 # ---------------- 流式（R53） ----------------
 
-def open_message(gid: int, text: str, as_member: int | None = None) -> dict:
-    """只把人类这句落库，并算清谁被点名。流式端点与普通端点共用这一段。"""
+def open_message(gid: int, text: str, as_member: int | None = None,
+                 kind: str = "text", media: dict | None = None) -> dict:
+    """只把这一句落库，并算清谁被点名。流式端点与普通端点共用这一段。"""
     text = (text or "").strip()
-    if not text:
+    if not text and kind == "text":
         raise GroupError("text_required")
     ais = _ai_members(gid)
     with get_conn() as conn:
@@ -362,11 +510,9 @@ def open_message(gid: int, text: str, as_member: int | None = None) -> dict:
             row = conn.execute("SELECT id FROM chat_members WHERE group_id=? AND kind='human'"
                                " ORDER BY id LIMIT 1", (gid,)).fetchone()
             as_member = row["id"] if row else None
-        mid = conn.execute("INSERT INTO group_messages(group_id, member_id, role, content) VALUES (?,?,?,?)",
-                           (gid, as_member, "human", text)).lastrowid
-        conn.execute("UPDATE chat_groups SET updated_at=datetime('now') WHERE id=?", (gid,))
-        conn.commit()
+        mid = _insert_msg(conn, gid, as_member, "human", text, kind, media)
     return {"id": mid, "role": "human", "content": text, "member_id": as_member,
+            "kind": kind, "media": media,
             "targets": mentions(text, ais), "members": members(gid)}
 
 
@@ -484,11 +630,7 @@ def _ask_events(member: dict, text: str, ctx: list[dict], gid: int, confirm: boo
 
 def _save_group_msg(gid: int, mid: int, content: str, meta: dict) -> int:
     with get_conn() as conn:
-        gmid = conn.execute(
-            "INSERT INTO group_messages(group_id, member_id, role, content, meta_json) VALUES (?,?,?,?,?)",
-            (gid, mid, "ai", content, json.dumps(meta or {}, ensure_ascii=False))).lastrowid
-        conn.execute("UPDATE chat_groups SET updated_at=datetime('now') WHERE id=?", (gid,))
-        conn.commit()
+        gmid = _insert_msg(conn, gid, mid, "ai", content, meta=meta or {})
     return gmid
 
 
