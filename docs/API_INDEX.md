@@ -222,3 +222,7 @@ R43 副驾：
 R44 补充：`GET /api/indoor/scenes` 每行多了 `dist_m`/`bearing_text`/`in_view`（距世界锚点，
 `in_view = dist_m <= IN_VIEW_M`），返回体多 `in_view_m`（2 000 m）；无经纬的行三者均为 `null`。
 室内页侧栏「最近进过的楼」用它做换楼与「视野外」标记。
+
+R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`（覆盖技能数）、
+`neg_max`（单次最多扣分，0.35）。`POST /api/evolve/eval` 的行里 `how` 可能为 `vector-neg` /
+`fuzzy-neg`，表示这条结论被负样本降过权；行内附 `penalty` 与最像的那句 `neg`。

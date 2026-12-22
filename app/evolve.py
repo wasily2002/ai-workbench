@@ -265,9 +265,53 @@ def vector_index(strict: bool = False) -> list[dict]:
     return out
 
 
+NEG_W = 0.35            # 负样本最多扣掉多少：够重到能把误判压下去，又不至于一票否决
+NEG_CACHE: dict = {"key": None, "map": {}}
+
+
+def negative_index() -> dict[str, list]:
+    """每个工具「挨过 👎 的说法」的字面特征。只做字面，不占嵌入预算。
+
+    evolve_samples 里 ok=0 的就是这些句子：用户点了踩、或者动作失败。
+    以前它们只是躺在库里当统计数字，路由完全不看——同一句话照样被导到同一个错技能。
+    """
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT text, tool, MAX(id) AS mid FROM evolve_samples WHERE ok=0 "
+            "GROUP BY text_key, tool ORDER BY mid DESC LIMIT 400").fetchall()
+        total = conn.execute("SELECT COUNT(*) AS n, MAX(id) AS mid FROM evolve_samples WHERE ok=0").fetchone()
+    key = (total["n"], total["mid"])
+    if NEG_CACHE["key"] == key:
+        return NEG_CACHE["map"]
+    m: dict[str, list] = {}
+    for r in rows:
+        m.setdefault(r["tool"], []).append((r["text"], bigrams(r["text"])))
+    NEG_CACHE.update(key=key, map=m)
+    return m
+
+
+def negative_penalty(message: str, tool: str, negs: dict | None = None) -> tuple[float, str | None]:
+    """这句话有多像「以前被这个工具答错的那句话」。返回 (扣分, 最像的那句)。"""
+    if not message or not tool:
+        return 0.0, None
+    negs = negative_index() if negs is None else negs
+    rows = negs.get(tool) or []
+    if not rows:
+        return 0.0, None
+    qb = bigrams(message)
+    best_s, best_t = 0.0, None
+    for text, bg in rows:
+        s = max(_cos(qb, bg), _dice(qb, bg))
+        if s > best_s:
+            best_s, best_t = s, text
+    if best_s < 0.45:            # 不像就别扣，否则把整个工具都压死了
+        return 0.0, None
+    return round(NEG_W * best_s, 4), best_t
+
+
 def hybrid_rank(message: str, vec: list[float] | None = None,
                 index: list[dict] | None = None) -> list[dict]:
-    """按混合分给所有路由排序。[{tool,args,score,gap,text,how}]，gap = 与第二名的差。"""
+    """按混合分给所有路由排序。[{tool,args,score,gap,text,how,neg}]，gap = 与第二名的差。"""
     index = index if index is not None else vector_index()
     if not index:
         return []
@@ -278,6 +322,7 @@ def hybrid_rank(message: str, vec: list[float] | None = None,
         except Exception:
             vec = None
     qb = bigrams(message)
+    negs = negative_index()
     scored = []
     for r in index:
         lex = max(_cos(qb, bigrams(r["text"])), _dice(qb, bigrams(r["text"])))
@@ -286,14 +331,21 @@ def hybrid_rank(message: str, vec: list[float] | None = None,
         else:
             s = VEC_MIX * max(0.0, _dot(_unit(vec), _unit(r["vec"]))) + (1 - VEC_MIX) * lex
         s *= (1.0 + min(r["weight"], 5.0) * 0.01)
-        scored.append((min(s, 1.0), r))
+        s = min(s, 1.0)
+        # 负样本降权：这句话以前被这个工具答错过，就别再给它满分底气
+        pen, neg_text = negative_penalty(message, r["tool"], negs)
+        s = max(0.0, s - pen) if pen else s
+        scored.append((s, dict(r, neg=neg_text, pen=pen)))
     scored.sort(key=lambda x: -x[0])
     out = []
     for i, (s, r) in enumerate(scored[:5]):
         nxt = scored[i + 1][0] if i + 1 < len(scored) else 0.0
         out.append({"tool": r["tool"], "args": r["args"], "score": round(s, 4),
                     "gap": round(s - nxt, 4), "text": r["text"],
-                    "how": "vector" if vec is not None else "fuzzy"})
+                    "how": "vector" if vec is not None else "fuzzy",
+                    "penalty": r["pen"], "neg": r["neg"]})
+    if out and any(o.get("penalty") for o in out):
+        out[0]["how"] = "vector-neg" if vec is not None else "fuzzy-neg"
     return out
 
 
@@ -387,6 +439,14 @@ def calibrate() -> dict:
         conn.commit()
     return {"ok": True, "global": recs[0], "tools": {r["tool"]: r["floor"] for r in recs[1:]},
             "dev_cases": len(dev), "positives": len(all_pos), "negatives": len(negs)}
+
+
+def negative_stats() -> dict:
+    """负样本在路由里的实际规模：多少条、覆盖几个技能、上限扣多少分。"""
+    with get_conn() as conn:
+        row = conn.execute("SELECT COUNT(*) AS n FROM evolve_samples WHERE ok=0").fetchone()
+        tools = conn.execute("SELECT COUNT(DISTINCT tool) AS n FROM evolve_samples WHERE ok=0").fetchone()
+    return {"negatives": row["n"], "neg_tools": tools["n"], "neg_max": NEG_W}
 
 
 def plan_calibrated(message: str, vec: list[float] | None = None,
@@ -1383,6 +1443,8 @@ def stats() -> dict:
             "vector_model": v["model"],
             "embed_ready": embed_ready(),
             "dataset_rows": len(dataset()), "gaps_open": g,
+            "negatives": (s["n"] or 0) - (s["ok"] or 0), "neg_tools": negative_stats()["neg_tools"],
+            "neg_max": NEG_W,
             "last_run": ({"base": json.loads(last["baseline_json"] or "{}"),
                           "evo": json.loads(last["evolved_json"] or "{}"),
                           "vec": json.loads((last["vector_json"] or "{}")),

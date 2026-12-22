@@ -37,6 +37,19 @@
   th{text-align:left;color:var(--muted);font-weight:500;padding:5px 6px;border-bottom:1px solid var(--line)}
   td{padding:5px 6px;border-bottom:1px solid #101d2f;color:#c7d7ee;vertical-align:top}
   td.y{color:var(--ok)} td.n{color:var(--bad)}
+  /* R45 手机：两栏堆成一栏，表格可横滑（进化清单列多，压成卡片反而难读） */
+  @media (max-width:860px){
+    header{padding:0 12px;gap:8px;overflow-x:auto}
+    header b{white-space:nowrap}
+    header .badge{white-space:nowrap;flex:0 0 auto}
+    main{grid-template-columns:1fr;height:auto;display:block}
+    section{padding:10px 12px;overflow-x:auto}
+    section+section{border-left:none;border-top:1px solid var(--line)}
+    .row{gap:6px;margin-bottom:9px}
+    .row button{white-space:nowrap}
+    table{min-width:560px}
+    .bar{height:20px}
+  }
   td.q{color:#8ba0bd;font-size:11.5px}
   .route{display:flex;gap:8px;align-items:baseline;padding:6px 0;border-bottom:1px solid #101d2f}
   .route code{font:11.5px "Cascadia Mono",Consolas,monospace;color:#8fb8ff;background:#0a1626;
@@ -109,6 +122,7 @@
       <b>只用 dev 的 10 例学，test 的 10 例完全不碰</b>。样本不足 2 条正例的工具退回 <span class="mono">*</span> 兜底。
     </p>
     <div id="calib" class="note">还没标定。</div>
+    <p class="note" id="negNote" style="margin-top:6px">负样本降权：—</p>
 
     <h3 style="margin-top:18px">缺口清单（R31）：没听懂的话，就是下一批路由的原料</h3>
     <p class="note">
@@ -370,6 +384,9 @@
         ? `向量 ${s.vectors}/${s.routes} · ${s.vector_dim} 维`
         : (s.embed_ready ? '向量 未建索引' : '向量 不可用');
       $('dsBadge').textContent = `数据集 ${s.dataset_rows} 行`;
+      if ($('negNote')) $('negNote').innerHTML = s.negatives == null ? '负样本降权：—'
+        : `负样本降权：<b>${s.negatives}</b> 条踩过的说法覆盖 <b>${s.neg_tools}</b> 个技能，` +
+          `命中时最多扣 <b>${(s.neg_max || 0).toFixed(2)}</b> 分——同一句话不会再被导到同一个错技能。`;
       $('dl').href = '/api/evolve/learning-set';
       if (s.last_run && !last) $('verdict').textContent =
         `上次基准：规则 ${s.last_run.base.hits ?? '—'} → 进化 ${s.last_run.evo.hits ?? '—'}（摘要 ${s.last_run.digest}）`;
