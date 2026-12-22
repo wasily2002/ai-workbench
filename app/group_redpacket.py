@@ -70,6 +70,19 @@ def _state(conn, rp, member_id: int | None = None) -> dict:
     }
 
 
+def _ledger_after(conn, member_id: int, gid: int | None, delta: int, reason: str, ref: str = "") -> int:
+    """R64：钱已经改过之后调用，把「这次动了多少、动完剩多少」记一行流水。
+
+    余额真值永远在 chat_members；流水只为事后核对（对账、纠纷、演示时被问"钱从哪来"）。
+    """
+    row = conn.execute("SELECT balance_cents FROM chat_members WHERE id=?", (member_id,)).fetchone()
+    after = int((row["balance_cents"] if row else 0) or 0)
+    conn.execute("INSERT INTO wallet_ledger(group_id, member_id, delta_cents, balance_after, reason,"
+                 " ref, created_at) VALUES (?,?,?,?,?,?,?)",
+                 (gid, member_id, delta, after, reason, ref, _now()))
+    return after
+
+
 def _refund(conn, rp) -> int:
     """超时没抢完：剩下的退回发起人。已经退过就不再退（幂等）。"""
     if rp["refunded_at"] or int(rp["remain_cents"] or 0) <= 0:
@@ -78,6 +91,7 @@ def _refund(conn, rp) -> int:
     if rp["sender_mid"]:
         conn.execute("UPDATE chat_members SET balance_cents=balance_cents+? WHERE id=?",
                      (cents, rp["sender_mid"]))
+        _ledger_after(conn, int(rp["sender_mid"]), rp["group_id"], cents, "redpacket_refund", f"rp:{rp['id']}")
     conn.execute("UPDATE group_redpackets SET remain_cents=0, refunded_at=? WHERE id=?",
                  (_now(), rp["id"]))
     return cents
@@ -123,6 +137,7 @@ def send(gid: int, member_id: int | None = None, total_cents: int = 0, count: in
             " remain_count, kind, blessing, created_at, expires_at)"
             " VALUES (?,?,?,?,?,?,?,?,?,?)",
             (gid, me["id"], total_cents, count, total_cents, count, kind, blessing, _now(), expires)).lastrowid
+        _ledger_after(conn, int(me["id"]), gid, -total_cents, "redpacket_send", f"rp:{rpid}")
         conn.commit()
         media = {"rp_id": rpid, "total_cents": total_cents, "count": count, "kind": kind,
                  "blessing": blessing, "sender": me["name"], "sender_mid": me["id"],
@@ -172,6 +187,7 @@ def claim(gid: int, rp_id: int, member_id: int | None = None) -> dict:
         conn.execute("UPDATE group_redpackets SET remain_cents=remain_cents-?,"
                      " remain_count=remain_count-1 WHERE id=?", (cents, rp_id))
         conn.execute("UPDATE chat_members SET balance_cents=balance_cents+? WHERE id=?", (cents, me["id"]))
+        _ledger_after(conn, int(me["id"]), gid, cents, "redpacket_claim", f"rp:{rp_id}")
         conn.commit()
         rp = conn.execute("SELECT * FROM group_redpackets WHERE id=?", (rp_id,)).fetchone()
         st = _state(conn, rp, me["id"])
@@ -219,20 +235,33 @@ def wallet(gid: int, member_id: int | None = None) -> dict:
             "sent_cents": int(sent), "got_cents": int(got)}
 
 
-def topup(gid: int, cents: int = 0, member_id: int | None = None) -> dict:
-    """充值（演示用）：没有接支付，这里就是「钱包加钱」这一个动作。"""
+def topup(gid: int, cents: int = 0, member_id: int | None = None, provider: str = "mock") -> dict:
+    """充值：R64 起不再直接加钱，必须走「下单 → 回调 → 入账 → 流水」。
+
+    沙箱（未配 PAY_NOTIFY_SECRET）下单后立刻模拟第三方付款，走的仍是同一条验签回调；
+    接真网关时同一入口返回 `pay_url`，钱包要等回调到了才加钱。
+    """
+    from app import pay
     try:
         cents = int(cents or 0)
     except Exception:
         raise GroupError("amount_required")
-    if cents <= 0 or cents > 10000000:
+    if cents <= 0:
         raise GroupError("amount_required")
     with get_conn() as conn:
         me = _me(conn, gid, member_id)
-        conn.execute("UPDATE chat_members SET balance_cents=balance_cents+? WHERE id=?", (cents, me["id"]))
-        conn.commit()
+    try:
+        order = pay.create_topup(gid, int(me["id"]), cents, provider)
+    except pay.PayError as e:
+        raise GroupError(e.code)
+    paid = False
+    if order.get("sandbox"):
+        pay.mock_pay(order["order_no"])
+        paid = True
+    with get_conn() as conn:
         bal = conn.execute("SELECT balance_cents FROM chat_members WHERE id=?", (me["id"],)).fetchone()["balance_cents"]
-    return {"ok": True, "balance_cents": int(bal)}
+    return {"ok": True, "balance_cents": int(bal), "order_no": order["order_no"],
+            "paid": paid, "pay_url": order.get("pay_url"), "sandbox": order.get("sandbox")}
 
 
 def _pub(gid: int, rp_id: int) -> None:

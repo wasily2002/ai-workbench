@@ -36,8 +36,48 @@ def _dir() -> Path:
 
 
 DATA_DIR = _dir()
-ROUTER_SYS = ("你是工作台的路由器。用户说一句话，你只回一个 JSON："
-              '{"tool": "<工具名>", "args": {...}}。不要解释、不要多余文字。')
+
+# R64：路由器的工具表。R63 实测的根因不是"听不懂"，而是 0.5B 在没见过工具名清单时
+# 会自己编通用叫法（math / open / rooms / find / search …）。所以系统提示里必须
+# **把 20 个工具 id 原样列出来**，并明确"只许复制、不许翻译"。
+# 这张表和 ai_copilot.SKILLS 必须一致，tests/test_r64_router.py 会做集合断言。
+ROUTER_TOOLS: tuple[tuple[str, str], ...] = (
+    ("workspace.overview", "工作台概览"),
+    ("files.search", "检索文件"),
+    ("world.list", "星体列表"),
+    ("world.locate", "经纬转坐标"),
+    ("compute.stats", "算力账本"),
+    ("compute.publish", "发任务单"),
+    ("compute.board", "任务板"),
+    ("time.now", "现在时间"),
+    ("file.read", "读文件"),
+    ("doc.read", "读PDF/图"),
+    ("doc.resume", "续读下一页"),
+    ("file.write", "改文件"),
+    ("arm.pick", "机械臂搬运"),
+    ("room.list", "看房间"),
+    ("bldg.enter", "进楼"),
+    ("bench.pin", "钉工位"),
+    ("code.edit", "改代码"),
+    ("shell.run", "跑命令"),
+    ("git.status", "git 改动"),
+    ("room.route", "室内导航"),
+)
+
+# R64：0.5B 在 CPU 上训，提示词长度直接决定能不能跑完（640 token 时进程会被系统杀掉）。
+# 所以工具表只留「id + 四五个字的职责」，20 个全列，靠 id 本身表达语义。
+_TOOL_TABLE = "、".join(n for n, _ in ROUTER_TOOLS)
+
+ROUTER_SYS = (
+    "你是工作台的路由器。只输出一行 JSON："
+    '{"tool":"<工具名>","args":{}}。\n'
+    "工具名只能从下表原样复制，禁止改写、翻译、缩写、自造：\n"
+    f"{_TOOL_TABLE}\n"
+    '听不懂或不用动手时输出 {"tool":null,"args":{}}。\n'
+    '例：「现在几点」→ {"tool":"time.now","args":{}}\n'
+    '例：「算个积分」→ {"tool":null,"args":{}}\n'
+    '例：「搜公差」→ {"tool":"files.search","args":{"q":"公差"}}'
+)
 COPILOT_SYS = ("你是这台工作台的办公副驾。回答用中文、先给结论再给要点，不寒暄；"
                "涉及本机文件或算力时只给可执行的下一步。")
 GROUP_SYS = ("你在一个工作群里，是被拉进来的 AI 成员。说话短、先给数、不抢话；"
@@ -58,7 +98,14 @@ def _ok_len(s: str) -> bool:
 
 
 def _from_router(limit: int) -> tuple[list[dict], int]:
-    """工具路由样本：成功样本 → 「原话 ⇒ 工具+参数」。失败的当负例教它「不硬调」。"""
+    """工具路由样本：成功样本 → 「原话 ⇒ 工具+参数」。
+
+    R64 修了一处会污染训练集的写法：以前所有 ok=0 的样本都教成「别调工具」。
+    但失败至少分两种，混在一起会把「环境出错」教成「我不该动手」：
+      · 工具名压根不存在（模型自己编的 compute.ledger 之类）→ 真·理解错，留作负例；
+      · 工具名是对的但执行失败（目录不存在、超时）→ 是环境问题，直接丢弃，不教。
+    """
+    known = {n for n, _ in ROUTER_TOOLS}
     rows = get_conn().execute(
         "SELECT text, tool, args_json, ok FROM evolve_samples ORDER BY id").fetchall()
     out, seen, skipped = [], set(), 0
@@ -68,15 +115,20 @@ def _from_router(limit: int) -> tuple[list[dict], int]:
             skipped += 1
             continue
         seen.add(text)
-        if r["ok"] and r["tool"]:
+        tool = (r["tool"] or "").strip()
+        if r["ok"] and tool in known:
             try:
                 args = json.loads(r["args_json"] or "{}")
             except Exception:
                 args = {}
-            answer = json.dumps({"tool": r["tool"], "args": args}, ensure_ascii=False)
-        else:
-            # 之前路由错了的样本：教它「没听清就别乱开工具」，这比让它瞎猜安全
+            answer = json.dumps({"tool": tool, "args": args}, ensure_ascii=False)
+        elif not r["ok"] and tool and tool not in known:
+            # 编了个不存在的工具：教它「这种话不要硬开工具」
             answer = json.dumps({"tool": None, "args": {}}, ensure_ascii=False)
+        else:
+            # 工具对但执行失败（环境问题）——不是路由错误，别拿去训练
+            skipped += 1
+            continue
         out.append({"messages": [{"role": "system", "content": ROUTER_SYS},
                                  {"role": "user", "content": text},
                                  {"role": "assistant", "content": answer}]})

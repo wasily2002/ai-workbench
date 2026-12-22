@@ -25,10 +25,24 @@ from app.db import get_conn
 BASE_DIRS = [r"D:\wasily_models", str(Path.home() / ".ai-workbench" / "models")]
 ADAPTER_ROOT = Path.home() / ".ai-workbench" / "lora" / "adapters"
 MAX_STEPS = 2000
-MIN_STEPS = 5
-MAX_SEQ = 640
+MIN_STEPS = 2      # 分段训练的每段步数；这机器单进程只能撑 ~90s
+MAX_SEQ = 448      # R64：640 时正向峰值把进程撑死；提示词压到 ~330 token 后 448 够用
 _CANCEL: set[int] = set()
 _LOCK = threading.Lock()
+
+
+def _mem_hint() -> str:
+    """训练时把本进程占用和系统可用内存写进日志。
+
+    R64 两次「进程凭空消失、任务标成中断」都是内存打满被系统杀，没有任何报错；
+    把这两个数字留在日志里，下次一看就知道该降 batch 还是开检查点。
+    """
+    try:
+        import psutil
+        p = psutil.Process()
+        return f" · rss {p.memory_info().rss/1e9:.2f}G 可用 {psutil.virtual_memory().available/1e9:.2f}G"
+    except Exception:
+        return ""
 
 
 # ---------------- 基座 ----------------
@@ -137,8 +151,14 @@ _sweep_stale()
 
 
 def start_job(base_path: str, steps: int = 120, lr: float = 2e-4, r: int = 8,
-              limit: int = 300, name: str = "", actor: str = "workbench") -> dict:
-    """开一个真训练任务。参数校验在前，任何非法值直接抛，不建空任务。"""
+              limit: int = 300, name: str = "", actor: str = "workbench",
+              init_adapter: str = "") -> dict:
+    """开一个真训练任务。参数校验在前，任何非法值直接抛，不建空任务。
+
+    `init_adapter`：从已有适配器继续训（分段训练用）。这台机器上单个 python 进程
+    烧 CPU 大约 90 秒就会被环境直接回收（实测 step 5 处静默消失、无 traceback），
+    所以"一次训完 120 步"根本跑不到；改成每段 3–4 步、存盘、下一段接着训。
+    """
     base = Path(base_path or "")
     if not (base / "config.json").exists():
         raise ValueError("base_not_found")
@@ -157,10 +177,36 @@ def start_job(base_path: str, steps: int = 120, lr: float = 2e-4, r: int = 8,
             (str(base), int(steps))).lastrowid
         conn.commit()
     t = threading.Thread(target=_run, args=(jid, str(base), int(steps), float(lr), int(r),
-                                            int(limit), name or f"lora-{jid}"),
+                                            int(limit), name or f"lora-{jid}", init_adapter),
                          daemon=True)
     t.start()
     return {"id": jid, "status": "queued", "base_model": str(base), "steps": int(steps)}
+
+
+def _resume_weights(model, adapter: str, log) -> None:
+    """从已有适配器接着训：把 adapter_model.safetensors 塞回 PeftModel。
+
+    名字对不上就明说，不装作成功——静默失败会让"续训"变成"每次从头再来"。
+    """
+    d = ADAPTER_ROOT / adapter
+    f = d / "adapter_model.safetensors"
+    if not f.exists():
+        f = d / "adapter_model.bin"
+    if not f.exists():
+        raise RuntimeError(f"续训的适配器不存在：{d}")
+    try:
+        if f.suffix == ".safetensors":
+            from safetensors.torch import load_file
+            sd = load_file(str(f))
+        else:
+            import torch
+            sd = torch.load(str(f), map_location="cpu")
+    except Exception as e:
+        raise RuntimeError(f"续训权重读不出来：{e}")
+    missing, unexpected = model.load_state_dict(sd, strict=False)
+    if unexpected:
+        raise RuntimeError(f"续训权重和当前 LoRA 结构对不上（多余键 {len(unexpected)} 个）")
+    log(f"续训：从 {adapter} 载入 {len(sd)} 个张量（缺 {len(missing)}）")
 
 
 def _read_jsonl(path: Path) -> list[dict]:
@@ -198,7 +244,8 @@ def _encode(tok, msgs: list[dict], max_len: int = MAX_SEQ) -> dict:
     return {"input_ids": full_ids, "labels": labels}
 
 
-def _run(jid: int, base_path: str, steps: int, lr: float, r: int, limit: int, name: str) -> None:
+def _run(jid: int, base_path: str, steps: int, lr: float, r: int, limit: int, name: str,
+         init_adapter: str = "") -> None:
     t0 = time.time()
     logs: list[str] = []
 
@@ -229,7 +276,17 @@ def _run(jid: int, base_path: str, steps: int, lr: float, r: int, limit: int, na
             model = AutoModelForCausalLM.from_pretrained(
                 base_path, torch_dtype=torch.float32, low_cpu_mem_usage=True,
                 trust_remote_code=True)
-        # 0.5B 在 CPU 上开 checkpointing 反而更慢（要重算前向），这里只在显存/大模型场景才值得，故不开
+        # R64：路由器提示词里加了 20 个工具表，单条从 ~300 token 涨到 ~500–640，
+        # 这台机器（Doubao 常驻 2.5 GB）实测正向峰值 3.5 GB，直接整进程被系统杀掉。
+        # 开梯度检查点把激活重算一遍，峰值降一档、速度慢三成——能跑完比跑得快重要。
+        if os.getenv("LORA_CKPT", "1") != "0":
+            try:
+                model.gradient_checkpointing_enable()
+                if hasattr(model, "enable_input_require_grads"):
+                    model.enable_input_require_grads()
+                log("已开梯度检查点（省内存换时间）")
+            except Exception as e:                # 基座不支持就退回普通训练
+                log(f"梯度检查点开不了，按原样训练：{e}")
 
         targets = [n for n in ("q_proj", "v_proj", "k_proj", "o_proj")
                    if any(f".{n}" in m for m, _ in model.named_modules())][:2] or None
@@ -238,6 +295,8 @@ def _run(jid: int, base_path: str, steps: int, lr: float, r: int, limit: int, na
         lcfg = LoraConfig(r=r, lora_alpha=max(2, r * 2), lora_dropout=0.05,
                           target_modules=targets, bias="none", task_type="CAUSAL_LM")
         model = get_peft_model(model, lcfg)
+        if init_adapter:
+            _resume_weights(model, init_adapter, log)
         train_n = sum(p.numel() for p in model.parameters() if p.requires_grad)
         all_n = sum(p.numel() for p in model.parameters())
         log(f"LoRA r={r} on {targets}：可训 {train_n/1e6:.2f}M / 总 {all_n/1e6:.1f}M "
@@ -271,7 +330,7 @@ def _run(jid: int, base_path: str, steps: int, lr: float, r: int, limit: int, na
                     if step % 5 == 0 or step == 1:
                         avg = sum(losses[-10:]) / len(losses[-10:])
                         _update(jid, step=step, loss=round(avg, 4))
-                        log(f"step {step}/{steps} loss {avg:.4f}")
+                        log(f"step {step}/{steps} loss {avg:.4f}{_mem_hint()}")
                     if step >= steps:
                         break
             if len(rows) < 1:

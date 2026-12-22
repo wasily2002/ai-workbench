@@ -59,10 +59,15 @@ def in_holdout(item: dict) -> bool:
 
 
 def kind_of(item: dict) -> str:
+    """靠「开头那句人称」判类，而不是整段等于当前常量。
+
+    留出集是冻结的，里面存的是当时那版系统提示；拿整串相等去比，一旦提示词迭代
+    （R64 就迭代了），老样本会被误判成 copilot，router 口径直接归零。
+    """
     sysmsg = ((item.get("messages") or [{}])[0].get("content") or "")
-    if sysmsg == lora_data.ROUTER_SYS:
+    if sysmsg.startswith("你是工作台的路由器"):
         return "router"
-    if sysmsg == lora_data.GROUP_SYS:
+    if sysmsg.startswith("你在一个工作群里"):
         return "group"
     return "copilot"
 
@@ -129,6 +134,24 @@ def ensure_holdout(limit: int = 300, n: int = HOLDOUT_MAX, items: list[dict] | N
     return {"path": str(p), "count": len(ev), "frozen": False}
 
 
+def _refresh_sys(item: dict) -> dict:
+    """R64：留出集里冻结的是「当时的系统提示」。
+
+    提示词是要迭代的（R64 把工具表列进了 ROUTER_SYS），如果评测仍用旧提示，
+    量到的永远是被改掉的那一版，分数就不可比。问题本身不动，只把 system 换成当前版本。
+    """
+    if kind_of(item) != "router":
+        return item
+    msgs = list(item.get("messages") or [])
+    if not msgs:
+        return item
+    ns = [{"role": "system", "content": lora_data.ROUTER_SYS}] + [m for m in msgs if m.get("role") != "system"]
+    out = dict(item)
+    out["messages"] = ns
+    out["sys_refreshed"] = True
+    return out
+
+
 def load_holdout() -> list[dict]:
     p = holdout_path()
     if not p.exists():
@@ -137,7 +160,7 @@ def load_holdout() -> list[dict]:
     for line in p.read_text(encoding="utf-8").splitlines():
         if line.strip():
             try:
-                out.append(json.loads(line))
+                out.append(_refresh_sys(json.loads(line)))
             except Exception:
                 continue
     return out

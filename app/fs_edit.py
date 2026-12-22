@@ -32,6 +32,28 @@ class FsError(Exception):
         self.message = message or code
 
 
+# R64：这些根等于把整台机器交出去，配置里写了也不认（宁可少一个目录，不可误伤系统盘）。
+# 判定按「解析后的路径」做，`C:\`、`C:\Windows`、`C:\Users`、`/`、`/etc` 都在内。
+DANGEROUS_ROOTS = [r"C:\\", r"C:\Windows", r"C:\Program Files", r"C:\Program Files (x86)",
+                   r"C:\ProgramData", r"C:\Users", "/", "/etc", "/usr", "/bin", "/var", "/boot"]
+
+
+def _is_dangerous(p: Path) -> bool:
+    s = str(p)
+    for d in DANGEROUS_ROOTS:
+        d = d.rstrip("\\/")
+        if os.name == "nt":
+            # C:\ 这种盘根：解析后就是 "C:\\"
+            if len(s) <= len(d) + 2 and s.lower().rstrip("\\") == d.lower().rstrip("\\"):
+                return True
+            if d and (s.lower() == d.lower() or s.lower().startswith(d.lower() + "\\")):
+                return True
+        else:
+            if s == d or (d != "" and s.startswith(d + "/")):
+                return True
+    return False
+
+
 def roots() -> list[Path]:
     raw = os.getenv("WORKBENCH_FS_ROOTS", "")
     items = [p for p in raw.split(";" if os.name == "nt" else ":") if p.strip()]
@@ -44,9 +66,14 @@ def roots() -> list[Path]:
     out = []
     for p in items:
         try:
-            out.append(Path(p).expanduser().resolve())
+            rp = Path(p).expanduser().resolve()
         except OSError:
             continue
+        if _is_dangerous(rp):
+            # 不抛异常：配置写错不该让整个工作台起不来，但必须留痕，且这个根不生效
+            print(f"[fs_edit] 拒绝授权危险的根：{rp}（整盘/系统目录不做可写根）", flush=True)
+            continue
+        out.append(rp)
     # 默认根会嵌套（D:/wasily-work 与 cwd 下的仓库），不收敛就会把同一个文件数两遍
     keep = []
     for r in sorted(out, key=lambda x: len(str(x))):
@@ -185,15 +212,44 @@ PRUNE_DIRS = {
 }
 
 
+_FIND_CACHE: dict = {}          # (q, roots) -> (expire_ts, hits)
+_FIND_TTL = 60.0                # 命中过的结果缓存 1 分钟
+_FIND_TTL_MISS = 10.0           # 空结果只缓存 10 秒：文件可能是刚建的
+
+
 def find(name: str, limit: int = 40, budget_s: float = 2.5) -> list[dict]:
     """按文件名在授权根里找（R36）。用户嘴上说的是 `notes.md`，不是绝对路径。
 
     R61：全根 walk 之前要 0.9 s 以上，现在按「先宽后深、脏目录直接剪枝、超时收手」走，
     并且一旦凑够 limit 立刻返回——找文件是「够用就走」，不是全量盘点。
+
+    R64：同一次会话里「读一下 notes.md」会被连问两三遍（槽位解析、找同名、再确认），
+    每次都重走一遍目录树实在浪费。这里加一层 60 秒 TTL 缓存，空结果只缓存 10 秒
+    （刚建的文件要能立刻被找到）。缓存键带 roots，配置一变就不复用了。
     """
     q = (name or "").strip().strip('"').strip("'")
     if not q or len(q) < 2:
         return []
+    try:
+        rk = tuple(str(r) for r in roots())
+    except Exception:
+        rk = ()
+    ck = (q.lower(), limit, rk)
+    now = time.monotonic()
+    hit = _FIND_CACHE.get(ck)
+    if hit and hit[0] > now:
+        return [dict(x) for x in hit[1]]
+
+    result = _find_walk(q, limit, budget_s)
+    ttl = _FIND_TTL if result else _FIND_TTL_MISS
+    if len(_FIND_CACHE) > 200:                    # 别让缓存无限长
+        for k in [k for k, v in _FIND_CACHE.items() if v[0] <= now]:
+            _FIND_CACHE.pop(k, None)
+    _FIND_CACHE[ck] = (now + ttl, [dict(x) for x in result])
+    return result
+
+
+def _find_walk(q: str, limit: int, budget_s: float) -> list[dict]:
     hits = []
     low = q.lower()
     deadline = time.monotonic() + budget_s
@@ -246,12 +302,14 @@ def resolve_lenient(path: str, must_exist: bool = True) -> Path:
             # 模型常把相对路径写错（`docs/README.md`）：先按路径尾巴找，
             # 再退一步只按文件名找，别让一句"读一下 README.md"死在拼路径上。
             tail = raw.replace("\\", "/").lstrip("./").lower()
-            hits = [h for h in find(os.path.basename(raw))
+            # 解析路径必须看真实目录：缓存是给「对话里反复搜同一个词」用的，
+            # 拿它来判歧义会漏掉刚新建的同名文件（R64 实测把 ambiguous 判丢了）。
+            hits = [h for h in _find_walk(os.path.basename(raw), 40, 2.5)
                     if h["path"].replace("\\", "/").lower().endswith("/" + tail)]
             if hits:
                 return resolve(hits[0]["path"], must_exist=must_exist)
             return resolve_lenient(os.path.basename(raw), must_exist=must_exist)
-    hits = find(raw)
+    hits = _find_walk(raw, 40, 2.5)
     exact = [h for h in hits if h["exact"]]
     cands = exact or hits
     if not cands:

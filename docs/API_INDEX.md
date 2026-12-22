@@ -281,3 +281,15 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 - `GET /api/lora/eval/holdout` 固定留出集现状（条数 / 是否冻结 / 按来源分布）
 - `POST /api/lora/adapters/{name}/eval` 在留出集上逐条真推理打分（body `{"limit":0}` 表示全量）
 - `GET /api/lora/adapters/{name}/evals` 历史评测记录
+
+### R64 支付接入层 / 路由提分 / 评测趋势
+- `POST /api/pay/topup` 下充值单（group_id/member_id/cents/provider），余额此时不动
+- `GET /api/pay/orders/{no}` 查单（状态机 created|paid|refunded|failed）
+- `POST /api/pay/notify` 第三方回调，`X-Pay-Signature` HMAC-SHA256 验签，幂等入账
+- `POST /api/pay/mock/pay` 沙箱收银台（走同一条回调；provider≠mock 时 403）
+- `POST /api/pay/orders/{no}/refund` 退款（余额不足 409 balance_low，重复退 409 already_refunded）
+- `GET /api/pay/ledger?group_id=&member_id=&limit=` 钱包流水
+- `GET /api/pay/recon?day=YYYY-MM-DD` 对账（默认 UTC 当天；diff_cents 必须为 0）
+- `GET /api/lora/adapters` 现在每个适配器附 `evals`（最近 6 次）与 `last_eval`
+- `GET /api/lora/stats` 同上，另含 `evolve_samples` / 数据集行数
+- `POST /api/lora/jobs` 新增 `init_adapter`：从这个适配器继续训（分段训练用）

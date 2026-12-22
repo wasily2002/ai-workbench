@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>收银台 · AI 工作台</title>
+<style>
+  :root{
+    --bg:#0b0f1a; --panel:#121829; --line:#233049; --fg:#e8eefc; --muted:#8b9ab5;
+    --blue:#2f6bff; --ok:#38d39f; --warn:#ffcc66; --bad:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);
+    font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+  a{color:var(--blue);text-decoration:none}
+  .wrap{max-width:520px;margin:0 auto;padding:28px 20px 48px}
+  .top{display:flex;align-items:center;gap:10px;margin-bottom:20px}
+  .top .dot{width:10px;height:10px;background:var(--blue);border-radius:50%}
+  .top h1{font-size:16px;margin:0;font-weight:600}
+  .top .tag{margin-left:auto;font-size:11px;color:var(--warn);border:1px solid var(--warn);
+    border-radius:10px;padding:2px 8px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
+  .amt{font-size:34px;font-weight:700;letter-spacing:.5px;margin:6px 0 2px}
+  .sub{color:var(--muted);font-size:12px;line-height:1.7;word-break:break-all}
+  .rows{margin:16px 0 4px;border-top:1px solid var(--line)}
+  .row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;
+    border-bottom:1px solid var(--line);font-size:13px}
+  .row span:first-child{color:var(--muted)}
+  .row b{font-weight:600}
+  .pay{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+  button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);
+    background:transparent;color:var(--fg);padding:11px 16px}
+  button.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600;flex:1 1 180px}
+  button.ghost{flex:0 0 auto}
+  button[disabled]{opacity:.55;cursor:not-allowed}
+  .state{margin-top:14px;font-size:12px;color:var(--muted);min-height:18px}
+  .state.ok{color:var(--ok)} .state.bad{color:var(--bad)}
+  .pick{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .pick button{padding:8px 14px;font-size:13px}
+  .pick button[aria-pressed="true"]{border-color:var(--blue);color:#9db9ff}
+  .foot{margin-top:18px;font-size:11px;color:var(--muted);line-height:1.8}
+  .hbar{height:2px;background:var(--line);margin-top:14px;overflow:hidden}
+  .hbar i{display:block;height:100%;width:0;background:var(--blue)}
+  @media (max-width:520px){ .amt{font-size:28px} .wrap{padding:20px 14px 40px} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <i class="dot"></i><h1>工作台收银台</h1>
+    <span class="tag" id="tag">沙箱</span>
+  </div>
+
+  <div class="card">
+    <div class="sub">应付金额</div>
+    <div class="amt" id="amt">¥--</div>
+    <div class="sub" id="no">—</div>
+    <div class="rows">
+      <div class="row"><span>商品</span><b id="subject">—</b></div>
+      <div class="row"><span>通道</span><b id="provider">—</b></div>
+      <div class="row"><span>状态</span><b id="status">—</b></div>
+      <div class="row"><span>创建时间</span><b id="ctime">—</b></div>
+      <div class="row"><span>支付时间</span><b id="ptime">—</b></div>
+    </div>
+    <div class="hbar"><i id="bar"></i></div>
+    <div class="state" id="state"></div>
+    <div class="pay">
+      <button class="primary" id="payBtn">模拟支付成功</button>
+      <button class="ghost" id="refundBtn">退款</button>
+      <button class="ghost" id="refreshBtn">刷新</button>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="sub">新建充值单（当前群与成员）</div>
+    <div class="pick" id="pick">
+      <button data-c="10000">¥100</button>
+      <button data-c="50000">¥500</button>
+      <button data-c="100000">¥1000</button>
+      <button data-c="200000">¥2000</button>
+    </div>
+    <div class="pay">
+      <button class="ghost" id="newBtn">下单</button>
+      <a class="ghost" id="backLink" style="padding:11px 16px;border:1px solid var(--line);border-radius:10px">回群聊</a>
+    </div>
+  </div>
+
+  <div class="foot">
+    这个页面就是本机的「第三方收银台」替身：点「模拟支付成功」会走与真网关**同一条**回调链路
+    （<code>POST /api/pay/notify</code> + HMAC 验签 + 幂等入账 + 钱包流水）。<br>
+    接微信/支付宝时，只需把 provider 换成 <code>wechat</code>/<code>alipay</code> 并配置商户密钥，
+    订单、流水、对账代码不用改。
+  </div>
+</div>
+
+<script>
+const q = new URLSearchParams(location.search);
+let orderNo = q.get('order') || '';
+let groupId = q.get('group') || '';
+let memberId = q.get('member') || '';
+let picked = 10000;
+
+const $ = id => document.getElementById(id);
+const money = c => '¥' + (Number(c || 0) / 100).toFixed(2);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+const STATUS = {created: '待支付', paid: '已支付', refunded: '已退款', failed: '失败'};
+
+async function api(path, body, method) {
+  const r = await fetch(path, {
+    method: method || (body ? 'POST' : 'GET'),
+    headers: body ? {'Content-Type': 'application/json'} : {},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  let data = null;
+  try { data = await r.json(); } catch (e) { data = null; }
+  if (!r.ok) {
+    const msg = (data && (data.detail || data.message)) || ('HTTP ' + r.status);
+    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+  }
+  return data;
+}
+
+function say(text, kind) {
+  const el = $('state');
+  el.textContent = text || '';
+  el.className = 'state' + (kind ? ' ' + kind : '');
+}
+
+function paint(o) {
+  $('amt').textContent = money(o.amount_cents);
+  $('no').textContent = o.order_no || '—';
+  $('subject').textContent = o.subject || '—';
+  $('provider').textContent = o.provider || '—';
+  $('status').textContent = STATUS[o.status] || o.status || '—';
+  $('ctime').textContent = (o.created_at || '').replace('T', ' ').slice(0, 19) || '—';
+  $('ptime').textContent = (o.paid_at || '').replace('T', ' ').slice(0, 19) || '—';
+  $('tag').textContent = o.sandbox ? '沙箱' : '生产';
+  $('tag').style.color = o.sandbox ? 'var(--warn)' : 'var(--ok)';
+  $('tag').style.borderColor = o.sandbox ? 'var(--warn)' : 'var(--ok)';
+  const pct = {created: 8, paid: 100, refunded: 100, failed: 0}[o.status] || 0;
+  $('bar').style.width = pct + '%';
+  $('bar').style.background = o.status === 'refunded' ? 'var(--warn)'
+    : (o.status === 'paid' ? 'var(--ok)' : 'var(--blue)');
+  $('payBtn').disabled = o.status !== 'created' || o.provider !== 'mock';
+  $('refundBtn').disabled = o.status !== 'paid';
+  $('payBtn').textContent = o.provider === 'mock' ? '模拟支付成功' : '请用手机扫码支付';
+}
+
+async function load() {
+  if (!orderNo) { say('还没有订单号，先在下面选金额下单'); return; }
+  try {
+    const o = await api('/api/pay/orders/' + encodeURIComponent(orderNo));
+    paint(o);
+    if (o.status === 'created' && o.provider === 'mock') say('待支付 · 点下面的按钮模拟第三方回调', '');
+    else if (o.status === 'paid') say('已入账 · 可去群里看钱包余额与流水', 'ok');
+    else if (o.status === 'refunded') say('已退款 · 钱已从钱包扣回', '');
+  } catch (e) { say('读订单失败：' + e.message, 'bad'); }
+}
+
+$('payBtn').addEventListener('click', async () => {
+  $('payBtn').disabled = true;
+  say('正在回调第三方…');
+  try {
+    const r = await api('/api/pay/mock/pay', {order_no: orderNo});
+    await load();
+    say(r.dup ? '重复回调已被幂等拦下（没有重复入账）' : '支付成功，钱包已入账 ' + money(r.balance_cents), 'ok');
+  } catch (e) { say('支付失败：' + e.message, 'bad'); $('payBtn').disabled = false; }
+});
+
+$('refundBtn').addEventListener('click', async () => {
+  if (!confirm('确认退款？这笔钱会从钱包扣回。')) return;
+  try {
+    const r = await api('/api/pay/orders/' + encodeURIComponent(orderNo) + '/refund', {reason: 'sandbox'});
+    await load();
+    say('已退款，当前余额 ' + money(r.balance_cents), 'ok');
+  } catch (e) { say('退款失败：' + e.message, 'bad'); }
+});
+
+$('refreshBtn').addEventListener('click', load);
+
+$('pick').querySelectorAll('[data-c]').forEach(b => b.addEventListener('click', () => {
+  picked = Number(b.dataset.c);
+  $('pick').querySelectorAll('[data-c]').forEach(x => x.setAttribute('aria-pressed', x === b));
+}));
+$('pick').querySelector('[data-c]').setAttribute('aria-pressed', 'true');
+
+$('newBtn').addEventListener('click', async () => {
+  if (!groupId || !memberId) {
+    say('缺少群/成员参数，请从群聊钱包点「收银台」进来', 'bad');
+    return;
+  }
+  try {
+    const o = await api('/api/pay/topup', {group_id: Number(groupId), member_id: Number(memberId), cents: picked});
+    orderNo = o.order_no;
+    history.replaceState(null, '', `?group=${groupId}&member=${memberId}&order=${orderNo}`);
+    await load();
+    say('已下单 ' + orderNo + '，点「模拟支付成功」完成入账');
+  } catch (e) { say('下单失败：' + e.message, 'bad'); }
+});
+
+if (groupId) $('backLink').href = '/hud/group.html?g=' + groupId;
+else $('backLink').href = '/hud/group.html';
+</script>
+<script>
+  load();
+  if (orderNo) setInterval(async () => {
+    try {
+      const o = await api('/api/pay/orders/' + encodeURIComponent(orderNo));
+      if (o.status !== 'created') { paint(o); }
+    } catch (e) {}
+  }, 5000);
+</script>
+</body>
+</html>

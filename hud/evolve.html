@@ -77,10 +77,17 @@
     padding:4px 8px;font-size:11.5px;font-family:inherit}
   select{max-width:220px}
   input[type=text],#loraAsk{min-width:150px}
-  .adrow{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #101d2f}
+  .adrow{display:flex;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid #101d2f;flex-wrap:wrap}
+  /* R64 评测趋势：6 根细柱，越新越靠右；只有描边和填充，不用阴影渐变 */
+  .spk{display:inline-flex;align-items:flex-end;gap:2px;height:20px;margin-left:6px}
+  .spk i{display:block;width:4px;background:#2f6bff;border-radius:1px;opacity:.85}
+  .spk-empty{font-size:11px;color:#5f7794;margin-left:6px}
+  .spk-t{font-size:11px;color:#8fb8ff;font-variant-numeric:tabular-nums;white-space:nowrap}
   .adrow b{font-weight:500;color:#dce8f8;font-family:"Cascadia Mono",Consolas,monospace;font-size:11.5px}
   .adrow em{font-style:normal;color:var(--muted);font-size:11px}
   .adrow .sp{flex:1}
+  /* 适配器行按钮：中文按钮在 380px 宽的面板里会被压成一字一行，禁止换行 */
+  .adrow button.mini{white-space:nowrap;padding:3px 8px;font-size:11.5px}
   #loraJump{display:none;color:#8fb8ff;text-decoration:none;font-size:12px;white-space:nowrap;
     border:1px solid var(--line2);border-radius:999px;padding:3px 9px}
   #loraBlock{scroll-margin-top:56px}
@@ -527,15 +534,31 @@
   }
   let timer = null, busy = false;
 
+  function spark(evals) {
+    if (!evals || !evals.length) return '<span class="spk-empty">未评测</span>';
+    const bars = evals.map(e => {
+      const v = Math.max(0, Math.min(1, e.score == null ? 0 : e.score));
+      const h = Math.max(2, Math.round(v * 18));
+      const t = `${e.created_at || ''} · 命中 ${(v * 100).toFixed(0)}%` +
+                (e.tool_acc != null ? ` · 原样 ${(e.tool_acc * 100).toFixed(0)}%` : '') +
+                (e.alias_tool_acc != null ? ` · 映射后 ${(e.alias_tool_acc * 100).toFixed(0)}%` : '');
+      return `<i style="height:${h}px" title="${t}"></i>`;
+    }).join('');
+    const last = evals[evals.length - 1];
+    const pct = last.score == null ? '—' : (last.score * 100).toFixed(0) + '%';
+    return `<span class="spk">${bars}</span><span class="spk-t">最近 ${pct}</span>`;
+  }
+
   function adapterRow(a) {
     return `<div class="adrow">
       <b>lora:${a.name}</b>
       <em>${a.samples} 条 · ${a.steps} 步 · loss ${a.final_loss ?? '—'}${a.exists ? '' : ' · 目录已丢'}</em>
+      ${spark(a.evals)}
       <span class="sp"></span>
       <button class="mini" data-eval="${a.name}" title="在固定留出集上逐条真推理（CPU 上较慢）">评测</button>
-      <button class="mini" data-use="${a.name}">设为当前模型</button>
-      <button class="mini" data-smoke="${a.name}">答一句</button>
-      <button class="mini" data-del="${a.name}">删除</button>
+      <button class="mini" data-use="${a.name}" title="把这个适配器设为当前模型">用这个</button>
+      <button class="mini" data-smoke="${a.name}" title="让它答一句话看口吻">试答</button>
+      <button class="mini" data-del="${a.name}" title="删除适配器目录与记录">删除</button>
     </div>`;
   }
 

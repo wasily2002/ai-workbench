@@ -21,6 +21,7 @@ class TrainBody(BaseModel):
     r: int = 8
     limit: int = 300
     name: str = ""
+    init_adapter: str = ""      # 分段续训：从这个适配器接着训
 
 
 class UseBody(BaseModel):
@@ -35,8 +36,23 @@ class SmokeBody(BaseModel):
 @router.get("/stats")
 def get_stats():
     """手上有多少真实语料、现在训过什么、能不能训。页面首屏就靠这一个接口。"""
+    adapters = lora_train.list_adapters()
+    try:
+        from app.db import get_conn
+        with get_conn() as conn:
+            for a in adapters:
+                rows = [dict(x) for x in conn.execute(
+                    "SELECT score, tool_acc, alias_tool_acc, reply_hit, total, seconds, created_at "
+                    "FROM lora_evals WHERE adapter=? ORDER BY id DESC LIMIT 6",
+                    (a["name"],)).fetchall()]
+                rows.reverse()
+                a["evals"] = rows
+                a["last_eval"] = rows[-1] if rows else None
+    except Exception:
+        for a in adapters:
+            a["evals"], a["last_eval"] = [], None
     return {"data": lora_data.stats(), "train": lora_train.preflight(),
-            "serve": lora_serve.status(), "adapters": lora_train.list_adapters(),
+            "serve": lora_serve.status(), "adapters": adapters,
             "jobs": lora_train.list_jobs(5)}
 
 
@@ -70,7 +86,8 @@ def get_dataset(limit: int = 20):
 @router.post("/jobs")
 def post_job(b: TrainBody):
     try:
-        return lora_train.start_job(b.base_model, b.steps, b.lr, b.r, b.limit, b.name)
+        return lora_train.start_job(b.base_model, b.steps, b.lr, b.r, b.limit, b.name,
+                                    init_adapter=b.init_adapter)
     except ValueError as e:
         raise HTTPException(400, str(e))
     except RuntimeError as e:
@@ -100,7 +117,19 @@ def post_cancel(jid: int):
 
 @router.get("/adapters")
 def get_adapters():
-    return {"adapters": lora_train.list_adapters(), "serve": lora_serve.status()}
+    """R64：适配器列表顺带带出「最近 6 次评测」，页面就能画趋势而不用逐个再查。"""
+    from app.db import get_conn
+    ads = lora_train.list_adapters()
+    with get_conn() as conn:
+        for a in ads:
+            rows = [dict(x) for x in conn.execute(
+                "SELECT score, tool_acc, alias_tool_acc, reply_hit, total, seconds, created_at "
+                "FROM lora_evals WHERE adapter=? ORDER BY id DESC LIMIT 6",
+                (a["name"],)).fetchall()]
+            rows.reverse()
+            a["evals"] = rows
+            a["last_eval"] = rows[-1] if rows else None
+    return {"adapters": ads, "serve": lora_serve.status()}
 
 
 @router.delete("/adapters/{name}")
@@ -158,9 +187,10 @@ def post_eval(name: str, b: EvalBody):
     secs = round(time.time() - t0, 1)
     with get_conn() as conn:
         conn.execute("INSERT INTO lora_evals(adapter, holdout_file, total, passed, score, "
-                     "tool_acc, reply_hit, seconds, detail_json) VALUES (?,?,?,?,?,?,?,?,?)",
+                     "tool_acc, alias_tool_acc, reply_hit, seconds, detail_json)"
+                     " VALUES (?,?,?,?,?,?,?,?,?,?)",
                      (a["name"], str(lora_eval.holdout_path()), r["total"], r["passed"], r["score"],
-                      r["tool_acc"], r["reply_hit"], secs,
+                      r["tool_acc"], r.get("alias_tool_acc"), r["reply_hit"], secs,
                       json.dumps(r["items"], ensure_ascii=False)))
         conn.commit()
     return {**r, "seconds": secs}

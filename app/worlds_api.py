@@ -140,6 +140,22 @@ def list_worlds(visibility: str = None, limit: int = 50):
 DEFAULT_RADIUS_KM = {"private": 2100, "public": 3000}
 MIN_RADIUS_KM, MAX_RADIUS_KM = 50, 200000
 
+# R64：半径不只是个数，它决定星图外观（弧长/分段/贴图）与"由远及近"的接近距离。
+# 这三档是产品口径，UI 与算力档位都按它选：
+#   moon  1737  卫星城 / 小行星，近距离看细节
+#   earth 6371  类地行星（默认地球观感，w_lib_t_* 用的就是这档）
+#   giant 69911 气态巨行星，远景看轮廓
+RADIUS_PRESETS = {"moon": 1737.0, "earth": 6371.0, "giant": 69911.0}
+
+
+def radius_preset(radius_km: float) -> str:
+    """把任意半径归到最近的档位，给前端选外观用（不是四舍五入成档位值）。"""
+    try:
+        r = float(radius_km)
+    except Exception:
+        return "earth"
+    return min(RADIUS_PRESETS, key=lambda k: abs(RADIUS_PRESETS[k] - r))
+
 
 def _planet_spec(row: dict) -> dict:
     """从 manifest 里读引擎提供者声明的星体尺寸，缺省按可见性兜底。
@@ -168,6 +184,7 @@ def _with_planet_spec(row: dict) -> dict:
     row.pop("manifest_json", None)
     row["radius_km"] = radius
     row["radius_source"] = source
+    row["radius_preset"] = radius_preset(radius)
     return row
 
 
@@ -232,6 +249,7 @@ def set_planet(world_id: str, body: dict, request: Request):
                     {"radius_km": planet["radius_km"], "manifest_hash": manifest_hash}, user_id)
         conn.commit()
     return {"world_id": world_id, "planet": planet, "radius_km": planet["radius_km"],
+            "radius_preset": radius_preset(planet["radius_km"]),
             "manifest_hash": manifest_hash}
 
 

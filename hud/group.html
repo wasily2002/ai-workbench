@@ -185,6 +185,7 @@
   .wal{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin:4px 0 10px}
   .wal b{color:#ffd6a5;font-size:13px}
   .wal button{font-size:11px;padding:2px 8px}
+  .walnote{font-size:11px;color:#8fb0ff;margin:-4px 0 10px;min-height:14px}
 
   /* R59：任务卡（一张卡一条时间线） */
   .tcard{display:block;border:1px solid rgba(47,107,255,.45);border-radius:10px;padding:9px 11px;
@@ -476,6 +477,7 @@
 <div class="dlg" id="dlgRp">
   <h2>发红包</h2>
   <div class="wal" id="rpWallet">我的钱包 <b>¥0.00</b></div>
+  <div class="walnote" id="rpNote"></div>
   <label>金额（元，单个红包最多 200 元）<input id="rpAmount" inputmode="decimal" placeholder="比如 20"></label>
   <label>个数</label>
   <input id="rpCount" inputmode="numeric" value="5">
@@ -1124,11 +1126,14 @@
       const w = await api(`/api/group/groups/${groupId}/wallet`);
       $('rpWallet').innerHTML = `我的钱包 <b>${money(w.balance_cents)}</b>` +
         ['10000', '50000', '100000'].map(c =>
-          `<button class="ghost" data-top="${c}">+${c / 100}</button>`).join('');
+          `<button class="ghost" data-top="${c}">+${c / 100}</button>`).join('') +
+        `<a class="ghost" href="/hud/pay.html?group=${groupId}&member=${w.member_id}" target="_blank"
+            style="text-decoration:none;display:inline-block">收银台</a>`;
       $('rpWallet').querySelectorAll('[data-top]').forEach(b => b.addEventListener('click', async () => {
         try {
           const r = await api(`/api/group/groups/${groupId}/wallet/topup`, { cents: Number(b.dataset.top) });
           $('rpWallet').querySelector('b').textContent = money(r.balance_cents);
+          if (r.sandbox) $('rpNote').textContent = `沙箱已入账 · 单号 ${r.order_no}`;
         } catch (e) { alert('充值失败：' + e.message); }
       }));
     } catch (e) {
