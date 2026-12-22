@@ -251,3 +251,8 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 - `POST /api/group/groups/{gid}/tasks/{tid}/claim` 让 AI 接手
 - `POST /api/group/groups/{gid}/tasks/{tid}/notes` 随手记
 - `GET /api/group/groups/{gid}/tasks/{tid}/prompt` 催办话术
+
+### R60 搜索 / 待办我
+- `GET /api/group/search` 搜群消息（q/gid/mid/kind/since/until/task_id）
+- `GET /api/group/inbox` 待办我：我负责的任务 + 点了我的名
+- `GET /api/group/groups/{gid}?around=<mid>` 只载入某条周围的历史片段

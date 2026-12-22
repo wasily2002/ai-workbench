@@ -145,15 +145,26 @@ def members(gid: int) -> list[dict]:
     return out
 
 
-def group_detail(gid: int) -> dict:
+def group_detail(gid: int, around: int | None = None) -> dict:
+    """`around` 给了就载入那条消息前后的一段历史（搜索点进来用），
+    否则载入最近 300 条——以前是「最早 300 条」，群聊超过 300 条后新消息就刷不出来了。
+    """
     with get_conn() as conn:
         g = conn.execute("SELECT * FROM chat_groups WHERE id=?", (gid,)).fetchone()
         if not g:
             raise GroupError("group_not_found")
-        msgs = conn.execute(
-            "SELECT m.*, b.name AS member_name, b.kind AS member_kind, b.hue AS hue"
-            " FROM group_messages m LEFT JOIN chat_members b ON b.id=m.member_id"
-            " WHERE m.group_id=? ORDER BY m.id LIMIT 300", (gid,)).fetchall()
+        if around:
+            lo = max(1, int(around) - 120)
+            hi = int(around) + 180
+            msgs = conn.execute(
+                "SELECT m.*, b.name AS member_name, b.kind AS member_kind, b.hue AS hue"
+                " FROM group_messages m LEFT JOIN chat_members b ON b.id=m.member_id"
+                " WHERE m.group_id=? AND m.id BETWEEN ? AND ? ORDER BY m.id", (gid, lo, hi)).fetchall()
+        else:
+            msgs = conn.execute(
+                "SELECT * FROM (SELECT m.*, b.name AS member_name, b.kind AS member_kind, b.hue AS hue"
+                " FROM group_messages m LEFT JOIN chat_members b ON b.id=m.member_id"
+                " WHERE m.group_id=? ORDER BY m.id DESC LIMIT 300) ORDER BY id", (gid,)).fetchall()
     out = []
     for r in msgs:
         d = dict(r)

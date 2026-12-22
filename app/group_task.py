@@ -89,7 +89,9 @@ def create(gid: int, title: str, brief: str = "", owner_mid: int | None = None,
     title = (title or "").strip()[:80]
     if not title:
         raise GroupError("title_required")
-    priority = priority if priority in PRIORITIES else "normal"
+    priority = (priority or "normal")
+    if priority not in PRIORITIES:
+        raise GroupError("bad_priority")   # 别静默降级：写错了要报出来，不然优先级白填
     with get_conn() as conn:
         if not conn.execute("SELECT id FROM chat_groups WHERE id=?", (gid,)).fetchone():
             raise GroupError("group_not_found")

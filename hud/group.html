@@ -272,6 +272,39 @@
     .rp{min-width:0;max-width:100%}
     .rp .rpt b{white-space:normal}
   }
+
+  /* ---------- R60 搜索 / 待办我 ---------- */
+  .sbox{display:flex;gap:6px}
+  .sbox input{flex:1;min-width:0;font-size:12.5px;padding:6px 10px}
+  .ov{position:fixed;inset:0;background:rgba(3,7,14,.74);z-index:90;display:none;
+      justify-content:center;align-items:flex-start;padding:56px 16px}
+  .ov.on{display:flex}
+  .ocard{width:min(780px,100%);max-height:76vh;display:flex;flex-direction:column;
+         border:1px solid var(--line);border-radius:12px;background:#070e1c;overflow:hidden}
+  .ohead{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line2)}
+  .ohead b{font-weight:500;color:#eaf1ff;font-size:13px;flex:0 0 auto}
+  .ohead input{flex:1;min-width:0}
+  .ohead .x{cursor:pointer;color:var(--muted);padding:0 4px}
+  .olist{overflow:auto;padding:6px}
+  .ohit{padding:9px 10px;border-radius:8px;cursor:pointer;border:1px solid transparent}
+  .ohit:hover{background:rgba(47,107,255,.12);border-color:var(--line2)}
+  .ohit .l1{display:flex;gap:8px;align-items:baseline;font-size:11.5px;color:var(--muted)}
+  .ohit .l1 b{color:#eaf1ff;font-weight:500;font-size:12.5px}
+  .ohit .l1 .sp{flex:1}
+  .ohit .l2{font-size:12.5px;color:#c7d6f5;margin-top:2px;word-break:break-word}
+  .ohit mark{background:rgba(47,107,255,.34);color:#eaf1ff;border-radius:3px;padding:0 1px}
+  .oempty{padding:28px 12px;text-align:center;color:var(--muted);font-size:12.5px}
+  .osec{padding:10px 10px 4px;font-size:11.5px;color:var(--muted)}
+  .st2{font-size:10.5px;padding:1px 7px;border-radius:9px;border:1px solid var(--line2);color:#93c5fd}
+  .st2.todo{color:#93c5fd}.st2.doing{color:#7dd3fc;border-color:rgba(125,211,252,.4)}
+  .st2.blocked{color:#fbbf24;border-color:rgba(251,191,36,.4)}
+  .st2.done{color:#34d399;border-color:rgba(52,211,153,.4)}
+  .msg.hl .bub{outline:2px solid var(--accent);outline-offset:2px}
+  .histbar{margin:0 16px 6px;font-size:12px;color:#c7d6f5;border:1px solid var(--line2);
+           border-radius:8px;padding:5px 10px;display:flex;gap:10px;align-items:center}
+  .histbar button{padding:2px 9px;font-size:12px}
+  #inboxBtn{position:relative}
+  #inboxBtn .badge{position:absolute;top:-6px;right:-6px}
 </style>
 </head>
 <body>
@@ -280,10 +313,12 @@
   <aside>
     <div class="top">
       <div class="title">AI <em>群聊</em></div>
+      <div class="sbox"><input id="q" placeholder="搜索消息（Ctrl+K）" autocomplete="off"></div>
       <button id="newGroup" class="primary">＋ 新建群</button>
     </div>
     <div class="top" style="padding-top:0">
       <button id="joinFace" class="ghost" style="flex:1">⌨ 面对面建群</button>
+      <button id="inboxBtn" class="ghost" title="我负责的任务 + 点了我的名还没读">待办我<span class="badge" id="inboxBadge" style="display:none">0</span></button>
     </div>
     <div class="glist" id="glist"></div>
   </aside>
@@ -298,6 +333,10 @@
       <button id="who" class="ghost" style="padding:4px 10px">成员</button>
     </div>
     <div class="notice" id="gnotice" style="display:none"></div>
+    <div class="histbar" id="histBar" style="display:none">
+      <span>正在看历史片段（不是最新）</span><span style="flex:1"></span>
+      <button id="histBack" class="ghost">回到最新</button>
+    </div>
     <div class="stream" id="stream"></div>
     <div class="tips" id="tips"></div>
     <div class="taskbar" id="taskbar" style="display:none">正在为任务 <b id="tbTitle"></b> 说话 <span class="x" id="tbClose" title="不再关联">✕</span></div>
@@ -420,6 +459,24 @@
   <h2 id="tkTitleView">任务</h2>
   <div id="tkBody"></div>
   <div class="row"><button class="ghost" data-close="1">关闭</button><button id="tkFollow" class="primary">在群里接着说</button></div>
+</div>
+
+<div class="ov" id="sPanel">
+  <div class="ocard">
+    <div class="ohead">
+      <b>搜索</b>
+      <input id="sq" placeholder="关键词（可搜全部群；留空＝最近消息）" autocomplete="off">
+      <span class="x" id="sClose">✕</span>
+    </div>
+    <div class="olist" id="sList"></div>
+  </div>
+</div>
+
+<div class="ov" id="inboxPanel">
+  <div class="ocard">
+    <div class="ohead"><b>待办我</b><span style="flex:1"></span><span class="x" id="iClose">✕</span></div>
+    <div class="olist" id="iList"></div>
+  </div>
 </div>
 
 <script>
@@ -627,7 +684,17 @@
     });
     stream.innerHTML = (detail.messages || []).map(bubble).join('') ||
       `<div class="empty"><b>${esc(detail.group.name)}</b>先 @ 一下 AI，让它干活。</div>`;
-    stream.scrollTop = stream.scrollHeight;
+    if (aroundMid) {
+      // 从搜索点进来的：停在那一句，别再甩到底部
+      const el = stream.querySelector(`.msg[data-mid="${aroundMid}"]`);
+      if (el) {
+        el.scrollIntoView({ block: 'center' });
+        el.classList.add('hl');
+        setTimeout(() => el.classList.remove('hl'), 15000);
+      }
+    } else {
+      stream.scrollTop = stream.scrollHeight;
+    }
     markRead();
   }
 
@@ -644,10 +711,14 @@
     }, 400);
   }
 
-  async function openGroup(id) {
+  let aroundMid = null;   // 非空＝正在看历史片段（搜索跳进来的）
+
+  async function openGroup(id, around) {
     groupId = id;
+    aroundMid = around || null;
     localStorage.setItem('wb_group_id', String(id));
-    detail = await api('/api/group/groups/' + id);
+    detail = await api('/api/group/groups/' + id + (around ? '?around=' + around : ''));
+    $('histBar').style.display = around ? 'flex' : 'none';
     $('gname').textContent = detail.group.name;
     $('gtopic').textContent = detail.group.topic || '';
     const nt = (detail.group.notice || '').trim();
@@ -1296,6 +1367,154 @@
     } catch (e) { alert('拉人失败：' + e.message); }
   });
 
+  // ---------- R60 搜索：一个框搜全部群，点结果直接跳到那句话 ----------
+  let sTimer = null, sSeq = 0;
+
+  function hl(text, q) {
+    const t = esc(text);
+    if (!q) return t;
+    // 关键词按字面高亮，正则特殊字符要转义
+    const p = esc(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    try { return t.replace(new RegExp(p, 'gi'), m => `<mark>${m}</mark>`); } catch (_) { return t; }
+  }
+
+  const KIND_NAME = { task: '任务卡', redpacket: '红包', image: '图片', file: '文件' };
+
+  function renderHits(d) {
+    const q = d.q || '';
+    const hits = d.hits || [];
+    if (!hits.length) {
+      $('sList').innerHTML = `<div class="oempty">${q ? '没有搜到「' + esc(q) + '」' : '还没有消息'}</div>`;
+      return;
+    }
+    $('sList').innerHTML =
+      `<div class="osec">${q ? `找到 ${d.total} 条，显示最近 ${hits.length} 条` : `最近 ${hits.length} 条`}</div>` +
+      hits.map((h, i) => `<div class="ohit" data-i="${i}">
+        <div class="l1"><b>${esc(h.group_name || '')}</b>
+          <span>${esc(h.member_name || (h.role === 'human' ? '我' : 'AI'))}</span>
+          <span class="sp"></span>
+          <span>${fmt(h.created_at)}</span></div>
+        <div class="l2">${h.kind && KIND_NAME[h.kind] ? `<span class="st2 todo">${KIND_NAME[h.kind]}</span> ` : ''}${hl(h.text, q)}</div>
+      </div>`).join('');
+    $('sList').querySelectorAll('.ohit').forEach(el =>
+      el.addEventListener('click', () => {
+        const h = hits[Number(el.dataset.i)];
+        if (!h) return;
+        closeOv('sPanel');
+        jumpTo(h.group_id, h.id);
+      }));
+  }
+
+  async function doSearch(q, quiet) {
+    const seq = ++sSeq;
+    try {
+      const d = await api('/api/group/search?q=' + encodeURIComponent(q || '') + '&limit=40');
+      if (seq !== sSeq) return;    // 打字快的时候只认最后一次
+      renderHits(d);
+    } catch (e) { if (!quiet) $('sList').innerHTML = `<div class="oempty">搜索失败：${esc(e.message)}</div>`; }
+  }
+
+  function openOv(id) { $(id).classList.add('on'); }
+  function closeOv(id) { $(id).classList.remove('on'); }
+
+  function openSearch(prefill) {
+    openOv('sPanel');
+    const box = $('sq');
+    box.value = prefill ?? '';
+    doSearch(box.value, true);
+    setTimeout(() => box.focus(), 30);
+  }
+
+  async function jumpTo(gid, mid) {
+    if (gid !== groupId) await openGroup(gid, mid);
+    else {
+      // 同群：先看这条在不在当前载入的那 300 条里，不在就按 around 重新载一段
+      const has = (detail.messages || []).some(m => m.id === mid);
+      if (!has) await openGroup(gid, mid);
+      else {
+        aroundMid = null;
+        $('histBar').style.display = 'none';
+        const el = stream.querySelector(`.msg[data-mid="${mid}"]`);
+        if (el) {
+          el.scrollIntoView({ block: 'center' });
+          el.classList.add('hl');
+          setTimeout(() => el.classList.remove('hl'), 15000);
+        }
+      }
+    }
+  }
+
+  $('q').addEventListener('focus', () => openSearch(''));
+  $('q').addEventListener('input', () => {});   // 左栏那个框只当入口，真正输入在弹层里
+  $('sq').addEventListener('input', () => {
+    clearTimeout(sTimer);
+    const v = $('sq').value.trim();
+    sTimer = setTimeout(() => doSearch(v), 260);
+  });
+  $('sClose').addEventListener('click', () => closeOv('sPanel'));
+  $('sPanel').addEventListener('click', (e) => { if (e.target.id === 'sPanel') closeOv('sPanel'); });
+
+  // ---------- R60 待办我：我负责的任务 + 点了我的名还没读 ----------
+  let inboxCache = null;
+
+  function renderInbox(d) {
+    const tasks = d.tasks || [], ments = d.mentions || [];
+    const ST = { todo: '待开始', doing: '进行中', blocked: '卡住了', done: '已完成' };
+    const body = [];
+    body.push(`<div class="osec">我负责的任务（${tasks.length}）</div>`);
+    body.push(tasks.length ? tasks.map((t, i) => `<div class="ohit" data-it="${i}">
+        <div class="l1"><b>${esc(t.group_name || '')}</b><span class="st2 ${esc(t.status)}">${ST[t.status] || t.status}</span>
+          ${t.mine_kind === 'unassigned' ? '<span>没人接</span>' : ''}
+          <span class="sp"></span><span>${t.due_at ? '要 ' + esc(String(t.due_at).slice(5, 10)) : ''}</span></div>
+        <div class="l2">${esc(t.title)}</div>
+      </div>`).join('') : '<div class="oempty">没有欠着的任务卡，干净</div>');
+    body.push(`<div class="osec">点了我的名（${ments.length}${d.unread ? `，其中 ${d.unread} 条没读` : ''}）</div>`);
+    body.push(ments.length ? ments.map((m, i) => `<div class="ohit" data-im="${i}">
+        <div class="l1"><b>${esc(m.group_name || '')}</b><span>${esc(m.member_name || '我')}</span>
+          ${m.unread ? '<span class="st2 doing">未读</span>' : ''}
+          <span class="sp"></span><span>${fmt(m.created_at)}</span></div>
+        <div class="l2">${esc(m.text)}</div>
+      </div>`).join('') : '<div class="oempty">最近没人点你的名</div>');
+    $('iList').innerHTML = body.join('');
+    $('iList').querySelectorAll('[data-it]').forEach(el => el.addEventListener('click', async () => {
+      const t = tasks[Number(el.dataset.it)];
+      closeOv('inboxPanel');
+      if (t.group_id !== groupId) await openGroup(t.group_id);
+      openTaskView(t.id);
+    }));
+    $('iList').querySelectorAll('[data-im]').forEach(el => el.addEventListener('click', () => {
+      const m = ments[Number(el.dataset.im)];
+      closeOv('inboxPanel');
+      jumpTo(m.group_id, m.id);
+    }));
+  }
+
+  async function loadInbox() {
+    try {
+      inboxCache = await api('/api/group/inbox');
+      const n = Number(inboxCache.count || 0);
+      const b = $('inboxBadge');
+      b.style.display = n ? 'inline-flex' : 'none';
+      b.textContent = n > 99 ? '99+' : String(n);
+    } catch (_) {}
+    return inboxCache;
+  }
+
+  $('inboxBtn').addEventListener('click', async () => {
+    openOv('inboxPanel');
+    $('iList').innerHTML = '<div class="oempty">正在汇总…</div>';
+    renderInbox(await loadInbox() || { tasks: [], mentions: [] });
+  });
+  $('iClose').addEventListener('click', () => closeOv('inboxPanel'));
+  $('inboxPanel').addEventListener('click', (e) => { if (e.target.id === 'inboxPanel') closeOv('inboxPanel'); });
+
+  $('histBack').addEventListener('click', () => openGroup(groupId));
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(''); }
+    if (e.key === 'Escape') { closeOv('sPanel'); closeOv('inboxPanel'); }
+  });
+
   // 调试钩子（无头验收用）
   window.__group = {
     open: openGroup, send, state: () => ({ groupId, busy,
@@ -1314,6 +1533,9 @@
                                                   owner: t.owner, events: t.events })),
     taskCards: () => [...document.querySelectorAll('[data-task]')].map(el => Number(el.dataset.task)),
     openTask: openTaskView, activeTask: () => activeTask, setTask: setActiveTask,
+    search: doSearch, hits: () => [...document.querySelectorAll('#sList .ohit')].map(el => el.textContent.replace(/\s+/g, ' ').trim()),
+    openSearch, inbox: loadInbox, inboxHtml: () => $('iList').textContent.replace(/\s+/g, ' ').trim(),
+    jump: jumpTo, around: () => aroundMid,
   };
 
   (async () => {
@@ -1325,6 +1547,12 @@
     else if (groupId && list.some(g => g.id === groupId)) await openGroup(groupId);
     else if (list.length) await openGroup(list[0].id);
     else paint();
+    loadInbox();
+    // 深链：?s=孔位 直接搜，?inbox=1 直接开「待办我」
+    const sp = new URLSearchParams(location.search);
+    if (sp.get('s')) openSearch(sp.get('s'));
+    if (sp.get('inbox')) $('inboxBtn').click();
+    if (sp.get('goto')) jumpTo(Number(sp.get('gid') || groupId), Number(sp.get('goto')));   // 深链：&goto=<消息id>
   })();
 })();
 </script>

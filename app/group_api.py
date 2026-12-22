@@ -49,9 +49,9 @@ def create_group(body: dict | None = None):
 
 
 @router.get("/groups/{gid}")
-def group_detail(gid: int):
+def group_detail(gid: int, around: int | None = None):
     try:
-        return group_chat.group_detail(gid)
+        return group_chat.group_detail(gid, around)
     except group_chat.GroupError as e:
         _err(e)
 
@@ -401,3 +401,22 @@ def wallet_topup(gid: int, body: dict):
         return group_redpacket.topup(gid, b.get("cents", 0), b.get("as_member"))
     except group_chat.GroupError as e:
         _err(e)
+
+
+# ---------------- R60 搜索 / 待办我 ----------------
+
+@router.get("/search")
+def search(q: str = "", gid: int | None = None, mid: int | None = None,
+           kind: str | None = None, since: str | None = None, until: str | None = None,
+           task_id: int | None = None, limit: int = 50, offset: int = 0):
+    from app import group_search
+
+    return group_search.search(q=q, gid=gid, mid=mid, kind=kind, since=since,
+                               until=until, task_id=task_id, limit=limit, offset=offset)
+
+
+@router.get("/inbox")
+def inbox(as_member: int | None = None, limit: int = 40):
+    from app import group_search
+
+    return group_search.inbox(as_member=as_member, limit=limit)
