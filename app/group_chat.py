@@ -24,6 +24,35 @@ from app.db import get_conn
 MAX_CONTEXT = 12          # 每次给 AI 的群聊上下文条数（够接话，又不至于把 2048 ctx 撑爆）
 HUE_POOL = (210, 265, 150, 20, 320, 95, 185, 40)
 
+# R54：加人不是随便起个名，先选「它是干什么的、能碰哪些工具」。
+# skills 为空 = 不设限（默认「AI 助手」那种什么都干）；给了就只认这几样，
+# 问它职责外的事会被挡回去——群里最怕的就是每个 AI 都假装自己会。
+PRESETS = [
+    {"key": "assistant", "name": "AI 助手", "role": "什么都能问，工具全开",
+     "skills": [], "hue": 265},
+    {"key": "quote", "name": "报价助手", "role": "读报价单 / 图纸，把数量单价拎出来算总数",
+     "skills": ["doc.read", "doc.resume", "file.read", "files.search", "compute.stats"], "hue": 20},
+    {"key": "drawing", "name": "图纸小哥", "role": "找文件、读图纸与扫描件的尺寸标注",
+     "skills": ["doc.read", "doc.resume", "file.read", "files.search"], "hue": 150},
+    {"key": "coder", "name": "编码代理", "role": "改本机仓库的代码、跑命令、看 git 状态",
+     "skills": ["code.edit", "shell.run", "git.status", "file.read", "files.search"], "hue": 210},
+    {"key": "timekeeper", "name": "时间管家", "role": "报时间、算日期差",
+     "skills": ["time.now"], "hue": 320},
+    {"key": "guide", "name": "世界向导", "role": "查世界与建筑、走室内路线、进楼",
+     "skills": ["workspace.overview", "world.list", "world.locate", "room.list", "room.route",
+                "bldg.enter"], "hue": 95},
+    {"key": "grid", "name": "算力调度", "role": "发算力任务单、看账本与积分",
+     "skills": ["workspace.overview", "compute.stats", "compute.board"], "hue": 185},
+]
+
+
+def presets() -> list[dict]:
+    return PRESETS
+
+
+def _preset(key: str) -> dict | None:
+    return next((p for p in PRESETS if p["key"] == key), None)
+
 
 class GroupError(Exception):
     def __init__(self, code: str):
@@ -45,34 +74,54 @@ def create_group(name: str = "", topic: str = "") -> dict:
         # 建群默认拉一个人类成员 + 一个 AI 员工：第一次点进来就能直接说话，不用先读文档
         conn.execute("INSERT INTO chat_members(group_id, kind, name, hue) VALUES (?,?,?,?)",
                      (gid, "human", "我", 210))
-        _add_ai(conn, gid, "AI 助手", "", 265)
+        base = _preset("assistant") or {"role": "", "skills": []}
+        _add_ai(conn, gid, "AI 助手", "", 265, base["role"], base["skills"])
         conn.commit()
     return group_detail(gid)
 
 
-def _add_ai(conn, gid: int, name: str, model: str, hue: int) -> int:
+def _add_ai(conn, gid: int, name: str, model: str, hue: int,
+            role: str = "", skills: list[str] | None = None) -> int:
     sid = conn.execute("INSERT INTO ai_sessions(title, model) VALUES (?,?)",
                        (f"群聊·{name}", model or None)).lastrowid
     mid = conn.execute(
-        "INSERT INTO chat_members(group_id, kind, name, model, session_id, hue) VALUES (?,?,?,?,?,?)",
-        (gid, "ai", name, model or None, sid, hue)).lastrowid
+        "INSERT INTO chat_members(group_id, kind, name, model, session_id, hue, role, skills)"
+        " VALUES (?,?,?,?,?,?,?,?)",
+        (gid, "ai", name, model or None, sid, hue, role or None,
+         json.dumps(skills or [], ensure_ascii=False))).lastrowid
     return mid
 
 
 def list_groups(limit: int = 30) -> list[dict]:
+    """联系人列表（微信那种）：除了群名，还要「最后一句说了什么 + 什么时候」，否则列表没信息量。"""
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT g.*, (SELECT COUNT(*) FROM chat_members m WHERE m.group_id=g.id) AS members,"
-            " (SELECT COUNT(*) FROM group_messages x WHERE x.group_id=g.id) AS msgs"
+            " (SELECT COUNT(*) FROM group_messages x WHERE x.group_id=g.id) AS msgs,"
+            " (SELECT x.content FROM group_messages x WHERE x.group_id=g.id ORDER BY x.id DESC LIMIT 1) AS last,"
+            " (SELECT x.created_at FROM group_messages x WHERE x.group_id=g.id ORDER BY x.id DESC LIMIT 1) AS last_at"
             " FROM chat_groups g ORDER BY g.updated_at DESC, g.id DESC LIMIT ?", (limit,)).fetchall()
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["last"] = (d.get("last") or "").replace("\n", " ")[:40]
+        out.append(d)
+    return out
 
 
 def members(gid: int) -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM chat_members WHERE group_id=? ORDER BY kind DESC, id",
                             (gid,)).fetchall()
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["skills"] = json.loads(d.get("skills") or "[]")
+        except Exception:
+            d["skills"] = []
+        out.append(d)
+    return out
 
 
 def group_detail(gid: int) -> dict:
@@ -112,8 +161,19 @@ def delete_group(gid: int) -> dict:
     return {"ok": True, "id": gid}
 
 
-def add_member(gid: int, name: str, kind: str = "ai", model: str = "") -> dict:
+def add_member(gid: int, name: str, kind: str = "ai", model: str = "",
+               preset: str = "", role: str = "", skills: list[str] | None = None) -> dict:
+    """加人：可以按花名册挑一个角色（`preset`），也可以自己写职责和技能。
+
+    `preset` 优先——从花名册点进来的，名字/职责/技能都按花名册走，用户改名字也不改职责；
+    自己写的 `role`+`skills` 直接落库，skills 为空数组表示不设限。
+    """
     name = (name or "").strip()[:24]
+    p = _preset(preset) if preset else None
+    if p:
+        name = name or p["name"]
+        role = role or p["role"]
+        skills = p["skills"] if skills is None else skills
     if not name:
         raise GroupError("name_required")
     kind = "ai" if kind != "human" else "human"
@@ -125,9 +185,10 @@ def add_member(gid: int, name: str, kind: str = "ai", model: str = "") -> dict:
             raise GroupError("group_not_found")
         used = {r["hue"] for r in conn.execute("SELECT hue FROM chat_members WHERE group_id=?",
                                                (gid,)).fetchall()}
-        hue = next((h for h in HUE_POOL if h not in used), HUE_POOL[len(used) % len(HUE_POOL)])
+        hue = (p or {}).get("hue") or next((h for h in HUE_POOL if h not in used),
+                                          HUE_POOL[len(used) % len(HUE_POOL)])
         if kind == "ai":
-            mid = _add_ai(conn, gid, name, model, hue)
+            mid = _add_ai(conn, gid, name, model, hue, role, skills)
         else:
             mid = conn.execute("INSERT INTO chat_members(group_id, kind, name, hue) VALUES (?,?,?,?)",
                                (gid, "human", name, hue)).lastrowid
@@ -206,7 +267,11 @@ def _prompt(member: dict, text: str, ctx: list[dict]) -> str:
         who = "我" if c["role"] == "human" else (c.get("who") or "AI")
         lines.append(f"{who}：{(c['content'] or '')[:220]}")
     body = "\n".join(lines)
-    return (f"（这是工作台的群聊。你在群里的名字是「{member['name']}」。"
+    role = (member.get("role") or "").strip()
+    whoami = f"你在群里的名字是「{member['name']}」"
+    if role:
+        whoami += f"，你在群里的职责是：{role}"
+    return (f"（这是工作台的群聊。{whoami}。"
             f"只有被 @ 到时才开口，回答要像同事在群里说话：先说结论，别客套。）\n"
             f"群聊最近几条：\n{body}\n\n现在被点名的问题是：{text}")
 
@@ -334,12 +399,13 @@ def _ask_events(member: dict, text: str, ctx: list[dict], gid: int, confirm: boo
         yield {"type": "msg", "member_id": mid, "name": member["name"], "content": content}
         return
     prompt = _prompt(member, text, ctx)
+    allow = member.get("skills") or None      # 空 = 不设限；给了就只认这几样
     acc: list[str] = []
     meta: dict = {}
     pending: dict | None = None
     try:
         for ev in cp.respond_events(int(sid), prompt, deep=bool(member.get("model")),
-                                    confirm=confirm, route_text=text):
+                                    confirm=confirm, route_text=text, allow_tools=allow):
             t = ev.get("type")
             if t == "delta":
                 acc.append(ev.get("text") or "")
@@ -350,6 +416,10 @@ def _ask_events(member: dict, text: str, ctx: list[dict], gid: int, confirm: boo
             elif t == "tool":
                 item = {k: ev.get(k) for k in ("tool", "ok", "ms", "text", "card")}
                 yield {"type": "tool", "member_id": mid, **item}
+            elif t == "blocked":
+                # 岗位墙挡住了：这不是错误，是「这不是我管的活」，要如实回给群里
+                yield {"type": "blocked", "member_id": mid, "blocked": ev.get("blocked") or [],
+                       "allow": ev.get("allow") or []}
             elif t == "pending":
                 pending = {"calls": ev.get("calls") or [], "confirm_token": ev.get("confirm_token")}
                 yield {"type": "pending", "member_id": mid, **pending}

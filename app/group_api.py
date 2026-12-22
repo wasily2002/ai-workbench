@@ -27,6 +27,12 @@ def list_groups(limit: int = 30):
     return {"groups": group_chat.list_groups(limit)}
 
 
+@router.get("/presets")
+def presets():
+    """花名册：加人时先选「它是干什么的、能碰哪些工具」。"""
+    return {"presets": group_chat.presets()}
+
+
 @router.post("/groups")
 def create_group(body: dict | None = None):
     b = body or {}
@@ -53,7 +59,9 @@ def delete_group(gid: int):
 def add_member(gid: int, body: dict):
     b = body or {}
     try:
-        return group_chat.add_member(gid, b.get("name", ""), b.get("kind", "ai"), b.get("model", ""))
+        return group_chat.add_member(gid, b.get("name", ""), b.get("kind", "ai"), b.get("model", ""),
+                                     preset=b.get("preset", ""), role=b.get("role", ""),
+                                     skills=b.get("skills"))
     except group_chat.GroupError as e:
         _err(e)
 

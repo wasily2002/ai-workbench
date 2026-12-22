@@ -26,7 +26,7 @@ def test_stream_emits_plan_tool_msg(client, monkeypatch):
     g = client.post("/api/group/groups", json={"name": "流式群"}).json()
     gid, ai = g["group"]["id"], _ai_of(g)
 
-    def fake_events(sid, message, deep=False, confirm=False, route_text=None):
+    def fake_events(sid, message, **kw):
         yield {"type": "plan", "calls": [{"tool": "git.status", "args": {}}], "source": "rule"}
         yield {"type": "tool", "tool": "git.status", "ok": True, "ms": 3, "text": "干净", "card": None}
         yield {"type": "delta", "text": "仓库"}
@@ -48,9 +48,9 @@ def test_stream_pending_requires_confirm(client, monkeypatch):
     gid, ai = g["group"]["id"], _ai_of(g)
     ran = {}
 
-    def fake_events(sid, message, deep=False, confirm=False, route_text=None):
-        ran["confirm"] = confirm
-        if not confirm:
+    def fake_events(sid, message, **kw):
+        c = ran["confirm"] = kw.get("confirm", False)
+        if not c:
             yield {"type": "pending", "calls": [{"tool": "shell.run", "args": {"cmd": "pytest -q"}}],
                    "confirm_token": "t1"}
             yield {"type": "done", "reply": {"content": "这一步会写库（shell.run），确认后我才执行。",
@@ -99,3 +99,4 @@ def test_stream_rejects_empty_text(client):
     gid = g["group"]["id"]
     r = client.post(f"/api/group/groups/{gid}/stream", json={"text": "   "})
     assert r.status_code == 400
+

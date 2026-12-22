@@ -120,3 +120,37 @@ human → start → plan → (tool) → delta* → (pending) → msg → end →
 
 `tests/test_r53_dev_agent.py`(9)、`tests/test_r53_group_stream.py`(5)：真落盘、备份、白名单拦截、
 路由不被上下文带偏、流事件顺序、待确认不许自跑、非待确认拒绝确认、SSE 头与 400 空文本。
+
+## R54：微信式三栏 + 加人不是起名，是选岗位
+
+### 布局（左中右，右栏按需滑出）
+- 左栏 264 px：联系人列表（方形色块头像 + 群名 + 最后一句 + 时间），选中项高亮；
+- 中间：对话区，气泡、流式、工具卡、确认按钮都不变；
+- 右栏不再常驻：`.side` 改成绝对定位覆盖式抽屉（`body.panel .side{transform:none}`，宽 308 px / 移动端 88vw），
+  点顶部「成员」滑出，「✕」或点对话区收回。不占位，窄屏也不挤正文。
+
+### 加人 = 选角色（7 张花名册）
+`app/group_chat.py` 的 `PRESETS`：`assistant` / `quote` / `drawing` / `coder` / `timekeeper` / `guide` / `grid`，
+每个角色带 `role`（一句话职责）与 `skills`（能碰的工具）。
+
+| key | 名字 | 技能 |
+| --- | --- | --- |
+| assistant | AI 助手 | 全部工具 |
+| quote | 报价助手 | doc.read / doc.resume / file.read / files.search / compute.stats |
+| drawing | 图纸小哥 | doc.read / doc.resume / file.read / files.search |
+| coder | 编码代理 | code.edit / shell.run / git.status / file.read / files.search |
+| timekeeper | 时间管家 | time.now |
+| guide | 世界向导 | workspace.overview / world.list / world.locate / room.list / room.route / bldg.enter |
+| grid | 算力调度 | workspace.overview / compute.stats / compute.board |
+
+- `GET /api/group/presets`：花名册；
+- `POST /api/group/groups/{gid}/members` 支持 `preset`（优先）或 `role`+`skills`；**preset 只管职责技能，名字可改**；
+- 落库在 `chat_members.role / skills`（迁移 `085_member_roles.sql`），`skills` 为空 = 不设限。
+
+### 技能墙：职责外的活推回去
+`ai_copilot.respond_events(..., allow_tools=)` 会把计划里不在白名单的工具剔掉；
+全被剔掉时回「这不在我的职责里：我只会 …，code.edit 这类活请找对应的同事。」并发 `{"type":"blocked"}`，
+群聊层把它翻成 `blocked` 事件，气泡里能看到「被职责挡回」而不是假装答了。
+
+### 测试
+`tests/test_r54_roles.py`(6)：花名册目录、preset 落库、改名不改技能、技能墙拦截且不执行、白名单内放行、UI 断言。

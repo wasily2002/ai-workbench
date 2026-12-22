@@ -231,3 +231,4 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 | POST | `/api/group/groups/{id}/messages` | R52 发群消息，只有被 @ 的 AI 成员回答 |
 | `POST /api/group/groups/{gid}/stream` | R53 流式发消息（SSE：human/start/plan/tool/delta/pending/msg/end/done） |
 | `POST /api/group/groups/{gid}/members/{mid}/confirm` | R53 确认执行上一次待确认的副作用（非待确认 → 409 nothing_pending） |
+| `GET /api/group/presets` | R54 岗位花名册（7 个角色的职责与技能）；加人时 `preset` 优先 |

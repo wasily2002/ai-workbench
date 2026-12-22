@@ -765,7 +765,8 @@ def _deep_messages(message: str, tools: list[dict], history: list[dict]) -> list
 
 
 def respond_events(session_id: int, message: str, deep: bool = False, confirm: bool = False,
-                   route_text: str | None = None):
+                   route_text: str | None = None,
+                   allow_tools: list[str] | None = None):
     """流式回合（R24）：逐个事件产出，页面边跑边显示。
 
     事件序列：
@@ -780,6 +781,23 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
     # R53：群里给模型的 message 是带群上下文的整段提示，但**路由只能看用户这一句**，
     # 否则上下文里上一句「仓库现在什么状态」会把这一句「把 x 改成 y」也判成 git.status。
     calls, source = plan_any(route_text or message)
+    # R54：群里的 AI 是有岗位的。花名册选的技能就是一堵墙：计划里不归它管的活直接挡回去，
+    # 不要让它硬着头皮假装会（「图纸小哥」不该去改仓库代码）。
+    blocked: list[str] = []
+    if allow_tools is not None:
+        keep = [c for c in calls if c["tool"] in allow_tools]
+        blocked = [c["tool"] for c in calls if c["tool"] not in allow_tools]
+        calls = keep
+        if blocked and not calls:
+            answer = ("这不在我的职责里：我只会 " + "、".join(allow_tools) +
+                      f"，{blocked[0]} 这类活请找对应的同事。")
+            _meta = {"deep": False, "degraded": False, "tools": [], "model": None,
+                     "blocked": blocked, "elapsed_ms": int((time.time() - t0) * 1000),
+                     "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            reply = _save_assistant(session_id, answer, _meta)
+            yield {"type": "blocked", "blocked": blocked, "allow": allow_tools}
+            yield {"type": "done", "reply": reply}
+            return
     if not calls:                      # R31：没听懂的进缺口清单，等着被扩写补上
         try:
             from app import evolve

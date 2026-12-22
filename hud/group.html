@@ -24,20 +24,27 @@
                border-radius:8px;padding:7px 10px;outline:none}
   input:focus,select:focus{border-color:var(--line)}
 
-  main{display:flex;height:100%;min-height:0}
+  main{display:flex;height:100%;min-height:0;position:relative}
 
-  /* 左：群列表 */
-  aside{width:228px;flex:0 0 228px;border-right:1px solid var(--line2);display:flex;flex-direction:column;
+  /* 左：联系人（微信那种：头像 + 名字 + 最后一句 + 时间） */
+  aside{width:264px;flex:0 0 264px;border-right:1px solid var(--line2);display:flex;flex-direction:column;
         background:var(--panel);min-height:0}
   aside .top{padding:12px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line2)}
   aside .title{font-weight:600;color:#eaf1ff}
   aside .title em{font-style:normal;color:var(--accent)}
-  .glist{flex:1;overflow:auto;padding:6px 8px 12px}
-  .gitem{padding:9px 10px;border-radius:9px;cursor:pointer;border:1px solid transparent}
+  .glist{flex:1;overflow:auto;padding:6px 6px 12px}
+  .gitem{display:flex;gap:10px;align-items:center;padding:8px;border-radius:9px;cursor:pointer;
+         border:1px solid transparent}
   .gitem:hover{background:rgba(47,107,255,.1)}
   .gitem.on{background:rgba(47,107,255,.16);border-color:var(--line)}
-  .gitem b{display:block;font-weight:500;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .gitem span{font-size:11px;color:var(--muted)}
+  .gava{width:36px;height:36px;flex:0 0 36px;border-radius:9px;display:flex;align-items:center;
+         justify-content:center;font-weight:600;font-size:13px;color:#031024}
+  .gitem .gm{flex:1;min-width:0}
+  .gitem .gm b{display:block;font-weight:500;font-size:13px;overflow:hidden;text-overflow:ellipsis;
+               white-space:nowrap}
+  .gitem .gm span{display:block;font-size:11.5px;color:var(--muted);overflow:hidden;
+                  text-overflow:ellipsis;white-space:nowrap}
+  .gitem .tm{font-size:10.5px;color:var(--muted);align-self:flex-start;margin-top:3px;flex:0 0 auto}
 
   /* 中：聊天 */
   .chat{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -76,24 +83,47 @@
   .composer textarea:focus{border-color:var(--line)}
   .hint{color:var(--muted);font-size:11.5px;padding:0 16px 8px}
 
-  /* 右：成员 */
-  .side{width:212px;flex:0 0 212px;border-left:1px solid var(--line2);background:var(--panel);
-        display:flex;flex-direction:column;min-height:0}
+  /* 右：成员面板——平时不占地方，点「成员」才滑出来（微信那种「点需要的功能才跳出」） */
+  .side{position:absolute;top:0;right:0;bottom:0;width:308px;max-width:88vw;z-index:60;
+        background:#060c18;border-left:1px solid var(--line2);display:flex;flex-direction:column;
+        min-height:0;transform:translateX(101%);transition:transform .18s ease}
+  body.panel .side{transform:none}
   .side .h{padding:11px 12px;border-bottom:1px solid var(--line2);color:var(--muted);font-size:12px;
            display:flex;align-items:center;gap:6px}
   .side .h b{color:#eaf1ff;font-weight:500}
   .side .h .sp{flex:1}
+  .side .h .x{cursor:pointer;color:var(--muted);font-size:14px;padding:0 4px}
   .mlist{flex:1;overflow:auto;padding:8px}
-  .mrow{display:flex;align-items:center;gap:8px;padding:7px;border-radius:9px}
+  .mrow{padding:8px;border-radius:9px;cursor:pointer}
   .mrow:hover{background:rgba(47,107,255,.1)}
+  .mrow .top2{display:flex;align-items:center;gap:8px}
   .mrow .n{flex:1;min-width:0}
   .mrow .n b{display:block;font-weight:500;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .mrow .n i{font-style:normal;font-size:11px;color:var(--muted);display:block;
              overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .mrow .x{opacity:0;color:var(--muted);cursor:pointer;font-size:12px}
+  .mrow .x{opacity:0;color:var(--muted);cursor:pointer;font-size:12px;padding:0 3px}
   .mrow:hover .x{opacity:1}
+  .rows{font-size:11.5px;color:var(--muted);margin:5px 0 0 38px;display:none}
+  .mrow.open .rows{display:block}
+  .rows .sk{display:inline-block;font-size:10.5px;border:1px solid var(--line2);border-radius:6px;
+            padding:1px 6px;margin:3px 4px 0 0;color:#c7d6f5;font-family:ui-monospace,Consolas,monospace}
   .mfoot{padding:9px 12px;border-top:1px solid var(--line2)}
   .mfoot button{width:100%}
+
+  /* 花名册（加人时选角色） */
+  .plist{display:flex;flex-direction:column;gap:7px;max-height:44vh;overflow:auto;margin-top:4px}
+  .pcard{border:1px solid var(--line2);border-radius:9px;padding:9px 10px;cursor:pointer;
+         display:flex;gap:9px;align-items:flex-start}
+  .pcard:hover{background:rgba(47,107,255,.1)}
+  .pcard.on{border-color:var(--accent);background:rgba(47,107,255,.16)}
+  .pcard .pa{width:30px;height:30px;flex:0 0 30px;border-radius:8px;display:flex;align-items:center;
+             justify-content:center;font-weight:600;font-size:12.5px;color:#031024}
+  .pcard .pt{flex:1;min-width:0}
+  .pcard .pt b{display:block;font-size:12.5px;color:#eaf1ff;font-weight:500}
+  .pcard .pt span{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
+  .pcard .pt em{font-style:normal;display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+  .pcard .pt em s{text-decoration:none;font-size:10px;border:1px solid var(--line2);border-radius:5px;
+                  padding:0 5px;color:#c7d6f5;font-family:ui-monospace,Consolas,monospace}
 
   /* 弹层 */
   .mask{position:fixed;inset:0;background:rgba(2,6,14,.6);display:none;z-index:500}
@@ -123,11 +153,9 @@
 
   @media (max-width:900px){
     aside{position:fixed;left:0;top:44px;bottom:0;z-index:450;transform:translateX(-100%);
-          transition:transform .16s;height:auto}
+          transition:transform .16s;height:auto;width:min(300px,84vw);flex-basis:auto}
     body.drawer aside{transform:none}
-    .side{position:fixed;right:0;top:44px;bottom:0;z-index:450;transform:translateX(100%);
-          transition:transform .16s;height:auto}
-    body.drawer2 .side{transform:none}
+    .side{position:fixed;right:0;top:44px;bottom:0;z-index:451;width:min(320px,88vw)}
     .bub{max-width:86%}
   }
 </style>
@@ -161,18 +189,20 @@
   </section>
 
   <div class="side">
-    <div class="h"><b id="mcount">成员</b><span class="sp"></span></div>
+    <div class="h"><b id="mcount">成员</b><span class="sp"></span><span class="x" id="closePanel" title="收起">✕</span></div>
     <div class="mlist" id="mlist"></div>
-    <div class="mfoot"><button id="addAI">＋ 拉一个 AI 进群</button></div>
+    <div class="mfoot"><button id="addAI" class="primary">＋ 添加成员（选角色）</button></div>
   </div>
 </main>
 
 <div class="mask" id="mask"></div>
 <div class="dlg" id="dlgAdd">
-  <h2>拉 AI 进群</h2>
+  <h2>添加成员 · 选一个角色</h2>
+  <div class="hint" style="padding:0;margin:0 0 6px">先选它是干什么的，能碰哪些工具会跟着定下来；职责外的活它会推回去。</div>
+  <div class="plist" id="plist"></div>
   <label>它在群里的名字</label>
-  <input id="aiName" placeholder="比如 报价助手 / 图纸小哥" autocomplete="off">
-  <label>用哪个本机权重</label>
+  <input id="aiName" placeholder="选中角色后自动填，也可以改" autocomplete="off">
+  <label>用哪个本机权重（不选＝工具模板，几百毫秒；选了＝它自己组织语言，慢）</label>
   <select id="aiModel"><option value="">跟随默认</option></select>
   <div class="row"><button class="ghost" data-close="1">取消</button><button id="aiOk" class="primary">拉进群</button></div>
 </div>
@@ -214,12 +244,18 @@
 
   const fmt = (t) => (t || '').replace('T', ' ').slice(5, 16);
 
-  // 群列表
+  // 联系人列表：头像 + 名字 + 最后一句 + 时间（微信那种读起来才有信息量）
   function renderGroups(list) {
-    $('glist').innerHTML = list.length ? list.map(g => `
-      <div class="gitem${g.id === groupId ? ' on' : ''}" data-id="${g.id}">
-        <b>${esc(g.name)}</b><span>${g.members} 人 · ${g.msgs} 条</span>
-      </div>`).join('') : '<div class="empty" style="padding:20px 8px">还没有群，点上面新建</div>';
+    $('glist').innerHTML = list.length ? list.map(g => {
+      const hue = (g.id * 47) % 360;
+      const when = g.last_at ? fmt(g.last_at).slice(0, 5) : '';
+      const prev = g.last ? esc(g.last) : `${g.members} 人 · ${g.msgs} 条`;
+      return `<div class="gitem${g.id === groupId ? ' on' : ''}" data-id="${g.id}">
+        <div class="gava" style="background:hsl(${hue} 68% 70%)">${esc((g.name || '?').slice(0, 1))}</div>
+        <div class="gm"><b>${esc(g.name)}</b><span>${prev}</span></div>
+        <div class="tm">${when}</div>
+      </div>`;
+    }).join('') : '<div class="empty" style="padding:20px 8px">还没有群，点上面新建</div>';
     $('glist').querySelectorAll('.gitem').forEach(el =>
       el.addEventListener('click', () => openGroup(Number(el.dataset.id))));
   }
@@ -230,12 +266,30 @@
   function renderMembers() {
     const ms = detail.members || [];
     $('mcount').textContent = `成员 · ${ms.length}`;
-    $('mlist').innerHTML = ms.map(m => `
-      <div class="mrow" data-id="${m.id}">
-        ${avatar(m.name, m.hue)}
-        <div class="n"><b>${esc(m.name)}</b><i>${m.kind === 'ai' ? (m.model ? m.model.replace('.gguf', '') : 'AI · 跟随默认') : '人'}</i></div>
-        ${m.kind === 'ai' ? `<span class="x" data-del="${m.id}" title="移出群">✕</span>` : ''}
-      </div>`).join('');
+    $('mlist').innerHTML = ms.map(m => {
+      const sk = (m.skills || []);
+      const line2 = m.kind === 'ai'
+        ? (m.role || (m.model ? m.model.replace('.gguf', '') : 'AI · 跟随默认'))
+        : '人';
+      const chips = m.kind === 'ai'
+        ? (sk.length ? sk.map(s => `<span class="sk">${esc(s)}</span>`).join('')
+                     : '<span class="sk">全部工具</span>')
+        : '';
+      const model = m.kind === 'ai' && m.model ? `<span class="sk">${esc(m.model.replace('.gguf', ''))}</span>` : '';
+      return `<div class="mrow" data-id="${m.id}">
+        <div class="top2">
+          ${avatar(m.name, m.hue)}
+          <div class="n"><b>${esc(m.name)}</b><i>${esc(line2)}</i></div>
+          ${m.kind === 'ai' ? `<span class="x" data-del="${m.id}" title="移出群">✕</span>` : ''}
+        </div>
+        <div class="rows">${chips}${model}</div>
+      </div>`;
+    }).join('');
+    // 点一下展开「它到底会什么」，再点收起
+    $('mlist').querySelectorAll('.mrow').forEach(el => el.addEventListener('click', (e) => {
+      if (e.target.dataset.del) return;
+      el.classList.toggle('open');
+    }));
     $('mlist').querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', async () => {
       if (!confirm('把它移出群？它自己的会话记录也会删掉。')) return;
       await api(`/api/group/groups/${groupId}/members/${el.dataset.del}`, null, 'DELETE').catch(e => alert(e.message));
@@ -467,7 +521,13 @@
   });
   $('send').addEventListener('click', send);
   $('menu').addEventListener('click', () => document.body.classList.toggle('drawer'));
-  $('who').addEventListener('click', () => document.body.classList.toggle('drawer2'));
+  // 右栏平时不占地方：点「成员」才滑出来，再点「✕」或点对话区收回去
+  const openPanel = (on) => document.body.classList.toggle('panel', on !== undefined ? on : !document.body.classList.contains('panel'));
+  $('who').addEventListener('click', () => openPanel());
+  $('closePanel').addEventListener('click', () => openPanel(false));
+  $('stream').addEventListener('click', (e) => {
+    if (!e.target.closest('.bub') && document.body.classList.contains('panel')) openPanel(false);
+  });
 
   /* 弹层 */
   const openDlg = (id) => { $('mask').classList.add('on'); $(id).classList.add('on'); };
@@ -486,6 +546,26 @@
     } catch (e) { alert('建群失败：' + e.message); }
   });
 
+  // 花名册：加人时先选「它是干什么的」，技能跟着定下来
+  let PRESETS = [];
+  let pickedPreset = null;
+  function renderPresets() {
+    $('plist').innerHTML = PRESETS.map(p => {
+      const sk = (p.skills || []);
+      return `<div class="pcard${pickedPreset === p.key ? ' on' : ''}" data-key="${esc(p.key)}">
+        <div class="pa" style="background:hsl(${p.hue ?? 210} 70% 72%)">${esc((p.name || '?').slice(0, 1))}</div>
+        <div class="pt"><b>${esc(p.name)}</b><span>${esc(p.role || '')}</span>
+          <em>${sk.length ? sk.map(s => `<s>${esc(s)}</s>`).join('') : '<s>全部工具</s>'}</em></div>
+      </div>`;
+    }).join('');
+    $('plist').querySelectorAll('.pcard').forEach(el => el.addEventListener('click', () => {
+      pickedPreset = el.dataset.key;
+      const p = PRESETS.find(x => x.key === pickedPreset) || {};
+      $('aiName').value = p.name || '';
+      renderPresets();
+    }));
+  }
+
   $('addAI').addEventListener('click', async () => {
     try {
       const d = await api('/api/ai/models');
@@ -494,16 +574,22 @@
         (d.models || []).filter(m => !m.vision).map(m =>
           `<option value="${esc(m.name)}">${esc(m.name.replace('.gguf', ''))} · ${m.gb} GB</option>`).join('');
     } catch (_) {}
-    $('aiName').value = '';
+    if (!PRESETS.length) {
+      try { PRESETS = (await api('/api/group/presets')).presets || []; } catch (_) { PRESETS = []; }
+    }
+    pickedPreset = PRESETS.length ? PRESETS[0].key : null;
+    if (pickedPreset) $('aiName').value = (PRESETS[0].name || '');
+    renderPresets();
+    openPanel(false);
     openDlg('dlgAdd');
-    $('aiName').focus();
   });
   $('aiOk').addEventListener('click', async () => {
     const name = $('aiName').value.trim();
-    if (!name) { alert('给它起个名字'); return; }
+    if (!pickedPreset) { alert('先选一个角色'); return; }
     try {
-      await api(`/api/group/groups/${groupId}/members`, { name, kind: 'ai', model: $('aiModel').value });
-      closeDlg(); await openGroup(groupId);
+      await api(`/api/group/groups/${groupId}/members`,
+                { name, kind: 'ai', model: $('aiModel').value, preset: pickedPreset });
+      closeDlg(); await openGroup(groupId); openPanel(true);
     } catch (e) { alert('拉人失败：' + e.message); }
   });
 
@@ -511,8 +597,12 @@
   window.__group = {
     open: openGroup, send, state: () => ({ groupId, busy,
       msgs: (detail.messages || []).length, members: (detail.members || []).map(m => m.name),
+      roles: (detail.members || []).map(m => [m.name, m.role || '', m.skills || []]),
       last: (detail.messages || []).slice(-1)[0] || null }),
     tips: () => $('tips').textContent,
+    panel: (on) => { openPanel(on); return document.body.classList.contains('panel'); },
+    presets: () => PRESETS.map(p => ({ key: p.key, name: p.name, role: p.role, skills: p.skills })),
+    pick: (key) => { pickedPreset = key; renderPresets(); return $('aiName').value; },
   };
 
   (async () => {
