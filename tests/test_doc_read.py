@@ -139,6 +139,9 @@ def test_models_list_and_use(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_MODEL_DIR", str(tmp_path))
     monkeypatch.setenv("AI_LOCAL_MODEL", "")
     monkeypatch.setattr(ai_local, "_PREFERRED", "", raising=False)
+    # R62.1：适配器选择会落盘，测试里把 pin 指到 tmp，别让本机的真实 pin 影响判定
+    monkeypatch.setenv("AI_LORA_PIN_FILE", str(tmp_path / "pin.json"))
+    monkeypatch.setattr(ai_local, "_LORA_PIN", "", raising=False)
     for name in ("a-1.5b.gguf", "b-3b.gguf", "c-mmproj-f16.gguf", "d-moondream.gguf"):
         (tmp_path / name).write_bytes(b"x" * 2048)
 

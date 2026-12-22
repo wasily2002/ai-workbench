@@ -157,3 +157,40 @@ def test_ui_panel_present(client):
     for token in ('id="loraBuild"', 'id="loraBase"', 'id="loraTrain"', 'id="loraAdapters"',
                   'id="loraRun"', 'id="loraProg"', "__lora"):
         assert token in html, token
+
+
+def test_pin_survives_restart(monkeypatch, tmp_path):
+    """R62.1：选中的适配器要落盘，服务重启后不能悄悄退回 GGUF。"""
+    name = _fake_adapter("pin1")
+    pin = tmp_path / "lora" / "pin.json"
+    monkeypatch.setattr(ai_local, "_pin_file", lambda: pin)
+    monkeypatch.setattr(ai_local, "_LORA_PIN", "", raising=False)
+    ai_local.use_model(f"lora:{name}")
+    assert pin.exists() and ai_local._read_pin() == f"lora:{name}"
+    monkeypatch.setattr(ai_local, "_LORA_PIN", ai_local._read_pin(), raising=False)
+    assert ai_local.current_model_name() == f"lora:{name}"
+    assert ai_local.status()["model"] == f"lora:{name}"
+
+
+def test_pin_cleared_when_gguf_chosen(monkeypatch, tmp_path):
+    _fake_adapter("pin2")
+    pin = tmp_path / "lora" / "pin.json"
+    monkeypatch.setattr(ai_local, "_pin_file", lambda: pin)
+    monkeypatch.setattr(ai_local, "_LORA_PIN", "lora:pin2", raising=False)
+    gguf = (ai_local.find_models() or [{}])[0]
+    if not gguf.get("name"):
+        return
+    ai_local.use_model(gguf["name"])
+    assert ai_local._LORA_PIN == "" and pin.exists()
+    assert ai_local._read_pin() == ""
+
+
+def test_lora_row_marked_current(monkeypatch, tmp_path):
+    name = _fake_adapter("cur1")
+    pin = tmp_path / "lora" / "pin.json"
+    monkeypatch.setattr(ai_local, "_pin_file", lambda: pin)
+    monkeypatch.setattr(ai_local, "_LORA_PIN", "", raising=False)
+    ai_local.use_model(f"lora:{name}")
+    rows = {m["name"]: m["current"] for m in ai_local.list_models()}
+    assert rows.get(f"lora:{name}") is True
+    assert sum(1 for v in rows.values() if v) == 1

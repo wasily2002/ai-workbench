@@ -16,6 +16,7 @@ GGUF 要用 llama.cpp 的运行时；`llama-cpp-python` 的 CPU 轮子在本机�
 from __future__ import annotations
 
 import glob
+import json
 import logging
 import os
 import threading
@@ -62,6 +63,39 @@ def find_models() -> list[dict]:
 
 _PREFERRED: str = ""          # R39：页面上手动选过的模型（优先级高于默认的"挑最小"）
 _LORA_PIN: str = ""           # R62：选中的 LoRA 适配器（`lora:<名字>`），优先级最高
+
+
+def _pin_file():
+    """R62.1：适配器选择的落盘位置；`AI_LORA_PIN_FILE` 可覆盖（测试用）。"""
+    from pathlib import Path as _P
+    p = os.environ.get("AI_LORA_PIN_FILE")
+    if p:
+        return _P(p)
+    return _P.home() / ".ai-workbench" / "lora" / "pin.json"
+
+
+def _read_pin() -> str:
+    """R62.1：把「当前选的是哪个适配器」落盘，服务重启后不至于悄悄退回 GGUF。"""
+    try:
+        p = _pin_file()
+        if not p.exists():
+            return ""
+        v = (json.loads(p.read_text(encoding="utf-8")) or {}).get("model") or ""
+        return v if str(v).startswith("lora:") else ""
+    except Exception:
+        return ""
+
+
+def _write_pin(name: str) -> None:
+    try:
+        p = _pin_file()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"model": name or ""}, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+_LORA_PIN = _read_pin()
 
 
 def _lora_chat(messages: list[dict], max_tokens: int, temperature: float, model: str) -> str:
@@ -193,7 +227,7 @@ def list_models() -> list[dict]:
                         round(sum(f.stat().st_size for f in Path(a["dir"]).glob("*")
                                   if f.is_file()) / 1024 ** 3, 3) if Path(a["dir"]).exists() else 0,
                         "vision": False, "lora": True, "base": a["base_model"],
-                        "current": cur == f"lora:{a['name']}"})
+                        "current": bool(_LORA_PIN) and _LORA_PIN == f"lora:{a['name']}"})
     except Exception as e:                        # 适配器表还没建 / 读不出来都不该影响模型列表
         logger.debug("lora adapters not listed: %s", e)
     return out
@@ -209,6 +243,7 @@ def use_model(name: str) -> dict:
             raise KeyError("model_not_found")
         _PREFERRED = ""
         _LORA_PIN = f"lora:{a['name']}"
+        _write_pin(_LORA_PIN)
         _runner.llm = None
         _runner.model = None
         _runner.error = ""
@@ -223,6 +258,7 @@ def use_model(name: str) -> dict:
         raise KeyError("model_not_found")
     _PREFERRED = hit["name"]
     _LORA_PIN = ""
+    _write_pin("")
     _runner.llm = None
     _runner.model = None
     _runner.error = ""
@@ -301,9 +337,9 @@ def status() -> dict:
     return {
         "enabled": _enabled(),
         "runtime": "llama-cpp-python" if _has_runtime() else "missing",
-        "model": (m or {}).get("name"),
+        "model": _LORA_PIN or (m or {}).get("name"),
         "lora": _LORA_PIN,
-        "model_gb": (m or {}).get("gb"),
+        "model_gb": 0.013 if _LORA_PIN else (m or {}).get("gb"),
         "dirs": [d for d in _dirs() if d],
         "loaded": _runner.llm is not None,
         "loaded_at": _runner.loaded_at,

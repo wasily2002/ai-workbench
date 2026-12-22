@@ -5,6 +5,24 @@
 """
 
 from app import ai_local, evolve
+import pytest
+
+
+@pytest.fixture
+def seeded_routes():
+    """R62.1：扩写要过自检，自检是"拿库里的同类证据"比出来的。同模块里前一个用例刚灌进
+    去的说法会让后一个用例被判成"更像别的技能"，而库被清空时又会因"没有同类证据"全被拒。
+    所以这两个用例各自先把「本技能的两条真样本」铺好，再删掉可能冲突的旧路由。"""
+    from app.db import get_conn
+    with get_conn() as conn:
+        conn.execute("DELETE FROM learned_routes")
+        conn.execute("DELETE FROM evolve_gaps")
+        conn.commit()
+    evolve.capture("把桌上那个方块搬一下 0.1 0.2 0.3 0.4 0.5 0.6", "arm.pick",
+                   {"start": [0.1, 0.2, 0.3], "goal": [0.4, 0.5, 0.6]}, ok=True)
+    evolve.capture("经纬 22.5 114.0 是哪儿", "world.locate", {"lat": 22.5, "lon": 114.0}, ok=True)
+    evolve.rebuild_routes()
+    yield
 
 
 def test_slotify_four_param_tools():
@@ -68,7 +86,7 @@ def test_repair_slot_puts_back_dropped_placeholder():
     assert evolve._repair_slot("捏住 @ 挪出去", info) == "捏住 @ 挪出去"
 
 
-def test_expand_gap_uses_slot_path_and_stores_args(client, monkeypatch):
+def test_expand_gap_uses_slot_path_and_stores_args(client, monkeypatch, seeded_routes):
     gid = evolve.record_miss("桌上那个方块给我搬一下 0.1 0.2 0.3 0.4 0.5 0.6", "arm.pick", source="test")
     monkeypatch.setattr(ai_local, "chat", lambda msgs, max_tokens=0, temperature=0:
                         ("把 @ 的方块搬走", {"ok": True, "elapsed_ms": 6}))
@@ -102,7 +120,7 @@ def test_plan_returns_args_from_learned_route(client):
     assert out["calls"][0]["args"]["start"] == [0.7, 0.1, 0.1]
 
 
-def test_expand_slot_endpoint_reports_slot_flag(client, monkeypatch):
+def test_expand_slot_endpoint_reports_slot_flag(client, monkeypatch, seeded_routes):
     gid = client.post("/api/evolve/miss",
                       json={"text": "经纬 31.2 121.5 是哪儿", "guess_tool": "world.locate"}).json()["gap_id"]
     monkeypatch.setattr(ai_local, "chat", lambda msgs, max_tokens=0, temperature=0:

@@ -12,6 +12,10 @@ os.environ["WORKBENCH_WORKSPACE"] = os.path.join(
 os.environ.setdefault("WORKBENCH_API_TOKEN", "")
 os.environ.setdefault("ALLOW_X_USER_ID", "true")
 os.environ.setdefault("COMPUTE_PROVIDER_TOKEN", "")
+# R62.1：适配器选择会落盘到 ~/.ai-workbench/lora/pin.json，测试里必须指到临时目录，
+# 否则本机钉住的 lora:xxx 会跨测试泄漏，让「哪个模型是当前」的断言全乱。
+os.environ["AI_LORA_PIN_FILE"] = os.path.join(
+    tempfile.gettempdir(), "ai-workbench-test-%d" % os.getpid(), "lora-pin.json")
 
 sys.path.insert(0, os.getcwd())
 
