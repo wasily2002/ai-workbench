@@ -123,3 +123,4 @@ Agent 侧能力已经具备（读写/编辑/搜索本机任意授权路径）。
 | R47 | 上车入口可见化：地表 HUD 四个可点动作 + `?drive=1` 直接上车 + 驾驶舱首屏入口卡 | `hud/universe3d.html`、`hud/index.html` | `tests/test_r47_drive_entry.py`(5) |
 | R48 | 星球外观换成真实卫星影像（漫反射+法线+云层+夜景），远景链上快照同源 | `hud/universe3d.html`、`hud/tex/*` | `tests/test_r48_earth_textures.py`(3) |
 | R49 | 由远及近看地球：起始高度按角直径反推、几何级数下降、球体同源真图+锚点对齐、太空无雾无穹顶 | `hud/universe3d.html` | `tests/test_r49_zoom_to_surface.py`(5) |
+| R50 | 场景主题：预设 / 贴图生成 / 一句话 AI 完善，按世界持久化，天空地形雾楼云全吃主题 | `app/scene_theme.py`、`app/scene_theme_api.py`、`hud/universe3d.html`、`app/migrations/083_scene_themes.sql` | `tests/test_r50_scene_theme.py`(7)、`tests/test_r50_scene_ui.py`(5) |

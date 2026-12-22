@@ -1101,3 +1101,20 @@ node $env:TEMP\uni_shot2.mjs "http://127.0.0.1:8010/hud/universe3d.html?token=<t
 20–300 km 这一段仍然只有「程序化地形 + 一张 2048 全球贴图」：20 km/像素，
 在 100 km 以上就看得出糊；这一档真正要像 Google Earth，需要**影像瓦片金字塔**
 （z0–z12）或至少一张全球 8k+ 贴图 + 城市级影像，属于数据层工作，不在本轮范围内。
+
+
+## R50 · 场景主题：贴一张图 / 说一句话，把地表换成那套样子（2026-12-22）
+
+用户问「这个（开车画面）在哪里进入」，并追问「场景是否可以修改，方式多样，网上贴一张图再让平台 AI 完善」。
+入口问题在 R47 已解决（见 R47 段），本轮做的是**场景可改**：一份主题 JSON + 三种改法 + 按世界生效。
+细节见 `docs/SCENE_THEME.md`，这里只记与 3D 场景接线相关的四条：
+
+1. `themeLook(kind)` 把主题合并成与 `SURFACE_KINDS` 同构的 look，并挂到 `surface.look`；
+2. `buildSky` 与 `terrainShade` 从 `surface.look` 取色（这两处此前各读 `SURFACE_KINDS`，
+   只改局部 look 会出现「天空还是白天蓝、地面还是默认绿」）；
+3. 雾 = `tier.fog × 主题 fog`（下潜高度衰减那一份也乘）；楼群/楼高/蔓延/云全部乘主题系数；
+4. 换主题 = 整场重建 + 还原位置朝向 + 按 mode 摆好「地表 / 球体」可见性；
+   进场改成 `Promise.all([ensureHeightfield(), loadSceneTheme(world_id)])`，主题先到再建场景。
+
+验收：`tests/test_r50_scene_theme.py`(7) + `tests/test_r50_scene_ui.py`(5)，全量 422 passed；
+截图 `docs/screenshots/r50-scene-night.png`、`r50-scene-from-image.png`。

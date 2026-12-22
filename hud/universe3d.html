@@ -79,6 +79,26 @@
     border:1px solid rgba(96,165,250,.3);border-radius:8px;padding:5px 0}
   .geopanel button.ghost{background:rgba(15,27,48,.7)}
   .geopanel .gnote{color:var(--muted);font-size:11px;line-height:1.55;margin-top:8px}
+  /* R50 场景面板：和坐标/算力面板同一套外观，宽度多给一点——里面有配色块和滑杆 */
+  #scenePanel{top:96px;bottom:auto;width:322px;max-height:calc(100vh - 120px);overflow:auto}
+  #scenePanel .scnlabel{color:var(--muted);font-size:11px;margin:8px 0 4px}
+  #scenePanel .scnpresets{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}
+  #scenePanel .scnpreset{flex:0 0 auto;font:inherit;font-size:11.5px;padding:4px 9px;border-radius:999px;
+    background:rgba(15,27,48,.72);border:1px solid rgba(96,165,250,.28);color:#dbeafe;cursor:pointer}
+  #scenePanel .scnpreset.on{border-color:#2f6bff;background:rgba(47,107,255,.24);color:#fff}
+  #scenePanel .scncolors{display:flex;gap:8px;margin:6px 0 2px;flex-wrap:wrap}
+  #scenePanel .scncolors label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted)}
+  #scenePanel input[type=color]{width:30px;height:22px;padding:0;border:1px solid rgba(96,165,250,.3);
+    border-radius:6px;background:transparent;cursor:pointer;-webkit-appearance:none;appearance:none}
+  #scenePanel input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+  #scenePanel input[type=color]::-webkit-color-swatch{border:none;border-radius:5px}
+  #scenePanel input[type=color]::-moz-color-swatch{border:none;border-radius:5px}
+  #scenePanel input[type=range]{flex:1;accent-color:#2f6bff;height:4px}
+  #scenePanel .scnval{width:38px;text-align:right;color:#bfdbfe;font-variant-numeric:tabular-nums}
+  #scenePanel .scnthumb{width:100%;height:86px;object-fit:cover;border-radius:8px;border:1px solid rgba(96,165,250,.24);
+    margin:6px 0 2px;display:none}
+  #scenePanel .scnthumb.on{display:block}
+  #scenePanel .grow>span{width:auto;min-width:26px}
   body.surface-mode .status,body.surface-mode .detail,body.surface-mode .events,
   body.surface-mode .missions,body.surface-mode .lockbar,body.surface-mode .actionbar,
   body.surface-mode .hint,body.surface-mode .lodtip,body.surface-mode .radar-wrap{display:none}
@@ -219,6 +239,7 @@
     <div class="snote" id="surfQuest">—</div>
     <div class="sact">
       <button id="actDrive" class="act primary">上车（F）</button>
+      <button id="actScene" class="act">场景</button>
       <button id="actGeoL" class="act">坐标定位（L）</button>
       <button id="actCompute" class="act">算力（N）</button>
       <button id="actOrbit" class="act">回轨道（Esc）</button>
@@ -235,6 +256,35 @@
     <div class="gnote" id="cmpTop">排行榜：—</div>
     <div class="gbtns" style="margin-top:8px"><button id="cmpRefresh">刷新</button><button id="cmpClose" class="ghost">关闭</button></div>
     <div class="gnote">这台机器自己当志愿节点：<code>scripts\compute_node.py</code> 领一块高程瓦片、本机算完、用 ed25519 对「任务单摘要 + 结果摘要」签名后提交。平台不信声明，按 5%~100% 抽样真重算，算错一个字节当场驳回——所以才有资格把闲置算力当 CDN 借出去。</div>
+  </div>
+
+  <div class="geopanel" id="scenePanel">
+    <h4>场景 · 可改 <span id="scnWorld">—</span></h4>
+    <div class="scnlabel">预设（点一下就预览）</div>
+    <div class="scnpresets" id="scnPresets"></div>
+
+    <div class="scnlabel">① 贴一张图：网上找的图贴进来，平台按图配出这套场景</div>
+    <div class="grow"><input id="scnUrl" placeholder="图片 URL（https://…jpg）" autocomplete="off"><button id="scnFromUrl">生成</button></div>
+    <div class="grow"><input id="scnFile" type="file" accept="image/*" style="padding:4px 6px"></div>
+    <img id="scnThumb" class="scnthumb" alt="参考图">
+
+    <div class="scnlabel">② 说一句话，让本机 AI 继续改</div>
+    <div class="grow"><input id="scnPrompt" placeholder="夜里一点，雾再重些" autocomplete="off"><button id="scnAi">AI 完善</button></div>
+
+    <div class="scnlabel">③ 或者自己调</div>
+    <div class="scncolors">
+      <label>天<input id="scnSky" type="color"></label>
+      <label>地平线<input id="scnHorizon" type="color"></label>
+      <label>地面<input id="scnGround" type="color"></label>
+      <label>路面<input id="scnRoad" type="color"></label>
+    </div>
+    <div class="grow"><span>雾</span><input id="scnFog" type="range" min="0" max="3" step="0.05"><b class="scnval" id="scnFogV">1</b></div>
+    <div class="grow"><span>楼高</span><input id="scnBldgH" type="range" min="0.4" max="2.4" step="0.05"><b class="scnval" id="scnBldgHV">1</b></div>
+    <div class="grow"><span>楼密</span><input id="scnBldgN" type="range" min="0.2" max="1.6" step="0.05"><b class="scnval" id="scnBldgNV">1</b></div>
+    <div class="grow"><span>云</span><input id="scnCloud" type="range" min="0" max="2.5" step="0.05"><b class="scnval" id="scnCloudV">1</b></div>
+    <div class="gbtns"><button id="scnApply">应用（预览）</button><button id="scnSave" class="ghost">存到这颗星球</button></div>
+    <div class="gbtns" style="margin-top:6px"><button id="scnReset" class="ghost">恢复默认</button><button id="scnClose" class="ghost">关闭</button></div>
+    <div class="gnote" id="scnNote">—</div>
   </div>
 
   <div class="geopanel" id="geoPanel">
@@ -2473,7 +2523,7 @@
   // 地形顶点着色（极坐标网格和直角网格共用一份，避免两套颜色写歪）
   function terrainShade(x, z, base, kind, out) {
     const r = Math.hypot(x, z);
-    const look = SURFACE_KINDS[kind] || SURFACE_KINDS.earth;
+    const look = surface.look || SURFACE_KINDS[kind] || SURFACE_KINDS.earth;
     const hN = clamp((base - surface.cityY) / (terrainRelief() * 1.5) + 0.34, 0, 1);
     const c = ramp(look.ground, hN);
     // 远近压暗必须用「绝对半径」而不是各自网格的 r1：
@@ -2661,7 +2711,7 @@
   }
 
   function buildSky(kind) {
-    const look = SURFACE_KINDS[kind] || SURFACE_KINDS.earth;
+    const look = surface.look || SURFACE_KINDS[kind] || SURFACE_KINDS.earth;
     const mat = new THREE.ShaderMaterial({
       uniforms: {
         top: { value: new THREE.Color(look.sky) },
@@ -2842,6 +2892,298 @@
     surface.roamR = surface.cityR + 60;
   });
 
+  // ---------- R50：场景主题（预设 / 贴图生成 / 一句话 AI 完善 / 存到这颗星球） ----------
+  // 主题是一份纯数据，服务端存（app/scene_theme.py），这里只负责「把它变成画面」。
+  // 为什么要 themeLook 而不是直接把颜色塞进材质：地形顶点色、天空着色器、雾、太阳、楼群
+  // 分散在七八个构建函数里，各自 if 一下会写歪；统一在入口合并出一份 look 最省事。
+  const DEFAULT_THEME = {
+    name: '默认地球', sky: '#2f6fb5', horizon: '#cfe3f5', sun: '#fff0d4', sunI: 1.65,
+    ground: ['#324a2a', '#4e6438', '#706a54'], road: '#272b31', walk: '#555a62', line: '#bfa05a',
+    fog: 1, bldgH: 1, bldgN: 1, sprawl: 1, cloud: 1, hour: 'day', water: true, note: ''
+  };
+  const hxNum = (s) => {
+    let t = String(s || '').replace('#', '').trim();
+    if (t.length === 3) t = t.split('').map(c => c + c).join('');
+    const v = parseInt(t, 16);
+    return isFinite(v) ? v : 0;
+  };
+  const hxRGB = (s) => { const v = hxNum(s); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; };
+  const rgbHex = (c) => '#' + c.map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
+  const mixRGB = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+  function normTheme(t) {
+    const d = DEFAULT_THEME;
+    const o = Object.assign({}, d);
+    if (!t || typeof t !== 'object') return o;
+    ['name', 'note', 'hour'].forEach(k => { if (t[k]) o[k] = String(t[k]); });
+    ['sky', 'horizon', 'sun', 'road', 'walk', 'line'].forEach(k => {
+      if (typeof t[k] === 'string' && /^#?[0-9a-f]{3,6}$/i.test(t[k].replace('#', '') ? t[k] : '#')) o[k] = t[k].startsWith('#') ? t[k] : '#' + t[k];
+    });
+    if (Array.isArray(t.ground) && t.ground.length >= 3) o.ground = t.ground.slice(0, 3).map(String);
+    ['sunI', 'fog', 'bldgH', 'bldgN', 'sprawl', 'cloud'].forEach(k => {
+      const v = Number(t[k]);
+      if (isFinite(v)) o[k] = v;
+    });
+    o.water = t.water !== false;
+    return o;
+  }
+
+  // 主题 → 建场景用的 look（和 SURFACE_KINDS 同构：ground 是 [位置, [r,g,b]] 的色阶）
+  function themeLook(kind) {
+    const base = SURFACE_KINDS[kind] || SURFACE_KINDS.earth;
+    const th = surface.theme;
+    if (!th) return base;
+    const g = (Array.isArray(th.ground) && th.ground.length >= 3) ? th.ground.map(hxRGB) : null;
+    const look = Object.assign({}, base, {
+      sky: hxNum(th.sky), horizon: hxNum(th.horizon), sun: hxNum(th.sun),
+      water: th.water !== false && base.water,
+      road: hxNum(th.road), walk: hxNum(th.walk), line: hxNum(th.line),
+    });
+    // 三档色铺成四档色阶：中间那一档（山腰）由中档与高档混出来，山看起来才不是两种颜色硬接
+    if (g) look.ground = [[0, g[0]], [0.55, g[1]], [0.86, mixRGB(g[1], g[2], 0.6).map(Math.round)], [1, g[2]]];
+    return look;
+  }
+  const themeFog = () => (surface.theme ? clamp(surface.theme.fog, 0, 3) : 1);
+
+  async function loadSceneTheme(worldId) {
+    try {
+      const r = await fetch('/api/scene/themes/active?world_id=' + encodeURIComponent(worldId || ''),
+                            { headers: authHeaders(false) });
+      if (!r.ok) return null;
+      const j = await r.json();
+      surface.theme = j.theme ? normTheme(j.theme.theme) : null;
+      surface.themeId = j.theme ? j.theme.id : null;
+      surface.worldIdForTheme = worldId || '';
+      return surface.theme;
+    } catch (_) { return null; }
+  }
+
+  // 重建地表场景（换主题时用）。贴图不 dispose：planetTextures / groundTexture 是全局缓存，
+  // 轨道视图还在用同一份，销毁后回轨道就是一片黑。
+  function disposeSurfaceScene() {
+    const s2 = surface.scene;
+    if (s2) {
+      const geos = new Set();
+      s2.traverse(o => {
+        if (o.geometry) geos.add(o.geometry);
+        if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(mm => mm.dispose && mm.dispose());
+      });
+      geos.forEach(g => g.dispose && g.dispose());
+    }
+    surface.scene = null; surface.camera = null; surface.local = null;
+    surface.globe = null; surface.globeAtmo = null; surface.globeClouds = null; surface.globeStars = null;
+    surface.sky = null; surface.water = null; surface.near = null; surface.huge = null;
+    surface.plain = null; surface.detail = null; surface.outerRoads = null; surface.sprawl = null;
+    surface.clouds = []; surface.buildings = []; surface.traffic = []; surface.peds = null;
+    surface.areas = null; surface.areaBuildings = []; surface.areaNear = null;
+    surface.carMesh = null; surface.trafficBody = null; surface.trafficTop = null;
+  }
+
+  function applySceneTheme(theme) {
+    surface.theme = theme ? normTheme(theme) : null;
+    if (!surface.active || !surface.planet) return { ok: false, why: 'not_on_surface' };
+    const keep = {
+      px: surface.px, pz: surface.pz, py: surface.py, yaw: surface.yaw, pitch: surface.pitch,
+      mode: surface.mode, alt: surface.alt, driving: surface.driving,
+      car: surface.car ? Object.assign({}, surface.car) : null,
+      t0: surface.t0, startAlt: surface.startAlt, descendSec: surface.descendSec, pitch0: surface.pitch0,
+      vy: surface.vy, grounded: surface.grounded,
+    };
+    disposeSurfaceScene();
+    buildSurfaceScene(surface.planet, surface.tier);
+    Object.assign(surface, keep);
+    if (surface.car && surface.carMesh) surface.carMesh.visible = !(surface.driving && surface.camMode === 1);
+    if (surface.camera) {
+      surface.camera.aspect = innerWidth / innerHeight;
+      surface.camera.updateProjectionMatrix();
+    }
+    applySurfaceCamera();
+    syncDriveBtn();
+    return { ok: true, name: surface.theme ? surface.theme.name : '默认' };
+  }
+
+  // --- 面板 ---
+  const scn = { draft: null, busy: false };
+  function fillScenePanel(t) {
+    scn.draft = normTheme(t || surface.theme || DEFAULT_THEME);
+    const d = scn.draft;
+    if ($('scnSky')) $('scnSky').value = d.sky;
+    if ($('scnHorizon')) $('scnHorizon').value = d.horizon;
+    if ($('scnGround')) $('scnGround').value = d.ground[1];
+    if ($('scnRoad')) $('scnRoad').value = d.road;
+    // 原生 color 控件在部分内核里只画一个小方块、底色留白，补一层自身颜色当底，缩略色块才看得见
+    ['scnSky', 'scnHorizon', 'scnGround', 'scnRoad'].forEach(id => {
+      const el = $(id);
+      if (el) { el.style.background = el.value; el.style.borderColor = 'rgba(140,170,220,.45)'; }
+    });
+    [['scnFog', 'fog'], ['scnBldgH', 'bldgH'], ['scnBldgN', 'bldgN'], ['scnCloud', 'cloud']].forEach(([id, k]) => {
+      if ($(id)) $(id).value = d[k];
+      const v = $(id + 'V'); if (v) v.textContent = d[k];
+    });
+    if ($('scnNote')) {
+      const tail = !surface.theme ? '（当前是引擎默认外观）' : (surface.themeId ? '' : '（预览中，还没存到这颗星球）');
+      $('scnNote').textContent = (d.note || '') + tail;
+    }
+    if ($('scnWorld')) $('scnWorld').textContent = surface.planet ? (surface.planet.name || '这颗星球') : '未落地';
+    document.querySelectorAll('#scnPresets .scnpreset').forEach(el => el.classList.toggle('on', el.dataset.name === d.name));
+  }
+  function readScenePanel() {
+    const d = normTheme(scn.draft || surface.theme || DEFAULT_THEME);
+    if ($('scnSky')) d.sky = $('scnSky').value;
+    if ($('scnHorizon')) d.horizon = $('scnHorizon').value;
+    if ($('scnGround')) d.ground = [d.ground[0], $('scnGround').value, d.ground[2]];
+    if ($('scnRoad')) d.road = $('scnRoad').value;
+    if ($('scnFog')) d.fog = Number($('scnFog').value);
+    if ($('scnBldgH')) d.bldgH = Number($('scnBldgH').value);
+    if ($('scnBldgN')) d.bldgN = Number($('scnBldgN').value);
+    if ($('scnCloud')) d.cloud = Number($('scnCloud').value);
+    scn.draft = d;
+    return d;
+  }
+  function toggleScenePanel(on) {
+    const p = $('scenePanel'); if (!p) return;
+    const want = on != null ? on : !p.classList.contains('on');
+    ['geoPanel', 'computePanel'].forEach(id => $(id)?.classList.remove('on'));
+    p.classList.toggle('on', want);
+    if (want) {
+      if (!scn.draft) fillScenePanel(surface.theme);
+      if (!p.dataset.presets) {
+        p.dataset.presets = '1';
+        fetch('/api/scene/themes/presets', { headers: authHeaders(false) })
+          .then(r => r.ok ? r.json() : { presets: [] })
+          .then(j => {
+            const box = $('scnPresets'); if (!box) return;
+            box.innerHTML = '';
+            (j.presets || []).forEach(pr => {
+              const b = document.createElement('button');
+              b.className = 'scnpreset'; b.dataset.name = pr.name; b.textContent = pr.name;
+              b.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                const r2 = applySceneTheme(pr.theme);
+                fillScenePanel(pr.theme);          // 先应用再回填：备注里那句「是否已存」才准
+                if (!r2.ok) toast('先按 E 下潜到地表，再换场景');
+                else toast(`场景：${pr.name}`);
+              });
+              box.appendChild(b);
+            });
+          })
+          .catch(() => {});
+      }
+    }
+  }
+  function scnNote(msg) { const n = $('scnNote'); if (n) n.textContent = msg; }
+  async function scnPost(url, body) {
+    const r = await fetch(url, { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
+    let j = {};
+    try { j = await r.json(); } catch (_) {}
+    if (!r.ok) throw new Error(j.detail || ('http ' + r.status));
+    return j;
+  }
+  async function scnFromImage(payload) {
+    if (scn.busy) return;
+    scn.busy = true;
+    scnNote('正在读这张图的配色…（要下载图 + 本机模型命名，慢的时候十几秒）');
+    try {
+      // 本机模型在 CPU 上跑，Chrome 再抢 CPU 时这次请求实测能到 30 s+，所以给 90 s 的闸
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 90000);
+      let r;
+      try {
+        r = await fetch('/api/scene/themes/from_image', {
+          method: 'POST', headers: authHeaders(true), signal: ctl.signal,
+          body: JSON.stringify(Object.assign({ world_id: surface.worldIdForTheme || '', use_ai: true }, payload)),
+        });
+      } finally { clearTimeout(timer); }
+      let j = {};
+      try { j = await r.json(); } catch (_) {}
+      if (!r.ok) throw new Error(j.detail || ('http ' + r.status));
+      fillScenePanel(j.theme);
+      if ($('scnThumb') && j.has_image) {
+        $('scnThumb').src = '/api/scene/themes/' + j.id + '/image?t=' + Date.now();
+        $('scnThumb').classList.add('on');
+      }
+      const r2 = applySceneTheme(j.theme);
+      const md = j.meta || {};
+      const ai = md.ai ? 'AI 参与了命名' : (md.degraded ? '仅按图配色' : '规则生效');
+      scnNote(`${j.theme.name}：天空 ${j.theme.sky} · 地面 ${j.theme.ground[1]} · 明度 ${j.palette.luma} → ${j.theme.hour}（${ai}）`);
+      toast(r2.ok ? `场景已换成「${j.theme.name}」` : `已生成「${j.theme.name}」，落地后生效`);
+    } catch (e) {
+      scnNote('生不出来：' + (e && e.message || e));
+    } finally { scn.busy = false; }
+  }
+  function bindScenePanel() {
+    const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', (ev) => { ev.stopPropagation(); fn(el); }); };
+    on('actScene', () => toggleScenePanel());
+    on('scnClose', () => toggleScenePanel(false));
+    on('scnFromUrl', () => {
+      const u = ($('scnUrl')?.value || '').trim();
+      if (!/^https?:\/\//.test(u)) { scnNote('要 http(s) 开头的图片链接'); return; }
+      scnFromImage({ image_url: u });
+    });
+    if ($('scnFile')) {
+      $('scnFile').addEventListener('change', () => {
+        const f = $('scnFile').files && $('scnFile').files[0];
+        if (!f) return;
+        if (f.size > 8 * 1024 * 1024) { scnNote('图太大了（上限 8 MB）'); return; }
+        const fr = new FileReader();
+        fr.onload = () => scnFromImage({ image_b64: String(fr.result), name: f.name.replace(/\.[^.]+$/, '').slice(0, 20) });
+        fr.readAsDataURL(f);
+      });
+    }
+    on('scnAi', async () => {
+      const p = ($('scnPrompt')?.value || '').trim();
+      if (!p) { scnNote('写一句话，例如「黄昏，金色的太阳」「楼再密一点」'); return; }
+      scnNote('本机模型在改…');
+      try {
+        const j = await scnPost('/api/scene/themes/refine', { theme: readScenePanel(), prompt: p, use_ai: true });
+        fillScenePanel(j.theme);
+        const r2 = applySceneTheme(j.theme);
+        const md = j.meta || {};
+        const bits = [];
+        if ((md.applied || []).length) bits.push('生效：' + md.applied.join('、'));
+        if (md.degraded) bits.push(md.reason || '这句话没识别出可执行项');
+        if (md.ai) bits.push(`AI 命名 ${md.ai_ms || 0} ms`);
+        scnNote((j.theme.note || '') + (bits.length ? ' · ' + bits.join(' · ') : ''));
+        toast(r2.ok ? `场景：${j.theme.name}` : '已生成，落地后生效');
+      } catch (e) { scnNote('改不动：' + (e && e.message || e)); }
+    });
+    on('scnApply', () => {
+      const r = applySceneTheme(readScenePanel());
+      toast(r.ok ? '已应用（还没存）' : '先下潜到地表再应用');
+    });
+    on('scnSave', async () => {
+      const th = readScenePanel();
+      try {
+        const j = await scnPost('/api/scene/themes', { world_id: surface.worldIdForTheme || '', theme: th, source: 'manual' });
+        await scnPost('/api/scene/themes/active', { world_id: surface.worldIdForTheme || '', theme_id: j.id });
+        surface.themeId = j.id;
+        scnNote(`已存到这颗星球（#${j.id}），下次进来还是这套`);
+        toast('已保存');
+      } catch (e) { scnNote('存不上：' + (e && e.message || e)); }
+    });
+    on('scnReset', async () => {
+      try {
+        await scnPost('/api/scene/themes/active', { world_id: surface.worldIdForTheme || '', theme_id: null });
+      } catch (_) {}
+      surface.themeId = null;
+      fillScenePanel(DEFAULT_THEME);
+      applySceneTheme(null);
+      scnNote('已回到引擎默认外观（每个星球自带的观感）');
+      toast('已恢复默认');
+    });
+    ['scnFog', 'scnBldgH', 'scnBldgN', 'scnCloud'].forEach(id => {
+      const el = $(id);
+      if (el) el.addEventListener('input', () => {
+        const v = $(id + 'V'); if (v) v.textContent = Number(el.value).toFixed(2).replace(/\.?0+$/, '');
+      });
+    });
+    ['scnSky', 'scnHorizon', 'scnGround', 'scnRoad'].forEach(id => {
+      const el = $(id);
+      if (el) el.addEventListener('input', () => { el.style.background = el.value; });
+    });
+  }
+  bindScenePanel();
+
   // ---------- 算力外包面板（R22）：任务板 + 抽查通过率 + 贡献积分 ----------
   async function refreshCompute() {
     if (!$('computePanel')) return;
@@ -2885,7 +3227,11 @@
     const half = Math.ceil(surface.cityR / CITY_ROAD_STEP) * CITY_ROAD_STEP;
     const N = Math.floor(half / CITY_ROAD_STEP) * 2 + 1;
     // 楼栋预算跟着城市面积走（面积 ∝ K²，但面上铺太满会掉帧，取 K^1.3 折中，封顶 1400）
-    const nB = Math.min(Math.round(tier.buildings * Math.pow(surface.cityScale, 1.3)), 1400);
+    // R50：再乘场景主题的「楼密 / 楼高」，贴一张稀疏郊区的图就能真的变成稀疏郊区
+    const th = surface.theme;
+    const dens = th ? clamp(Number(th.bldgN) || 1, 0.2, 1.6) : 1;
+    const hMul = th ? clamp(Number(th.bldgH) || 1, 0.4, 2.4) : 1;
+    const nB = Math.min(Math.round(tier.buildings * Math.pow(surface.cityScale, 1.3) * dens), 1400);
     const L = half * 2 + 480;
     const mkRoad = (color, y, count, rough, recvShadow) => {
       const geo = new THREE.PlaneGeometry(1, 1);
@@ -2898,9 +3244,9 @@
       group.add(inst);
       return inst;
     };
-    const walk = mkRoad(0x555a62, surface.cityY + 0.20, N * 2, 0.95, false);
-    const road = mkRoad(0x272b31, surface.cityY + 0.34, N * 2, 0.88, false);
-    const line = mkRoad(0xbfa05a, surface.cityY + 0.40, N * 2, 0.7, false);
+    const walk = mkRoad(look.walk != null ? look.walk : 0x555a62, surface.cityY + 0.20, N * 2, 0.95, false);
+    const road = mkRoad(look.road != null ? look.road : 0x272b31, surface.cityY + 0.34, N * 2, 0.88, false);
+    const line = mkRoad(look.line != null ? look.line : 0xbfa05a, surface.cityY + 0.40, N * 2, 0.7, false);
     const mm = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     let ri = 0;
     for (const dir of [0, Math.PI / 2]) {
@@ -2961,7 +3307,7 @@
       const hw = 4.5 + srnd() * 3.5, hd = 4.5 + srnd() * 3.5;
       // 中心区更高（CBD），外圈矮一些
       const dense = clamp(1 - Math.hypot(sx0, sz0) / surface.cityR, 0, 1);
-      const h = 9 + Math.pow(srnd(), 1.5) * (26 + dense * 62);
+      const h = (9 + Math.pow(srnd(), 1.5) * (26 + dense * 62)) * hMul;
       const x = sx0 + (srnd() - 0.5) * 3;
       const z = sz0 + (srnd() - 0.5) * 3;
       // 出生点附近留空（0, 96 周围 46m）
@@ -4194,7 +4540,8 @@
   // 郊区蔓延：城区外的低精度楼群（实例化灰块，无窗贴图）
   // 目的是让 8–24 km 高空看到「城市不是一块孤岛」，而是摊开几公里的建成区
   function buildSprawl(tier, group) {
-    const n = tier.sprawl || 0;
+    const sp = surface.theme ? clamp(Number(surface.theme.sprawl) || 1, 0, 2) : 1;
+    const n = Math.round((tier.sprawl || 0) * sp);
     if (!n) return;
     const geo = new THREE.BoxGeometry(1, 1, 1);
     const mesh = new THREE.InstancedMesh(geo,
@@ -4244,7 +4591,9 @@
 
   function buildSurfaceScene(t, tier) {
     const kind = (t.planetKind && SURFACE_KINDS[t.planetKind]) ? t.planetKind : 'earth';
-    const look = SURFACE_KINDS[kind];
+    // R50：用户存的场景主题在这里合并进来（没有主题就退回该星球自带观感）
+    const look = themeLook(kind);
+    surface.look = look;      // 地形顶点色与天空穹顶都从这里取色（它们拿不到局部变量）
     const R = surface.R;
     // 街道网格、车道宽度、楼栋尺寸永远按真人尺度（120 m 街区 / 3.4 m 车道），
     // 星球越大，城市按面积增长：半径比地球小 → 1×，地球量级 → 约 1.7×，巨型星 → 封顶 3×。
@@ -4255,12 +4604,14 @@
     surface.roamR = surface.cityR + 60;   // 定位到城外时会被 gotoGeo 放大
     surface.geo = earthAnchor(t, R);
     const scene2 = new THREE.Scene();
-    scene2.fog = new THREE.FogExp2(new THREE.Color(look.horizon).getHex(), tier.fog);
+    scene2.fog = new THREE.FogExp2(new THREE.Color(look.horizon).getHex(), tier.fog * themeFog());
     const cam2 = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.1, Math.max(8e6, R * 4));
 
-    const hemi = new THREE.HemisphereLight(0xa9c6e8, 0x3a3324, 0.68);
+    const sunI = surface.theme ? clamp(Number(surface.theme.sunI) || 1.65, 0.4, 2.4) : 1.65;
+    const hemi = new THREE.HemisphereLight(0xa9c6e8, 0x3a3324, 0.68 * clamp(sunI / 1.65, 0.35, 1.35));
     scene2.add(hemi);
-    const sun = new THREE.DirectionalLight(look.sun, 1.65);
+    scene2.hemi = hemi;
+    const sun = new THREE.DirectionalLight(look.sun, sunI);
     sun.position.set(-0.42, 0.34, -0.84).normalize().multiplyScalar(4000);
     scene2.add(sun);
     scene2.add(sun.target);
@@ -4401,12 +4752,14 @@
     surface.carMesh = carMesh(0x2f6bff);
     surface.carMesh.position.set(surface.car.x, groundY(surface.car.x, surface.car.z), surface.car.z);
     local.add(surface.carMesh);
-    // 云层（地面仰望）
-    for (let i = 0; i < tier.clouds; i++) {
+    // 云层（地面仰望）。R50：主题的「云量」同时改层数与不透明度——贴一张万里无云的图，天就真干净
+    const cloudMul = surface.theme ? clamp(Number(surface.theme.cloud) || 1, 0, 2.5) : 1;
+    const nCloud = Math.round(tier.clouds * cloudMul);
+    for (let i = 0; i < nCloud; i++) {
       const cTex = cloudTexture(tier.tex >= 512 ? 256 : 128, 1234 + i * 77);
       cTex.repeat.set(200, 200);   // 600 km / 200 = 3 km 一格，云团直径约 1–3 km，符合真实尺度
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(600000, 600000),
-        new THREE.MeshBasicMaterial({ map: cTex, transparent: true, opacity: 0.34 - i * 0.06,
+        new THREE.MeshBasicMaterial({ map: cTex, transparent: true, opacity: clamp(0.34 - i * 0.06, 0.06, 0.5) * clamp(cloudMul, 0.5, 1.6),
                                       depthWrite: false, fog: false, side: THREE.DoubleSide }));
       plane.rotation.x = -Math.PI / 2;
       plane.position.set(0, 5200 + i * 1400, 0);
@@ -4420,6 +4773,11 @@
     surface.scene = scene2;
     surface.camera = cam2;
     surface.tierNote = `${SURFACE_TIERS[tier.key].label}（${SURFACE_TIERS[tier.key].desc}）`;
+    // R50：换主题会整场重建，但重建时 surface.mode 已经是 ground —— 必须在这里按当前模式
+    // 把「地表 / 球体」的可见性摆好，否则重建后看到的是球体内部（一片天空色、城市不见了）。
+    const onGround = surface.mode === 'ground';
+    local.visible = onGround || surface.alt < 320000;
+    globeGroup.visible = !local.visible;
   }
 
   function prepareVeil() {
@@ -4536,8 +4894,11 @@
     // 否则会出现「楼浮在半空、路插进山体」（高程场与程序噪声不是一套数据）。
     // 首次请求由引擎现算（high 档 257² 约 6 s），之后走磁盘缓存几乎是秒回。
     const boot = ensureHeightfield(t, surface.tier, 20000);
+    // R50：场景主题必须在建场景之前拿到，否则会先按默认外观建一遍、再闪一下换色。
+    // 主题接口失败不影响进场（loadSceneTheme 内部吞掉异常，返回 null 即默认外观）。
+    const wid = (t.data && t.data.world_id) || t.id || defaultWorldId || '';
     toast('正在获取地形高程场…');
-    boot.then((got) => {
+    Promise.all([boot, loadSceneTheme(wid)]).then(([got]) => {
       buildSurfaceScene(t, surface.tier);
       prepareVeil();
       // 场景构建是同步的，可能耗时数秒；下潜计时必须从「建完之后」重新起算，
@@ -4896,7 +5257,7 @@
         // 这样高空能看清整颗球，同时三级地形边缘在远距离一定被雾吃掉
         // 高空段（>150 km）必须关雾：FogExp2 在 2.4e6 m 处会把整颗球和星空糊成一片灰，
         // 天空穹顶也要一起撤掉，否则「太空」是个蓝灰底而不是黑的
-        const dens = surface.alt > 150000 ? 0 : surface.tier.fog / (1 + surface.alt / 900);
+        const dens = surface.alt > 150000 ? 0 : surface.tier.fog * themeFog() / (1 + surface.alt / 900);
         surface.scene.fog.density = dens;
       }
       if (surface.globeClouds) surface.globeClouds.rotation.y += dt * 0.02;
@@ -4925,7 +5286,7 @@
         surface.yaw = 0;          // 面朝 -Z，沿街望向城市
         if (surface.globe) surface.globe.visible = false;
         if (surface.local) surface.local.visible = true;
-        if (surface.scene) surface.scene.fog.density = tier.fog;
+        if (surface.scene) surface.scene.fog.density = tier.fog * themeFog();
         const veil0 = $('surfVeil'); if (veil0) veil0.style.opacity = '0';
         syncDriveBtn();
         addEvent('落地', `已抵达 ${surface.planet.name} 地表`);
@@ -5218,6 +5579,13 @@
                  },
                  driving: () => surface.driving,
                  camMode: () => surface.camMode,
+                 // R50：场景主题（换主题会重建地表场景，位置/朝向/是否在车上都保留）
+                 theme: () => (surface.theme ? JSON.parse(JSON.stringify(surface.theme)) : null),
+                 themeId: () => surface.themeId || null,
+                 applyTheme: (t) => applySceneTheme(t),
+                 loadTheme: (w) => loadSceneTheme(w),
+                 toggleScene: (on) => toggleScenePanel(on),
+                 scenePanelOpen: () => !!($('scenePanel') && $('scenePanel').classList.contains('on')),
                  drive: (on) => { if (on && surface.car) { surface.px = surface.car.x; surface.pz = surface.car.z; } toggleDrive(on); },
                  car: () => (surface.car ? { x: +surface.car.x.toFixed(1), z: +surface.car.z.toFixed(1), yaw: +surface.car.yaw.toFixed(2), v: +surface.car.v.toFixed(2), driving: surface.driving, traffic: surface.traffic.length } : null), surface: () => ({ active: surface.active, mode: surface.mode, tier: surface.tier && surface.tier.key, alt: surface.alt, px: surface.px, py: surface.py, pz: surface.pz, grounded: surface.grounded, buildings: surface.buildings.length, deviceTier: deviceTier(), planetTier: surface.planet ? planetTier(surface.planet) : null }),
                  forceEngine: (v) => { engineState.online = v; engineState.checkedAt = Date.now(); updateEngineBadge(); },
