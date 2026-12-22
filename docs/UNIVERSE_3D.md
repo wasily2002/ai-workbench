@@ -953,3 +953,56 @@ node $env:TEMP\uni_shot2.mjs "http://127.0.0.1:8010/hud/universe3d.html?token=<t
 
 两个否定结论一并记下：向量单用只有 6/12（且整体余弦虚高到 0.84–0.94），last-token pooling 只有 1/12。
 详见 `docs/EVOLVE.md` §9，截图 `evolve-vectors.png`。
+
+
+## R47 · 上车这件事要能被看见（2026-12-22）
+
+问题不是「没有开车」，而是「开车画面找不到」：路径是 星图 3D → `E` 下潜到地表 →
+用 WASD 走到车旁 9 m 内 → `F` 上车。三个前提（知道按 E、知道车在哪、知道要走近）全靠猜，
+所以这一轮把入口全部显式化。
+
+### 1. 地表 HUD 一排能点的动作（`hud/universe3d.html`）
+
+`#surfHud` 里 `#surfHint` 之前新增 `.sact` 一组按钮：
+
+| 按钮 | 行为 | 文案变化 |
+| --- | --- | --- |
+| `#actDrive` | `toggleDrive()` | 离车 > 9 m：`上车（F）· 先走到车旁`；≤ 9 m：`上车（F）`；在车上：`下车（F）` |
+| `#actGeoL` | `toggleGeoPanel()` | 固定 `坐标定位（L）` |
+| `#actCompute` | `toggleComputePanel()` | 固定 `算力（N）` |
+| `#actOrbit` | `exitSurface()` | 固定 `回轨道（Esc）` |
+
+`syncDriveBtn()` 由 `setDriveHint()`（每帧刷新）与 `toggleDrive()` 末尾调用，因此按钮文案
+跟着离车距离实时变；`bindSurfaceActions()` 在启动序列 `renderMissions()` 之后绑定一次。
+窄屏（≤860px）`.sact` 横向滚动，不换行挤成两行。
+
+### 2. `?drive=1`：一条链接直接开上车
+
+地表场景要 8–12 s 才建好，所以 `autoDriveWhenReady(tries=60)` 每 500 ms 轮询：
+没进地表就先用默认世界（或任意可着陆星体）`enterSurface()` 自己落下去；地表 `ground` 且
+`surface.car` 就绪后，把人瞬移到车旁再 `toggleDrive(true)`，并 toast
+「已上车：WASD 驾驶，Shift 加速，空格/↓ 刹车，C 换视角」。
+
+### 3. 驾驶舱首屏入口卡（`hud/index.html`）
+
+值班状态条下方第一块就是「地表 · 开车」，三个链接：
+
+- **开车（直接上车）** → `/hud/universe3d.html?drive=1`（主色按钮）
+- 先进轨道看一眼 → `/hud/universe3d.html`
+- 星图 3D（E 下潜到地表） → `/hud/universe3d.html`
+
+下面一行小字写明：车停在右侧车道、9 m 内按 `F`、地表 HUD 也有上/下车按钮。
+
+### 4. 验收
+
+无头实测（`?drive=1`）：
+
+- `__uni3d.surface()` → `{active:true, mode:"ground", buildings:271}`
+- `__uni3d.car()` → `{driving:true, traffic:32}`
+- `#actDrive` 文案 → `下车（F）`
+- 点 `#actDrive`：`driving true→false→true`；点 `#actOrbit`：`surface.active → false`
+
+截图：`docs/screenshots/r47-drive-on.png`（第三人称追车视角 + 四个动作按钮）、
+`docs/screenshots/r47-drive-entry.png`（驾驶舱首屏入口卡）。
+
+测试：`tests/test_r47_drive_entry.py`（5 例）。

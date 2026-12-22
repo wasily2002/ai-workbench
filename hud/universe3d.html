@@ -50,6 +50,14 @@
   .surfhud{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);width:min(620px,86vw);z-index:22;
     padding:9px 14px;border:1px solid var(--border);border-radius:12px;background:rgba(6,12,24,.82);
     backdrop-filter:blur(8px);pointer-events:none;display:none;font-size:12px}
+  .surfhud .sact{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+  .surfhud .act{background:#0f1d31;color:#dbe6ff;border:1px solid rgba(96,165,250,.34);
+    border-radius:999px;padding:4px 11px;font-size:11.5px;cursor:pointer;font-family:inherit;line-height:1.6}
+  .surfhud .act:hover{border-color:#2f6bff;color:#fff}
+  .surfhud .act.primary{background:#2f6bff;border-color:#2f6bff;color:#fff}
+  .surfhud .act.driving{background:#0d2b22;border-color:#2f8f6f;color:#7ee2b8}
+  @media (max-width:860px){.surfhud .sact{flex-wrap:nowrap;overflow-x:auto}
+    .surfhud .act{white-space:nowrap;flex:0 0 auto}}
   .surfhud.on{display:block}
   .surfhud .srow{display:flex;align-items:center;gap:10px;padding:2px 0}
   .surfhud .srow b:first-child{color:#e0f2fe}
@@ -209,6 +217,12 @@
     <div class="srow"><span class="k">高度</span><b id="surfAlt">—</b><span class="k">速度</span><b id="surfSpd">—</b></div>
     <div class="snote" id="surfTierNote">—</div>
     <div class="snote" id="surfQuest">—</div>
+    <div class="sact">
+      <button id="actDrive" class="act primary">上车（F）</button>
+      <button id="actGeoL" class="act">坐标定位（L）</button>
+      <button id="actCompute" class="act">算力（N）</button>
+      <button id="actOrbit" class="act">回轨道（Esc）</button>
+    </div>
     <div class="snote" id="surfHint">WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · <b>L</b> 坐标定位 · <b>N</b> 算力 · <b>O</b> 自适应 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道</div>
   </div>
 
@@ -4453,6 +4467,7 @@
   }
 
   function setDriveHint() {
+    syncDriveBtn();
     const hint = $('surfHint');
     if (!hint) return;
     hint.textContent = surface.driving
@@ -4485,6 +4500,32 @@
     if (hint) hint.textContent = surface.driving
       ? 'WASD 驾驶 · Shift 加速 · 空格/↓ 刹车 · C 视角（第三人称追车） · F 下车'
       : 'WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道';
+    syncDriveBtn();
+  }
+
+  // 上车按钮：很多人根本不知道要按 F，还得先走到车旁 —— 把这件事写成能点的按钮
+  function syncDriveBtn() {
+    const b = $('actDrive');
+    if (!b) return;
+    if (surface.driving) {
+      b.textContent = '下车（F）';
+      b.classList.add('driving');
+      b.classList.remove('primary');
+      b.title = '当前在车上：WASD 驾驶，Shift 加速，空格/↓ 刹车';
+    } else {
+      const gap = surface.car ? Math.hypot(surface.car.x - surface.px, surface.car.z - surface.pz) : 99;
+      b.textContent = gap > 9 ? '上车（F）· 先走到车旁' : '上车（F）';
+      b.classList.remove('driving');
+      b.classList.add('primary');
+      b.title = gap > 9 ? `离车 ${gap.toFixed(0)} m，走近 9 m 内才能上` : '上车驾驶';
+    }
+  }
+  function bindSurfaceActions() {
+    const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', (ev) => { ev.stopPropagation(); fn(); }); };
+    on('actDrive', () => toggleDrive());
+    on('actGeoL', () => toggleGeoPanel());
+    on('actCompute', () => toggleComputePanel());
+    on('actOrbit', () => exitSurface());
   }
 
   function exitSurface() {
@@ -4976,6 +5017,7 @@
   buildStarfield();
   buildShip();
   renderMissions();
+  bindSurfaceActions();
   (async () => {
     await loadUniverse();
     await loadState();
@@ -4985,7 +5027,29 @@
       // 深链回星图：省掉「锁定 + 着陆」两步，直接落到那栋楼所在的地表
       setTimeout(() => enterSurface(byId.get('w:' + defaultWorldId)), 400);
     }
+    // ?drive=1：直接开到车上。地表构建要 8–12 s，所以轮询等地表真的起来再挂挡
+    if (new URLSearchParams(location.search).get('drive')) autoDriveWhenReady();
   })();
+
+  // 等进入地表、车已生成，再把人挪到车旁并上车（不用手走到车边）
+  function autoDriveWhenReady(tries = 60) {
+    setTimeout(() => {
+      if (tries > 0 && !surface.active && !surface.booting) {
+        // 没进地表就先自己落下去：优先默认世界，其次任意一颗可着陆的星体
+        const t = (defaultWorldId && byId.get('w:' + defaultWorldId)) || targets.find((x) => x.kind === 'world');
+        if (t) enterSurface(t);
+      }
+      if (!surface.active && tries > 0) return autoDriveWhenReady(tries - 1);
+      if (surface.mode !== 'ground' || !surface.car) {
+        if (tries > 0) return autoDriveWhenReady(tries - 1);
+        return;
+      }
+      surface.px = surface.car.x; surface.pz = surface.car.z;
+      surface.py = groundY(surface.px, surface.pz) + surface.eye;
+      toggleDrive(true);
+      toast('已上车：WASD 驾驶，Shift 加速，空格/↓ 刹车，C 换视角');
+    }, 500);
+  }
   // 暴露只读调试句柄，便于自动化验收
   window.__uni3d = { ship, cam, targets: () => targets, enemies, stats: () => stats, missions: () => missions, save: saveState, lock: (id) => lockTarget(byId.get(id)), others: () => otherShips.size, frames: () => frameCount, elapsed: () => elapsed, interact, scan: doScan, warp: warpToLocked, fire, keys, scene, camera, planetTextures, planetRing, atmosphereMesh, PLANET_LOOK, THREE, chainRecord,
                  engine: () => ({ online: engineState.online, latency: engineState.latency, error: engineState.lastError }),

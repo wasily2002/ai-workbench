@@ -43,6 +43,26 @@
     </div>
   </div>
 
+  <!-- 去地表开车：入口要显式，别让人靠猜「星图 3D 里按 F」 -->
+  <div class="card">
+    <div class="row between"><h2 style="margin:0">地表 · 开车</h2>
+      <span class="hint">WASD 驾驶 · Shift 加速 · 空格 刹车 · C 换视角</span></div>
+    <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+      <a class="ghost" id="goDrive" href="/hud/universe3d.html?drive=1"
+         style="display:inline-block;padding:6px 12px;border:1px solid #2f6bff;border-radius:8px;
+                background:#2f6bff;color:#fff;text-decoration:none;font-size:12.5px">开车（直接上车）</a>
+      <a class="ghost" href="/hud/universe3d.html"
+         style="display:inline-block;padding:6px 12px;border:1px solid rgba(96,165,250,.34);border-radius:8px;
+                color:#dbe6ff;text-decoration:none;font-size:12.5px">先进轨道看一眼</a>
+      <a class="ghost" href="/hud/universe3d.html"
+         style="display:inline-block;padding:6px 12px;border:1px solid rgba(96,165,250,.34);border-radius:8px;
+                color:#dbe6ff;text-decoration:none;font-size:12.5px">星图 3D（E 下潜到地表）</a>
+    </div>
+    <div class="hint" style="margin-top:6px">车停在右侧车道；走到 9 m 内按 <b>F</b> 上车，或直接点上面第一个按钮。
+      地表 HUD 里也有「上车 / 下车」按钮。</div>
+  </div>
+
+
   <div class="grid k4">
     <div class="card"><h2>节点</h2>
       <div class="kpi" id="k-node">—</div>
