@@ -273,6 +273,27 @@
     .rp .rpt b{white-space:normal}
   }
 
+  /* R61：平板（901–1180）收窄左右两栏，让对话区留着 */
+  @media (min-width:901px) and (max-width:1180px){
+    aside{width:214px;flex:0 0 214px}
+    .side{width:300px}
+    .chead h1{font-size:13px}
+  }
+  /* R61：手机（<560）抽屉满宽、右栏满宽、气泡更宽、输入区更紧凑 */
+  @media (max-width:560px){
+    aside{width:100%;flex-basis:100%}
+    .side{width:100%}
+    .bub{max-width:94%}
+    .msg{gap:8px;padding:5px 8px}
+    .chead{padding:6px 8px;gap:6px}
+    .composer{padding:6px 8px 8px}
+    .hint{display:none}
+    .ov{padding:16px 8px}
+    .ocard{max-height:88vh}
+    .attach .ib{width:30px;padding:0}
+    .tips{padding:4px 8px 0}
+  }
+
   /* ---------- R60 搜索 / 待办我 ---------- */
   .sbox{display:flex;gap:6px}
   .sbox input{flex:1;min-width:0;font-size:12.5px;padding:6px 10px}
@@ -305,6 +326,34 @@
   .histbar button{padding:2px 9px;font-size:12px}
   #inboxBtn{position:relative}
   #inboxBtn .badge{position:absolute;top:-6px;right:-6px}
+
+  /* ---------- R61 语音 / 视频 / 成员设置 / 群二维码 ---------- */
+  .voice{display:flex;align-items:center;gap:8px;min-width:0}
+  .voice audio{width:206px;height:34px;max-width:100%;flex:0 0 auto}
+  .voice .len{font-size:11.5px;color:var(--muted);flex:0 0 auto}
+  .vid video{width:100%;max-width:320px;border-radius:8px;border:1px solid var(--line2);display:block}
+  .recbar{display:none;align-items:center;gap:8px;margin:0 16px 6px;padding:6px 10px;
+          border:1px solid rgba(239,68,68,.5);border-radius:8px;color:#ffd7d7;font-size:12px}
+  .recbar.on{display:flex}
+  .recbar .dot{width:8px;height:8px;border-radius:50%;background:#ef4444}
+  #dlgProfile{width:min(520px,94vw);max-height:84vh;overflow:auto}
+  #dlgProfile .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  #dlgProfile .chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+  #dlgProfile .chips label{display:inline-flex;align-items:center;gap:5px;margin:0;padding:4px 8px;
+      border:1px solid var(--line2);border-radius:8px;font-size:11.5px;color:#c7d6f5;cursor:pointer}
+  #dlgProfile .chips input{width:auto;margin:0}
+  #dlgProfile .range{display:flex;align-items:center;gap:10px}
+  #dlgProfile .range input[type=range]{flex:1}
+  #dlgProfile .range b{width:34px;text-align:right;font-weight:500;color:#eaf1ff}
+  .qrdlg{text-align:center}
+  .qrdlg .qrbox{display:inline-block;padding:10px;background:#0a1524;border:1px solid var(--line);
+                border-radius:12px;line-height:0}
+  .qrdlg .qrbox svg{width:190px;height:190px;display:block}
+  .qrdlg .code{font-family:ui-monospace,Consolas,monospace;font-size:22px;letter-spacing:6px;
+               color:#eaf1ff;margin:10px 0 2px}
+  .qrdlg .hint2{font-size:11.5px;color:var(--muted);margin-top:4px}
+  .mrow .cfg{cursor:pointer;color:var(--muted);font-size:11.5px;border:1px solid var(--line2);
+             border-radius:7px;padding:1px 7px}
 </style>
 </head>
 <body>
@@ -340,14 +389,20 @@
     <div class="stream" id="stream"></div>
     <div class="tips" id="tips"></div>
     <div class="taskbar" id="taskbar" style="display:none">正在为任务 <b id="tbTitle"></b> 说话 <span class="x" id="tbClose" title="不再关联">✕</span></div>
+    <div class="recbar" id="recBar"><span class="dot"></span><span id="recTxt">录音中 00:00</span>
+      <span style="flex:1"></span><button id="recStop" class="primary" style="padding:2px 10px">停</button>
+      <button id="recCancel" class="ghost" style="padding:2px 10px">取消</button></div>
     <div class="composer">
       <div class="attach">
-        <button class="ib" id="pickImg" title="发图片">🖼</button>
-        <button class="ib" id="pickFile" title="发文件">📎</button>
+        <button class="ib" id="pickImg" title="发图片">图</button>
+        <button class="ib" id="pickFile" title="发文件">件</button>
+        <button class="ib" id="pickVoice" title="按住说话">语</button>
+        <button class="ib" id="pickVideo" title="发视频">影</button>
         <button class="ib" id="pickRp" title="发红包"><span style="color:#f08a6b">红</span></button>
       </div>
       <input type="file" id="fImg" accept="image/*" multiple hidden>
       <input type="file" id="fFile" multiple hidden>
+      <input type="file" id="fVideo" accept="video/*" hidden>
       <textarea id="input" rows="1" placeholder="说点什么；@ 谁，谁才回答（@所有人 叫全体 AI）；可直接粘贴图片"></textarea>
       <button id="send" class="primary">发送</button>
     </div>
@@ -381,6 +436,8 @@
         <label>面对面口令（同一个 4 位数字进来就是同一个群）</label>
         <input id="setCode" inputmode="numeric" maxlength="4" placeholder="四位数字，留空表示不开">
         <div class="row2"><button id="saveCode" class="ghost">保存口令</button></div>
+        <label>拉人进群</label>
+        <div class="row2"><button id="btnQR" class="ghost">群二维码</button></div>
       </div>
     </div>
   </div>
@@ -477,6 +534,39 @@
     <div class="ohead"><b>待办我</b><span style="flex:1"></span><span class="x" id="iClose">✕</span></div>
     <div class="olist" id="iList"></div>
   </div>
+</div>
+
+<div class="dlg" id="dlgProfile">
+  <h2 id="pfTitle">成员设置</h2>
+  <label>它在群里的名字</label>
+  <input id="pfName" autocomplete="off">
+  <label>它的岗位（干什么的、不干什么）</label>
+  <textarea id="pfRole" rows="2" placeholder="比如：只看图纸和尺寸，不管报价"></textarea>
+  <div class="grid2">
+    <div>
+      <label>用哪个模型</label>
+      <select id="pfModel"></select>
+    </div>
+    <div>
+      <label>回答长度上限（token）</label>
+      <input id="pfMax" type="number" min="32" max="2048" step="16">
+    </div>
+  </div>
+  <label>语气松紧（温度 0 稳 / 1.5 发散）</label>
+  <div class="range"><input id="pfTemp" type="range" min="0" max="1.5" step="0.1"><b id="pfTempV">0.3</b></div>
+  <label>人设补充（只影响说话风格，不影响权限）</label>
+  <textarea id="pfPersona" rows="2" placeholder="比如：说话短、先给数、不寒暄"></textarea>
+  <label>它能碰哪些技能（都不勾＝不设限）</label>
+  <div class="chips" id="pfSkills"></div>
+  <div class="row"><button class="ghost" data-close="1">取消</button><button id="pfOk" class="primary">保存</button></div>
+</div>
+
+<div class="dlg qrdlg" id="dlgQR">
+  <h2>群二维码</h2>
+  <div class="qrbox" id="qrBox"></div>
+  <div class="code" id="qrCode"></div>
+  <div class="hint2" id="qrHint"></div>
+  <div class="row"><button class="ghost" data-close="1">关闭</button><button id="qrCopy" class="primary">复制链接</button></div>
 </div>
 
 <script>
@@ -580,6 +670,7 @@
         <div class="top2">
           ${avatar(m.name, m.hue)}
           <div class="n"><b>${esc(m.name)}${rk}</b><i>${esc(line2)}</i></div>
+          ${m.kind === 'ai' ? `<span class="cfg" data-cfg="${m.id}" title="模型 / 岗位 / 技能 / 人设">设置</span>` : ''}
           ${m.kind === 'ai' ? `<span class="x" data-del="${m.id}" title="移出群">✕</span>` : ''}
         </div>
         <div class="rows">${chips}${model}${rbtn}</div>
@@ -589,7 +680,12 @@
     $('mlist').querySelectorAll('.mrow').forEach(el => el.addEventListener('click', (e) => {
       if (e.target.dataset.del) return;
       if (e.target.dataset.rank) return;
+      if (e.target.dataset.cfg) return;
       el.classList.toggle('open');
+    }));
+    $('mlist').querySelectorAll('[data-cfg]').forEach(el => el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openProfile(Number(el.dataset.cfg));
     }));
     $('mlist').querySelectorAll('[data-rank]').forEach(el => el.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -638,6 +734,11 @@
            <i>${(m.media.size / 1024).toFixed(0)} KB</i></span><span>↓</span></a>`
       : m.kind === 'redpacket' && m.media
       ? rpCard(m)
+      : m.kind === 'voice' && m.media
+      ? `<div class="voice"><audio controls preload="none" src="${esc(m.media.url)}"></audio>
+           <span class="len">${m.media.dur ? m.media.dur + '″' : ''}</span></div>`
+      : m.kind === 'video' && m.media
+      ? `<div class="vid"><video controls preload="metadata" src="${esc(m.media.url)}"></video></div>`
       : m.kind === 'task' && m.media
       ? taskCard(m)
       : `<div class="txt">${renderText(m.content)}</div>`;
@@ -716,6 +817,7 @@
   async function openGroup(id, around) {
     groupId = id;
     aroundMid = around || null;
+    if (window.innerWidth <= 900) document.body.classList.remove('drawer');   // 手机上选完群就进对话
     localStorage.setItem('wb_group_id', String(id));
     detail = await api('/api/group/groups/' + id + (around ? '?around=' + around : ''));
     $('histBar').style.display = around ? 'flex' : 'none';
@@ -967,18 +1069,20 @@
     }
   }
 
-  // 上图/上文件：先 POST 上传拿 media，再当成一条 kind 消息发出去
-  async function uploadAndSend(file) {
+  // 上图/上文件/上语音/上视频：先 POST 上传拿 media，再当成一条 kind 消息发出去
+  async function uploadAndSend(file, kindHint, extra) {
     if (!groupId) { alert('先建个群'); return; }
     const fd = new FormData();
     fd.append('file', file, file.name || 'file');
+    const qs = kindHint ? '?kind=' + encodeURIComponent(kindHint) : '';
     try {
-      const r = await fetch(`/api/group/groups/${groupId}/upload`, {
+      const r = await fetch(`/api/group/groups/${groupId}/upload${qs}`, {
         method: 'POST', headers: { Authorization: 'Bearer ' + token() }, body: fd,
       });
       if (!r.ok) throw new Error('upload ' + r.status);
       const d = await r.json();
-      await send({ kind: d.kind, media: d.media });
+      const media = Object.assign({}, d.media, extra || {});
+      await send({ kind: d.kind, media });
     } catch (e) {
       alert('传不上去：' + e.message);
     }
@@ -1515,6 +1619,121 @@
     if (e.key === 'Escape') { closeOv('sPanel'); closeOv('inboxPanel'); }
   });
 
+  // ---------- R61 每个 AI 的完整设置（模型 / 岗位 / 技能 / 人设 / 温度） ----------
+  let pfMid = null, pfData = null;
+
+  async function openProfile(mid) {
+    try {
+      pfData = await api(`/api/group/groups/${groupId}/members/${mid}/profile`);
+    } catch (e) { alert('读不到这个成员的设置：' + e.message); return; }
+    pfMid = mid;
+    const m = pfData.member;
+    $('pfTitle').textContent = `设置 · ${m.name}`;
+    $('pfName').value = m.name || '';
+    $('pfRole').value = m.role || '';
+    $('pfPersona').value = m.persona || '';
+    $('pfMax').value = m.max_tokens || 160;
+    $('pfTemp').value = m.temperature == null ? 0.3 : m.temperature;
+    $('pfTempV').textContent = Number($('pfTemp').value).toFixed(1);
+    $('pfModel').innerHTML = '<option value="">跟随默认</option>' +
+      (pfData.models || []).map(x => `<option value="${esc(x.name)}">${esc(x.name.replace('.gguf', ''))}${x.gb ? ' · ' + x.gb + ' GB' : ''}</option>`).join('');
+    $('pfModel').value = m.model || '';
+    const picked = new Set((m.skills || []).map(String));
+    $('pfSkills').innerHTML = (pfData.skills || []).map(s =>
+      `<label title="${esc(s.desc || '')}"><input type="checkbox" value="${esc(s.key)}"${picked.has(s.key) ? ' checked' : ''}>${esc(s.key)}</label>`).join('')
+      || '<span class="sk">没有可用技能清单</span>';
+    openDlg('dlgProfile');
+  }
+
+  $('pfTemp').addEventListener('input', () => { $('pfTempV').textContent = Number($('pfTemp').value).toFixed(1); });
+  $('pfOk').addEventListener('click', async () => {
+    if (!pfMid) return;
+    const skills = [...$('pfSkills').querySelectorAll('input:checked')].map(x => x.value);
+    const body = {
+      name: $('pfName').value.trim(), role: $('pfRole').value.trim(),
+      persona: $('pfPersona').value.trim(), model: $('pfModel').value,
+      temperature: Number($('pfTemp').value), max_tokens: Number($('pfMax').value || 160),
+      skills,
+    };
+    try {
+      await api(`/api/group/groups/${groupId}/members/${pfMid}/profile`, body, 'PATCH');
+      closeDlg(); await openGroup(groupId);
+      setPanelTab('mem');
+    } catch (e) { alert('保存失败：' + e.message); }
+  });
+
+  // ---------- R61 语音消息：录 → 传 → 发，气泡里能直接放 ----------
+  let rec = null, recChunks = [], recT0 = 0, recTimer = null;
+
+  function recUI(on, secs) {
+    $('recBar').classList.toggle('on', on);
+    if (on) $('recTxt').textContent = '录音中 ' + String(Math.floor(secs / 60)).padStart(2, '0') + ':' + String(secs % 60).padStart(2, '0');
+  }
+  async function startRec() {
+    if (!groupId) { alert('先建个群'); return; }
+    if (!navigator.mediaDevices || !window.MediaRecorder) { alert('这个浏览器不支持录音'); return; }
+    try {
+      const streamIn = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus'
+        : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');
+      rec = mime ? new MediaRecorder(streamIn, { mimeType: mime }) : new MediaRecorder(streamIn);
+      recChunks = [];
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
+      rec.onstop = async () => {
+        streamIn.getTracks().forEach(t => t.stop());
+        clearInterval(recTimer); recUI(false);
+        const secs = Math.max(1, Math.round((Date.now() - recT0) / 1000));
+        const blob = new Blob(recChunks, { type: rec.mimeType || 'audio/webm' });
+        rec = null;
+        if (!blob.size || blob.size < 1200) return;       // 点一下没说话，别发一条空的
+        const ext = (rec && rec.mimeType || blob.type || '').includes('mp4') ? '.m4a' : '.webm';
+        const f = new File([blob], '语音_' + Date.now() + ext, { type: blob.type });
+        await uploadAndSend(f, 'voice', { dur: secs });
+      };
+      rec.start();
+      recT0 = Date.now();
+      recUI(true, 0);
+      recTimer = setInterval(() => recUI(true, Math.round((Date.now() - recT0) / 1000)), 500);
+    } catch (e) { alert('打不开麦克风：' + e.message); }
+  }
+  function stopRec(cancel) {
+    if (!rec) return;
+    if (cancel) { rec.onstop = () => { clearInterval(recTimer); recUI(false); }; }
+    try { rec.stop(); } catch (_) {}
+    if (cancel) { $('recBar').classList.remove('on'); }
+  }
+  $('pickVoice').addEventListener('click', () => { if (rec) stopRec(false); else startRec(); });
+  $('recStop').addEventListener('click', () => stopRec(false));
+  $('recCancel').addEventListener('click', () => stopRec(true));
+
+  // ---------- R61 视频消息 ----------
+  $('pickVideo').addEventListener('click', () => $('fVideo').click());
+  $('fVideo').addEventListener('change', async (e) => {
+    const f = (e.target.files || [])[0];
+    e.target.value = '';
+    if (f) await uploadAndSend(f, 'video');
+  });
+
+  // ---------- R61 群二维码 ----------
+  let qrTarget = '';
+  async function openQR() {
+    try {
+      const d = await api(`/api/group/groups/${groupId}/qrcode?base=${encodeURIComponent(location.origin)}`);
+      qrTarget = d.target;
+      $('qrBox').innerHTML = d.svg || '';
+      $('qrCode').textContent = d.join_code ? d.join_code.replace(/(\d)(?=\d)/g, '$1 ') : '未设口令';
+      $('qrHint').textContent = d.join_code
+        ? '扫码打开后输这 4 位数字（或直接点链接）就能进同一个群'
+        : '还没设进群口令：先去「群设置」存一个 4 位数字，二维码才是可分享的';
+      openDlg('dlgQR');
+    } catch (e) { alert('生成二维码失败：' + e.message); }
+  }
+  $('btnQR').addEventListener('click', openQR);
+  $('qrCopy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(qrTarget); $('qrCopy').textContent = '已复制'; }
+    catch (_) { alert(qrTarget); }
+  });
+
   // 调试钩子（无头验收用）
   window.__group = {
     open: openGroup, send, state: () => ({ groupId, busy,
@@ -1540,6 +1759,8 @@
 
   (async () => {
     autoGrow();
+    // 窄屏放不下长占位文案，换成短的，免得输入框被撑成两行
+    if (window.innerWidth <= 560) $('input').placeholder = '说点什么，@ 谁就谁答';
     await refreshGroups();
     const list = (await api('/api/group/groups').catch(() => ({ groups: [] }))).groups || [];
     const qg = Number(new URLSearchParams(location.search).get('gid') || 0) || null;   // 深链：?gid=3
@@ -1553,6 +1774,14 @@
     if (sp.get('s')) openSearch(sp.get('s'));
     if (sp.get('inbox')) $('inboxBtn').click();
     if (sp.get('goto')) jumpTo(Number(sp.get('gid') || groupId), Number(sp.get('goto')));   // 深链：&goto=<消息id>
+    // 扫群二维码进来的：?join=3721 先弹出「面对面进群」，口令已经填好
+    if (sp.get('join')) {
+      $('faceCode').value = String(sp.get('join')).slice(0, 4);
+      openDlg('dlgFace');
+    }
+    // 深链：?pf=<成员id> 直接开这个 AI 的设置，?qr=1 直接开群二维码（都能直接发给同事）
+    if (sp.get('pf')) openProfile(Number(sp.get('pf')));
+    if (sp.get('qr')) openQR();
   })();
 })();
 </script>

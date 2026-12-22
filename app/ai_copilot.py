@@ -766,7 +766,9 @@ def _deep_messages(message: str, tools: list[dict], history: list[dict]) -> list
 
 def respond_events(session_id: int, message: str, deep: bool = False, confirm: bool = False,
                    route_text: str | None = None,
-                   allow_tools: list[str] | None = None):
+                   allow_tools: list[str] | None = None,
+                   temperature: float | None = None,
+                   max_tokens: int | None = None):
     """流式回合（R24）：逐个事件产出，页面边跑边显示。
 
     事件序列：
@@ -840,8 +842,11 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
     if deep:
         msgs = _deep_messages(message, tools, history(session_id, limit=4))
         buf = []
+        kw: dict = {"max_tokens": int(max_tokens or 160), "model": want_model}
+        if temperature is not None:
+            kw["temperature"] = max(0.0, min(1.5, float(temperature)))   # R61：成员自己的温度
         try:
-            for piece in ai_local.chat_stream(msgs, max_tokens=160, model=want_model):
+            for piece in ai_local.chat_stream(msgs, **kw):
                 buf.append(piece)
                 yield {"type": "delta", "text": piece}
         except Exception as e:          # 模型挂了：退回模板，页面已经把工具卡画出来了

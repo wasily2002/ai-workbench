@@ -176,17 +176,32 @@ def mkdir(path: str, actor: str = "workbench") -> dict:
     return {"path": str(p), "ok": True}
 
 
-def find(name: str, limit: int = 40) -> list[dict]:
-    """按文件名在授权根里找（R36）。用户嘴上说的是 `notes.md`，不是绝对路径。"""
+PRUNE_DIRS = {
+    ".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache",
+    "site-packages", ".cache", ".next", ".nuxt", "dist", "build", "target",
+    "AppData", "Windows", "Program Files", "Program Files (x86)", "$Recycle.Bin",
+    "System Volume Information", ".gradle", ".m2", ".idea", ".vscode",
+    ".Trash", "Library", "Temp", "tmp",
+}
+
+
+def find(name: str, limit: int = 40, budget_s: float = 2.5) -> list[dict]:
+    """按文件名在授权根里找（R36）。用户嘴上说的是 `notes.md`，不是绝对路径。
+
+    R61：全根 walk 之前要 0.9 s 以上，现在按「先宽后深、脏目录直接剪枝、超时收手」走，
+    并且一旦凑够 limit 立刻返回——找文件是「够用就走」，不是全量盘点。
+    """
     q = (name or "").strip().strip('"').strip("'")
     if not q or len(q) < 2:
         return []
     hits = []
     low = q.lower()
+    deadline = time.monotonic() + budget_s
     for root in roots():
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames
-                           if d not in {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache"}]
+            dirnames[:] = sorted(
+                (d for d in dirnames if d not in PRUNE_DIRS and not d.startswith(".")),
+                key=len)
             for fn in filenames:
                 if low in fn.lower():
                     p = Path(dirpath) / fn
@@ -204,7 +219,10 @@ def find(name: str, limit: int = 40) -> list[dict]:
                     hits.append({"name": fn, "path": sp, "rel": rel, "size": st.st_size,
                                  "exact": fn.lower() == low, "mtime": int(st.st_mtime)})
                     if len(hits) >= limit:
+                        hits.sort(key=lambda x: (not x["exact"], -x["mtime"]))
                         return hits
+            if time.monotonic() > deadline:
+                break
     hits.sort(key=lambda x: (not x["exact"], -x["mtime"]))
     return hits
 

@@ -256,3 +256,11 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 - `GET /api/group/search` 搜群消息（q/gid/mid/kind/since/until/task_id）
 - `GET /api/group/inbox` 待办我：我负责的任务 + 点了我的名
 - `GET /api/group/groups/{gid}?around=<mid>` 只载入某条周围的历史片段
+
+### R61 AI 成员设置 / 语音视频 / 群二维码 / 摘要
+- `GET /api/group/groups/{gid}/members/{mid}/profile` 读 AI 成员设置（含可选模型与技能目录）
+- `PATCH /api/group/groups/{gid}/members/{mid}/profile` 改名字/岗位/人设/技能/模型/温度/长度
+- `GET /api/group/groups/{gid}/summary` 最新群纪要
+- `POST /api/group/groups/{gid}/summarize` 立刻压一次（`use_model:false` 走抽取式）
+- `GET /api/group/groups/{gid}/qrcode?base=` 群二维码 SVG + 口令 + 目标链接
+- `POST /api/group/groups/{gid}/upload?kind=voice|video` 语音/视频（60MB 上限，hint 优先、后缀兜底）

@@ -179,8 +179,8 @@ def get_media(gid: int, name: str):
 
 
 @router.post("/groups/{gid}/upload")
-async def upload(gid: int, file: UploadFile = File(...)):
-    """图片/文件先上传拿 `media`，再带 `kind`+`media` 发一条消息。"""
+async def upload(gid: int, file: UploadFile = File(...), kind: str = ""):
+    """图片/文件/语音/视频先上传拿 `media`，再带 `kind`+`media` 发一条消息。"""
     from app import group_media
 
     try:
@@ -189,7 +189,7 @@ async def upload(gid: int, file: UploadFile = File(...)):
         _err(e)
     data = await file.read()
     try:
-        media = group_media.save(gid, file.filename or "file", data)
+        media = group_media.save(gid, file.filename or "file", data, hint=kind)
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"ok": True, "media": media, "kind": media["kind"]}
@@ -420,3 +420,65 @@ def inbox(as_member: int | None = None, limit: int = 40):
     from app import group_search
 
     return group_search.inbox(as_member=as_member, limit=limit)
+
+
+# ---------------- R61 AI 成员设置 / 长对话摘要 / 群二维码 ----------------
+
+@router.get("/groups/{gid}/members/{mid}/profile")
+def member_profile(gid: int, mid: int):
+    try:
+        return group_chat.member_profile(gid, mid)
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.patch("/groups/{gid}/members/{mid}/profile")
+def set_member_profile(gid: int, mid: int, body: dict):
+    try:
+        return group_chat.set_member_profile(gid, mid, body or {})
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.get("/groups/{gid}/summary")
+def group_summary(gid: int):
+    from app import group_summary as gs
+
+    try:
+        group_chat.group_detail(gid)
+    except group_chat.GroupError as e:
+        _err(e)
+    return {"summary": gs.latest(gid)}
+
+
+@router.post("/groups/{gid}/summarize")
+def make_summary(gid: int, body: dict | None = None):
+    from app import group_summary as gs
+
+    b = body or {}
+    try:
+        group_chat.group_detail(gid)
+    except group_chat.GroupError as e:
+        _err(e)
+    return gs.build(gid, b.get("upto"), use_model=bool(b.get("use_model", True)))
+
+
+@router.get("/groups/{gid}/qrcode")
+def group_qrcode(gid: int, base: str = ""):
+    """群二维码：内容是「带口令的进群链接」，扫了就能输口令进同一个群。"""
+    import io
+
+    import segno
+
+    try:
+        d = group_chat.group_detail(gid)
+    except group_chat.GroupError as e:
+        _err(e)
+    code = (d["group"].get("join_code") or "").strip()
+    root = (base or "").rstrip("/") or "http://127.0.0.1:8010"
+    target = f"{root}/hud/group.html?join={code}" if code else f"{root}/hud/group.html?gid={gid}"
+    qr = segno.make(target, error="m")
+    buf = io.BytesIO()
+    qr.save(buf, kind="svg", scale=4, border=2, dark="#eaf1ff", light=None, xmldecl=False)
+    return {"ok": True, "join_code": code, "target": target,
+            "svg": buf.getvalue().decode("utf-8")}

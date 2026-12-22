@@ -388,3 +388,46 @@ claim 推 doing、note 不发群、带 task_id 的流式提问记 ask 并推 doi
 `r60-jump.png`（跳到那句并高亮）、`r60-inbox.png`（我负责 2 张卡 + 未读 @我）、
 `r60-search-mobile.png`（窄屏 500px）。
 
+## R61：AI 成员完整设置 / 语音视频 / 群二维码 / 长对话摘要
+
+这一轮补的是「微信里最常用、群里最缺」的四件事，都在同一套三栏壳里，没有新开页面。
+
+### 1. 每个 AI 成员都能配（模型 · 角色 · 功能）
+成员列表点 AI 那行的「设置」→ `#dlgProfile`：名字、岗位 role、人设 persona、模型下拉（来自本机 `ai_local.list_models()`）、
+长度 max_tokens(32–2048)、温度 temperature(0–1.5，滑杆)、技能多选 chips（来自 `SKILLS` 目录）。
+改了立即生效：`persona`+`role` 拼进 `_prompt` 的「你是谁」，`model` 同步写 `ai_sessions.model`，`temperature/max_tokens` 透传到
+`ai_copilot.respond_events` 的 deep 分支。非法值一律 400（`name_required`/`bad_skills`/`model_not_found`/`bad_temperature`/`bad_max_tokens`/`nothing_to_update`），
+非 AI 成员 404 —— 人没有「用哪个模型」这回事。
+
+### 2. 语音与视频消息
+输入框左侧「语」录音（`MediaRecorder`，优先 `audio/webm;codecs=opus`，退化 `audio/mp4`；`blob<1200B` 判为空录音丢弃）、
+「影」选视频。上传走同一端点 `?kind=voice|video`，`group_media` 按 hint 优先、后缀兜底判类型，上限 60MB；
+气泡里语音是 `<audio>`+秒数，视频是 `<video>`。
+
+### 3. 群二维码
+群设置 →「群二维码」→ `#dlgQR`：segno 生成的 SVG（深色 `#eaf1ff` 配蓝黑底、无白边），内容是
+`{base}/hud/group.html?join=<4位口令>`；页面收到 `?join=` 直接弹出面对面进群弹层并填好口令。
+
+### 4. 长对话滚动摘要
+`app/group_summary.py`：满 40 条触发、每批压 60 条、保留头 12 条、单条纪要 ≤400 字；优先本机模型压缩，失败回落抽取式（按人挑句，不编造）。
+`upto_msg_id` 滚动推进，同一段不重复压；摘要以「更早的群聊纪要（已经聊过的，不要重复问）」进提示词——这是长群不丢上下文又不炸 token 的做法。
+
+### 端点
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| GET | `/api/group/groups/{gid}/members/{mid}/profile` | 读 AI 成员设置（含可选模型、技能目录） |
+| PATCH | `/api/group/groups/{gid}/members/{mid}/profile` | 改名字/岗位/人设/技能/模型/温度/长度 |
+| GET | `/api/group/groups/{gid}/summary` | 最新群纪要 |
+| POST | `/api/group/groups/{gid}/summarize` | 立刻压一次（可 `use_model:false`） |
+| GET | `/api/group/groups/{gid}/qrcode?base=` | 群二维码 SVG + 口令 + 目标链接 |
+
+### 三端
+- PC（>1180）：三栏，左群列表 / 中对话 / 右成员或任务；
+- 平板（901–1180）：左栏 214、右栏 300，气泡更宽；
+- 手机（≤560）：列表与对话互斥（选群即进对话，左上「☰」回列表），气泡 94%，附件按钮保留「图/件/语/影/红」文字，不用 emoji。
+
+### 测试与截图
+`tests/test_r61_im_plus.py`(13)：设置默认值与全字段更新、五类非法值、人非 AI 404、persona 进提示词、
+摘要 build 与不重复压、maybe 阈值、纪要进上下文、摘要 API、语音/视频类型判定（含「同为 webm 给 hint 就以 hint 为准」）、
+语音消息往返、二维码带口令、`respond_events` 签名、页面 token 齐全。**全量 545 passed**。
+

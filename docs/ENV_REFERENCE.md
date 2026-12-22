@@ -4,6 +4,7 @@
 |---|---|---|
 | `WORKBENCH_WORKSPACE` | `~/.ai-workbench` | 数据根目录 |
 | `WORKBENCH_ROOTS` | 空 | 允许扫描的根目录（逗号分隔） |
+| `WORKBENCH_FS_ROOTS` | 空 → `D:\wasily-work` + 进程工作目录（+ `~/.ai-workbench/ai_uploads` 若存在） | **副驾可读写的文件根**，Windows 用 `;` 分隔，POSIX 用 `:`。R61 决策：**不扩到整机**——副驾能改文件就必须有边界，根外路径、`..` 穿越、符号链接绕道一律拒绝；要把某个盘加进来，显式配这个变量，别改默认值。 |
 | `WORKBENCH_NODE_ID` | `local` | 节点标识（同步/DHT） |
 | `WORKBENCH_API_PORT` | `8000` | 监听端口 |
 | `WORKBENCH_API_TOKEN` | 空 | 局域网 token；为空即开发模式 |

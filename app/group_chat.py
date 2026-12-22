@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from datetime import datetime, timezone
 
 from app import ai_copilot
@@ -525,19 +526,31 @@ def _context(gid: int, limit: int = MAX_CONTEXT) -> list[dict]:
     return [dict(r) for r in reversed(rows)]
 
 
-def _prompt(member: dict, text: str, ctx: list[dict]) -> str:
+def _prompt(member: dict, text: str, ctx: list[dict], gid: int | None = None) -> str:
     lines = []
     for c in ctx:
         who = "我" if c["role"] == "human" else (c.get("who") or "AI")
         lines.append(f"{who}：{(c['content'] or '')[:220]}")
     body = "\n".join(lines)
     role = (member.get("role") or "").strip()
+    persona = (member.get("persona") or "").strip()
     whoami = f"你在群里的名字是「{member['name']}」"
     if role:
         whoami += f"，你在群里的职责是：{role}"
-    return (f"（这是工作台的群聊。{whoami}。"
-            f"只有被 @ 到时才开口，回答要像同事在群里说话：先说结论，别客套。）\n"
-            f"群聊最近几条：\n{body}\n\n现在被点名的问题是：{text}")
+    if persona:
+        whoami += f"。另外记住你自己的设定：{persona}"
+    east = ""
+    if gid:
+        try:
+            from app import group_summary
+            east = group_summary.context_line(gid)
+        except Exception:
+            east = ""
+    head = ("（这是工作台的群聊。" + whoami + "。"
+            "只有被 @ 到时才开口，回答要像同事在群里说话：先说结论，别客套。）")
+    if east:
+        head += "\n更早的群聊纪要（已经聊过的，不要重复问）：" + east
+    return head + f"\n群聊最近几条：\n{body}\n\n现在被点名的问题是：{text}"
 
 
 def post_message(gid: int, text: str, as_member: int | None = None,
@@ -562,6 +575,7 @@ def post_message(gid: int, text: str, as_member: int | None = None,
     replies = []
     for a in mentions(text, ais):
         replies.append(_ask(a, text, ctx, gid))
+    _kick_summary(gid)
     return {"message": {"id": mid, "role": "human", "content": text, "member_id": as_member,
                         "kind": kind, "media": media},
             "replies": replies, "members": members(gid)}
@@ -574,7 +588,7 @@ def _ask(member: dict, text: str, ctx: list[dict], gid: int) -> dict:
     if not sid:
         return {"ok": False, "member_id": member["id"], "name": member["name"],
                 "content": "（这个成员背后没有会话，删掉重拉一次）"}
-    prompt = _prompt(member, text, ctx)
+    prompt = _prompt(member, text, ctx, gid)
     try:
         reply = cp.respond(int(sid), prompt, deep=bool(member.get("model")))
         content = (reply.get("content") or "").strip()
@@ -607,6 +621,102 @@ def set_member_model(gid: int, mid: int, model: str) -> dict:
             conn.execute("UPDATE ai_sessions SET model=? WHERE id=?", (name or None, r["session_id"]))
         conn.commit()
     return {"ok": True, "members": members(gid)}
+
+def member_profile(gid: int, mid: int) -> dict:
+    """成员的「设置」面板要用的全部材料：当前值 + 可选模型 + 可选技能。"""
+    with get_conn() as conn:
+        r = conn.execute("SELECT * FROM chat_members WHERE id=? AND group_id=?", (mid, gid)).fetchone()
+    if not r:
+        raise GroupError("member_not_found")
+    d = dict(r)
+    try:
+        d["skills"] = json.loads(d.get("skills") or "[]")
+    except Exception:
+        d["skills"] = []
+    d["role"] = d.get("role") or ""
+    d["persona"] = d.get("persona") or ""
+    # 没单独设过就显示默认值，面板上不至于空着
+    d["temperature"] = 0.3 if d.get("temperature") is None else float(d["temperature"])
+    d["max_tokens"] = 160 if not d.get("max_tokens") else int(d["max_tokens"])
+    models = []
+    try:
+        from app import ai_local
+        models = [{"name": m["name"], "gb": m.get("gb")} for m in ai_local.list_models()]
+    except Exception:
+        models = []
+    catalog = []
+    try:
+        from app.ai_copilot import SKILLS
+        catalog = [{"key": k, "desc": (v.get("desc") or "")[:40],
+                    "side_effect": bool(v.get("side_effect"))}
+                   for k, v in sorted(SKILLS.items())]
+    except Exception:
+        catalog = []
+    return {"member": d, "models": models, "skills": catalog}
+
+
+def set_member_profile(gid: int, mid: int, body: dict) -> dict:
+    """改一个成员的全部设置：名字、岗位、技能、模型、人设、温度、长度。
+
+    「技能」是权限墙（R54）：给了几样它就只能碰几样，空数组＝不设限；
+    「人设」是风格，不参与权限判断；温度/长度只影响它自己这一次回答。
+    """
+    b = body or {}
+    sets, args = [], []
+
+    if "name" in b:
+        name = (b.get("name") or "").strip()[:24]
+        if not name:
+            raise GroupError("name_required")
+        sets.append("name=?"); args.append(name)
+    if "role" in b:
+        sets.append("role=?"); args.append((b.get("role") or "").strip()[:200] or None)
+    if "persona" in b:
+        sets.append("persona=?"); args.append((b.get("persona") or "").strip()[:600] or None)
+    if "skills" in b:
+        sk = b.get("skills")
+        if isinstance(sk, str):
+            sk = [s.strip() for s in sk.replace(",", " ").split() if s.strip()]
+        if not isinstance(sk, list):
+            raise GroupError("bad_skills")
+        sets.append("skills=?"); args.append(json.dumps([str(s)[:40] for s in sk][:30], ensure_ascii=False))
+    if "model" in b:
+        name = (b.get("model") or "").strip()
+        if name and not ai_copilot_has_model(name):
+            raise GroupError("model_not_found")
+        sets.append("model=?"); args.append(name or None)
+    if "temperature" in b:
+        try:
+            t = float(b.get("temperature"))
+        except (TypeError, ValueError):
+            raise GroupError("bad_temperature")
+        if not (0.0 <= t <= 1.5):
+            raise GroupError("bad_temperature")
+        sets.append("temperature=?"); args.append(t)
+    if "max_tokens" in b:
+        try:
+            n = int(b.get("max_tokens"))
+        except (TypeError, ValueError):
+            raise GroupError("bad_max_tokens")
+        if not (32 <= n <= 2048):
+            raise GroupError("bad_max_tokens")
+        sets.append("max_tokens=?"); args.append(n)
+
+    if not sets:
+        raise GroupError("nothing_to_update")
+    with get_conn() as conn:
+        r = conn.execute("SELECT * FROM chat_members WHERE id=? AND group_id=? AND kind='ai'",
+                         (mid, gid)).fetchone()
+        if not r:
+            raise GroupError("member_not_found")
+        conn.execute("UPDATE chat_members SET " + ", ".join(sets) + " WHERE id=?", args + [mid])
+        if "model" in b and r["session_id"]:
+            conn.execute("UPDATE ai_sessions SET model=? WHERE id=?",
+                         ((b.get("model") or "").strip() or None, r["session_id"]))
+        conn.commit()
+    _broadcast(gid, 0)
+    return {"ok": True, "member": member_profile(gid, mid)["member"]}
+
 
 # ---------------- 流式（R53） ----------------
 
@@ -675,11 +785,25 @@ def post_stream(gid: int, text: str, as_member: int | None = None, parallel: boo
             for ev in _ask_events(a, text, ctx, gid, confirm=False, task_id=task_id):
                 yield ev
             yield {"type": "end", "member_id": a["id"]}
+        _kick_summary(gid)
         yield {"type": "done"}
         return
     for ev in _parallel_events(targets, text, ctx, gid, task_id=task_id):
         yield ev
+    _kick_summary(gid)
     yield {"type": "done"}
+
+
+def _kick_summary(gid: int) -> None:
+    """攒够了一定条数就在后台压一段纪要，不挡聊天。"""
+    def run():
+        try:
+            from app import group_summary
+            group_summary.maybe(gid)
+        except Exception:
+            pass
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 def _parallel_events(targets: list[dict], text: str, ctx: list[dict], gid: int,
@@ -724,14 +848,16 @@ def _ask_events(member: dict, text: str, ctx: list[dict], gid: int, confirm: boo
         yield {"type": "delta", "member_id": mid, "text": content}
         yield {"type": "msg", "member_id": mid, "name": member["name"], "content": content}
         return
-    prompt = _prompt(member, text, ctx)
+    prompt = _prompt(member, text, ctx, gid)
     allow = member.get("skills") or None      # 空 = 不设限；给了就只认这几样
     acc: list[str] = []
     meta: dict = {}
     pending: dict | None = None
     try:
         for ev in cp.respond_events(int(sid), prompt, deep=bool(member.get("model")),
-                                    confirm=confirm, route_text=text, allow_tools=allow):
+                                    confirm=confirm, route_text=text, allow_tools=allow,
+                                    temperature=member.get("temperature"),
+                                    max_tokens=member.get("max_tokens")):
             t = ev.get("type")
             if t == "delta":
                 acc.append(ev.get("text") or "")

@@ -18,7 +18,10 @@ from app.config import Settings
 WORKBENCH_WORKSPACE = Settings.WORKBENCH_WORKSPACE
 
 MAX_UPLOAD = 20 * 1024 * 1024
+MAX_AV = 60 * 1024 * 1024          # R61：语音/视频放宽到 60 MB
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+VOICE_EXT = {".webm", ".ogg", ".oga", ".opus", ".mp3", ".wav", ".m4a", ".aac"}
+VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm.video"}   # .webm 默认按语音判，视频用 name 提示
 THUMB_MAX = (520, 520)
 
 
@@ -32,16 +35,23 @@ def _safe_name(name: str) -> str:
     return os.path.basename((name or "file").replace("\\", "/")).strip() or "file"
 
 
-def save(gid: int, filename: str, data: bytes) -> dict:
-    """落盘并返回可入库的 media 描述（含缩略图与尺寸）。"""
+def save(gid: int, filename: str, data: bytes, hint: str = "") -> dict:
+    """落盘并返回可入库的 media 描述（含缩略图与尺寸）。
+
+    `hint` 是前端给的类型提示（`voice` / `video` / `image`）：浏览器录出来的语音是
+    `.webm`、录屏也可能叫 `.webm`，光看后缀分不出来，所以让调用方说了算；
+    没说时按后缀猜。
+    """
     from PIL import Image
 
     if not data:
         raise ValueError("empty")
-    if len(data) > MAX_UPLOAD:
-        raise ValueError("too_large")
     name = _safe_name(filename)
     ext = Path(name).suffix.lower()
+    kind_hint = (hint or "").strip().lower()
+    limit = MAX_AV if (kind_hint in ("voice", "video") or ext in (VOICE_EXT | {".mp4", ".mov"})) else MAX_UPLOAD
+    if len(data) > limit:
+        raise ValueError("too_large")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     digest = hashlib.sha1(data).hexdigest()[:8]
     stored = f"{stamp}_{digest}{ext}" if ext else f"{stamp}_{digest}"
@@ -49,7 +59,16 @@ def save(gid: int, filename: str, data: bytes) -> dict:
     target = d / stored
     target.write_bytes(data)
 
-    kind = "image" if ext in IMAGE_EXT else "file"
+    if kind_hint in ("voice", "video", "image", "file"):
+        kind = kind_hint
+    elif ext in IMAGE_EXT:
+        kind = "image"
+    elif ext in VOICE_EXT:
+        kind = "voice"
+    elif ext in (".mp4", ".mov", ".m4v"):
+        kind = "video"
+    else:
+        kind = "file"
     media = {"name": name, "size": len(data), "stored": stored,
              "url": f"/api/group/groups/{gid}/media/{stored}",
              "kind": kind}
