@@ -78,7 +78,7 @@
   .chip:hover{color:#dbe6ff;border-color:var(--line)}
   .composer{border-top:1px solid var(--line2);padding:10px 16px 12px;display:flex;gap:8px;align-items:flex-end;
             background:rgba(6,12,24,.75)}
-  .composer textarea{flex:1;resize:none;min-height:42px;max-height:150px;overflow-y:auto;font:inherit;color:var(--txt);
+  .composer textarea{flex:1;min-width:0;resize:none;min-height:42px;max-height:150px;overflow-y:auto;font:inherit;color:var(--txt);
                      background:rgba(8,16,30,.9);border:1px solid var(--line2);border-radius:10px;padding:9px 11px;outline:none}
   .composer textarea:focus{border-color:var(--line)}
   .hint{color:var(--muted);font-size:11.5px;padding:0 16px 8px}
@@ -126,6 +126,7 @@
   .attach .ib{width:38px;height:42px;border:1px solid var(--line2);border-radius:10px;background:transparent;
               color:var(--muted);cursor:pointer;font-size:15px}
   .attach .ib:hover{color:#dbe6ff;border-color:var(--line)}
+  #pickRp span{font-size:11px;line-height:1;font-weight:600}
 
   /* R56：面板分页（成员 / 群设置） */
   .tabs{display:flex;gap:6px;padding:8px 10px 0}
@@ -160,7 +161,31 @@
   .msg.revoked .bub{background:transparent;border-style:dashed;color:var(--muted)}
   .msg.revoked .txt{font-size:11.5px;color:var(--muted)}
 
-  /* 花名册（加人时选角色） */
+  /* R58：红包卡片与钱包（实色，不用渐变/阴影） */
+  .rp{display:flex;gap:10px;align-items:center;background:#c13a2b;border:1px solid #e0725f;border-radius:10px;
+      padding:10px 12px;min-width:230px;max-width:300px;cursor:pointer;color:#fff}
+  .rp:hover{background:#d14433}
+  .rp .rpi{width:34px;height:34px;flex:0 0 34px;border-radius:8px;background:#f6d68a;color:#8a2b1c;
+           display:flex;align-items:center;justify-content:center;font-size:17px}
+  .rp .rpt{flex:1;min-width:0}
+  .rp .rpt b{display:block;font-size:12.5px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;
+             white-space:nowrap}
+  .rp .rpt span{display:block;font-size:11px;color:#ffd9cf;margin-top:1px}
+  .rp .rpt i{font-style:normal;display:block;font-size:11px;color:#fff;margin-top:3px}
+  .rp.done{background:#1b2637;border-color:var(--line2);cursor:default}
+  .rp.done .rpt b,.rp.done .rpt i{color:#b9c8e2}
+  .rp.done .rpt span{color:var(--muted)}
+  .rp.done .rpi{background:#2a3a55;color:#f6d68a}
+  .rpbody .big{font-size:22px;font-weight:600;color:#ffd6a5;text-align:center;padding:12px 0 4px}
+  .rpbody .sub{text-align:center;color:var(--muted);font-size:11.5px}
+  .rplist{margin-top:10px;max-height:220px;overflow:auto;border-top:1px solid var(--line2)}
+  .rplist div{display:flex;align-items:center;gap:8px;padding:6px 2px;font-size:12px;border-bottom:1px solid var(--line2)}
+  .rplist div b{flex:1;font-weight:400}
+  .rplist div i{font-style:normal;color:#ffd6a5}
+  .wal{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin:4px 0 10px}
+  .wal b{color:#ffd6a5;font-size:13px}
+  .wal button{font-size:11px;padding:2px 8px}
+
   .plist{display:flex;flex-direction:column;gap:7px;max-height:44vh;overflow:auto;margin-top:4px}
   .pcard{border:1px solid var(--line2);border-radius:9px;padding:9px 10px;cursor:pointer;
          display:flex;gap:9px;align-items:flex-start}
@@ -207,6 +232,10 @@
     body.drawer aside{transform:none}
     .side{position:fixed;right:0;top:44px;bottom:0;z-index:451;width:min(320px,88vw)}
     .bub{max-width:86%}
+    .attach .ib{width:34px;height:40px}
+    .composer{padding:8px 10px 10px;gap:6px}
+    .rp{min-width:0;max-width:100%}
+    .rp .rpt b{white-space:normal}
   }
 </style>
 </head>
@@ -239,6 +268,7 @@
       <div class="attach">
         <button class="ib" id="pickImg" title="发图片">🖼</button>
         <button class="ib" id="pickFile" title="发文件">📎</button>
+        <button class="ib" id="pickRp" title="发红包"><span style="color:#f08a6b">红</span></button>
       </div>
       <input type="file" id="fImg" accept="image/*" multiple hidden>
       <input type="file" id="fFile" multiple hidden>
@@ -305,6 +335,27 @@
   <div class="row"><button class="ghost" data-close="1">取消</button><button id="faceOk" class="primary">进去</button></div>
 </div>
 
+<div class="dlg" id="dlgRp">
+  <h2>发红包</h2>
+  <div class="wal" id="rpWallet">我的钱包 <b>¥0.00</b></div>
+  <label>金额（元，单个红包最多 200 元）<input id="rpAmount" inputmode="decimal" placeholder="比如 20"></label>
+  <label>个数</label>
+  <input id="rpCount" inputmode="numeric" value="5">
+  <label>类型</label>
+  <select id="rpKind">
+    <option value="random">拼手气（金额随机）</option>
+    <option value="equal">均分（每份一样）</option>
+  </select>
+  <label>留言</label>
+  <input id="rpWords" placeholder="恭喜发财，大吉大利" maxlength="40">
+  <div class="row"><button class="ghost" data-close="1">取消</button><button id="rpOk" class="primary">塞钱进红包</button></div>
+</div>
+<div class="dlg" id="dlgRpView">
+  <h2 id="rpTitle">红包</h2>
+  <div class="rpbody" id="rpBody"></div>
+  <div class="row"><button class="ghost" data-close="1">关闭</button><button id="rpClaim" class="primary">拆红包</button></div>
+</div>
+
 <script>
 (() => {
   'use strict';
@@ -320,19 +371,48 @@
   const api = async (path, body, method) => {
     const r = await fetch(path, { method: method || (body ? 'POST' : 'GET'),
                                   headers: hdr(!!body), body: body ? JSON.stringify(body) : undefined });
-    if (!r.ok) throw new Error(path + ' ' + r.status);
-    return r.json();
+    let d = null;
+    try { d = await r.json(); } catch (_) {}
+    if (!r.ok) {
+      // 保住「状态码出现在 message 里」这个老约定（页面里 many 处按 409/403 分支），同时把业务码带出来
+      const err = new Error(path + ' ' + r.status + (d && d.detail ? ' ' + d.detail : ''));
+      err.status = r.status; err.detail = d && d.detail;
+      throw err;
+    }
+    return d;
   };
 
   const stream = $('stream');
   let groupId = Number(localStorage.getItem('wb_group_id') || 0) || null;
   let detail = { group: null, members: [], messages: [] };
   let busy = false;
+  let rpDeep = Number(new URLSearchParams(location.search).get('rp') || 0) || null;
 
   const avatar = (name, hue) =>
     `<div class="ava" style="background:hsl(${hue} 72% 72%)">${esc((name || '?').slice(0, 1))}</div>`;
 
   const fmt = (t) => (t || '').replace('T', ' ').slice(5, 16);
+  const money = (c) => '¥' + (Number(c || 0) / 100).toFixed(2);
+  const myMid = () => { const m = (detail.members || []).find(x => x.kind === 'human'); return m ? m.id : null; };
+
+  // 红包卡片（R58）：状态永远按 media 里最新的那份画，别人抢完不会还停在「去抢」
+  function rpCard(m) {
+    const s = m.media || {};
+    const left = s.remain_count === undefined ? (s.count || 0) : Number(s.remain_count);
+    const taken = Number(s.count || 0) - left;
+    const done = !!s.empty || left <= 0 || !!s.refunded;
+    const own = s.sender_mid != null && String(s.sender_mid) === String(myMid());
+    const tip = s.refunded ? '已过期，剩下的钱已退回'
+      : done ? `已抢完 · ${taken}/${s.count}`
+      : own ? `已领 ${taken}/${s.count}，等别人来抢`
+      : `剩 ${left} 个 · 点击拆开`;
+    const mine = (s.mine_cents != null) ? ` · 你抢到 ${money(s.mine_cents)}` : '';
+    return `<div class="rp${done ? ' done' : ''}" data-rp="${s.rp_id}">
+      <div class="rpi">福</div>
+      <div class="rpt"><b>${esc(s.blessing || '恭喜发财，大吉大利')}</b>
+        <span>${esc(s.sender || '')}的红包 · ${s.kind === 'equal' ? '均分' : '拼手气'} · ${s.count || ''} 个</span>
+        <i>${tip}${mine}</i></div></div>`;
+  }
 
   // 联系人列表：头像 + 名字 + 最后一句 + 时间（微信那种读起来才有信息量）
   function renderGroups(list) {
@@ -432,6 +512,8 @@
       ? `<a class="file" href="${esc(m.media.url)}" download="${esc(m.media.name || '')}">
            <span class="fi">📄</span><span class="fn"><b>${esc(m.media.name || '文件')}</b>
            <i>${(m.media.size / 1024).toFixed(0)} KB</i></span><span>↓</span></a>`
+      : m.kind === 'redpacket' && m.media
+      ? rpCard(m)
       : `<div class="txt">${renderText(m.content)}</div>`;
     // 撤回：本人 2 分钟内、群主/管理员 2 小时内（后端说了算，这里只给入口）
     const rev = me && m.id ? `<span class="rev" data-rev="${m.id}">撤回</span>` : '';
@@ -509,6 +591,9 @@
     document.title = 'AI 工作台 · ' + detail.group.name;
     renderMembers(); paint(); refreshGroups();
     liveSub(id);
+    hydrateRp();
+    if (rpDeep) { const r0 = rpDeep; rpDeep = null; openRp(r0); }   // 深链：?gid=2&rp=3 直接开红包详情
+    if (new URLSearchParams(location.search).get('rpsend')) openRpSend();   // 深链：&rpsend=1 开「发红包」
     $('input').focus();
   }
 
@@ -552,6 +637,11 @@
               detail.members = ev.members; renderMembers();
             } else if (ev.type === 'group_updated' && ev.group_id === groupId) {
               openGroup(groupId);
+            } else if (ev.type === 'redpacket' && ev.group_id === groupId && ev.state) {
+              // 别人抢了：就地更新卡片（还剩几个、谁抢到多少），详情开着也一起刷新
+              const el = (detail.messages || []).find(m => m.media && m.media.rp_id === ev.rp_id);
+              if (el) { el.media = Object.assign({}, el.media, ev.state); paint(); }
+              if (rpCur === ev.rp_id && $('dlgRpView').classList.contains('on')) renderRp(ev.state);
             }
           }
         }
@@ -623,7 +713,10 @@
         const s = String(err.message || '');
         alert(s.includes('409') ? '超过可撤回的时间了' : (s.includes('403') ? '你没权限撤回这条' : '撤回失败：' + s));
       }
+      return;
     }
+    const rp = e.target.closest('[data-rp]');
+    if (rp && rp.dataset.rp) openRp(Number(rp.dataset.rp));
   });
   function handleEvent(ev) {
     if (ev.type === 'start') { liveBubble(ev.member_id, ev.name, ev.hue); return; }
@@ -755,6 +848,114 @@
     for (const it of imgs) {
       const f = it.getAsFile();
       if (f) await uploadAndSend(new File([f], f.name || ('粘贴图片' + Date.now() + '.png'), { type: f.type }));
+    }
+  });
+
+  // ---------- 红包（R58） ----------
+  let rpCur = null;                       // 正在详情里看的那个红包
+  async function openRpSend() {
+    if (!groupId) { alert('先建个群'); return; }
+    $('rpAmount').value = ''; $('rpCount').value = '5';
+    $('rpKind').value = 'random'; $('rpWords').value = '';
+    await paintWallet();
+    openDlg('dlgRp');
+    $('rpAmount').focus();
+  }
+  async function paintWallet() {
+    try {
+      const w = await api(`/api/group/groups/${groupId}/wallet`);
+      $('rpWallet').innerHTML = `我的钱包 <b>${money(w.balance_cents)}</b>` +
+        ['10000', '50000', '100000'].map(c =>
+          `<button class="ghost" data-top="${c}">+${c / 100}</button>`).join('');
+      $('rpWallet').querySelectorAll('[data-top]').forEach(b => b.addEventListener('click', async () => {
+        try {
+          const r = await api(`/api/group/groups/${groupId}/wallet/topup`, { cents: Number(b.dataset.top) });
+          $('rpWallet').querySelector('b').textContent = money(r.balance_cents);
+        } catch (e) { alert('充值失败：' + e.message); }
+      }));
+    } catch (e) {
+      $('rpWallet').innerHTML = `我的钱包 <b>读不出来</b> <span>${esc(e.message)}</span>`;
+    }
+  }
+  function renderRp(s) {
+    const left = Number(s.remain_count || 0);
+    const done = !!s.empty || left <= 0 || !!s.refunded;
+    const got = s.claims || [];
+    const sum = got.reduce((a, c) => a + Number(c.cents || 0), 0);
+    $('rpTitle').textContent = s.refunded ? '红包已过期' : (done ? '红包已抢完' : '红包详情');
+    const mine = (s.mine_cents != null)
+      ? `<div class="big">${money(s.mine_cents)}</div><div class="sub">已存入钱包</div>` : '';
+    $('rpBody').innerHTML = `
+      <div class="sub">${esc(s.sender || '')}的${s.kind === 'equal' ? '均分' : '拼手气'}红包 · 共 ${s.count} 个 · ${money(s.total_cents)}</div>
+      <div class="sub" style="margin-top:3px;color:#ffd6a5">${esc(s.blessing || '')}</div>
+      ${mine}
+      <div class="rplist">${got.length
+        ? got.map(c => `<div><b>${esc(c.name)}</b><i>${money(c.cents)}</i></div>`).join('')
+        : '<div style="color:var(--muted);border:0">还没有人抢</div>'}</div>
+      <div class="sub" style="margin-top:8px">已领 ${got.length}/${s.count} · ${money(sum)} / ${money(s.total_cents)}</div>`;
+    const btn = $('rpClaim');
+    const own = s.sender_mid != null && String(s.sender_mid) === String(myMid());
+    btn.style.display = (done || s.mine_cents != null || own) ? 'none' : 'inline-block';
+    btn.textContent = '拆红包';
+    rpCur = s.rp_id;
+  }
+  async function openRp(rpid) {
+    try {
+      const d = await api(`/api/group/groups/${groupId}/redpackets/${rpid}`);
+      renderRp(d.state);
+      openDlg('dlgRpView');
+    } catch (e) { alert('红包打不开：' + e.message); }
+  }
+  // 页面打开时把历史红包的最新状态拉一遍（不然昨天发的红包永远停在「剩 3 个」）
+  async function hydrateRp() {
+    const ids = [...new Set((detail.messages || []).slice(-40)
+      .filter(m => m.media && m.media.rp_id).map(m => m.media.rp_id))];
+    let changed = false;
+    for (const id of ids) {
+      try {
+        const d = await api(`/api/group/groups/${groupId}/redpackets/${id}`);
+        const el = (detail.messages || []).find(m => m.media && m.media.rp_id === id);
+        if (el) { el.media = Object.assign({}, el.media, d.state); changed = true; }
+      } catch (_) {}
+    }
+    if (changed) paint();
+  }
+  $('pickRp').addEventListener('click', openRpSend);
+  $('rpOk').addEventListener('click', async () => {
+    const yuan = parseFloat(String($('rpAmount').value || '').replace(/[^\d.]/g, ''));
+    const count = parseInt(String($('rpCount').value || '1').replace(/\D/g, ''), 10) || 1;
+    if (!yuan || yuan <= 0) { alert('填个金额'); return; }
+    try {
+      await api(`/api/group/groups/${groupId}/redpackets`, {
+        total_cents: Math.round(yuan * 100), count, kind: $('rpKind').value,
+        blessing: $('rpWords').value.trim(),
+      });
+      closeDlg();
+      detail = await api('/api/group/groups/' + groupId);   // 自己这条也立即出现（不等实时通道）
+      paint(); refreshGroups();
+    } catch (e) {
+      const d = e.detail || '';
+      alert(d === 'balance_low' ? '钱包不够，先充点（弹层里那三个 + 号）'
+        : d === 'amount_too_large' ? '单个红包最多 200 元'
+        : d === 'amount_too_small' ? '每份至少 1 分钱：金额不能少于个数'
+        : d === 'count_out_of_range' ? '个数要在 1–100 之间'
+        : '发不出去：' + e.message);
+    }
+  });
+  $('rpClaim').addEventListener('click', async () => {
+    if (!rpCur) return;
+    try {
+      const r = await api(`/api/group/groups/${groupId}/redpackets/${rpCur}/claim`, {});
+      renderRp(Object.assign({}, r.state, { mine_cents: r.cents }));
+      const el = (detail.messages || []).find(m => m.media && m.media.rp_id === rpCur);
+      if (el) { el.media = Object.assign({}, el.media, r.state); paint(); }
+      refreshGroups();
+    } catch (e) {
+      const d = e.detail || '';
+      alert(d === 'redpacket_empty' ? '手慢了，抢完了'
+        : d === 'redpacket_expired' ? '红包过期了，剩下的钱已退回发起人'
+        : d === 'cannot_grab_own' ? '不能抢自己发的红包'
+        : '抢不到：' + e.message);
     }
   });
 
@@ -897,6 +1098,10 @@
     panel: (on) => { openPanel(on); return document.body.classList.contains('panel'); },
     presets: () => PRESETS.map(p => ({ key: p.key, name: p.name, role: p.role, skills: p.skills })),
     pick: (key) => { pickedPreset = key; renderPresets(); return $('aiName').value; },
+    rp: () => ({ cur: rpCur, dialogs: [...document.querySelectorAll('.dlg.on')].map(d => d.id),
+                 cards: [...document.querySelectorAll('[data-rp]')].map(el => ({
+                   rp_id: Number(el.dataset.rp), text: el.textContent.replace(/\s+/g, ' ').trim() })) }),
+    openRp, openRpSend, wallet: () => api(`/api/group/groups/${groupId}/wallet`),
   };
 
   (async () => {
@@ -913,3 +1118,6 @@
 </script>
 </body>
 </html>
+
+
+

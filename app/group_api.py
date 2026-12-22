@@ -18,7 +18,11 @@ _CODES = {"group_not_found": 404, "member_not_found": 404, "model_not_found": 40
           "name_required": 400, "text_required": 400, "nothing_pending": 409,
           "code_required": 400, "bad_rank": 400, "owner_locked": 409,
           "nothing_to_update": 400, "message_not_found": 404,
-          "revoke_too_late": 409, "not_allowed": 403}
+          "revoke_too_late": 409, "not_allowed": 403,
+          # R58 红包
+          "redpacket_not_found": 404, "amount_required": 400, "amount_too_large": 400,
+          "amount_too_small": 400, "count_out_of_range": 400, "balance_low": 409,
+          "cannot_grab_own": 409, "redpacket_empty": 409, "redpacket_expired": 409}
 
 
 def _err(e: group_chat.GroupError):
@@ -252,5 +256,61 @@ def join_by_code(body: dict):
 def confirm_member(gid: int, mid: int):
     try:
         return group_chat.confirm_member(gid, mid)
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+# ---------------- 红包与钱包（R58） ----------------
+
+@router.post("/groups/{gid}/redpackets")
+def send_redpacket(gid: int, body: dict):
+    """发红包：`total_cents`（分）/ `count` / `kind`(random|equal) / `blessing`。先扣钱包再落消息。"""
+    from app import group_redpacket
+
+    b = body or {}
+    try:
+        return group_redpacket.send(gid, b.get("as_member"), b.get("total_cents", 0),
+                                    b.get("count", 1), b.get("kind", "random"), b.get("blessing", ""))
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.get("/groups/{gid}/redpackets/{rpid}")
+def redpacket(gid: int, rpid: int, as_member: int | None = None):
+    from app import group_redpacket
+
+    try:
+        return {"state": group_redpacket.view(gid, rpid, as_member)}
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.post("/groups/{gid}/redpackets/{rpid}/claim")
+def claim_redpacket(gid: int, rpid: int, body: dict | None = None):
+    from app import group_redpacket
+
+    try:
+        return group_redpacket.claim(gid, rpid, (body or {}).get("as_member"))
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.get("/groups/{gid}/wallet")
+def wallet(gid: int, as_member: int | None = None):
+    from app import group_redpacket
+
+    try:
+        return group_redpacket.wallet(gid, as_member)
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.post("/groups/{gid}/wallet/topup")
+def wallet_topup(gid: int, body: dict):
+    from app import group_redpacket
+
+    b = body or {}
+    try:
+        return group_redpacket.topup(gid, b.get("cents", 0), b.get("as_member"))
     except group_chat.GroupError as e:
         _err(e)

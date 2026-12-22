@@ -233,3 +233,52 @@ IM 里最容易被忽略、一缺就露馅的三件事：发错了要能收、�
 `tests/test_r57_unread.py`(11)：本人窗口内撤回、超时拒绝、群主撤他人、普通成员越权 403、撤回不进上下文、
 未读只算别人/不算撤回、@我 单独计数、已读只进不退、列表带未读与 @、撤回广播、UI 断言。
 截图：`docs/screenshots/r57-revoke-unread.png`（撤回虚线气泡）、`r57-unread-list.png`（橙色 @3 红点）。
+
+## R58：群红包（一笔记得清的账）
+
+微信群里最有辨识度的那件东西。**不是「贴一张卡片」，是一笔账**：发出去先扣钱，抢到才进账，
+过期没抢完的退回去。所以钱全部用「分」存整数——用浮点存钱迟早差一分。
+
+### 数据
+- `chat_members.balance_cents`：每个人的钱包（新成员默认 100 元，演示用）；
+- `group_redpackets`：`total_cents / count / remain_cents / remain_count / kind / blessing / expires_at / refunded_at`；
+- `group_redpacket_claims`：`UNIQUE(rp_id, member_id)`——数据库这一层就挡住「同一个人抢两次」。
+- 红包本身是一条 `kind='redpacket'` 的群消息，`media_json` 里只放 `rp_id`；
+  **其余状态永远回表查**，所以别人抢了之后，所有人的卡片都是最新的（不用在消息里复制账本）。
+
+### 规则
+- 单个红包 ≤ 200 元，个数 1–100，每份至少 1 分；
+- 拼手气用**二倍均值法**（1 分 ~ 剩余均值×2），最后一份拿剩下的；均分把余数分给前几份；
+- 发起人**不能抢自己的**（409 `cannot_grab_own`）；
+- 抢完 409 `redpacket_empty`，重复抢是幂等的（回 `already` + 原金额，不会进两次钱）；
+- 24 小时没抢完：**懒结算**——下次有人打开/抢的时候把剩下的退回发起人（`refunded_at` 置位，幂等），
+  不靠定时任务；
+- 每一次发送/领取都广播一条 `redpacket` 事件（带最新 `state`），页面上的「剩 n 个」实时变。
+
+### 接口
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/group/groups/{gid}/redpackets` | 发红包（先扣钱包，再落一条群消息） |
+| GET | `/api/group/groups/{gid}/redpackets/{rpid}` | 红包详情（顺手结算过期退款） |
+| POST | `/api/group/groups/{gid}/redpackets/{rpid}/claim` | 抢 |
+| GET | `/api/group/groups/{gid}/wallet` | 钱包：余额 / 发出 / 抢到 |
+| POST | `/api/group/groups/{gid}/wallet/topup` | 充值（演示用，没接支付） |
+
+### 页面
+- 输入框左侧第三个按钮 **红** → 「发红包」弹层：钱包余额 + 一键充值、金额、个数、拼手气/均分、留言；
+- 消息气泡是一张实色红包卡：祝福语、谁发的、拼手气或均分、几个；
+  自己的红包显示「已领 n/m，等别人来抢」，别人的显示「剩 n 个 · 点击拆开」，抢完变灰；
+- 点卡片开详情：每人抢到多少、已领几份、自己抢到的金额；能抢的才有「拆红包」按钮；
+- 页面打开时把历史红包的最新状态回填一遍（`hydrateRp`），不然昨天的红包永远停在「剩 3 个」；
+- 深链：`?gid=2&rp=<红包id>` 直接开详情，`&rpsend=1` 直接开「发红包」。
+
+### 测试与截图
+`tests/test_r58_redpacket.py`(12)：扣钱与消息落库、金额/个数上限、余额不足、
+拼手气总量守恒、自己不能抢、重复抢幂等、均分余数、抢空、过期退款、广播、
+充值、未知红包 404、页面元素齐全。
+截图：`docs/screenshots/r58-redpacket.png`（两张红包卡）、`r58-redpacket-send.png`（发红包弹层 + 钱包）、
+`r58-redpacket-detail.png`（详情：小李 ¥5.60，已领 1/3）、`r58-redpacket-mobile.png`（窄屏 500px）。
+
+### 这轮顺手修的 UI bug
+`composer` 的 `textarea` 没有 `min-width:0`，加了第三个按钮后窄屏下把整列撑宽，
+导致「成员」「发送」被挤出屏幕——已修（窄屏另外收窄附件按钮、红包卡允许换行）。
