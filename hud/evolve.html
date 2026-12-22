@@ -73,6 +73,18 @@
     font-size:11px;padding:1px 8px;cursor:pointer}
   button.mini:hover{border-color:#2f6bff;color:#cfe2ff}
   .mono{font-family:"Cascadia Mono",Consolas,monospace;font-size:11px;color:#8ba0bd}
+  select,input{background:#0a1626;color:#dce8f8;border:1px solid var(--line2);border-radius:7px;
+    padding:4px 8px;font-size:11.5px;font-family:inherit}
+  select{max-width:220px}
+  input[type=text],#loraAsk{min-width:150px}
+  .adrow{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #101d2f}
+  .adrow b{font-weight:500;color:#dce8f8;font-family:"Cascadia Mono",Consolas,monospace;font-size:11.5px}
+  .adrow em{font-style:normal;color:var(--muted);font-size:11px}
+  .adrow .sp{flex:1}
+  #loraJump{display:none;color:#8fb8ff;text-decoration:none;font-size:12px;white-space:nowrap;
+    border:1px solid var(--line2);border-radius:999px;padding:3px 9px}
+  #loraBlock{scroll-margin-top:56px}
+  @media (max-width:860px){ #loraJump{display:inline-block} }
 </style>
 </head>
 <body>
@@ -85,6 +97,7 @@
   <span class="badge" id="vecBadge">向量 —</span>
   <span class="badge" id="dsBadge">数据集 —</span>
   <span class="badge" id="gapBadge">缺口 —</span>
+  <a id="loraJump" href="#loraBlock">真 LoRA ↓</a>
   
 </header>
 
@@ -157,7 +170,26 @@
   </section>
 
   <section>
-    <h3>学到的路由</h3>
+    <h3 id="loraBlock">R62 真 LoRA：拿工作台自己的语料训，训完能直接选它当模型</h3>
+    <p class="note" id="loraNote">读状态…</p>
+    <div class="row">
+      <button id="loraBuild" title="从 evolve_samples / ai_messages / group_messages 重新拼 SFT 集">重新构图</button>
+      <select id="loraBase"></select>
+      <label class="mono">步数 <input id="loraSteps" value="24" size="3"></label>
+      <label class="mono">r <input id="loraR" value="8" size="2"></label>
+      <button class="primary" id="loraTrain">开训</button>
+    </div>
+    <div class="bars" id="loraBars" style="display:none">
+      <div class="bar"><i class="evo" id="loraProg" style="width:2%"></i><span id="loraProgTxt">排队…</span><em id="loraProgLoss"></em></div>
+    </div>
+    <div id="loraAdapters" class="note">还没有训出适配器。</div>
+    <div class="row" id="loraSmokeBox" style="display:none;margin-top:8px">
+      <input id="loraAsk" value="把 3 号图纸的孔位公差核一遍">
+      <button id="loraRun">用它答一句</button>
+    </div>
+    <pre id="loraOut" class="mono" style="white-space:pre-wrap;margin:6px 0 0"></pre>
+
+    <h3 style="margin-top:18px">学到的路由</h3>
     <div id="routes" class="note">还没有。先去副驾聊几句，或点「回填历史样本」。</div>
     <h3 style="margin-top:18px">第三路：本机句向量（R29）</h3>
     <p class="note">
@@ -174,12 +206,14 @@
       <b>③ 真正赚的是覆盖度。</b>把 30 条演示路由剔掉后（干净索引）当时反而有 12/20：
       出厂短语库（26 条人工写的口语说法，source=seed）撑住了大部分说法，而演示路由只是在自评时虚高。
     </p>
-    <h3 style="margin-top:18px">为什么是路由而不是微调</h3>    <p class="note">
-      本机只有 llama.cpp 推理运行时（<span class="mono">llama-cpp-python</span>），没有 torch/peft，
-      1.5B 的 LoRA 在这台机器上既训不动也验不准。所以这一轮先把进化的**数据面**做通：
-      每次工具调用都落样本 → 收敛成路由 → 在固定基准上比命中率，涨了多少写进 <span class="mono">evolve_runs</span>。
-      上面的「导出学习集 JSONL」就是将来喂 LoRA 的同一份数据（SFT 三段式），
-      换到有 GPU 的节点上只要接 <span class="mono">peft</span> 训练即可，评测集不用改。
+    <h3 style="margin-top:18px">为什么这一页既有"路由"又有"微调"</h3>
+    <p class="note">
+      R30 那时本机只有 <span class="mono">llama-cpp-python</span>，没有 torch/peft，
+      所以只做了进化的<b>数据面</b>（样本 → 路由 → 基准）。<b>R62 把训练面补上了</b>：
+      同一个 <span class="mono">.venv</span> 里有 torch 2.14(CPU) / transformers / peft，
+      页面顶部的「真 LoRA」面板能直接开训、看 loss、训完把 <span class="mono">lora:名字</span>
+      当普通模型选进工作台——路由和微调不是二选一，前者管"听懂了调哪个工具"，后者管"说话像不像自己人"。
+      两条链共用同一份语料（<span class="mono">evolve_samples</span> + 副驾/群聊记录）。
     </p>
     <h3 style="margin-top:18px">已知边界</h3>
     <p class="note">
@@ -473,6 +507,137 @@
 
   (async () => { await stats(); await routes(); await calib(); await gaps();
                  await triage(); await hints(); })();
+})();
+</script>
+
+<script>
+/* ---------- R62 真 LoRA 面板（独立作用域，不复用上面的 api()，因为这里要 DELETE） ---------- */
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const tk = () => localStorage.getItem('wb_token') || '';
+  async function j(method, path, body) {
+    const h = {};
+    if (body) h['Content-Type'] = 'application/json';
+    if (tk()) h['Authorization'] = 'Bearer ' + tk();
+    const r = await fetch(path, { method, headers: h, body: body ? JSON.stringify(body) : undefined });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : (path + ' ' + r.status));
+    return d;
+  }
+  let timer = null, busy = false;
+
+  function adapterRow(a) {
+    return `<div class="adrow">
+      <b>lora:${a.name}</b>
+      <em>${a.samples} 条 · ${a.steps} 步 · loss ${a.final_loss ?? '—'}${a.exists ? '' : ' · 目录已丢'}</em>
+      <span class="sp"></span>
+      <button class="mini" data-use="${a.name}">设为当前模型</button>
+      <button class="mini" data-smoke="${a.name}">答一句</button>
+      <button class="mini" data-del="${a.name}">删除</button>
+    </div>`;
+  }
+
+  function paint(d) {
+    const st = d.data, tr = d.train;
+    $('loraNote').innerHTML =
+      `真实语料：路由样本 <b>${st.evolve_samples}</b>（成功 ${st.evolve_ok}）· 副驾消息 <b>${st.copilot_messages}</b>` +
+      ` · 群聊 AI 回复 <b>${st.group_ai_messages}</b> → 能凑约 <b>${st.estimate}</b> 条；` +
+      `已构图 <b>${st.dataset.lines}</b> 条${st.dataset.exists ? '' : '（还没有）'}。<br>` +
+      `训练栈：torch ${tr.torch || '缺'} · transformers ${tr.transformers || '缺'} · peft ${tr.peft || '缺'}` +
+      `${tr.hint ? ' · <b>' + tr.hint + '</b>' : ''}。` +
+      `CPU 训练，0.5B / r=8 / 一两百步是这台机器的舒适区。`;
+    const sel = $('loraBase');
+    if (!sel.options.length || sel.dataset.n !== String(tr.bases.length)) {
+      sel.innerHTML = tr.bases.map(b => `<option value="${b.path}">${b.name} · ${b.gb} GB</option>`).join('');
+      sel.dataset.n = String(tr.bases.length);
+    }
+    const ads = d.adapters || [];
+    $('loraAdapters').innerHTML = ads.length
+      ? ads.map(adapterRow).join('')
+      : '还没有训出适配器。上面选基座、点「开训」，跑完这里就会出现 <span class="mono">lora:名字</span>。';
+    $('loraSmokeBox').style.display = ads.length ? 'flex' : 'none';
+    paintJob((d.jobs || [])[0]);
+  }
+
+  function paintJob(j) {
+    if (!j) { $('loraBars').style.display = 'none'; return; }
+    const live = j.status === 'queued' || j.status === 'running';
+    if (!live && j.status === 'failed' && !j.err) { $('loraBars').style.display = 'none'; return; }
+    $('loraBars').style.display = 'grid';
+    const pct = j.steps ? Math.round(j.step / j.steps * 100) : 2;
+    $('loraProg').style.width = Math.max(2, pct) + '%';
+    $('loraProgTxt').textContent = `#${j.id} ${j.status} ${j.step}/${j.steps} · ${pct}%`;
+    $('loraProgLoss').textContent = j.loss != null ? `loss ${j.loss}` : '';
+    if (j.status === 'failed') $('loraOut').textContent = '训练失败：' + (j.err || '未知原因');
+  }
+
+  async function load() {
+    try {
+      const d = await j('GET', '/api/lora/stats');
+      paint(d);
+      const live = (d.jobs || []).some(x => x.status === 'running' || x.status === 'queued');
+      if (live && !timer) timer = setInterval(load, 2500);
+      if (!live && timer) { clearInterval(timer); timer = null; }
+    } catch (e) {
+      $('loraNote').textContent = '读状态失败：' + e.message;
+    }
+  }
+
+  $('loraBuild').onclick = async () => {
+    if (busy) return;
+    busy = true; $('loraBuild').disabled = true;
+    try {
+      const d = await j('POST', '/api/lora/dataset', { limit: 300 });
+      $('loraOut').textContent =
+        `构图完成：${d.total} 条（路由 ${d.by_source.router} / 副驾 ${d.by_source.copilot} / 群聊 ${d.by_source.group}）` +
+        `\n跳到：router ${d.skipped.router} · copilot ${d.skipped.copilot} · group ${d.skipped.group}` +
+        `\n文件：${d.path}\nsha1：${d.sha1}`;
+      await load();
+    } catch (e) { $('loraOut').textContent = '构图失败：' + e.message; }
+    busy = false; $('loraBuild').disabled = false;
+  };
+
+  $('loraTrain').onclick = async () => {
+    if (busy) return;
+    busy = true; $('loraTrain').disabled = true;
+    try {
+      const body = { base_model: $('loraBase').value, steps: Number($('loraSteps').value) || 24,
+                     r: Number($('loraR').value) || 8, lr: 0.0002, limit: 300,
+                     name: 'wb-sft-' + new Date().toISOString().slice(5, 16).replace(/[-:T]/g, '') };
+      const d = await j('POST', '/api/lora/jobs', body);
+      $('loraOut').textContent = `任务 #${d.id} 已排队，${d.steps} 步，CPU 上大概几分钟，页面会自动刷新进度。`;
+      await load();
+    } catch (e) { $('loraOut').textContent = '开训失败：' + e.message; }
+    busy = false; $('loraTrain').disabled = false;
+  };
+
+  document.addEventListener('click', async (ev) => {
+    const t = ev.target;
+    if (t.dataset.use) {
+      try { await j('POST', `/api/lora/adapters/${t.dataset.use}/use`); $('loraOut').textContent = `已切到 lora:${t.dataset.use}，工作台所有 AI 调用都走它。`; }
+      catch (e) { $('loraOut').textContent = '切换失败：' + e.message; }
+    } else if (t.dataset.del) {
+      if (!confirm(`删除 lora:${t.dataset.del}？适配器文件不会删，但会从模型列表里消失。`)) return;
+      try { await j('DELETE', `/api/lora/adapters/${t.dataset.del}`); await load(); }
+      catch (e) { $('loraOut').textContent = '删除失败：' + e.message; }
+    } else if (t.dataset.smoke) {
+      const name = t.dataset.smoke;
+      $('loraOut').textContent = `让 lora:${name} 想一下（CPU 首字 1–3 s）…`;
+      try {
+        const d = await j('POST', `/api/lora/adapters/${name}/smoke`, { text: $('loraAsk').value, max_tokens: 96 });
+        $('loraOut').textContent = `【${d.model}】${d.elapsed_ms} ms\n\n${d.text}`;
+      } catch (e) { $('loraOut').textContent = '推理失败：' + e.message; }
+    }
+  });
+
+  $('loraRun').onclick = () => {
+    const btn = document.querySelector('#loraAdapters [data-smoke]');
+    if (btn) btn.click();
+  };
+
+  window.__lora = { load, paint };
+  load();
 })();
 </script>
 </body>

@@ -264,3 +264,14 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 - `POST /api/group/groups/{gid}/summarize` 立刻压一次（`use_model:false` 走抽取式）
 - `GET /api/group/groups/{gid}/qrcode?base=` 群二维码 SVG + 口令 + 目标链接
 - `POST /api/group/groups/{gid}/upload?kind=voice|video` 语音/视频（60MB 上限，hint 优先、后缀兜底）
+### R62 真 LoRA
+- `GET /api/lora/stats` 语料统计 + 训练栈 + 基座 + 适配器 + 最近任务
+- `POST /api/lora/dataset` 重新构图 SFT 集（limit 8–5000）
+- `GET /api/lora/dataset` 抽样预览
+- `POST /api/lora/jobs` 开训（base_model/steps/lr/r/limit/name）
+- `GET /api/lora/jobs` `GET /api/lora/jobs/{id}` 列表 / 详情（含日志）
+- `POST /api/lora/jobs/{id}/cancel` 取消
+- `GET /api/lora/adapters` 适配器列表
+- `POST /api/lora/adapters/{name}/use` 设为当前模型
+- `POST /api/lora/adapters/{name}/smoke` 真跑一句
+- `DELETE /api/lora/adapters/{name}` 移除

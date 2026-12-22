@@ -61,6 +61,12 @@ def find_models() -> list[dict]:
 
 
 _PREFERRED: str = ""          # R39：页面上手动选过的模型（优先级高于默认的"挑最小"）
+_LORA_PIN: str = ""           # R62：选中的 LoRA 适配器（`lora:<名字>`），优先级最高
+
+
+def _lora_chat(messages: list[dict], max_tokens: int, temperature: float, model: str) -> str:
+    from app import lora_serve
+    return lora_serve.chat(model, messages, max_tokens, temperature)
 
 
 def pick_model() -> dict | None:
@@ -175,17 +181,38 @@ _runner = _Runner()
 
 
 def list_models() -> list[dict]:
-    """给页面用的模型清单：标出哪一个是当前生效的。"""
-    cur = (pick_model() or {}).get("path")
+    """给页面用的模型清单：标出哪一个是当前生效的。R62 起把训好的 LoRA 适配器也列进来。"""
+    cur = (pick_model() or {}).get("path") if not _LORA_PIN else ""
     out = []
     for m in find_models():
         out.append({**m, "current": m["path"] == cur})
+    try:
+        from app import lora_train
+        for a in lora_train.list_adapters():
+            out.append({"path": a["dir"], "name": f"lora:{a['name']}", "gb":
+                        round(sum(f.stat().st_size for f in Path(a["dir"]).glob("*")
+                                  if f.is_file()) / 1024 ** 3, 3) if Path(a["dir"]).exists() else 0,
+                        "vision": False, "lora": True, "base": a["base_model"],
+                        "current": cur == f"lora:{a['name']}"})
+    except Exception as e:                        # 适配器表还没建 / 读不出来都不该影响模型列表
+        logger.debug("lora adapters not listed: %s", e)
     return out
 
 
 def use_model(name: str) -> dict:
     """换模型：只改选择并丢掉已加载实例，下一条消息才会真的重新加载（不阻塞这个请求）。"""
-    global _PREFERRED
+    global _PREFERRED, _LORA_PIN
+    if (name or "").startswith("lora:"):
+        from app import lora_train
+        a = lora_train.get_adapter(name)
+        if not a:
+            raise KeyError("model_not_found")
+        _PREFERRED = ""
+        _LORA_PIN = f"lora:{a['name']}"
+        _runner.llm = None
+        _runner.model = None
+        _runner.error = ""
+        return {"ok": True, "model": _LORA_PIN, "path": a["dir"], "lora": True}
     models = find_models()
     hit = None
     for m in models:
@@ -195,6 +222,7 @@ def use_model(name: str) -> dict:
     if not hit:
         raise KeyError("model_not_found")
     _PREFERRED = hit["name"]
+    _LORA_PIN = ""
     _runner.llm = None
     _runner.model = None
     _runner.error = ""
@@ -274,6 +302,7 @@ def status() -> dict:
         "enabled": _enabled(),
         "runtime": "llama-cpp-python" if _has_runtime() else "missing",
         "model": (m or {}).get("name"),
+        "lora": _LORA_PIN,
         "model_gb": (m or {}).get("gb"),
         "dirs": [d for d in _dirs() if d],
         "loaded": _runner.llm is not None,
@@ -294,6 +323,8 @@ def _has_runtime() -> bool:
 
 def current_model_name() -> str:
     """当前**真正加载着**的权重名（没加载就退回默认选择）。meta 里报的是它，不是「我想用的那个」。"""
+    if _LORA_PIN:
+        return _LORA_PIN
     return (_runner.model or {}).get("name") or (pick_model() or {}).get("name") or ""
 
 
@@ -301,6 +332,15 @@ def chat(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3,
          model: str = "") -> tuple[str, dict]:
     """返回 (文本, 运行信息)。任何异常都由调用方接住并降级，绝不把 500 抛给页面。"""
     t0 = time.time()
+    want = model or _LORA_PIN
+    if (want or "").startswith("lora:"):
+        try:
+            text = _lora_chat(messages, max_tokens, temperature, want)
+            return text, {"ok": True, "model": want, "lora": True,
+                          "elapsed_ms": int((time.time() - t0) * 1000), "error": ""}
+        except Exception as e:
+            return "", {"ok": False, "model": want, "lora": True,
+                        "elapsed_ms": int((time.time() - t0) * 1000), "error": str(e)}
     try:
         text = _runner.chat(messages, max_tokens, temperature, model=model)
         return text, {"ok": True, "model": (_runner.model or {}).get("name"),
@@ -313,11 +353,26 @@ def chat(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3,
 def chat_stream(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3,
                 model: str = ""):
     """流式版本：逐段 yield 文本。异常以 RuntimeError 抛出，由调用方转成一条 `error` 事件。"""
+    want = model or _LORA_PIN
+    if (want or "").startswith("lora:"):
+        from app import lora_serve
+        try:
+            yield from lora_serve.chat_stream(want, messages, max_tokens, temperature)
+        except Exception as e:
+            raise RuntimeError(f"lora_failed:{e}")
+        return
     yield from _runner.chat_stream(messages, max_tokens, temperature, model=model)
 
 
 def model_state(name: str = "") -> dict:
     """某个模型名在这台机器上的真实处境（页面要能说清「选了但没这个权重」）。"""
+    if (name or "").startswith("lora:"):
+        from app import lora_serve, lora_train
+        a = lora_train.get_adapter(name)
+        st = lora_serve.status()
+        return {"name": name, "exists": bool(a), "pinned": True, "lora": True,
+                "loaded": bool(a) and st.get("loaded")
+                and str(st.get("key", "")).endswith(str(a.get("dir", "")))}
     if not name:
         cur = pick_model() or {}
         return {"name": cur.get("name"), "exists": bool(cur), "pinned": False,

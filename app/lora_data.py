@@ -1,0 +1,193 @@
+"""R62：把工作台自己跑出来的真实语料，做成能喂给 LoRA 的 SFT 集。
+
+为什么从这里取而不是网上找数据集
+--------------------------------
+这个工作台要的是「像它自己在干活」：路由到哪个工具、怎么回话、群聊里哪种口吻。
+这些都躺在三张现成的表里：
+
+1. `evolve_samples`  —— 每次工具路由的（用户原话 → 命中工具 + 参数），成功样本直接教「听懂了该调什么」；
+2. `ai_messages`     —— 副驾的历史对话（user/assistant 成对），教「怎么答」；
+3. `group_messages`  —— 群聊里人对 AI 的提问与 AI 的实际回复，教「在群里怎么说话」。
+
+三条规矩
+--------
+- **只用真实发生过的**：不去合成、不补写；没有就少一点，宁可 20 条也不编 200 条。
+- **去重按用户话**：同一句话重复出现只留一条，否则模型会被高频短句带偏。
+- **可复现**：按 id 升序取、固定随机种子、`sha1` 记在文件头旁，重跑同一份数据得到同一份集。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+from app.db import get_conn
+
+DATA_DIR = Path.home() / ".ai-workbench" / "lora"
+ROUTER_SYS = ("你是工作台的路由器。用户说一句话，你只回一个 JSON："
+              '{"tool": "<工具名>", "args": {...}}。不要解释、不要多余文字。')
+COPILOT_SYS = ("你是这台工作台的办公副驾。回答用中文、先给结论再给要点，不寒暄；"
+               "涉及本机文件或算力时只给可执行的下一步。")
+GROUP_SYS = ("你在一个工作群里，是被拉进来的 AI 成员。说话短、先给数、不抢话；"
+             "只回答被点名的那件事。")
+
+MAX_CHARS = 900          # 单条太长会把上下文挤满，训练也慢
+MIN_CHARS = 2
+
+
+def _clean(s: str) -> str:
+    s = (s or "").replace("\r", "")
+    s = re.sub(r"\n{3,}", "\n\n", s)
+    return s.strip()
+
+
+def _ok_len(s: str) -> bool:
+    return MIN_CHARS <= len(s) <= MAX_CHARS
+
+
+def _from_router(limit: int) -> tuple[list[dict], int]:
+    """工具路由样本：成功样本 → 「原话 ⇒ 工具+参数」。失败的当负例教它「不硬调」。"""
+    rows = get_conn().execute(
+        "SELECT text, tool, args_json, ok FROM evolve_samples ORDER BY id").fetchall()
+    out, seen, skipped = [], set(), 0
+    for r in rows:
+        text = _clean(r["text"]) if "text" in r.keys() else ""
+        if not text or not _ok_len(text) or text in seen:
+            skipped += 1
+            continue
+        seen.add(text)
+        if r["ok"] and r["tool"]:
+            try:
+                args = json.loads(r["args_json"] or "{}")
+            except Exception:
+                args = {}
+            answer = json.dumps({"tool": r["tool"], "args": args}, ensure_ascii=False)
+        else:
+            # 之前路由错了的样本：教它「没听清就别乱开工具」，这比让它瞎猜安全
+            answer = json.dumps({"tool": None, "args": {}}, ensure_ascii=False)
+        out.append({"messages": [{"role": "system", "content": ROUTER_SYS},
+                                 {"role": "user", "content": text},
+                                 {"role": "assistant", "content": answer}]})
+        if len(out) >= limit:
+            break
+    return out, skipped
+
+
+def _from_copilot(limit: int) -> tuple[list[dict], int]:
+    """副驾对话：同一会话里紧邻的 user → assistant 组一例，带上更早两轮当上下文。"""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT session_id, role, content, feedback FROM ai_messages ORDER BY id").fetchall()
+    by_session: dict = {}
+    for r in rows:
+        by_session.setdefault(r["session_id"], []).append(r)
+    out, seen, skipped = [], set(), 0
+    for _sid, msgs in by_session.items():
+        hist: list[dict] = []
+        for i, m in enumerate(msgs):
+            role = m["role"]
+            text = _clean(m["content"])
+            if role == "user":
+                hist.append({"role": "user", "content": text})
+                continue
+            if role != "assistant":
+                continue
+            if not text or not _ok_len(text) or (m["feedback"] or "") == "down":
+                skipped += 1
+                hist = []
+                continue
+            prev = hist[-4:] or [{"role": "user", "content": "（无上下文）"}]
+            key = (prev[-1]["content"] if prev else "") + "|" + text[:60]
+            hist = []
+            if key in seen:
+                skipped += 1
+                continue
+            seen.add(key)
+            out.append({"messages": [{"role": "system", "content": COPILOT_SYS}] + prev +
+                                    [{"role": "assistant", "content": text}]})
+            if len(out) >= limit:
+                return out, skipped
+    return out, skipped
+
+
+def _from_group(limit: int) -> tuple[list[dict], int]:
+    """群聊：人对 AI 的提问 + AI 的紧接回复。"""
+    rows = get_conn().execute(
+        "SELECT group_id, role, content FROM group_messages "
+        "WHERE revoked_at IS NULL AND kind = 'text' ORDER BY id").fetchall()
+    out, seen, skipped = [], set(), 0
+    pending: dict = {}
+    for r in rows:
+        text = _clean(r["content"])
+        if r["role"] == "human":
+            if _ok_len(text):
+                pending[r["group_id"]] = text
+            continue
+        ask = pending.pop(r["group_id"], "")
+        if not ask or not _ok_len(text):
+            skipped += 1
+            continue
+        key = ask + "|" + text[:60]
+        if key in seen:
+            skipped += 1
+            continue
+        seen.add(key)
+        out.append({"messages": [{"role": "system", "content": GROUP_SYS},
+                                 {"role": "user", "content": ask},
+                                 {"role": "assistant", "content": text}]})
+        if len(out) >= limit:
+            break
+    return out, skipped
+
+
+def build(limit: int = 300, out_path: str | Path | None = None) -> dict:
+    """拼一份 SFT 集并落盘。返回统计（每条来源各多少、跳过多少、文件摘要）。"""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    per = max(20, limit // 3)
+    router, sk_r = _from_router(per)
+    copilot, sk_c = _from_copilot(per)
+    group, sk_g = _from_group(per)
+    items = (router + copilot + group)[:limit]
+    path = Path(out_path) if out_path else DATA_DIR / "sft.jsonl"
+
+    # 去重（跨来源也可能撞同一句话）
+    uniq, seen = [], set()
+    for it in items:
+        key = hashlib.sha1(json.dumps(it, ensure_ascii=False).encode()).hexdigest()
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append(it)
+
+    h = hashlib.sha1()
+    with path.open("w", encoding="utf-8", newline="\n") as f:
+        for it in uniq:
+            line = json.dumps(it, ensure_ascii=False)
+            h.update(line.encode())
+            f.write(line + "\n")
+
+    return {"path": str(path), "total": len(uniq), "sha1": h.hexdigest()[:12],
+            "by_source": {"router": len(router), "copilot": len(copilot), "group": len(group)},
+            "skipped": {"router": sk_r, "copilot": sk_c, "group": sk_g},
+            "avg_chars": round(sum(len(m["content"]) for it in uniq for m in it["messages"])
+                               / max(1, len(uniq)), 1)}
+
+
+def stats() -> dict:
+    """不落盘也能看「现在手上有多少料」，页面先显示这个再决定要不要点训练。"""
+    conn = get_conn()
+    ev = conn.execute("SELECT COUNT(*) FROM evolve_samples").fetchone()[0]
+    ev_ok = conn.execute("SELECT COUNT(*) FROM evolve_samples WHERE ok = 1").fetchone()[0]
+    msgs = conn.execute("SELECT COUNT(*) FROM ai_messages").fetchone()[0]
+    grp = conn.execute("SELECT COUNT(*) FROM group_messages WHERE role = 'ai'").fetchone()[0]
+    path = DATA_DIR / "sft.jsonl"
+    have = 0
+    if path.exists():
+        with path.open("r", encoding="utf-8") as f:
+            have = sum(1 for _ in f)
+    return {"evolve_samples": ev, "evolve_ok": ev_ok, "copilot_messages": msgs,
+            "group_ai_messages": grp,
+            "dataset": {"path": str(path), "lines": have, "exists": path.exists()},
+            "estimate": min(300, (ev_ok + msgs // 2 + grp))}
