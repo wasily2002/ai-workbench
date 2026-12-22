@@ -2706,6 +2706,19 @@
     const mPerLon = mPerLat * Math.cos(a.lat * Math.PI / 180);
     return { name: a.name, lat: a.lat, lon: a.lon, mPerLat, mPerLon };
   }
+  // 把某个经纬度转到球体正上方（+Y）。相机在高空就是沿 +Y 往下看，
+  // 于是「从太空压向地面」最后落在哪座城，和地表场景的锚点是同一个点。
+  const _UP_Y = new THREE.Vector3(0, 1, 0);
+  function anchorQuat(geo) {
+    const lat = (geo && geo.lat != null) ? geo.lat : 23.1115;
+    const lon = (geo && geo.lon != null) ? geo.lon : 114.4152;
+    // 球面 UV → 位置：x = -cos(2πu)sin(πv), y = cos(πv), z = sin(2πu)sin(πv)
+    const u = (lon + 180) / 360, v = (90 - lat) / 180;
+    const phi = v * Math.PI, th = u * Math.PI * 2;
+    const d = new THREE.Vector3(-Math.cos(th) * Math.sin(phi), Math.cos(phi), Math.sin(th) * Math.sin(phi)).normalize();
+    return new THREE.Quaternion().setFromUnitVectors(d, _UP_Y);
+  }
+
   function geoToLocal(lat, lon) {
     const g = surface.geo;
     if (!g) return null;
@@ -4277,15 +4290,26 @@
     const gMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.02 });
     if (tex.map) { gMat.map = tex.map; gMat.bumpMap = tex.bump; gMat.bumpScale = 0.35; }
     const globe = new THREE.Mesh(new THREE.SphereGeometry(R, 96, 64), gMat);
+    // 与轨道上那颗球用同一套真图：否则「远处的真地球 → 一进去变回程序化蓝绿球」
+    const globeJob = { mat: gMat, cloudMat: null, kind, seed: t.chainSeed || t.name || 'surface', worldId: (t.data && t.data.world_id) || t.id };
+    if (kind === 'earth') {
+      globe.quaternion.copy(anchorQuat(surface.geo));   // 锚点转到球体正上方
+      if (!applyEarthTextures(globeJob)) earthRefs.push(globeJob);   // 贴图还没到就等它到
+    }
     globeGroup.add(globe);
     const atmo = atmosphereMesh(R * 0.9588, look.horizon);   // 外扩 1.045 后 ≈ 地表上方 0.2%
     atmo.visible = false;   // 只有远离地表时才显示大气壳（近处会糊成大团光）
     globeGroup.add(atmo);
     let gClouds = null;
-    if (tex.cloudTex) {
+    if (tex.cloudTex || kind === 'earth') {
       gClouds = new THREE.Mesh(new THREE.SphereGeometry(R * 1.004, 64, 40),
-        new THREE.MeshStandardMaterial({ map: tex.cloudTex, transparent: true, opacity: 0.34,
+        new THREE.MeshStandardMaterial({ map: tex.cloudTex || null, transparent: true, opacity: 0.34,
                                          depthWrite: false, roughness: 1 }));
+      if (kind === 'earth') {
+        gClouds.quaternion.copy(globe.quaternion);
+        globeJob.cloudMat = gClouds.material;
+        applyEarthTextures(globeJob);
+      }
       globeGroup.add(gClouds);
     }
     // 星空背景（高空段可见）
@@ -4296,7 +4320,9 @@
       sp.push(Math.sin(v) * Math.cos(u) * rr, Math.cos(v) * rr, Math.sin(v) * Math.sin(u) * rr);
     }
     starGeo.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
-    globeGroup.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 2400, sizeAttenuation: true })));
+    const globeStars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 2400, sizeAttenuation: true }));
+    globeGroup.add(globeStars);
+    surface.globeStars = globeStars;
     scene2.add(globeGroup);
     surface.globe = globeGroup; surface.globeAtmo = atmo; surface.globeClouds = gClouds;
 
@@ -4466,6 +4492,21 @@
     }
   }
 
+  // 轨道上这颗球此刻看起来多大？落地第一帧就按同样大小出场，再连续压下去。
+  // 角半径 α = asin(r_orbit / d)，则需要的轨道高度 h = R / sin(α) - R。
+  function approachStartAlt(t, R) {
+    const fallback = Math.max(160000, R * 0.28);
+    try {
+      const c = t && t.group ? t.group.position : null;
+      if (!c || !camera) return fallback;
+      const rOrbit = Math.max(1, t.r || 1);
+      const d = camera.position.distanceTo(c);
+      const ang = Math.asin(clamp(rOrbit / Math.max(d, rOrbit * 1.02), 0.004, 0.92));
+      const alt = R / Math.sin(ang) - R;
+      return clamp(alt, Math.max(160000, R * 0.3), R * 26);
+    } catch (_) { return fallback; }
+  }
+
   function enterSurface(t) {
     if (!t || t.kind !== 'world') { toast('先锁定一颗星体'); return; }
     if (t.planetKind === 'gas') { toast('气态巨行星无法着陆，仅可轨道观测'); return; }
@@ -4480,8 +4521,14 @@
     surface.mode = 'descent';
     surface.t = 0;
     surface.t0 = performance.now();
-    surface.alt = Math.max(160000, surface.R * 0.28);
-    surface.yaw = 0; surface.pitch = -1.25;
+    // 由远及近：起始高度按轨道上这颗球的角直径反推，切场景时大小不变；
+    // 距离越远，下潜时间越长（对数增长），近地那几十公里仍然是原来那几秒的节奏。
+    const startAlt = approachStartAlt(t, surface.R);
+    surface.startAlt = startAlt;
+    surface.descendSec = clamp(8.5 + Math.log10(1 + startAlt / 200000) * 2.2, 8.5, 14);
+    surface.pitch0 = startAlt > surface.R * 0.6 ? -1.5 : -1.25;
+    surface.alt = startAlt;
+    surface.yaw = 0; surface.pitch = surface.pitch0;
     surface.px = 0; surface.pz = 0; surface.py = surface.cityY + surface.eye; surface.vy = 0;
     surface.grounded = true;
     surfRnd = seed || 1;
@@ -4575,6 +4622,9 @@
   function syncDriveBtn() {
     const b = $('actDrive');
     if (!b) return;
+    // 还在下潜时整排动作按钮都不该出现（按 F 上车在高空没有意义）
+    const row = b.parentElement;
+    if (row) row.style.display = (surface.mode === 'ground') ? '' : 'none';
     if (surface.driving) {
       b.textContent = '下车（F）';
       b.classList.add('driving');
@@ -4675,8 +4725,11 @@
       c.position.set(0, surface.alt, 0);
       c.rotation.set(surface.pitch, surface.yaw, 0, 'YXZ');
       c.fov = 58;
-      c.near = 5;
-      c.far = Math.max(8e6, surface.R * 4);
+      // 高空段要从几万公里一路压到地面：near 必须跟着高度放大，
+      // 否则近=5 m、远=5e7 m 的比值会让深度缓冲精度崩溃，地形全面 z-fighting。
+      c.near = surface.alt > 2e6 ? Math.max(5, surface.alt * 0.5)
+             : (surface.alt > 200000 ? Math.max(5, surface.alt * 0.02) : 5);
+      c.far = Math.max(8e6, surface.R * 4, surface.alt * 3);
     }
     c.updateProjectionMatrix();
     // 阴影相机跟着人走：否则阴影只覆盖原点 ±260 m，路口会出现一条硬边界黑带
@@ -4696,7 +4749,16 @@
       }
     }
     if (surface.detail) surface.detail.visible = surface.alt < 6000;
+    // 远景星空固定半径 3.2e6：站到 3000 万米高空时它就跑到相机后面去了，
+    // 所以按相机 far 等比缩放，星星始终在「无穷远」那一层。
+    if (surface.globeStars) {
+      const st = clamp((c.far * 0.8) / 3.2e6, 0.4, 40);
+      surface.globeStars.scale.setScalar(st);
+      if (surface.globeStars.material) surface.globeStars.material.size = 2400 * st;
+    }
     if (surface.sky) {
+      // 出了大气层就不要穹顶了：太空里没有「天」，只有星星
+      surface.sky.visible = !(surface.alt != null && surface.alt > 150000);
       // 天空穹顶跟随相机，并按 far 收缩：否则地面段 far=40000 会把 400km 的穹顶裁掉，天空变黑
       surface.sky.position.copy(c.position);
       // 天空穹顶跟随相机，并按 far 缩放：地面段 far 只有 40000，必须收缩到 far 以内，
@@ -4810,20 +4872,31 @@
       const DUR = surface.descendSec || 8.5;
       // 用真实时钟推进下潜，帧率低也不会拖成慢动作
       const k = clamp((performance.now() - (surface.t0 || 0)) / (DUR * 1000), 0, 1);
-      const from = Math.max(45000, surface.R * 0.02), to = 6;
+      const from = Math.max(45000, surface.startAlt || 0, surface.R * 0.02), to = 6;
+      // 高度按几何级数走（对数均匀）：远段一口气掠过，绝大部分时间留在最后几公里。
+      // 线性/幂次插值会让 10–20 km 这一档占掉一半时长，而那一档既没有卫星图细节、
+      // 又还没有街道，最容易看成「一锅绿粥」。
       surface.alt = (surface.frozenAlt != null) ? surface.frozenAlt
-        : from * Math.pow(to / from, Math.pow(k, 0.82));
+        : from * Math.pow(to / from, Math.pow(k, 0.55));
       // 冻结高度时保留手动视角（调试/验收用），否则按时间线压平
-      if (surface.frozenAlt == null) surface.pitch = lerp(-1.25, -0.05, clamp(k * 1.35, 0, 1));
+      // 俯角按高度走：从太空一路「看下去」，到 800 m 左右才抬头变成平视。
+      // 之前是按时间线性抬头，于是 20 km 时已经快平视，横向几十公里的雾把画面糊成一片绿。
+      if (surface.frozenAlt == null) {
+        const a = surface.alt;
+        const lev = clamp(1 - Math.log10(Math.max(1, a / 800)) / Math.log10(Math.max(2, from / 800)), 0, 1);
+        surface.pitch = lerp(surface.pitch0 != null ? surface.pitch0 : -1.25, -0.06, Math.pow(lev, 1.7));
+      }
       // 逐级交棒：200 km 起真几何地表接手，球体贴图只在更高处出场（轨道 → 200 km）
-      const localOn = surface.alt < 200000;
-      if (surface.globe) surface.globe.visible = surface.alt > 200000;
-      if (surface.globeAtmo) surface.globeAtmo.visible = surface.alt > 250000;
+      const localOn = surface.alt < 320000;
+      if (surface.globe) surface.globe.visible = surface.alt > 320000;   // 与地形交棒同一个高度，避免两层同时出现
+      if (surface.globeAtmo) surface.globeAtmo.visible = surface.alt > 400000;
       if (surface.local) surface.local.visible = localOn;
       if (surface.scene) {
         // 雾随高度走：贴地是档位基准密度，越高越稀（45 km 约为贴地的 1/20），
         // 这样高空能看清整颗球，同时三级地形边缘在远距离一定被雾吃掉
-        const dens = surface.tier.fog / (1 + surface.alt / 2400);
+        // 高空段（>150 km）必须关雾：FogExp2 在 2.4e6 m 处会把整颗球和星空糊成一片灰，
+        // 天空穹顶也要一起撤掉，否则「太空」是个蓝灰底而不是黑的
+        const dens = surface.alt > 150000 ? 0 : surface.tier.fog / (1 + surface.alt / 900);
         surface.scene.fog.density = dens;
       }
       if (surface.globeClouds) surface.globeClouds.rotation.y += dt * 0.02;
@@ -4833,9 +4906,13 @@
       if (veil) {
         const a = surface.alt;
         let o = 0;
-        if (a <= 8000 && a > 1200) o = ((8000 - a) / 6800) * 0.42;
-        else if (a <= 1200 && a > 300) o = 0.42 * (a - 300) / 900;
+        // 320 km 以下是「云层穿越」：球体贴图交棒给地形的那一瞬间用云遮住，
+        // 到 6 km 云散开，落地前视线干净。
+        if (a <= 320000 && a > 60000) o = 0.55;
+        else if (a <= 60000 && a > 8000) o = 0.55 - (60000 - a) / 52000 * 0.30;
+        else if (a <= 8000 && a > 1500) o = 0.25 * (a - 1500) / 6500;
         else o = 0;
+        if (a > 320000) o = 0;
         veil.style.opacity = clamp(o, 0, 1).toFixed(3);
         veil.style.backgroundPosition = `${((performance.now() * 0.02) % 100).toFixed(1)}% ${((performance.now() * 0.007) % 100).toFixed(1)}%`;
       }
@@ -4850,8 +4927,10 @@
         if (surface.local) surface.local.visible = true;
         if (surface.scene) surface.scene.fog.density = tier.fog;
         const veil0 = $('surfVeil'); if (veil0) veil0.style.opacity = '0';
+        syncDriveBtn();
         addEvent('落地', `已抵达 ${surface.planet.name} 地表`);
       }
+      syncDriveBtn();          // 下潜时把地面动作按钮藏起来，落地自动出现
       applySurfaceCamera();
       return;
     }

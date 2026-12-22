@@ -122,3 +122,4 @@ Agent 侧能力已经具备（读写/编辑/搜索本机任意授权路径）。
 | R46 | 负样本分档 + 扫描件继续读 | R45、R40 | **已完成**（`docs/EVOLVE.md` §17：人工踩 1.0 / 动作失败 0.55 分档；人工踩再叠一层句向量余弦，预算 40 条、阈值 0.86（1.5B 当向量用，0.62 会误伤无关短句）、查询向量按句缓存；`docs/AI_COPILOT.md`：`doc_read.extract(ocr_from, ocr_pages)` 返回 `next_page`，`doc.resume` 技能 + 「继续读」规划，副驾页 `?session=` 深链。测试 +6（`tests/test_r46_paging.py`），全量 **397 passed**） |
 | R47 | 上车入口可见化：地表 HUD 四个可点动作 + `?drive=1` 直接上车 + 驾驶舱首屏入口卡 | `hud/universe3d.html`、`hud/index.html` | `tests/test_r47_drive_entry.py`(5) |
 | R48 | 星球外观换成真实卫星影像（漫反射+法线+云层+夜景），远景链上快照同源 | `hud/universe3d.html`、`hud/tex/*` | `tests/test_r48_earth_textures.py`(3) |
+| R49 | 由远及近看地球：起始高度按角直径反推、几何级数下降、球体同源真图+锚点对齐、太空无雾无穹顶 | `hud/universe3d.html` | `tests/test_r49_zoom_to_surface.py`(5) |
