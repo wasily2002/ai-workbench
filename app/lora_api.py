@@ -120,6 +120,63 @@ def post_use(name: str):
         raise HTTPException(404, "adapter_not_found")
 
 
+class EvalBody(BaseModel):
+    limit: int = 0          # 0 = 整个留出集；调小只用于冒烟
+    offset: int = 0         # 分片起点（这台机器上一条请求跑太久会被宿主杀掉）
+
+
+@router.get("/eval/holdout")
+def get_holdout():
+    """留出集现状：多少条、冻没冻结、按来源怎么分。"""
+    from app import lora_eval
+    info = lora_eval.ensure_holdout()
+    rows = lora_eval.load_holdout()
+    by = {}
+    for r in rows:
+        by[r["kind"]] = by.get(r["kind"], 0) + 1
+    return {"holdout": info, "by_kind": by,
+            "preview": [{k: r[k] for k in ("id", "kind", "gold_tool")} for r in rows[:8]]}
+
+
+@router.post("/adapters/{name}/eval")
+def post_eval(name: str, b: EvalBody):
+    """R63：跑固定留出集。这是唯一能拿来比「训前 vs 训后」的数。"""
+    import json
+    import time
+
+    from app import lora_eval
+    from app.db import get_conn
+
+    a = lora_train.get_adapter(name)
+    if not a:
+        raise HTTPException(404, "adapter_not_found")
+    t0 = time.time()
+    try:
+        r = lora_eval.run(a["name"], limit=b.limit, offset=max(0, b.offset))
+    except Exception as e:
+        raise HTTPException(503, f"评测失败：{e}")
+    secs = round(time.time() - t0, 1)
+    with get_conn() as conn:
+        conn.execute("INSERT INTO lora_evals(adapter, holdout_file, total, passed, score, "
+                     "tool_acc, reply_hit, seconds, detail_json) VALUES (?,?,?,?,?,?,?,?,?)",
+                     (a["name"], str(lora_eval.holdout_path()), r["total"], r["passed"], r["score"],
+                      r["tool_acc"], r["reply_hit"], secs,
+                      json.dumps(r["items"], ensure_ascii=False)))
+        conn.commit()
+    return {**r, "seconds": secs}
+
+
+@router.get("/adapters/{name}/evals")
+def get_evals(name: str, limit: int = 10):
+    from app.db import get_conn
+    with get_conn() as conn:
+        rows = [dict(x) for x in conn.execute(
+            "SELECT id, adapter, total, passed, score, tool_acc, reply_hit, seconds, created_at "
+            "FROM lora_evals WHERE adapter=? ORDER BY id DESC LIMIT ?",
+            (name.replace("lora:", ""), limit)).fetchall()]
+    return {"evals": rows}
+
+
 @router.post("/adapters/{name}/smoke")
 def post_smoke(name: str, b: SmokeBody):
     """真跑一句，把输出和耗时一起回给页面——这是「它到底学没学到」的唯一证据。"""

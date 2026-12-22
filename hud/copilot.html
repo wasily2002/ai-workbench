@@ -127,6 +127,36 @@
   .li i{display:block;font-style:normal;color:var(--muted);font-size:11.5px;margin-top:2px}
   .li em{float:right;font-style:normal;font-size:11px;color:#93c5fd}
 
+  /* R63 来源芯片：每条有真来源的回答底下挂一排，点开就是原文 */
+  .refs{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .refs .rl{font-size:11px;color:var(--muted);margin-right:2px;line-height:22px}
+  .ref{display:inline-flex;align-items:center;gap:5px;max-width:280px;font-size:11.5px;
+       padding:2px 8px;border-radius:999px;border:1px solid var(--line2);
+       background:rgba(30,64,175,.12);color:#bfdbfe;cursor:pointer}
+  .ref:hover{border-color:var(--accent);color:#e0f2fe}
+  .ref span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ref i{font-style:normal;color:var(--muted)}
+  /* 原文抽屉：不加阴影不加渐变，靠描边分层 */
+  #chunkPop{position:fixed;inset:0;z-index:210;display:none;background:rgba(2,5,12,.62)}
+  #chunkPop.on{display:block}
+  #chunkPop .box2{position:absolute;left:50%;top:8vh;transform:translateX(-50%);width:min(760px,calc(100vw - 28px));
+        max-height:78vh;overflow:auto;border:1px solid var(--line);border-radius:12px;background:#060c18;padding:14px 16px}
+  #chunkPop .hd{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
+  #chunkPop .hd b{font-size:13.5px;color:#e0f2fe;font-weight:600}
+  #chunkPop .hd span{font-size:11.5px;color:var(--muted);display:block;margin-top:3px}
+  #chunkPop .hd .x{margin-left:auto;cursor:pointer;color:var(--muted);font-size:15px;line-height:1}
+  #chunkPop pre{margin:0;white-space:pre-wrap;font:12.5px/1.75 ui-monospace,SFMono-Regular,Consolas,monospace;color:#cfe0f7}
+  /* R63 上下文用量条：3px 细线，超过 80% 才变色，平时不抢眼 */
+  .usage{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:10.5px;color:#5f7794}
+  .ubar{flex:1;height:3px;border-radius:2px;background:rgba(120,150,190,.18);overflow:hidden}
+  .ubar>i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+  .usage.warn .ubar>i{background:#fbbf24}
+  .usage.bad .ubar>i{background:#f87171}
+  .usage.bad b{color:#fecaca}
+  .usage b{font-weight:400;font-variant-numeric:tabular-nums;color:#7f97b4}
+  .usage .nb{display:none;cursor:pointer;color:#8fb8ff;border-bottom:1px dashed rgba(143,184,255,.5)}
+  .usage.bad .nb{display:inline}
+
   /* 空态 */
   .hero{padding:36px 0 10px}
   .hero h2{margin:0 0 6px;font-size:20px;font-weight:600;color:#f1f7ff}
@@ -216,6 +246,7 @@
   <span class="badge" id="modelBadge">模型 · 探测中</span>
   <span class="badge" id="skillBadge">技能 · —</span>
   <div class="sp"></div>
+  <button id="exportBtn" class="ghost" style="padding:4px 10px;font-size:12px" title="把这条会话导成 Markdown">导出</button>
   <div class="mpop" id="mpop"><div class="h">本机权重（切换后下一条消息生效，首次加载需要几十秒）</div>
     <div id="mlist"></div></div>
 </header>
@@ -237,6 +268,8 @@
     <div class="composer"><div class="box">
       <div class="chips" id="chips"></div>
       <div class="files" id="files"></div>
+      <div class="usage" id="usage"><div class="ubar"><i id="ubarFill"></i></div>
+        <b id="usageTxt">上下文 —</b><span class="nb" id="usageNew">新开会话</span></div>
       <div class="inputrow">
         <textarea id="input" rows="1" placeholder="问点什么，或直接让我去做：读一下 README.md / 工作台里有什么 / 定位 22.5431 114.0579"></textarea>
         <div class="actions">
@@ -396,6 +429,65 @@
   const bindTools = (root) => root.querySelectorAll('.tool .th').forEach(h =>
     h.addEventListener('click', () => h.parentElement.classList.toggle('open')));
 
+  /* ---------- R63 来源芯片 ----------
+     原则：只有后端真的带回了坐标（知识库 file/version/chunk，或本机路径）才出芯片。
+     芯片点开必须是「原文」，不是二手的摘要——否则它就是在给结论贴装饰。 */
+  const refsHtml = (refs) => {
+    if (!refs || !refs.length) return '';
+    const one = (r) => {
+      if (r.kind === 'kb') {
+        const t = r.title || '知识库';
+        return `<div class="ref" data-ref="kb" data-fid="${esc(r.file_id)}" data-vid="${esc(r.version_id)}"
+          data-chunk="${esc(r.chunk)}" title="${esc((r.heading ? r.heading + ' · ' : '') + t)}">
+          <i>§</i><span>${esc(t)}${r.heading ? ' · ' + esc(String(r.heading).split('>').pop().trim()) : ''}</span>
+          <i>第${esc(r.chunk)}块</i></div>`;
+      }
+      if (r.kind === 'path') {
+        const base = String(r.path || '').split(/[\\/]/).pop();
+        return `<div class="ref" data-ref="path" data-path="${esc(r.path)}" title="${esc(r.path)}">
+          <i>▤</i><span>${esc(base)}</span></div>`;
+      }
+      return '';
+    };
+    return `<div class="refs"><span class="rl">来源</span>${refs.map(one).join('')}</div>`;
+  };
+  const bindRefs = (root) => root.querySelectorAll('.ref').forEach(el =>
+    el.addEventListener('click', () => {
+      if (el.dataset.ref === 'path') {
+        location.href = '/hud/files.html?path=' + encodeURIComponent(el.dataset.path);
+        return;
+      }
+      openChunk(el.dataset.fid, el.dataset.vid, el.dataset.chunk);
+    }));
+
+  async function openChunk(fid, vid, chunk) {
+    let pop = $('chunkPop');
+    if (!pop) {
+      pop = document.createElement('div');
+      pop.id = 'chunkPop';
+      pop.innerHTML = '<div class="box2"><div class="hd"><div><b id="cpTitle">原文</b><span id="cpSub"></span></div>' +
+        '<div class="x" id="cpX">✕</div></div><pre id="cpBody">读取中…</pre></div>';
+      document.body.appendChild(pop);
+      pop.addEventListener('click', (e) => { if (e.target.id === 'chunkPop' || e.target.id === 'cpX') pop.classList.remove('on'); });
+    }
+    pop.classList.add('on');
+    $('cpTitle').textContent = '原文第 ' + chunk + ' 块';
+    $('cpSub').textContent = '';
+    $('cpBody').textContent = '读取中…';
+    try {
+      const d = await api(`/api/files/${fid}/versions/${vid}/chunk?chunk=${encodeURIComponent(chunk)}`);
+      $('cpTitle').textContent = (d.title || '原文') + ' · 第 ' + (d.chunk_index ?? chunk) + ' 块';
+      const bits = [];
+      if (d.heading_path) bits.push(d.heading_path);
+      if (d.start_offset != null) bits.push(`字符 ${d.start_offset}–${d.end_offset}`);
+      bits.push(`文件 #${fid}`);
+      $('cpSub').textContent = bits.join(' · ');
+      $('cpBody').textContent = d.chunk_text || '（这一块是空的）';
+    } catch (e) {
+      $('cpBody').textContent = '取不到原文：' + e.message;
+    }
+  }
+
   // 用户气泡：正文 + 附件芯片（附件清单不进正文，免得一屏都是路径）
   function userHtml(content) {
     const str = String(content || '');
@@ -415,7 +507,7 @@
     if (mid) el.dataset.mid = String(mid);
     const tools = (meta && meta.tools) || [];
     const body = role === 'user' ? userHtml(content)
-      : `<div class="md">${md(content)}</div>${tools.map(toolHtml).join('')}`;
+      : `<div class="md">${md(content)}</div>${tools.map(toolHtml).join('')}${refsHtml(meta && meta.refs)}`;
     const m = meta || {};
     const metaTxt = role === 'assistant' && (m.elapsed_ms != null)
       ? `<div class="meta">${m.model ? esc(m.model) + ' · ' : ''}${m.elapsed_ms ?? 0} ms${m.degraded
@@ -430,6 +522,7 @@
       <div class="bubble">${body}${metaTxt}
         <div class="acts">${acts}</div></div>`;
     bindTools(el);
+    bindRefs(el);
     // 最后一张工具卡默认展开：结构化结果（kv/list）要让人一眼看到，而不是藏在折叠里
     const toolsEls = el.querySelectorAll('.tool');
     if (toolsEls.length) toolsEls[toolsEls.length - 1].classList.add('open');
@@ -527,6 +620,7 @@
     const users = (d.messages || []).filter(m => m.role === 'user');
     lastUserText = users.length ? users[users.length - 1].content : '';
     markLast(); toBottom(true);
+    paintUsage(d.usage);
     await refreshSessions();
   }
   async function newSession() {
@@ -536,6 +630,7 @@
     paintModelBadge();
     localStorage.setItem(SID_KEY, String(s.id));
     showEmpty();
+    paintUsage({ messages: 0, chars: 0, est_tokens: 0, ctx_limit: 2048, pct: 0, level: 'ok' });
     await refreshSessions();
     $('input').focus();
   }
@@ -585,6 +680,25 @@
     loadRuntime().catch(() => {});
   }
 
+  /* R63 导出：走 fetch + blob，才能带上 Authorization 头与后端给的中文文件名 */
+  async function exportSession() {
+    if (!sessionId) return toast('先有一条对话再导出');
+    try {
+      const r = await fetch(`/api/ai/sessions/${sessionId}/export?fmt=md`, { headers: hdr(false) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const blob = await r.blob();
+      const cd = r.headers.get('Content-Disposition') || '';
+      const m = /filename\*=UTF-8''([^;]+)/.exec(cd);
+      const name = m ? decodeURIComponent(m[1]) : `session-${sessionId}.md`;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast('已导出 ' + name);
+    } catch (e) { toast('导出失败：' + e.message); }
+  }
+
   async function streamTurn(body, opt) {
     const wrap = $('wrap') || stream;
     const el = document.createElement('div');
@@ -592,6 +706,7 @@
     el.innerHTML = `<div class="ava">AI</div><div class="bubble">
       <div class="md"><p class="ph" style="color:var(--muted)">正在规划…</p></div>
       <div class="tools"></div>
+      <div class="refs"></div>
       <div class="meta"></div>
       <div class="acts"><b data-act="copy">复制</b>
         <b data-act="up" title="答得好">👍</b><b data-act="down" class="down" title="答得不好">👎</b>
@@ -672,6 +787,13 @@
               toolsEl.innerHTML = m.tools.map(toolHtml).join('');
               bindTools(toolsEl);
             }
+            // R63：来源芯片只在 done 时落，题面里流出来的增量文本不挂引用（避免半句配来源）
+            const refsEl = el.querySelector('.refs');
+            if (refsEl) {
+              refsEl.outerHTML = refsHtml(m.refs) || '<div class="refs"></div>';
+              bindRefs(el);
+            }
+            refreshUsage().catch(() => {});
           } else if (ev.type === 'error') {
             metaEl.textContent = '中断：' + ev.error;
           }
@@ -695,6 +817,28 @@
       toBottom();
       $('input').focus();
     }
+  }
+
+  /* ---------- R63 上下文用量 ----------
+     一根 3px 的线 + 一行小字。它的作用不是装饰，是在「快装不下了」之前提醒一次，
+     所以 80% 以上才变色，95% 才给「新开会话」。 */
+  const fmtK = (n) => (n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n ?? 0));
+  function paintUsage(u) {
+    const bar = $('usage'), fill = $('ubarFill'), txt = $('usageTxt');
+    if (!bar) return;
+    if (!u || !u.ctx_limit) {
+      bar.className = 'usage'; fill.style.width = '0';
+      txt.textContent = '上下文 —';
+      return;
+    }
+    const pct = Math.max(0, Math.min(1, u.pct || 0));
+    bar.className = 'usage ' + (u.level || 'ok');
+    fill.style.width = (pct * 100).toFixed(1) + '%';
+    txt.textContent = `上下文 ${fmtK(u.est_tokens)} / ${fmtK(u.ctx_limit)} · ${u.messages} 条 · ${Math.round(pct * 100)}%`;
+  }
+  async function refreshUsage() {
+    if (!sessionId) return paintUsage(null);
+    try { paintUsage(await api(`/api/ai/sessions/${sessionId}/usage`)); } catch (_) { /* 引擎离线时别吵 */ }
   }
 
   /* ---------- 运行时 / 技能 ---------- */
@@ -817,6 +961,8 @@
   $('send').addEventListener('click', () => send());
   $('stop').addEventListener('click', () => { if (abortCtl) abortCtl.abort(); });
   $('newChat').addEventListener('click', newSession);
+  $('exportBtn').addEventListener('click', exportSession);
+  $('usageNew').addEventListener('click', newSession);
   $('modelBadge').addEventListener('click', openModelPicker);
   document.addEventListener('click', (e) => {
     const pop = $('mpop');
@@ -907,6 +1053,7 @@
   // 调试钩子：无头截图与自检用，不用猜选择器
   window.__ai = {
     md, send, newSession, openSession, attach: uploadFiles, files: () => pending.slice(),
+    exportSession, refreshUsage, openChunk, paintUsage,
     state: () => ({ sessionId, busy: document.body.classList.contains('busy'),
       msgs: stream.querySelectorAll('.msg').length, lastUserText,
       sessionModel, runtimeModel, badge: $('modelBadge').textContent })

@@ -532,6 +532,7 @@
       <b>lora:${a.name}</b>
       <em>${a.samples} 条 · ${a.steps} 步 · loss ${a.final_loss ?? '—'}${a.exists ? '' : ' · 目录已丢'}</em>
       <span class="sp"></span>
+      <button class="mini" data-eval="${a.name}" title="在固定留出集上逐条真推理（CPU 上较慢）">评测</button>
       <button class="mini" data-use="${a.name}">设为当前模型</button>
       <button class="mini" data-smoke="${a.name}">答一句</button>
       <button class="mini" data-del="${a.name}">删除</button>
@@ -621,6 +622,50 @@
       if (!confirm(`删除 lora:${t.dataset.del}？适配器文件不会删，但会从模型列表里消失。`)) return;
       try { await j('DELETE', `/api/lora/adapters/${t.dataset.del}`); await load(); }
       catch (e) { $('loraOut').textContent = '删除失败：' + e.message; }
+    } else if (t.dataset.eval) {
+      const name = t.dataset.eval;
+      t.disabled = true;
+      // 分片跑：这台机器上一条请求跑太久会被宿主直接杀掉，所以 5 条一片，边跑边报进度
+      const CHUNK = 5;
+      const all = [], errs = [];
+      let off = 0, secs = 0;
+      try {
+        for (;;) {
+          $('loraOut').textContent = `【评测 ${name}】已跑 ${off} 条…（每片 ${CHUNK} 条，每条一次前向，不要关页面）`;
+          const d = await j('POST', `/api/lora/adapters/${name}/eval`, { limit: CHUNK, offset: off });
+          const got = d.items || [];
+          all.push(...got);
+          errs.push(...got.filter(x => x.err).map(x => x.err));
+          secs += d.seconds || 0;
+          off += got.length;
+          if (got.length < CHUNK) break;
+          await new Promise(r => setTimeout(r, 300));
+        }
+        const n = all.length;
+        const hit = all.filter(x => x.pass).length;
+        const pct = (x) => (x == null ? '—' : (x * 100).toFixed(0) + '%');
+        const tk = all.filter(x => x.kind === 'router');
+        const tkOk = tk.filter(x => x.pass).length;
+        const alOk = tk.filter(x => x.alias_pass).length;
+        const rp = all.filter(x => x.kind !== 'router');
+        const rpOk = rp.filter(x => x.pass).length;
+        $('loraOut').textContent =
+          `【评测 ${name}】留出 ${n} 条 · 命中 ${hit}（${pct(n ? hit / n : 0)}）· 用时 ${secs}s\n` +
+          `路由：原样命中 ${pct(tk.length ? tkOk / tk.length : null)}（${tkOk}/${tk.length}）` +
+          ` · 映射到工作台工具名后 ${pct(tk.length ? alOk / tk.length : null)}（${alOk}/${tk.length}）\n` +
+          `回话：内容词重合 ≥30% ${pct(rp.length ? rpOk / rp.length : null)}（${rpOk}/${rp.length}）\n` +
+          `口径：「映射后」= 把模型自己起的名字按 tool_alias 拉回封闭工具集（等价于约束解码）；` +
+          `回话只比“说的是不是同一件事”，不等于人评质量。\n\n` +
+          all.slice(0, 12).map((x, i) =>
+            `${i + 1}. ${x.kind} ${x.pass ? '✓' : '✗'} ` +
+            (x.kind === 'router'
+              ? `想调 ${x.tool_got || '无'}${x.tool_alias && x.tool_alias !== x.tool_got ? '→' + x.tool_alias : ''} / 应调 ${x.tool_want || '无'}`
+              : `重合 ${x.coverage}`) +
+            (x.err ? ` · ${x.err}` : '')).join('\n') +
+          (errs.length ? `\n\n推理报错 ${errs.length} 条：${errs[0]}` : '');
+        await load();
+      } catch (e) { $('loraOut').textContent = '评测中断：' + e.message + '（已跑完的部分已入库，可再点一次继续）'; }
+      t.disabled = false;
     } else if (t.dataset.smoke) {
       const name = t.dataset.smoke;
       $('loraOut').textContent = `让 lora:${name} 想一下（CPU 首字 1–3 s）…`;

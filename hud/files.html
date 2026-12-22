@@ -362,6 +362,12 @@
     try {
       const d = await api('/api/fs/roots');
       await ls(d.roots[0]);
+      // R63：副驾的回答里带「来源」芯片，点过来就是 ?path=<绝对路径>，直接打开那个文件
+      const want = q.get('path');
+      if (want) {
+        try { await openFile(want); setStatus('来自对话引用：' + want.split(/[\\/]/).pop(), 'ok'); }
+        catch (e) { setStatus('引用打不开：' + e.message, 'bad'); }
+      }
     } catch (e) { setStatus('引擎离线：' + e.message, 'bad'); }
   })();
 })();

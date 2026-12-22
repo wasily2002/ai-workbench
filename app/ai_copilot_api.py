@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, HTTPException, Response, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
 
 from app import ai_copilot, ai_local
@@ -134,7 +134,34 @@ def session_detail(sid: int):
         raise HTTPException(404, "session_not_found")
     return {"session": dict(row), "messages": ai_copilot.history(sid, limit=100),
             "actions": ai_copilot.actions(sid, limit=50),
+            "usage": ai_copilot.session_usage(sid),
             "model_state": ai_local.model_state(((row["model"] or "") if row else "").strip())}
+
+
+@router.get("/sessions/{sid}/usage")
+def session_usage(sid: int):
+    """R63：只算用量，不搬消息——每轮生成完都要刷一次，别为了一根细条拉 100 条记录。"""
+    with get_conn() as conn:
+        row = conn.execute("SELECT id FROM ai_sessions WHERE id=?", (sid,)).fetchone()
+    if not row:
+        raise HTTPException(404, "session_not_found")
+    return ai_copilot.session_usage(sid)
+
+
+@router.get("/sessions/{sid}/export")
+def export_session(sid: int, fmt: str = "md"):
+    """R63：会话导出。fmt=md 给交付/存档，fmt=json 给复盘与二次处理。"""
+    if fmt not in ("md", "json"):
+        raise HTTPException(400, "bad_fmt")
+    try:
+        text, media, name = ai_copilot.export_session(sid, fmt)
+    except KeyError:
+        raise HTTPException(404, "session_not_found")
+    from urllib.parse import quote
+    return Response(content=text, media_type=media,
+                    headers={"Content-Disposition":
+                             f"attachment; filename=\"session-{sid}.{fmt}\"; "
+                             f"filename*=UTF-8''{quote(name)}"})
 
 
 @router.post("/sessions/{sid}/messages")

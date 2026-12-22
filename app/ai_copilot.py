@@ -77,7 +77,14 @@ def s_files_search(args: dict):
         return {"text": f"本机文件里没有检索到「{q}」。", "card": None}
     items = [{"title": h.get("title") or "未命名", "sub": (h.get("chunk_text") or "")[:90].replace("\n", " "),
               "tag": f"文件 #{h.get('file_id')}"} for h in hits[:5]]
-    return {"text": f"在 {len(hits)} 个分块里找到「{q}」，最相关的 {len(items)} 条：", "card": _list(f"检索：{q}", items)}
+    # R63：检索结果必须能回到原文。这里把「命中块」的原址一并带出去，
+    # 前端渲染成芯片，点开就是图书馆里那一段，不用人再自己找。
+    refs = [{"kind": "kb", "file_id": h.get("file_id"), "version_id": h.get("version_id"),
+             "chunk": h.get("chunk_index"), "title": h.get("title") or "未命名",
+             "heading": h.get("heading_path") or "",
+             "snippet": (h.get("chunk_text") or "")[:120].replace("\n", " ")} for h in hits[:5]]
+    return {"text": f"在 {len(hits)} 个分块里找到「{q}」，最相关的 {len(items)} 条：",
+            "card": _list(f"检索：{q}", items), "refs": refs}
 
 
 @skill("world.list", "列出宇宙里的星体（世界）", "", "◍")
@@ -191,7 +198,9 @@ def s_file_read(args: dict):
             "card": {"type": "kv", "title": "文件",
                      "items": [{"k": "路径", "v": d["path"]}, {"k": "字节", "v": d["bytes"]},
                                {"k": "摘要", "v": d["digest"]},
-                               {"k": "开头", "v": head[:200].replace("\n", " ⏎ ")}]}}
+                               {"k": "开头", "v": head[:200].replace("\n", " ⏎ ")}]},
+            # R63：答案里说的「这份文件」要能点开，别只给一个不可点的路径字符串
+            "refs": [{"kind": "path", "path": d["path"], "title": os.path.basename(d["path"])}]}
 
 
 @skill("doc.read", "读 PDF / docx / 图片的正文（扫描件与图片自动 OCR）", "path", "▤")
@@ -234,7 +243,9 @@ def s_doc_read(args: dict):
         card["items"].append({"k": "继续", "v": f"还有 {d['truncated_pages']} 页，说「继续读」接着读"})
     else:
         _DOC_RESUME.update(path=None, next_page=None)
-    return {"text": text, "card": card}
+    return {"text": text, "card": card,
+            "refs": [{"kind": "path", "path": d["path"], "title": os.path.basename(d["path"]),
+                      **({"page": 1} if d.get("pages") else {})}]}
 
 
 # 「继续读」要知道上一份读到哪了。单机工作台只有一个操作者，记最近一次就够
@@ -700,12 +711,17 @@ def run_one(session_id: int, call: dict) -> dict:
     ms = int((time.time() - t0) * 1000)
     item = {"tool": call["tool"], "ok": ok, "elapsed_ms": ms,
             "text": r.get("text", ""), "card": r.get("card")}
+    # R63：技能可以带「来源」。这里原样透传，别在中间层丢掉——
+    # 丢掉之后前端就只剩一句无出处的结论
+    refs = [x for x in (r.get("refs") or []) if isinstance(x, dict)]
+    if refs:
+        item["refs"] = refs
     with get_conn() as conn:
         conn.execute("INSERT INTO ai_actions(session_id, tool, args_json, ok, result_json, elapsed_ms) "
                      "VALUES (?,?,?,?,?,?)",
                      (session_id, call["tool"], json.dumps(call.get("args") or {}, ensure_ascii=False),
-                      1 if ok else 0, json.dumps({"text": item["text"], "card": item["card"]},
-                                                 ensure_ascii=False), ms))
+                      1 if ok else 0, json.dumps({"text": item["text"], "card": item["card"],
+                                                  "refs": refs}, ensure_ascii=False), ms))
         conn.commit()
     return item
 
@@ -736,6 +752,34 @@ def _deep_answer(message: str, tools: list[dict], history: list[dict],
     msgs.append({"role": "user", "content": f"用户说：{message}\n工具结果：\n{ctx}\n请总结。"})
     text, info = ai_local.chat(msgs, max_tokens=160, model=model)
     return text, info
+
+
+def _collect_refs(tools: list[dict]) -> list[dict]:
+    """R63：把各技能的来源合并成一份去重清单，挂在助手消息的 meta 上。
+
+    只留**能复现**的来源：知识库块（file_id + version + chunk 能定位到原文），
+    或本机文件路径（能直接打开）。没有可定位坐标的「来源」一律不收，
+    宁可不显示，也不给一个点不开的假引用。
+    """
+    out, seen = [], set()
+    for t in tools:
+        for r in (t.get("refs") or []):
+            kind = r.get("kind")
+            if kind == "kb":
+                key = ("kb", r.get("file_id"), r.get("version_id"), r.get("chunk"))
+                if not r.get("file_id"):
+                    continue
+            elif kind == "path":
+                key = ("path", r.get("path"))
+                if not r.get("path"):
+                    continue
+            else:
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({**r, "tool": t.get("tool")})
+    return out[:12]
 
 
 def confirm_token(session_id: int, calls: list[dict]) -> str:
@@ -864,6 +908,7 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
             "model_want": want_model or None,
             "tools": [{"tool": t["tool"], "ok": t["ok"], "elapsed_ms": t["elapsed_ms"],
                        "text": t["text"], "card": t["card"]} for t in tools],
+            "refs": _collect_refs(tools),
             "elapsed_ms": int((time.time() - t0) * 1000),
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     if llm and not llm.get("ok"):
@@ -1124,6 +1169,99 @@ def add_user_message(session_id: int, text: str) -> dict:
         conn.execute("UPDATE ai_sessions SET updated_at=datetime('now') WHERE id=?", (session_id,))
         conn.commit()
     return {"role": "user", "id": mid, "content": text}
+
+
+def session_usage(session_id: int, ctx_limit: int | None = None) -> dict:
+    """R63：这条会话吃了多少上下文。
+
+    不用真分词器（本机没有，也不该为一行进度条装一个）：中文按 1 字≈0.7 token、
+    ASCII 按 4 字符≈1 token 粗估，宁可高估一点——高估只会让人早点新开会话，
+    低估会让人在超限那轮才发现答非所问。
+    """
+    with get_conn() as conn:
+        rows = conn.execute("SELECT role, content FROM ai_messages WHERE session_id=?",
+                            (session_id,)).fetchall()
+    chars = 0
+    est = 0.0
+    for r in rows:
+        c = r["content"] or ""
+        chars += len(c)
+        wide = sum(1 for ch in c if ord(ch) > 127)
+        ascii_n = len(c) - wide
+        est += wide * 0.7 + ascii_n / 4.0
+    limit = int(ctx_limit or os.getenv("AI_CTX", "2048"))
+    pct = round(min(1.0, est / limit), 3) if limit else 0.0
+    return {"messages": len(rows), "chars": chars, "est_tokens": int(est),
+            "ctx_limit": limit, "pct": pct,
+            "level": "bad" if pct >= 0.95 else ("warn" if pct >= 0.8 else "ok")}
+
+
+def export_session(session_id: int, fmt: str = "md") -> tuple[str, str, str]:
+    """R63：把一条会话导成可带走的文本。返回 (正文, media_type, 建议文件名)。
+
+    导出要能当交付物用，所以不只正文：工具调用、耗时、来源、用的哪个模型都写进去，
+    别人拿到这份 Markdown 能复核「它凭什么这么答」。
+    """
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM ai_sessions WHERE id=?", (session_id,)).fetchone()
+    if not row:
+        raise KeyError("session_not_found")
+    s = dict(row)
+    msgs = history(session_id, limit=1000)
+    title = s.get("title") or "新对话"
+    if fmt == "json":
+        payload = {"session": s, "messages": msgs, "exported_at": _now_iso()}
+        name = f"{_safe_name(title)}-{datetime.now():%Y%m%d}.json"
+        return json.dumps(payload, ensure_ascii=False, indent=2), "application/json", name
+
+    lines = [f"# {title}", ""]
+    lines.append(f"- 会话 ID：{s['id']}")
+    lines.append(f"- 创建 / 更新：{s.get('created_at')} / {s.get('updated_at')}")
+    if (s.get("model") or "").strip():
+        lines.append(f"- 本会话模型：{s['model']}")
+    lines.append(f"- 导出时间：{_now_iso()}")
+    lines.append("")
+    for m in msgs:
+        if m["role"] == "user":
+            lines += ["## 我", "", (m["content"] or "").strip(), ""]
+            continue
+        meta = m.get("meta") or {}
+        head = "## 助手"
+        bits = []
+        if meta.get("model"):
+            bits.append(meta["model"])
+        if meta.get("elapsed_ms") is not None:
+            bits.append(f"{meta['elapsed_ms']} ms")
+        if meta.get("degraded"):
+            bits.append("降级为工具摘要")
+        if bits:
+            head += "（" + " · ".join(bits) + "）"
+        lines += [head, "", (m["content"] or "").strip(), ""]
+        for t in (meta.get("tools") or []):
+            ok = "ok" if t.get("ok") else "失败"
+            lines.append(f"> 工具 `{t.get('tool')}` · {ok} · {t.get('elapsed_ms')} ms")
+            if t.get("text"):
+                lines.append(f"> {str(t['text']).splitlines()[0][:200]}")
+            lines.append("")
+        for r in (meta.get("refs") or []):
+            if r.get("kind") == "path":
+                lines.append(f"> 来源：`{r.get('path')}`")
+            elif r.get("kind") == "kb":
+                lines.append(f"> 来源：`{r.get('title')}` 第 {r.get('chunk')} 块"
+                             + (f"（{r['heading']}）" if r.get("heading") else ""))
+        if meta.get("refs"):
+            lines.append("")
+    name = f"{_safe_name(title)}-{datetime.now():%Y%m%d}.md"
+    return "\n".join(lines).rstrip() + "\n", "text/markdown; charset=utf-8", name
+
+
+def _now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _safe_name(title: str, cap: int = 40) -> str:
+    s = re.sub(r"[\\/:*?\"<>|\r\n\t]+", "_", (title or "").strip()) or "对话"
+    return s[:cap]
 
 
 def actions(session_id: int, limit: int = 50) -> list[dict]:

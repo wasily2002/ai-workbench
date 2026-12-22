@@ -275,3 +275,9 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 - `POST /api/lora/adapters/{name}/use` 设为当前模型
 - `POST /api/lora/adapters/{name}/smoke` 真跑一句
 - `DELETE /api/lora/adapters/{name}` 移除
+### R63 AI 对话层四项
+- `GET /api/ai/sessions/{sid}/usage` 上下文用量（chars / est_tokens / ctx_limit / pct / level）
+- `GET /api/ai/sessions/{sid}/export?fmt=md|json` 会话导出（含工具调用、耗时、模型、来源；中文文件名）
+- `GET /api/lora/eval/holdout` 固定留出集现状（条数 / 是否冻结 / 按来源分布）
+- `POST /api/lora/adapters/{name}/eval` 在留出集上逐条真推理打分（body `{"limit":0}` 表示全量）
+- `GET /api/lora/adapters/{name}/evals` 历史评测记录

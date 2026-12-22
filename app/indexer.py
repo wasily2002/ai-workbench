@@ -71,7 +71,7 @@ def search_fts(query, limit=20):
         return []
     with get_conn() as conn:
         rows = conn.execute(
-            """SELECT c.id, c.file_id, c.version_id, c.chunk_text, c.heading_path,
+            """SELECT c.id, c.file_id, c.version_id, c.chunk_index, c.chunk_text, c.heading_path,
                       c.start_offset, c.end_offset, f.title
                FROM chunks c JOIN chunks_fts fts ON fts.chunk_id = c.id
                LEFT JOIN files f ON f.id = c.file_id

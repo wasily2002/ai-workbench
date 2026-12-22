@@ -172,17 +172,26 @@ def build(limit: int = 300, out_path: str | Path | None = None) -> dict:
         uniq.append(it)
 
     h = hashlib.sha1()
+    # R63：留出集先划出去，训练只看剩下的——自己夸自己没意义
+    try:
+        from app import lora_eval
+        held = lora_eval.ensure_holdout(items=uniq)
+        train, _ev = lora_eval.split_train_eval(uniq, lora_eval.HOLDOUT_MAX)
+    except Exception:
+        held, train = {"count": 0, "frozen": False}, uniq
     with path.open("w", encoding="utf-8", newline="\n") as f:
-        for it in uniq:
+        for it in train:
             line = json.dumps(it, ensure_ascii=False)
             h.update(line.encode())
             f.write(line + "\n")
 
-    return {"path": str(path), "total": len(uniq), "sha1": h.hexdigest()[:12],
+    return {"path": str(path), "total": len(train), "sha1": h.hexdigest()[:12],
             "by_source": {"router": len(router), "copilot": len(copilot), "group": len(group)},
+            "holdout": {"count": held.get("count", 0), "frozen": held.get("frozen", False),
+                        "path": held.get("path")},
             "skipped": {"router": sk_r, "copilot": sk_c, "group": sk_g},
-            "avg_chars": round(sum(len(m["content"]) for it in uniq for m in it["messages"])
-                               / max(1, len(uniq)), 1)}
+            "avg_chars": round(sum(len(m["content"]) for it in train for m in it["messages"])
+                               / max(1, len(train)), 1)}
 
 
 def stats() -> dict:
