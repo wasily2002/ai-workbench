@@ -47,7 +47,18 @@ def skills():
 
 @router.post("/sessions")
 def create_session(body: dict | None = None):
-    return ai_copilot.create_session((body or {}).get("title", ""))
+    return ai_copilot.create_session((body or {}).get("title", ""),
+                                     (body or {}).get("model", "") or "")
+
+
+@router.patch("/sessions/{sid}/model")
+def set_session_model(sid: int, body: dict):
+    """R51 会话级模型：只换这条会话用的权重，别的会话不受影响；传空串 = 跟随全局默认。"""
+    try:
+        return ai_copilot.set_session_model(sid, (body or {}).get("model", "") or "")
+    except KeyError as e:
+        code = str(e).strip("'\"")
+        raise HTTPException(404 if code == "session_not_found" else 404, code)
 
 
 @router.get("/sessions")
@@ -122,7 +133,8 @@ def session_detail(sid: int):
     if not row:
         raise HTTPException(404, "session_not_found")
     return {"session": dict(row), "messages": ai_copilot.history(sid, limit=100),
-            "actions": ai_copilot.actions(sid, limit=50)}
+            "actions": ai_copilot.actions(sid, limit=50),
+            "model_state": ai_local.model_state(((row["model"] or "") if row else "").strip())}
 
 
 @router.post("/sessions/{sid}/messages")

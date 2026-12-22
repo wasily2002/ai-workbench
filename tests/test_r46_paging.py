@@ -64,7 +64,7 @@ def _scanned_pdf(tmp_path, pages=3):
 def test_pdf_ocr_pages_and_next_page(tmp_path, monkeypatch):
     path = _scanned_pdf(tmp_path, 3)
     monkeypatch.setattr(doc_read, "ocr_ready", lambda: True)
-    monkeypatch.setattr(doc_read, "_ocr_pdf_page", lambda page: f"第{page.number + 1}页正文")
+    monkeypatch.setattr(doc_read, "_ocr_pdf_page", lambda page: (f"第{page.number + 1}页正文", 0))
     d = doc_read.extract(path, ocr_pages=2)
     assert d["ocr_pages"] == 2 and d["ocr_from"] == 0 and d["ocr_to"] == 2
     assert d["next_page"] == 3 and d["truncated_pages"] == 1

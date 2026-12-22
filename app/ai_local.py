@@ -81,6 +81,19 @@ def pick_model() -> dict | None:
     return models[0]
 
 
+def resolve_model(name: str) -> dict | None:
+    """按名字/路径片段找一个**能当对话用**的权重（R51：会话级模型）。"""
+    name = (name or "").strip()
+    if not name:
+        return None
+    for m in find_models():
+        if m.get("vision"):
+            continue
+        if name.lower() in m["name"].lower() or name.lower() == m["path"].lower():
+            return m
+    return None
+
+
 class _Runner:
     """真正的推理进程内单例。"""
 
@@ -93,13 +106,22 @@ class _Runner:
         self.calls = 0
         self.last_ms = 0
 
-    def ensure(self):
+    def ensure(self, want: str = ""):
+        """want = 会话指定的模型名；空则用全局选择。
+
+        换模型才重载：同一个权重连续调用不该反复吃 2.4 s 的加载时间。
+        两份 1.5B-q4 同时驻留会把这台 2 GB 显存 / 有限内存的机器顶爆，所以先放旧的再载新的。
+        """
+        target = resolve_model(want) if want else None
+        if self.llm is not None and target and (self.model or {}).get("path") != target["path"]:
+            self.llm = None
+            self.model = None
         if self.llm is not None:
             return self.llm
         if not _enabled():
             self.error = "disabled"
             return None
-        m = pick_model()
+        m = target or pick_model()
         if not m:
             self.error = "no_model"
             return None
@@ -119,9 +141,10 @@ class _Runner:
             logger.warning("local model load failed: %s", e)
             return None
 
-    def chat(self, messages: list[dict], max_tokens: int = 192, temperature: float = 0.3) -> str:
+    def chat(self, messages: list[dict], max_tokens: int = 192, temperature: float = 0.3,
+             model: str = "") -> str:
         with self.lock:
-            llm = self.ensure()
+            llm = self.ensure(model)
             if llm is None:
                 raise RuntimeError(self.error or "model_unavailable")
             t0 = time.time()
@@ -131,10 +154,11 @@ class _Runner:
             self.last_ms = int((time.time() - t0) * 1000)
             return (out["choices"][0]["message"].get("content") or "").strip()
 
-    def chat_stream(self, messages: list[dict], max_tokens: int = 192, temperature: float = 0.3):
+    def chat_stream(self, messages: list[dict], max_tokens: int = 192, temperature: float = 0.3,
+                    model: str = ""):
         """逐 token 产出（R24）。锁要一直握到流结束——llama.cpp 的上下文不能并发喂。"""
         with self.lock:
-            llm = self.ensure()
+            llm = self.ensure(model)
             if llm is None:
                 raise RuntimeError(self.error or "model_unavailable")
             t0 = time.time()
@@ -268,11 +292,17 @@ def _has_runtime() -> bool:
         return False
 
 
-def chat(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3) -> tuple[str, dict]:
+def current_model_name() -> str:
+    """当前**真正加载着**的权重名（没加载就退回默认选择）。meta 里报的是它，不是「我想用的那个」。"""
+    return (_runner.model or {}).get("name") or (pick_model() or {}).get("name") or ""
+
+
+def chat(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3,
+         model: str = "") -> tuple[str, dict]:
     """返回 (文本, 运行信息)。任何异常都由调用方接住并降级，绝不把 500 抛给页面。"""
     t0 = time.time()
     try:
-        text = _runner.chat(messages, max_tokens, temperature)
+        text = _runner.chat(messages, max_tokens, temperature, model=model)
         return text, {"ok": True, "model": (_runner.model or {}).get("name"),
                       "elapsed_ms": int((time.time() - t0) * 1000), "error": ""}
     except Exception as e:
@@ -280,9 +310,22 @@ def chat(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3) 
                     "elapsed_ms": int((time.time() - t0) * 1000), "error": str(e)}
 
 
-def chat_stream(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3):
+def chat_stream(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3,
+                model: str = ""):
     """流式版本：逐段 yield 文本。异常以 RuntimeError 抛出，由调用方转成一条 `error` 事件。"""
-    yield from _runner.chat_stream(messages, max_tokens, temperature)
+    yield from _runner.chat_stream(messages, max_tokens, temperature, model=model)
+
+
+def model_state(name: str = "") -> dict:
+    """某个模型名在这台机器上的真实处境（页面要能说清「选了但没这个权重」）。"""
+    if not name:
+        cur = pick_model() or {}
+        return {"name": cur.get("name"), "exists": bool(cur), "pinned": False,
+                "loaded": _runner.llm is not None}
+    m = resolve_model(name)
+    return {"name": name, "exists": bool(m), "pinned": True,
+            "loaded": bool(m) and _runner.llm is not None
+            and (_runner.model or {}).get("path") == m["path"]}
 
 
 # ---------------- 句向量（R29） ----------------

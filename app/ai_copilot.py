@@ -221,6 +221,12 @@ def s_doc_read(args: dict):
         card["items"].append({"k": "OCR", "v": f"已识别 {d['ocr_pages']} 页{more}"})
     # 正文先给"读到什么"，路径只放卡片里——回答里刷一屏路径没人看
     text = doc_read.summary(d)
+    if d.get("tables"):
+        rows = [l for l in (d.get("text") or "").splitlines() if l.strip().startswith("|")]
+        if rows:
+            text += "\n\n" + "\n".join(rows[:24])
+            if len(rows) > 24:
+                text += f"\n\n…（表格还有 {len(rows) - 24} 行，完整内容可让我接着读）"
     if d.get("scanned"):
         text += "。这份是扫描件，没有文本层，需要 OCR 才能读出内容"
     if d.get("next_page"):
@@ -452,6 +458,18 @@ def plan(message: str) -> list[dict]:
         pg = re.search(r"(\d+)\s*页", m)
         calls.append({"tool": "doc.resume", "args": {"page": int(pg.group(1))} if pg else {}})
         return calls
+    # R51：图片/PDF 直接说「读一下 x.png」也要走 doc.read。
+    # 以前只有走「附件：… → 路径」那一块才认，用户手打文件名永远落空，等于这个技能半残。
+    if re.search(r"(读|看|解析|识别|ocr)", low):
+        dm = (re.search(r"([A-Za-z]:\\[^\s，。]+?\.(?:pdf|docx|doc|png|jpe?g|webp|bmp|tiff?))", m, re.I)
+              or re.search(r"([^\s，。,.!?？：:；;\"'（）()]+?\.(?:pdf|docx|doc|png|jpe?g|webp|bmp|tiff?))",
+                           m, re.I))
+        if dm:
+            # 中文文件名不带空格时，动词会粘在文件名前面（「读一下报价单.pdf」），要剥掉
+            name = re.sub(r"^(帮我|请|麻烦|给我|这个|这份|那个|那份|读一下|读读|读|看一下|看看|看|解析|识别|打开)+",
+                          "", dm.group(1))
+            calls.append({"tool": "doc.read", "args": {"path": name}})
+            return calls
     if any(k in m for k in ("读文件", "看看文件", "打开文件", "文件内容")):
         pm = re.search(r"([A-Za-z]:\\[^\s，。]+|[\w\-./]+\.(?:md|txt|json|py|html|js|css|csv|yml|yaml))", m)
         calls.append({"tool": "file.read", "args": {"path": pm.group(1) if pm else ""}})
@@ -637,13 +655,14 @@ def _template_answer(message: str, tools: list[dict]) -> str:
     return "\n".join(f"- **{t['tool']}**：{(t.get('text') or '').strip()}" for t in tools if t.get("text"))
 
 
-def _deep_answer(message: str, tools: list[dict], history: list[dict]) -> tuple[str, dict]:
+def _deep_answer(message: str, tools: list[dict], history: list[dict],
+                 model: str = "") -> tuple[str, dict]:
     ctx = "\n".join(f"- {t['tool']}: {t['text']}" for t in tools) or "（没有调用工具）"
     msgs = [{"role": "system", "content": SYSTEM}]
     for h in history[-4:]:
         msgs.append({"role": h["role"], "content": (h["content"] or "")[:400]})
     msgs.append({"role": "user", "content": f"用户说：{message}\n工具结果：\n{ctx}\n请总结。"})
-    text, info = ai_local.chat(msgs, max_tokens=160)
+    text, info = ai_local.chat(msgs, max_tokens=160, model=model)
     return text, info
 
 
@@ -684,6 +703,7 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
       done   → 助手消息落库后的完整对象
     """
     t0 = time.time()
+    want_model = session_model(session_id)      # R51：会话级模型；空 = 跟随全局默认
     calls, source = plan_any(message)
     if not calls:                      # R31：没听懂的进缺口清单，等着被扩写补上
         try:
@@ -728,21 +748,22 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
         msgs = _deep_messages(message, tools, history(session_id, limit=4))
         buf = []
         try:
-            for piece in ai_local.chat_stream(msgs, max_tokens=160):
+            for piece in ai_local.chat_stream(msgs, max_tokens=160, model=want_model):
                 buf.append(piece)
                 yield {"type": "delta", "text": piece}
         except Exception as e:          # 模型挂了：退回模板，页面已经把工具卡画出来了
             degraded = True
-            llm = {"ok": False, "error": str(e), "model": (ai_local.status() or {}).get("model")}
+            llm = {"ok": False, "error": str(e), "model": ai_local.current_model_name()}
         text = "".join(buf).strip()
         if text and not degraded:
-            llm = {"ok": True, "model": (ai_local.status() or {}).get("model"),
+            llm = {"ok": True, "model": ai_local.current_model_name(),
                    "elapsed_ms": int((time.time() - t0) * 1000)}
             answer = text + "\n\n（本机 " + (llm.get("model") or "模型") + f"，{llm['elapsed_ms']} ms）"
         elif not degraded:
             degraded = True
 
     meta = {"model": llm.get("model") if llm else None, "deep": bool(deep), "degraded": degraded,
+            "model_want": want_model or None,
             "tools": [{"tool": t["tool"], "ok": t["ok"], "elapsed_ms": t["elapsed_ms"],
                        "text": t["text"], "card": t["card"]} for t in tools],
             "elapsed_ms": int((time.time() - t0) * 1000),
@@ -771,14 +792,43 @@ def clean_title(text: str, cap: int = 30) -> str:
     return t[:cap]
 
 
-def create_session(title: str = "") -> dict:
+def create_session(title: str = "", model: str = "") -> dict:
+    """新会话默认**不钉模型**（跟随全局），只有明确指定才记下来。
+
+    R51 之前这里存的是「当前默认权重名」，等于每个会话一出生就被钉死，
+    全局换模型对新会话无效——那正是「会话级模型」要修的那类错。
+    """
     title = clean_title(title)
+    pin = model.strip() or None
     with get_conn() as conn:
         sid = conn.execute("INSERT INTO ai_sessions(title, model) VALUES (?,?)",
-                           (title or "新对话", (ai_local.pick_model() or {}).get("name"))).lastrowid
+                           (title or "新对话", pin)).lastrowid
         conn.commit()
         row = conn.execute("SELECT * FROM ai_sessions WHERE id=?", (sid,)).fetchone()
     return dict(row)
+
+
+def session_model(session_id: int) -> str:
+    """这个会话该用哪个权重（R51）。空 = 跟随全局默认。"""
+    with get_conn() as conn:
+        row = conn.execute("SELECT model FROM ai_sessions WHERE id=?", (session_id,)).fetchone()
+    return ((row or {}) and (row["model"] or "")).strip() if row else ""
+
+
+def set_session_model(session_id: int, model: str) -> dict:
+    """只改这个会话：别的会话还在用原来的模型，这是和「全局切换」的关键差别。"""
+    name = (model or "").strip()
+    if name and not ai_local.resolve_model(name):
+        raise KeyError("model_not_found")
+    with get_conn() as conn:
+        row = conn.execute("SELECT id FROM ai_sessions WHERE id=?", (session_id,)).fetchone()
+        if not row:
+            raise KeyError("session_not_found")
+        conn.execute("UPDATE ai_sessions SET model=?, updated_at=datetime('now') WHERE id=?",
+                     (name or None, session_id))
+        conn.commit()
+        row = conn.execute("SELECT * FROM ai_sessions WHERE id=?", (session_id,)).fetchone()
+    return {"session": dict(row), "model_state": ai_local.model_state(name)}
 
 
 def list_sessions(limit: int = 30) -> list[dict]:

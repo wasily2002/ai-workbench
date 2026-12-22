@@ -226,3 +226,4 @@ R44 补充：`GET /api/indoor/scenes` 每行多了 `dist_m`/`bearing_text`/`in_v
 R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`（覆盖技能数）、
 `neg_max`（单次最多扣分，0.35）。`POST /api/evolve/eval` 的行里 `how` 可能为 `vector-neg` /
 `fuzzy-neg`，表示这条结论被负样本降过权；行内附 `penalty` 与最像的那句 `neg`。
+| PATCH | `/api/ai/sessions/{id}/model` | R51 会话级模型：只改这条会话用的权重，`""` = 跟随默认 |

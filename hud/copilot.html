@@ -69,6 +69,12 @@
   .msg.user .bubble{background:rgba(30,64,175,.2);border-color:var(--line);white-space:pre-wrap;
                     width:max-content;max-width:70%}
   .meta{font-size:11px;color:var(--muted);margin-top:8px}
+  .tblwrap{overflow:auto;margin:10px 0;border:1px solid var(--line2);border-radius:9px}
+  table.md-tbl{border-collapse:collapse;width:100%;font-size:12.5px}
+  table.md-tbl th,table.md-tbl td{border-bottom:1px solid var(--line2);padding:7px 11px;text-align:left;
+                                  white-space:nowrap;font-variant-numeric:tabular-nums}
+  table.md-tbl th{background:rgba(30,64,175,.18);color:#bfdbfe;font-weight:500}
+  table.md-tbl tr:last-child td{border-bottom:none}
   .acts{display:flex;gap:6px;margin-top:8px;opacity:0;transition:opacity .12s}
   .msg:hover .acts,.msg.busy .acts{opacity:1}
   .acts b{font-weight:400;font-size:11.5px;color:var(--muted);border:1px solid var(--line2);
@@ -168,8 +174,9 @@
 
   /* 模型选择弹层 */
   #modelBadge{cursor:pointer}
-  .mpop{position:absolute;top:52px;left:128px;z-index:60;min-width:320px;border:1px solid var(--line);
-        border-radius:11px;background:#060c18;padding:8px;display:none}
+  .mpop{position:absolute;top:52px;right:16px;left:auto;z-index:200;min-width:320px;
+        max-width:min(430px,calc(100vw - 32px));border:1px solid var(--line);
+        border-radius:11px;background:#060c18;padding:8px;display:none;box-shadow:none}
   .mpop.on{display:block}
   .mpop .h{font-size:11.5px;color:var(--muted);padding:2px 8px 8px}
   .mrow{display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px;cursor:pointer}
@@ -286,7 +293,20 @@
     return `<div class="code"><div class="ch"><span>${esc(lang || 'text')}</span><span class="sp"></span>
       <b data-copy="1">复制</b></div><pre><code>${esc(code)}</code></pre></div>`;
   }
-  const BLOCK = /^(\s*$|```|#{1,6}\s|>\s?|---+\s*$|\s*[-*+]\s+|\s*\d+[.)]\s+)/;
+  const BLOCK = /^(\s*$|```|#{1,6}\s|>\s?|---+\s*$|\s*[-*+]\s+|\s*\d+[.)]\s+|\s*\|)/;
+  // GFM 表格：R51 起 OCR / docx 的表格会以 markdown 表格回到对话里，渲染器不认管道
+  // 就只剩一串「| 料号 | 数量 |」，等于把结构又丢了一次
+  const isTableRow = (ln) => /^\s*\|.*\|\s*$/.test(ln);
+  const isTableSep = (ln) => /^\s*\|(\s*:?-{2,}:?\s*\|)+\s*$/.test(ln);
+  const cellsOf = (ln) => ln.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+  function tableHtml(rows) {
+    const head = cellsOf(rows[0]);
+    const body = rows.slice(1).map(cellsOf);
+    return '<div class="tblwrap"><table class="md-tbl"><thead><tr>' +
+      head.map(c => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>' +
+      body.map(r => '<tr>' + r.map(c => `<td>${inline(c)}</td>`).join('') + '</tr>').join('') +
+      '</tbody></table></div>';
+  }
   function md(src) {
     const lines = String(src ?? '').split('\n');
     const out = [];
@@ -303,6 +323,11 @@
         continue;
       }
       let m;
+      if (isTableRow(ln) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        const rows = [ln]; i += 2;
+        while (i < lines.length && isTableRow(lines[i])) { rows.push(lines[i]); i++; }
+        out.push(tableHtml(rows)); continue;
+      }
       if ((m = ln.match(/^(#{1,6})\s+(.*)$/))) {
         const lv = Math.min(6, m[1].length + 2);
         out.push(`<h${lv}>${inline(m[2])}</h${lv}>`); i++; continue;
@@ -494,6 +519,8 @@
     sessionId = id;
     localStorage.setItem(SID_KEY, String(id));
     const d = await api('/api/ai/sessions/' + id);
+    sessionModel = (d.session && d.session.model) || '';
+    paintModelBadge();
     stream.innerHTML = '<div class="wrap" id="wrap"></div>';
     const wrap = $('wrap');
     for (const m of d.messages || []) wrap.appendChild(msgEl(m.role, m.content, m.meta, m.id, m.feedback));
@@ -505,6 +532,8 @@
   async function newSession() {
     const s = await api('/api/ai/sessions', {});
     sessionId = s.id;
+    sessionModel = (s && s.model) || '';
+    paintModelBadge();
     localStorage.setItem(SID_KEY, String(s.id));
     showEmpty();
     await refreshSessions();
@@ -669,41 +698,60 @@
   }
 
   /* ---------- 运行时 / 技能 ---------- */
+  let sessionModel = '';        // R51：这条会话钉住的权重；空 = 跟随默认
+  function paintModelBadge() {
+    const b = $('modelBadge');
+    if (!runtimeModel) { b.textContent = '本机模型 · 未找到'; b.className = 'badge warn'; return; }
+    const shown = sessionModel || runtimeModel;
+    b.textContent = `${shown.replace('.gguf', '')}${sessionModel ? ' · 本会话' : ''} · ${runtimeLoaded ? '已加载' : '待加载'}`;
+    b.className = 'badge ' + (runtimeOk ? 'ok' : 'warn');
+  }
   async function openModelPicker() {
     const pop = $('mpop');
     if (pop.classList.contains('on')) { pop.classList.remove('on'); return; }
     try {
       const d = await api('/api/ai/models');
-      $('mlist').innerHTML = (d.models || []).map(m => `
-        <div class="mrow${m.current ? ' cur' : ''}${m.vision ? ' dis' : ''}" data-name="${esc(m.name)}">
+      const cur = sessionId ? sessionModel : (d.current || '');
+      const head = sessionId
+        ? `<div class="h">本会话用哪个权重（只影响这条会话，换别的会话不受影响）</div>`
+        : `<div class="h">默认权重（新会话都跟它；打开一条会话后可单独指定）</div>`;
+      $('mpop').querySelector('.h').outerHTML = head;
+      const follow = sessionId
+        ? `<div class="mrow${cur ? '' : ' cur'}" data-name=""><b>跟随默认</b><i>自动挑能跑的（现在是 ${esc((d.current || '无').replace('.gguf', ''))}）</i></div>`
+        : '';
+      $('mlist').innerHTML = follow + (d.models || []).map(m => `
+        <div class="mrow${m.name === cur ? ' cur' : ''}${m.vision ? ' dis' : ''}" data-name="${esc(m.name)}">
           <b>${esc(m.name.replace('.gguf', ''))}</b>
-          <i>${m.gb} GB${m.vision ? ' · 视觉专用' : m.current ? ' · 当前' : ''}</i>
+          <i>${m.gb} GB${m.vision ? ' · 视觉专用' : m.name === cur ? ' · 当前' : ''}</i>
         </div>`).join('');
       $('mlist').querySelectorAll('.mrow:not(.dis)').forEach(el => el.addEventListener('click', async () => {
         const name = el.dataset.name;
         pop.classList.remove('on');
         try {
-          const r = await api('/api/ai/models/use', { name });
-          $('modelBadge').textContent = r.model.replace('.gguf', '') + ' · 待加载（下一条生效）';
-          $('modelBadge').className = 'badge warn';
+          if (sessionId) {
+            const r = await api(`/api/ai/sessions/${sessionId}/model`, { model: name }, 'PATCH');
+            sessionModel = (r.session && r.session.model) || '';
+            paintModelBadge();
+          } else {
+            const r = await api('/api/ai/models/use', { name });
+            $('modelBadge').textContent = r.model.replace('.gguf', '') + ' · 待加载（下一条生效）';
+            $('modelBadge').className = 'badge warn';
+          }
         } catch (e) { alert('切换失败：' + e.message); }
       }));
       pop.classList.add('on');
     } catch (e) { alert('读模型清单失败：' + e.message); }
   }
 
+  let runtimeModel = '', runtimeLoaded = false, runtimeOk = true;
   async function loadRuntime() {
     try {
       const st = await api('/api/ai/runtime');
-      const b = $('modelBadge');
-      if (st.model) {
-        b.textContent = `${st.model.replace('.gguf', '')} · ${st.loaded ? '已加载' : '待加载'} · ${st.runtime}`;
-        b.className = 'badge ' + (st.runtime === 'missing' ? 'warn' : 'ok');
-      } else {
-        b.textContent = '本机模型 · 未找到';
-        b.className = 'badge warn';
-      }
-    } catch (_) { $('modelBadge').textContent = '模型 · 引擎离线'; }
+      runtimeModel = st.model || '';
+      runtimeLoaded = !!st.loaded;
+      runtimeOk = st.runtime !== 'missing';
+      paintModelBadge();
+    } catch (_) { $('modelBadge').textContent = '模型 · 引擎离线'; $('modelBadge').className = 'badge warn'; }
   }
   async function loadSkills() {
     const d = await api('/api/ai/skills');
@@ -860,7 +908,8 @@
   window.__ai = {
     md, send, newSession, openSession, attach: uploadFiles, files: () => pending.slice(),
     state: () => ({ sessionId, busy: document.body.classList.contains('busy'),
-      msgs: stream.querySelectorAll('.msg').length, lastUserText })
+      msgs: stream.querySelectorAll('.msg').length, lastUserText,
+      sessionModel, runtimeModel, badge: $('modelBadge').textContent })
   };
 
   (async () => {
