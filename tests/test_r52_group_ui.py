@@ -19,7 +19,8 @@ def test_nav_has_group_entry_and_narrow_folding():
 
 
 def test_page_wires_group_api():
-    for frag in ('/api/group/groups', '/members', '/messages'):
+    # R53 起发消息走流式端点（/stream），不再是一次性 /messages
+    for frag in ('/api/group/groups', '/members', '/stream'):
         assert frag in HTML
     assert "window.__group" in HTML
 

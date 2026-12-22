@@ -399,6 +399,52 @@ def s_bench_pin(args: dict):
                 ("面积", f"{hit['area']} m²"), ("链接", link)])}
 
 
+@skill("code.edit", "改仓库里的文件：把 find 那段换成 replace（自动备份 + 回 diff）",
+       "path, find, replace", "✎", side_effect=True)
+def s_code_edit(args: dict):
+    from app import dev_agent, fs_edit
+    try:
+        r = dev_agent.edit((args.get("path") or "").strip(),
+                           args.get("find") or "", args.get("replace") or "",
+                           args.get("content"))
+    except fs_edit.FsError as e:
+        return {"text": f"改不了：{e.message}", "card": None}
+    card = {"type": "kv", "title": "改动", "items": [
+        {"k": "文件", "v": r["path"]},
+        {"k": "行数", "v": f"+{r['added']} / -{r['removed']}"},
+    ]}
+    cache = ""
+    if r.get("diff"):
+        cache = r["diff"][:1200]
+    text = r["text"] + (f"\n\n```diff\n{cache}\n```" if cache else "")
+    return {"text": text, "card": card}
+
+
+@skill("shell.run", "在仓库根跑一条白名单命令（git / python / node / npm / pytest），带超时",
+       "cmd", "▶", side_effect=True)
+def s_shell_run(args: dict):
+    from app import dev_agent, fs_edit
+    try:
+        r = dev_agent.run((args.get("cmd") or "").strip())
+    except fs_edit.FsError as e:
+        return {"text": f"跑不了：{e.message}", "card": None}
+    card = {"type": "kv", "title": "命令", "items": [
+        {"k": "命令", "v": r["cmd"]},
+        {"k": "退出码", "v": str(r["code"])},
+    ]}
+    return {"text": r["text"][:2000], "card": card}
+
+
+@skill("git.status", "看仓库有哪些未提交的改动", "", "⎇")
+def s_git_status(args: dict):
+    from app import dev_agent
+    try:
+        r = dev_agent.git_status()
+    except Exception as e:
+        return {"text": f"读不到仓库状态：{type(e).__name__}: {e}", "card": None}
+    return {"text": r["text"], "card": None}
+
+
 @skill("room.route", "在最近的楼里导航到某个房间（米级，A* 穿门穿层）", "room, floor", "⇢")
 def s_room_route(args: dict):
     from app import indoor
@@ -473,6 +519,32 @@ def plan(message: str) -> list[dict]:
     if any(k in m for k in ("读文件", "看看文件", "打开文件", "文件内容")):
         pm = re.search(r"([A-Za-z]:\\[^\s，。]+|[\w\-./]+\.(?:md|txt|json|py|html|js|css|csv|yml|yaml))", m)
         calls.append({"tool": "file.read", "args": {"path": pm.group(1) if pm else ""}})
+        return calls
+
+    # R53：「读一下 README.md / 看看 app/main.py」——源码文件也该直接读，不用先说「读文件」
+    if re.search(r"(读|看|打开|查看)", low):
+        cm = re.search(r"([A-Za-z0-9_\-./\\]+\.(?:py|md|html|js|css|json|sql|txt|yml|yaml|toml|ini))", m)
+        if cm:
+            calls.append({"tool": "file.read", "args": {"path": cm.group(1)}})
+            return calls
+
+    # R53：仓库里的编码活（群里 @ 一下就能改代码、跑命令，像把 Codex 拉进群）
+    if re.search(r"(仓库|git).{0,6}(状态|改动)|改了哪些|哪些改动|git status|有什么改动", low):
+        calls.append({"tool": "git.status", "args": {}})
+        return calls
+    if re.search(r"(跑|执行|运行|来一?下).{0,6}(测试|pytest)", low):
+        calls.append({"tool": "shell.run", "args": {"cmd": "pytest -q"}})
+        return calls
+    gm = re.search(r"(git\s+[a-z][\w\- ]{0,40})", m)
+    if gm and re.search(r"(跑|执行|运行|来一?下)", m):
+        calls.append({"tool": "shell.run", "args": {"cmd": gm.group(1).strip()}})
+        return calls
+    # 「把 src/a.py 里的 "旧" 改成 "新"」：引号必须给，否则改错地方比不改更糟
+    em = re.search(r"把\s*([A-Za-z0-9_\-./\\]+\.[A-Za-z0-9]{1,6})\s*(?:里|中)?的?\s*"
+                   r"[「\"'“](.+?)[」\"'”]\s*(?:改|换|替换)成\s*[「\"'“](.*?)[」\"'”]", m, re.S)
+    if em:
+        calls.append({"tool": "code.edit", "args": {
+            "path": em.group(1), "find": em.group(2), "replace": em.group(3)}})
         return calls
 
     # 微观：抓放（数字顺序 = 起点 xyz + 终点 xyz）
@@ -692,7 +764,8 @@ def _deep_messages(message: str, tools: list[dict], history: list[dict]) -> list
     return msgs
 
 
-def respond_events(session_id: int, message: str, deep: bool = False, confirm: bool = False):
+def respond_events(session_id: int, message: str, deep: bool = False, confirm: bool = False,
+                   route_text: str | None = None):
     """流式回合（R24）：逐个事件产出，页面边跑边显示。
 
     事件序列：
@@ -704,7 +777,9 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
     """
     t0 = time.time()
     want_model = session_model(session_id)      # R51：会话级模型；空 = 跟随全局默认
-    calls, source = plan_any(message)
+    # R53：群里给模型的 message 是带群上下文的整段提示，但**路由只能看用户这一句**，
+    # 否则上下文里上一句「仓库现在什么状态」会把这一句「把 x 改成 y」也判成 git.status。
+    calls, source = plan_any(route_text or message)
     if not calls:                      # R31：没听懂的进缺口清单，等着被扩写补上
         try:
             from app import evolve

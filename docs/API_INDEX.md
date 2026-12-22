@@ -229,3 +229,5 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 | PATCH | `/api/ai/sessions/{id}/model` | R51 会话级模型：只改这条会话用的权重，`""` = 跟随默认 |
 | GET/POST | `/api/group/groups` | R52 群聊：群列表 / 建群（自带「我」+ AI 助手） |
 | POST | `/api/group/groups/{id}/messages` | R52 发群消息，只有被 @ 的 AI 成员回答 |
+| `POST /api/group/groups/{gid}/stream` | R53 流式发消息（SSE：human/start/plan/tool/delta/pending/msg/end/done） |
+| `POST /api/group/groups/{gid}/members/{mid}/confirm` | R53 确认执行上一次待确认的副作用（非待确认 → 409 nothing_pending） |

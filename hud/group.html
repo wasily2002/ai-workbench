@@ -108,6 +108,19 @@
   .empty{color:var(--muted);text-align:center;padding:40px 10px}
   .empty b{display:block;color:#eaf1ff;font-size:14px;margin-bottom:6px;font-weight:600}
 
+  /* R53 流式与代码 */
+  .msg.live .bub{border-style:dashed}
+  .msg.live .dot{color:var(--accent);letter-spacing:2px;animation:blink 1s steps(2) infinite}
+  @keyframes blink{50%{opacity:.25}}
+  pre.code{margin:8px 0 0;padding:8px 10px;background:#040914;border:1px solid var(--line2);
+           border-radius:8px;overflow:auto;font-size:11.5px;line-height:1.5;
+           font-family:ui-monospace,Consolas,monospace;color:#cfe0ff;white-space:pre}
+  pre.code.diff .add{color:#63d69a}
+  pre.code.diff .del{color:#ff8b8b}
+  .conf{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;
+        border-top:1px solid var(--line2);font-size:11.5px;color:var(--muted)}
+  .conf button{font-size:11.5px;padding:4px 10px}
+
   @media (max-width:900px){
     aside{position:fixed;left:0;top:44px;bottom:0;z-index:450;transform:translateX(-100%);
           transition:transform .16s;height:auto}
@@ -242,6 +255,11 @@
   function bubble(m) {
     const me = m.role === 'human';
     const tools = (m.meta && m.meta.tools) || [];
+    const pending = (m.meta && m.meta.needs_confirm) ? (m.meta.pending || []) : [];
+    // 待确认的按钮必须画在气泡里（而不是临时插进 DOM），否则下一次重绘就把它抹掉了
+    const conf = pending.length ? `
+      <div class="conf"><span>要动本机（${esc(pending.map(c => c.tool).join('、'))}）</span>
+      <button data-conf="${m.member_id}" data-gid="${detail.group ? detail.group.id : ''}">确认执行</button></div>` : '';
     return `<div class="msg${me ? ' me' : ''}">
       ${avatar(me ? (m.member_name || '我') : (m.member_name || 'AI'), m.hue ?? (me ? 210 : 265))}
       <div class="bub">
@@ -249,16 +267,34 @@
         <div class="txt">${renderText(m.content)}</div>
         ${tools.length ? `<div class="tools">${tools.map(t =>
           `<span class="tchip ${t.ok ? 'ok' : 'fail'}">${esc(t.tool)} · ${t.elapsed_ms ?? 0}ms</span>`).join('')}</div>` : ''}
+        ${conf}
       </div></div>`;
   }
-  // 群里只做最小排版：代码、@、换行。表格之类请去副驾看，群里塞表格刷屏
+  // 群里只做最小排版：代码块、@、换行。表格之类请去副驾看，群里塞表格刷屏
   function renderText(t) {
-    return esc(t).replace(/`([^`]+)`/g, '<code>$1</code>')
-                 .replace(/@([^\s@，。,.!?？:：]{1,24})/g, '<span class="at">@$1</span>');
+    let s = esc(t);
+    // ```diff / ``` 代码块（改动就靠这个看，不然「改好了」等于没说）
+    s = s.replace(/```(\w+)?\n([\s\S]*?)```/g, (_, lang, body) => {
+      let b = body.replace(/\n$/, '');
+      if (lang === 'diff') {
+        b = b.split('\n').map(l => l.startsWith('+') ? `<span class="add">${l}</span>`
+          : l.startsWith('-') ? `<span class="del">${l}</span>` : l).join('\n');
+      }
+      return `<pre class="code${lang === 'diff' ? ' diff' : ''}">${b}</pre>`;
+    });
+    return s.replace(/`([^`]+)`/g, '<code>$1</code>')
+            .replace(/@([^\s@，。,.!?？:：]{1,24})/g, '<span class="at">@$1</span>');
   }
 
   function paint() {
     if (!detail.group) { stream.innerHTML = '<div class="empty"><b>这里还没有群</b>左边点「新建群」，会自带一个 AI 助手。</div>'; return; }
+    // 历史消息里的 AI 没有 hue 时，按成员名补回来（不然全是一个颜色）
+    (detail.messages || []).forEach(m => {
+      if (m.role === 'ai' && m.hue == null) {
+        const mem = (detail.members || []).find(x => x.name === m.member_name);
+        m.hue = mem ? mem.hue : 265;
+      }
+    });
     stream.innerHTML = (detail.messages || []).map(bubble).join('') ||
       `<div class="empty"><b>${esc(detail.group.name)}</b>先 @ 一下 AI，让它干活。</div>`;
     stream.scrollTop = stream.scrollHeight;
@@ -275,38 +311,141 @@
     $('input').focus();
   }
 
+  // ---------- 流式（R53）：边跑边显示，要动文件的那一步停下来等确认 ----------
+  const live = {};   // member_id -> {el, txt, tools}
+  function liveBubble(mid, name, hue) {
+    const el = document.createElement('div');
+    el.className = 'msg live';
+    el.dataset.mid = mid;
+    el.innerHTML = `${avatar(name, hue)}<div class="bub">
+      <div class="who">${esc(name)} <span class="dot">···</span></div>
+      <div class="tools"></div>
+      <div class="txt"></div></div>`;
+    stream.appendChild(el);
+    stream.scrollTop = stream.scrollHeight;
+    live[mid] = { el, txt: '', tools: el.querySelector('.tools') };
+    return live[mid];
+  }
+  function toolChip(box, name, ok) {
+    const s = document.createElement('span');
+    s.className = 'tchip ' + (ok ? 'ok' : 'fail');
+    s.textContent = name;
+    box.appendChild(s);
+  }
+  function pushDelta(mid, piece) {
+    const L = live[mid]; if (!L) return;
+    L.txt += piece;
+    L.el.querySelector('.txt').innerHTML = renderText(L.txt);
+    stream.scrollTop = stream.scrollHeight;
+  }
+  function askConfirm(mid, calls) {
+    const L = live[mid]; if (!L) return;
+    const names = calls.map(c => c.tool).join('、');
+    if (L.el.querySelector('.conf')) return;
+    const row = document.createElement('div');
+    row.className = 'conf';
+    row.innerHTML = `<span>要动本机（${esc(names)}）</span><button data-conf="${mid}">确认执行</button>`;
+    L.el.querySelector('.bub').appendChild(row);
+  }
+
+  // 点「确认执行」：后端只在这条消息确实停在待确认时才放行（连点两下不会重跑）
+  async function confirmExec(mid) {
+    try {
+      const r = await api(`/api/group/groups/${groupId}/members/${mid}/confirm`);
+      (detail.messages || []).forEach(m => {
+        if (m.role === 'ai' && String(m.member_id) === String(mid) && m.meta && m.meta.needs_confirm) {
+          m.meta = Object.assign({}, m.meta, { needs_confirm: false });
+        }
+      });
+      if (r.events) r.events.forEach(ev => handleEvent(ev));
+    } catch (e) {
+      const said = String(e.message || '');
+      detail.messages.push({ role: 'ai', content: said.includes('409') ? '这条已经不在待确认状态了' : ('确认后执行失败：' + said),
+                             member_name: '系统', hue: 0 });
+    } finally { paint(); }
+  }
+  stream.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-conf]');
+    if (b && b.dataset.conf) confirmExec(Number(b.dataset.conf));
+  });
+  function handleEvent(ev) {
+    if (ev.type === 'start') { liveBubble(ev.member_id, ev.name, ev.hue); return; }
+    if (ev.type === 'plan') {
+      const L = live[ev.member_id];
+      if (L) (ev.calls || []).forEach(c => toolChip(L.tools, c.tool + ' …', true));
+      return;
+    }
+    if (ev.type === 'tool') {
+      const L = live[ev.member_id];
+      if (L) {
+        L.tools.innerHTML = '';
+        toolChip(L.tools, `${ev.tool} · ${ev.ms ?? 0}ms`, ev.ok);
+      }
+      return;
+    }
+    if (ev.type === 'delta') { pushDelta(ev.member_id, ev.text || ''); return; }
+    if (ev.type === 'pending') { askConfirm(ev.member_id, ev.calls || []); return; }
+    if (ev.type === 'msg') {
+      const L = live[ev.member_id];
+      const meta = ev.meta || {};
+      const tools = (meta.tools || []);
+      if (L) {
+        L.el.classList.remove('live');
+        L.el.querySelector('.who').innerHTML = `${esc(ev.name)}`;
+        L.el.querySelector('.txt').innerHTML = renderText(ev.content || '');
+        L.tools.innerHTML = tools.length
+          ? tools.map(t => `<span class="tchip ${t.ok ? 'ok' : 'fail'}">${esc(t.tool)} · ${t.elapsed_ms ?? 0}ms</span>`).join('')
+          : '';
+      }
+      detail.messages.push({ role: 'ai', content: ev.content, member_name: ev.name, meta,
+                             created_at: new Date().toISOString(),
+                             hue: (detail.members.find(m => m.id === ev.member_id) || {}).hue ?? 265 });
+      return;
+    }
+    if (ev.type === 'end') {
+      const L = live[ev.member_id];
+      if (L) L.el.classList.remove('live');
+      delete live[ev.member_id];
+      return;
+    }
+    if (ev.type === 'error') {
+      detail.messages.push({ role: 'ai', content: '（群里出错了：' + ev.error + '）', member_name: '系统', hue: 0 });
+    }
+  }
+
   async function send() {
     const t = $('input').value.trim();
     if (!t || busy) return;
     if (!groupId) { alert('先建个群'); return; }
     busy = true;
     $('input').value = ''; autoGrow();
-    const asked = /@\S+/.test(t);
-    detail.messages.push({ role: 'human', content: t, member_name: '我', created_at: new Date().toISOString(), hue: 210 });
+    detail.messages.push({ role: 'human', content: t, member_name: '我',
+                           created_at: new Date().toISOString(), hue: 210 });
     paint();
-    if (asked) {
-      stream.insertAdjacentHTML('beforeend',
-        '<div class="msg" id="thinking"><div class="ava" style="background:#64748b">…</div>' +
-        '<div class="bub"><div class="who">AI</div>正在想…</div></div>');
-      stream.scrollTop = stream.scrollHeight;
-    }
     try {
-      const r = await api(`/api/group/groups/${groupId}/messages`, { text: t });
-      detail.members = r.members || detail.members;
-      for (const rep of r.replies || []) {
-        detail.messages.push({ role: 'ai', content: rep.content, member_name: rep.name,
-                               meta: rep.meta || {}, created_at: new Date().toISOString() });
-      }
-      if (r.replies && r.replies.length) {
-        const a = detail.members.find(m => m.kind === 'ai');
-        // 补上每人自己的色相，别全都是同一个颜色
-        detail.messages.forEach(msg => {
-          if (msg.role === 'ai' && msg.hue == null) {
-            const mem = detail.members.find(m => m.name === msg.member_name);
-            msg.hue = mem ? mem.hue : 265;
-          }
-        });
-        void a;
+      const r = await fetch(`/api/group/groups/${groupId}/stream`, {
+        method: 'POST', headers: hdr(true), body: JSON.stringify({ text: t }),
+      });
+      if (!r.ok) throw new Error('stream ' + r.status);
+      const rd = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await rd.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const parts = buf.split('\n\n');
+        buf = parts.pop() || '';
+        for (const part of parts) {
+          const line = part.split('\n').find(l => l.startsWith('data: '));
+          if (!line) continue;
+          const payload = line.slice(6);
+          if (payload === '[DONE]') continue;
+          let ev = null;
+          try { ev = JSON.parse(payload); } catch (_) { continue; }
+          if (ev.type === 'human' && ev.members) detail.members = ev.members;
+          handleEvent(ev);
+        }
       }
     } catch (e) {
       detail.messages.push({ role: 'ai', content: '发不出去：' + e.message, member_name: '系统', hue: 0 });

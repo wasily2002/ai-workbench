@@ -281,3 +281,135 @@ def set_member_model(gid: int, mid: int, model: str) -> dict:
             conn.execute("UPDATE ai_sessions SET model=? WHERE id=?", (name or None, r["session_id"]))
         conn.commit()
     return {"ok": True, "members": members(gid)}
+
+# ---------------- 流式（R53） ----------------
+
+def open_message(gid: int, text: str, as_member: int | None = None) -> dict:
+    """只把人类这句落库，并算清谁被点名。流式端点与普通端点共用这一段。"""
+    text = (text or "").strip()
+    if not text:
+        raise GroupError("text_required")
+    ais = _ai_members(gid)
+    with get_conn() as conn:
+        if not conn.execute("SELECT id FROM chat_groups WHERE id=?", (gid,)).fetchone():
+            raise GroupError("group_not_found")
+        if as_member is None:
+            row = conn.execute("SELECT id FROM chat_members WHERE group_id=? AND kind='human'"
+                               " ORDER BY id LIMIT 1", (gid,)).fetchone()
+            as_member = row["id"] if row else None
+        mid = conn.execute("INSERT INTO group_messages(group_id, member_id, role, content) VALUES (?,?,?,?)",
+                           (gid, as_member, "human", text)).lastrowid
+        conn.execute("UPDATE chat_groups SET updated_at=datetime('now') WHERE id=?", (gid,))
+        conn.commit()
+    return {"id": mid, "role": "human", "content": text, "member_id": as_member,
+            "targets": mentions(text, ais), "members": members(gid)}
+
+
+def post_stream(gid: int, text: str, as_member: int | None = None):
+    """流式发一条：人类消息 → 被 @ 的 AI 逐个「边想边说」。
+
+    视频里那个体验的关键不是「能答」，而是**看得到它在动**：先出计划、再出工具结果、
+    再逐字吐回答；要动文件/跑命令的那一步停下来等一句确认。这里把这些都变成事件。
+    """
+    op = open_message(gid, text, as_member)
+    yield {"type": "human", "message": {k: op[k] for k in ("id", "role", "content", "member_id")},
+           "members": op["members"]}
+    ctx = _context(gid)
+    for a in op["targets"]:
+        yield {"type": "start", "member_id": a["id"], "name": a["name"], "hue": a["hue"]}
+        for ev in _ask_events(a, text, ctx, gid, confirm=False):
+            yield ev
+        yield {"type": "end", "member_id": a["id"]}
+    yield {"type": "done"}
+
+
+def _ask_events(member: dict, text: str, ctx: list[dict], gid: int, confirm: bool = False):
+    """把一个 AI 成员的一轮事件翻译成群聊事件，并在结束时把它落成群消息。"""
+    from app import ai_copilot as cp
+    sid = member.get("session_id")
+    mid = member["id"]
+    if not sid:
+        content = "（这个成员背后没有会话，删掉重拉一次）"
+        yield {"type": "delta", "member_id": mid, "text": content}
+        yield {"type": "msg", "member_id": mid, "name": member["name"], "content": content}
+        return
+    prompt = _prompt(member, text, ctx)
+    acc: list[str] = []
+    meta: dict = {}
+    pending: dict | None = None
+    try:
+        for ev in cp.respond_events(int(sid), prompt, deep=bool(member.get("model")),
+                                    confirm=confirm, route_text=text):
+            t = ev.get("type")
+            if t == "delta":
+                acc.append(ev.get("text") or "")
+                yield {"type": "delta", "member_id": mid, "text": ev.get("text") or ""}
+            elif t == "plan":
+                yield {"type": "plan", "member_id": mid, "calls": ev.get("calls") or [],
+                       "source": ev.get("source")}
+            elif t == "tool":
+                item = {k: ev.get(k) for k in ("tool", "ok", "ms", "text", "card")}
+                yield {"type": "tool", "member_id": mid, **item}
+            elif t == "pending":
+                pending = {"calls": ev.get("calls") or [], "confirm_token": ev.get("confirm_token")}
+                yield {"type": "pending", "member_id": mid, **pending}
+            elif t == "done":
+                meta = (ev.get("reply") or {}).get("meta") or {}
+                if not acc:
+                    acc.append((ev.get("reply") or {}).get("content") or "")
+    except Exception as e:
+        acc.append(f"（我这会儿没法回答：{type(e).__name__}: {e}）")
+        meta = {"error": f"{type(e).__name__}: {e}"}
+
+    content = "".join(acc)
+    content = re.sub(r"\n*（本机 [^）]*）\s*$", "", content).strip() or "（没想出内容）"
+    gmid = _save_group_msg(gid, mid, content, meta)
+    yield {"type": "msg", "id": gmid, "member_id": mid, "name": member["name"],
+           "content": content, "meta": meta, "pending": pending}
+
+
+def _save_group_msg(gid: int, mid: int, content: str, meta: dict) -> int:
+    with get_conn() as conn:
+        gmid = conn.execute(
+            "INSERT INTO group_messages(group_id, member_id, role, content, meta_json) VALUES (?,?,?,?,?)",
+            (gid, mid, "ai", content, json.dumps(meta or {}, ensure_ascii=False))).lastrowid
+        conn.execute("UPDATE chat_groups SET updated_at=datetime('now') WHERE id=?", (gid,))
+        conn.commit()
+    return gmid
+
+
+def confirm_member(gid: int, mid: int) -> dict:
+    """人类点了「确认执行」：拿这个成员上一条待确认的消息，带 confirm=True 重跑一遍。
+
+    为什么重跑而不是「存一个令牌再执行」：群里的话是可以被改的，重放上一句比放行一个
+    可能已经过期的令牌更安全——权限是「这一句话」，不是「以后都行」。
+    """
+    with get_conn() as conn:
+        m = conn.execute("SELECT * FROM chat_members WHERE id=? AND group_id=? AND kind='ai'",
+                         (mid, gid)).fetchone()
+        if not m:
+            raise GroupError("member_not_found")
+        rows = conn.execute("SELECT * FROM group_messages WHERE group_id=? AND role='human'"
+                            " ORDER BY id DESC LIMIT 12", (gid,)).fetchall()
+    text = ""
+    # rows 是倒序取的：第一条命中就是「最近一次 @ 它」的那句
+    for r in rows:
+        if mid in [x["id"] for x in mentions(r["content"] or "", [dict(m)])]:
+            text = r["content"] or ""
+            break
+    # 只在「它确实停在待确认」时才放行：不然连点两下确认会把上一条命令再跑一遍
+    with get_conn() as conn:
+        last = conn.execute("SELECT meta_json FROM group_messages WHERE group_id=? AND member_id=? "
+                            "AND role='ai' ORDER BY id DESC LIMIT 1", (gid, mid)).fetchone()
+    try:
+        meta = json.loads((last or {})["meta_json"] or "{}")
+    except Exception:
+        meta = {}
+    if not meta.get("needs_confirm"):
+        raise GroupError("nothing_pending")
+    if not text:
+        raise GroupError("text_required")
+    ctx = _context(gid)
+    events = list(_ask_events(dict(m), text, ctx, gid, confirm=True))
+    msg = next((e for e in events if e["type"] == "msg"), None)
+    return {"ok": True, "message": msg, "events": events}

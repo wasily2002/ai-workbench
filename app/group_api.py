@@ -6,13 +6,16 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
+
+import json
 
 from app import group_chat
 
 router = APIRouter(prefix="/api/group", tags=["group-chat"])
 
 _CODES = {"group_not_found": 404, "member_not_found": 404, "model_not_found": 404,
-          "name_required": 400, "text_required": 400}
+          "name_required": 400, "text_required": 400, "nothing_pending": 409}
 
 
 def _err(e: group_chat.GroupError):
@@ -76,5 +79,50 @@ def post_message(gid: int, body: dict):
     b = body or {}
     try:
         return group_chat.post_message(gid, b.get("text", ""), b.get("as_member"))
+    except group_chat.GroupError as e:
+        _err(e)
+
+
+@router.post("/groups/{gid}/stream")
+def post_stream(gid: int, body: dict):
+    """流式发消息（R53）：SSE 推 human / start / plan / tool / delta / pending / msg / end / done。
+
+    用 POST 而不是 EventSource：群里发的是带 `@名字` 的正文，走 query 串既难编码也会进日志。
+    前端用 fetch + ReadableStream 读，和副驾那个流式页是同一套写法。
+    """
+    b = body or {}
+    text = b.get("text", "")
+    try:
+        op = group_chat.open_message(gid, text, b.get("as_member"))   # 先落库：非法就 400，不开流
+    except group_chat.GroupError as e:
+        _err(e)
+
+    def gen():
+        human = {k: op[k] for k in ("id", "role", "content", "member_id")}
+        yield _sse({"type": "human", "message": human, "members": op["members"]})
+        try:
+            ctx = group_chat._context(gid)
+            for a in op["targets"]:
+                yield _sse({"type": "start", "member_id": a["id"], "name": a["name"], "hue": a["hue"]})
+                for ev in group_chat._ask_events(a, text, ctx, gid, confirm=False):
+                    yield _sse(ev)
+                yield _sse({"type": "end", "member_id": a["id"]})
+            yield _sse({"type": "done"})
+        except Exception as e:   # 流里出错也要给前端一句人话，否则页面停在「正在想…」
+            yield _sse({"type": "error", "error": f"{type(e).__name__}: {e}"})
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+def _sse(ev: dict) -> str:
+    return "data: " + json.dumps(ev, ensure_ascii=False, default=str) + "\n\n"
+
+
+@router.post("/groups/{gid}/members/{mid}/confirm")
+def confirm_member(gid: int, mid: int):
+    try:
+        return group_chat.confirm_member(gid, mid)
     except group_chat.GroupError as e:
         _err(e)
