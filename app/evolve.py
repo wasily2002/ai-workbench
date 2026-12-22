@@ -266,18 +266,24 @@ def vector_index(strict: bool = False) -> list[dict]:
 
 
 NEG_W = 0.35            # 负样本最多扣掉多少：够重到能把误判压下去，又不至于一票否决
-NEG_CACHE: dict = {"key": None, "map": {}}
+NEG_KIND_W = {"human": 1.0, "fail": 0.55}   # 人工踩是「理解错了」，动作失败可能只是环境问题
+NEG_SEM_BUDGET = 40     # 语义负样本最多算多少条向量：一次 40 条约 0.2 s，再多就该走索引了
+NEG_SEM_MIN = 0.86      # 语义阈值必须定得高：1.5B 当句向量用，无关短句也能到 0.7
+NEG_CACHE: dict = {"key": None, "map": {}, "vec_key": None, "vecs": {}}
+_QVEC: dict = {}        # 一句话的向量只算一次：negative_penalty 会按候选工具被调很多次
 
 
 def negative_index() -> dict[str, list]:
-    """每个工具「挨过 👎 的说法」的字面特征。只做字面，不占嵌入预算。
+    """每个工具「挨过 👎 的说法」。返回 {tool: [(text, bigrams, weight), ...]}。
 
-    evolve_samples 里 ok=0 的就是这些句子：用户点了踩、或者动作失败。
-    以前它们只是躺在库里当统计数字，路由完全不看——同一句话照样被导到同一个错技能。
+    evolve_samples 里 ok=0 的两类来源要分开看：
+    - `source='feedback'` 是用户亲手点的踩 → 「你理解错了」，权重 1.0；
+    - 其余是动作执行失败 → 可能是路径写错、模型没加载，不一定是理解错，权重 0.55。
+    以前两者混在一起，一条环境导致的失败，会把正确理解也压掉一半。
     """
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT text, tool, MAX(id) AS mid FROM evolve_samples WHERE ok=0 "
+            "SELECT text, tool, source, MAX(id) AS mid FROM evolve_samples WHERE ok=0 "
             "GROUP BY text_key, tool ORDER BY mid DESC LIMIT 400").fetchall()
         total = conn.execute("SELECT COUNT(*) AS n, MAX(id) AS mid FROM evolve_samples WHERE ok=0").fetchone()
     key = (total["n"], total["mid"])
@@ -285,13 +291,55 @@ def negative_index() -> dict[str, list]:
         return NEG_CACHE["map"]
     m: dict[str, list] = {}
     for r in rows:
-        m.setdefault(r["tool"], []).append((r["text"], bigrams(r["text"])))
-    NEG_CACHE.update(key=key, map=m)
+        kind = "human" if (r["source"] or "").startswith("feedback") else "fail"
+        m.setdefault(r["tool"], []).append((r["text"], bigrams(r["text"]), NEG_KIND_W[kind]))
+    NEG_CACHE.update(key=key, map=m, vec_key=None, vecs={})
     return m
 
 
+def _neg_vectors(texts: list[str]) -> dict[str, list]:
+    """人工踩的那些句子算一份向量（带预算、带缓存）。嵌不可用就返回空表，退回纯字面。"""
+    if not texts:
+        return {}
+    key = tuple(texts)
+    if NEG_CACHE.get("vec_key") == key:
+        return NEG_CACHE["vecs"]
+    from app import ai_local
+    if not ai_local.embed_available():
+        NEG_CACHE.update(vec_key=key, vecs={})
+        return {}
+    try:
+        vecs = ai_local.embed(list(texts))
+    except Exception:
+        NEG_CACHE.update(vec_key=key, vecs={})
+        return {}
+    out = {t: v for t, v in zip(texts, vecs) if v}
+    NEG_CACHE.update(vec_key=key, vecs=out)
+    return out
+
+
+def _query_vector(message: str) -> list | None:
+    if message in _QVEC:
+        return _QVEC[message]
+    from app import ai_local
+    vec = None
+    try:
+        got = ai_local.embed([message])
+        vec = got[0] if got else None
+    except Exception:
+        vec = None
+    if len(_QVEC) > 64:
+        _QVEC.clear()
+    _QVEC[message] = vec
+    return vec
+
+
 def negative_penalty(message: str, tool: str, negs: dict | None = None) -> tuple[float, str | None]:
-    """这句话有多像「以前被这个工具答错的那句话」。返回 (扣分, 最像的那句)。"""
+    """这句话有多像「以前被这个工具答错的那句话」。返回 (扣分, 最像的那句)。
+
+    字面永远算（便宜）。人工踩的再叠一层语义：用户说「这答的是另一件事」时，
+    换一种说法往往字面完全不像，但意思就是同一件被答错的事。
+    """
     if not message or not tool:
         return 0.0, None
     negs = negative_index() if negs is None else negs
@@ -299,9 +347,19 @@ def negative_penalty(message: str, tool: str, negs: dict | None = None) -> tuple
     if not rows:
         return 0.0, None
     qb = bigrams(message)
+    human = [t for t, _bg, w in rows if w >= 1.0][:NEG_SEM_BUDGET]
+    sem = _neg_vectors(human)
+    qvec = None
+    if sem:
+        qvec = _query_vector(message)
     best_s, best_t = 0.0, None
-    for text, bg in rows:
+    for text, bg, w in rows:
         s = max(_cos(qb, bg), _dice(qb, bg))
+        if qvec is not None and text in sem:
+            cs = _dot(_unit(qvec), _unit(sem[text]))
+            if cs >= NEG_SEM_MIN:
+                s = max(s, cs * 0.85)    # 语义算出来的分再打折：它更容易「看着像」
+        s *= w
         if s > best_s:
             best_s, best_t = s, text
     if best_s < 0.45:            # 不像就别扣，否则把整个工具都压死了

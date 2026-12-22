@@ -76,7 +76,7 @@ def _ocr_pdf_page(page) -> str:
 
 # ---------------- 各类型 ----------------
 
-def _pdf(path: Path, ocr: bool = True) -> dict:
+def _pdf(path: Path, ocr: bool = True, ocr_from: int = 0, ocr_budget: int | None = None) -> dict:
     try:
         import fitz  # PyMuPDF
     except Exception as e:
@@ -100,11 +100,12 @@ def _pdf(path: Path, ocr: bool = True) -> dict:
         if scanned and ocr:
             if not ocr_ready():
                 raise DocError("no_ocr_engine", "这是扫描件，且本机没有 OCR 引擎（rapidocr_onnxruntime）")
+            budget = MAX_OCR_PAGES if ocr_budget is None else max(1, int(ocr_budget))
+            start = max(0, min(int(ocr_from or 0), doc.page_count))
+            end = min(doc.page_count, start + budget)
             out = []
-            for i, page in enumerate(doc):
-                if i >= MAX_OCR_PAGES:
-                    break
-                txt = _ocr_pdf_page(page)
+            for i in range(start, end):
+                txt = _ocr_pdf_page(doc[i])
                 if txt.strip():
                     out.append(txt.strip())
                 ocr_pages += 1
@@ -114,7 +115,12 @@ def _pdf(path: Path, ocr: bool = True) -> dict:
         if ocr_used:
             meta["ocr"] = True
             meta["ocr_pages"] = ocr_pages
-            meta["truncated_pages"] = max(0, doc.page_count - ocr_pages)
+            meta["ocr_from"] = start
+            meta["ocr_to"] = end
+            # 还有没读的页，就把下一页页码带出去 —— 前端/副驾据此给「继续读」
+            # next_page 用 1 起算的页码（给人看、给「继续读」用），ocr_from 仍是 0 起算
+            meta["next_page"] = (end + 1) if end < doc.page_count else None
+            meta["truncated_pages"] = max(0, doc.page_count - end)
     finally:
         doc.close()
     if len(text) > MAX_CHARS:
@@ -155,13 +161,14 @@ def _image(path: Path, ocr: bool = True) -> dict:
             "scanned": not text.strip(), "ocr": True, "ocr_pages": 1}
 
 
-def extract(path: str, ocr: bool = True) -> dict:
+def extract(path: str, ocr: bool = True, ocr_from: int = 0,
+            ocr_pages: int | None = None) -> dict:
     p = Path(path)
     if not p.exists():
         raise DocError("not_found", f"不存在：{p}")
     ext = p.suffix.lower()
     if ext == ".pdf":
-        d = _pdf(p, ocr=ocr)
+        d = _pdf(p, ocr=ocr, ocr_from=ocr_from, ocr_budget=ocr_pages)
     elif ext == ".docx":
         d = _docx(p)
     elif ext in IMAGE_EXT:
@@ -180,8 +187,15 @@ def summary(d: dict, head: int = 400) -> str:
         bits.append(f"{d['pages']} 页（读了 {d.get('read_pages', d['pages'])} 页）")
     bits.append(f"{d['bytes']} 字节")
     if d.get("ocr"):
-        tail = f"，只 OCR 了前 {d['ocr_pages']} 页" if d.get("truncated_pages") else ""
-        bits.append(("OCR 识别" if d["kind"] == "image" else "扫描件，已 OCR") + tail)
+        if d["kind"] == "image":
+            bits.append("OCR 识别")
+        elif d.get("truncated_pages"):
+            a = int(d.get("ocr_from") or 0) + 1
+            b = int(d.get("ocr_to") or d["ocr_pages"])
+            bits.append(f"扫描件，已 OCR 第 {a}–{b} 页，还剩 {d['truncated_pages']} 页"
+                        f"（说「继续读」就接着读第 {d.get('next_page', b + 1)} 页起）")
+        else:
+            bits.append(f"扫描件，已 OCR {d['ocr_pages']} 页（全部）")
     if d.get("scanned"):
         bits.append("**没有文本层（扫描件），需要 OCR 才能读内容**")
     else:

@@ -202,7 +202,10 @@ def s_doc_read(args: dict):
         return {"text": "给我一个文档路径（PDF / docx / 图片）。", "card": None}
     try:
         path = fs_edit.resolve_lenient(raw)
-        d = doc_read.extract(str(path), ocr=bool(args.get("ocr", True)))
+        page = args.get("page")
+        d = doc_read.extract(str(path), ocr=bool(args.get("ocr", True)),
+                             ocr_from=max(0, int(page) - 1) if page else 0,
+                             ocr_pages=args.get("pages"))
     except doc_read.DocError as e:
         return {"text": f"读不了：{e.message}", "card": None}
     except fs_edit.FsError as e:
@@ -220,7 +223,27 @@ def s_doc_read(args: dict):
     text = doc_read.summary(d)
     if d.get("scanned"):
         text += "。这份是扫描件，没有文本层，需要 OCR 才能读出内容"
+    if d.get("next_page"):
+        _DOC_RESUME.update(path=d["path"], next_page=d["next_page"])
+        card["items"].append({"k": "继续", "v": f"还有 {d['truncated_pages']} 页，说「继续读」接着读"})
+    else:
+        _DOC_RESUME.update(path=None, next_page=None)
     return {"text": text, "card": card}
+
+
+# 「继续读」要知道上一份读到哪了。单机工作台只有一个操作者，记最近一次就够
+_DOC_RESUME: dict = {"path": None, "next_page": None}
+
+
+@skill("doc.resume", "接着读上一份扫描件的下一页（「继续读」）", "", "▤")
+def s_doc_resume(args: dict):
+    path = args.get("path") or _DOC_RESUME.get("path")
+    if not path:
+        return {"text": "还没读过带「继续」的文档。先给我一份扫描件（PDF 或图片）。", "card": None}
+    page = args.get("page") or _DOC_RESUME.get("next_page")
+    if not page:
+        return {"text": "上一份已经读完了，没有下一页。", "card": None}
+    return s_doc_read({"path": path, "page": page, "ocr": True, "pages": args.get("pages")})
 
 
 @skill("file.write", "改本机文件的文本（会先备份，写库动作需确认）", "path, content", "✎", side_effect=True)
@@ -424,6 +447,11 @@ def plan(message: str) -> list[dict]:
             calls.append({"tool": "file.write",
                           "args": {"path": pm.group(1), "content": body or "（内容待补）"}})
             return calls
+    # R46：扫描件读完 5 页要能往下读。只说「继续读」也必须命中，否则用户唯一的动作就是重发路径
+    if re.search(r"(继续|接着|再|往下)(读|看|翻)|下一页|后面的页", m) and "文件" not in m:
+        pg = re.search(r"(\d+)\s*页", m)
+        calls.append({"tool": "doc.resume", "args": {"page": int(pg.group(1))} if pg else {}})
+        return calls
     if any(k in m for k in ("读文件", "看看文件", "打开文件", "文件内容")):
         pm = re.search(r"([A-Za-z]:\\[^\s，。]+|[\w\-./]+\.(?:md|txt|json|py|html|js|css|csv|yml|yaml))", m)
         calls.append({"tool": "file.read", "args": {"path": pm.group(1) if pm else ""}})

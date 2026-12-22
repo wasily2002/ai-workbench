@@ -45,8 +45,9 @@ def test_penalty_only_hits_the_named_tool(client):
 
 
 def test_unrelated_text_gets_no_penalty(client):
-    evolve.capture("把仓库里所有图纸列出来", "files.search", {}, ok=False, source="feedback")
-    pen, neg = evolve.negative_penalty("今天星期几", "files.search")
+    tool = f"files.search.{uuid.uuid4().hex[:6]}"      # 独立技能名，免得被别的用例串味
+    evolve.capture("把仓库里所有图纸列出来", tool, {}, ok=False, source="feedback")
+    pen, neg = evolve.negative_penalty("今天星期几", tool)
     assert pen == 0.0 and neg is None
 
 
@@ -56,4 +57,4 @@ def test_negative_index_refreshes_after_new_feedback(client):
     evolve.negative_index()
     evolve.capture(text, "bench.pin", {}, ok=False, source="feedback")
     negs = evolve.negative_index()
-    assert any(t == text for t, _ in (negs.get("bench.pin") or []))
+    assert any(t == text for t, _bg, _w in (negs.get("bench.pin") or []))

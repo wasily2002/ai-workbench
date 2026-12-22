@@ -847,7 +847,9 @@
     try {
       const d = await api('/api/ai/sessions?limit=40');
       const list = d.sessions || [];
-      const want = Number(localStorage.getItem(SID_KEY) || 0);
+      // ?session=<id> 优先：深链/收藏/从别的页面跳回来都靠它，别让「刚聊的那段」被最新会话顶掉
+      const deep = Number(q.get('session') || 0);
+      const want = deep || Number(localStorage.getItem(SID_KEY) || 0);
       if (want && list.some(s => s.id === want)) await openSession(want);
       else if (list.length) await openSession(list[0].id);
       else { showEmpty(); await refreshSessions(); }
