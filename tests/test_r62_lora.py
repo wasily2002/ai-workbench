@@ -185,6 +185,27 @@ def test_pin_cleared_when_gguf_chosen(monkeypatch, tmp_path):
     assert ai_local._read_pin() == ""
 
 
+def test_dataset_dir_follows_workspace(monkeypatch, tmp_path):
+    """R62.1：语料目录必须跟着工作区，跑测试不能把真实 sft.jsonl 覆盖掉。"""
+    from app import lora_data
+    monkeypatch.setenv("WORKBENCH_WORKSPACE", str(tmp_path))
+    assert lora_data._dir() == tmp_path / "lora"
+    monkeypatch.delenv("WORKBENCH_WORKSPACE", raising=False)
+    assert ".ai-workbench" in str(lora_data._dir())
+
+
+def test_stale_pin_dropped_on_read(monkeypatch, tmp_path):
+    """pin 指向一个不存在的适配器（被删 / 测试塞的假名字）时，重启后按"没选"处理。"""
+    pin = tmp_path / "lora" / "pin.json"
+    pin.parent.mkdir(parents=True, exist_ok=True)
+    pin.write_text('{"model": "lora:已经删掉的名字"}', encoding="utf-8")
+    monkeypatch.setattr(ai_local, "_pin_file", lambda: pin)
+    assert ai_local._read_pin() == ""
+    real = _fake_adapter("alive1")
+    pin.write_text(f'{{"model": "lora:{real}"}}', encoding="utf-8")
+    assert ai_local._read_pin() == f"lora:{real}"
+
+
 def test_lora_row_marked_current(monkeypatch, tmp_path):
     name = _fake_adapter("cur1")
     pin = tmp_path / "lora" / "pin.json"

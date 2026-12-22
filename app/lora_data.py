@@ -20,12 +20,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
 from app.db import get_conn
 
-DATA_DIR = Path.home() / ".ai-workbench" / "lora"
+
+def _dir() -> Path:
+    """R62.1：语料目录跟着工作区走。以前固定写死 ~/.ai-workbench/lora，于是跑一次
+    pytest（测试用临时工作区）就把真实语料的 sft.jsonl 覆盖成二十来条，页面上的
+    「已构图 156 条」看起来像凭空缩水。现在 WORKBENCH_WORKSPACE 有值就用它。"""
+    ws = os.environ.get("WORKBENCH_WORKSPACE")
+    return (Path(ws) / "lora") if ws else (Path.home() / ".ai-workbench" / "lora")
+
+
+DATA_DIR = _dir()
 ROUTER_SYS = ("你是工作台的路由器。用户说一句话，你只回一个 JSON："
               '{"tool": "<工具名>", "args": {...}}。不要解释、不要多余文字。')
 COPILOT_SYS = ("你是这台工作台的办公副驾。回答用中文、先给结论再给要点，不寒暄；"

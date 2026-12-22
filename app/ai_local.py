@@ -74,14 +74,33 @@ def _pin_file():
     return _P.home() / ".ai-workbench" / "lora" / "pin.json"
 
 
+def _adapter_exists(name: str) -> bool | None:
+    """适配器还在不在。返回 None 表示"查不了"（库还没起/表还没建），此时不要误清 pin。"""
+    try:
+        from app import lora_train
+        return bool(lora_train.get_adapter(name))
+    except Exception:
+        return None
+
+
 def _read_pin() -> str:
-    """R62.1：把「当前选的是哪个适配器」落盘，服务重启后不至于悄悄退回 GGUF。"""
+    """R62.1：把「当前选的是哪个适配器」落盘，服务重启后不至于悄悄退回 GGUF。
+
+    读到的是一个已经不存在的适配器（被删了、或测试塞进来的假名字）就当作没选，
+    否则重启后每条消息都会先去撞一次"适配器不存在"再降级，日志里全是噪声。
+    """
     try:
         p = _pin_file()
         if not p.exists():
             return ""
         v = (json.loads(p.read_text(encoding="utf-8")) or {}).get("model") or ""
-        return v if str(v).startswith("lora:") else ""
+        v = str(v)
+        if not v.startswith("lora:"):
+            return ""
+        if _adapter_exists(v) is False:
+            logger.warning("lora pin %s 指向的适配器已不存在，按未选中处理", v)
+            return ""
+        return v
     except Exception:
         return ""
 
