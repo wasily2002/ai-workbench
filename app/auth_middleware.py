@@ -15,6 +15,10 @@ WHITELIST_PREFIXES = (
     # /node/* 由 app.node_auth.node_guard 自己把关（DID 签名优先，token 兼容），
     # 不能先被共享 token 拦掉，否则节点间无法用密钥互认。
     "/node/",
+    # /api/revrelay/* 是机器对机器的撤回中继（R88）：对端没有用户名密码。
+    # 它自己的门槛是可选 WORKBENCH_RELAY_TOKEN + 下游 ingest 的验签——
+    # 伪造的事件过不了签名，中继最多能多发垃圾，改不了"谁撤回了什么"。
+    "/api/revrelay/",
 )
 
 

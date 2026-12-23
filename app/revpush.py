@@ -51,6 +51,7 @@ MAX_REVIVES = max(0, int(os.getenv("REVPUSH_MAX_REVIVES", "3")))
 
 _worker_thread: threading.Thread | None = None
 _stop = threading.Event()
+_wake = threading.Event()          # R88：入队即刻唤醒投递线程
 
 
 class _Bucket:
@@ -153,9 +154,14 @@ def enqueue(conn, payload: dict, callbacks: list[str] | None = None) -> int:
     `callbacks` 不给就用本机订阅表；给的话用于"转发"场景（转发给订阅我的人，
     但投递的仍是上游节点的原始信封）。
     """
-    from app import entity
+    from app import entity, revrelay
     if callbacks is None:
         callbacks = [s["callback"] for s in entity.sub_list(conn)]
+        # R88：配置了 RELAY_URL 的节点，中继就是一个额外订阅者——NAT 后面的对端
+        # 入站不可达，但能自己去中继长轮询。未配置时这一行是 None，行为与 R87 一致。
+        relay_cb = revrelay.relay_callback()
+        if relay_cb and relay_cb not in callbacks:
+            callbacks.append(relay_cb)
     if not callbacks:
         return 0
     ref = f"{payload.get('from_did')}:{payload.get('link_id')}"
@@ -171,6 +177,8 @@ def enqueue(conn, payload: dict, callbacks: list[str] | None = None) -> int:
                      (ref, cb, body))
         n += 1
     conn.commit()
+    if n:
+        wake()
     return n
 
 
@@ -360,7 +368,15 @@ def drain_forever(stop: threading.Event) -> None:
                     revive_failed(conn)
         except Exception:
             pass                                    # 队列本身不能把进程带崩
-        stop.wait(WORKER_INTERVAL)
+        # R88：入队会立刻叫醒这一轮，所以"撤回 → 出发"不再白等一个 WORKER_INTERVAL；
+        # 没有新活儿时才睡满间隔（退避中的 job 由 next_at 自己把关）。
+        _wake.wait(WORKER_INTERVAL)
+        _wake.clear()
+
+
+def wake() -> None:
+    """有新 job 入队：让投递线程马上跑一轮（空闲时它就是睡着的）。"""
+    _wake.set()
 
 
 def start_worker() -> threading.Thread | None:

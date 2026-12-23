@@ -187,6 +187,18 @@
     </div>
     <div id="subList" class="note">还没有订阅者。</div>
     <div id="qStat" class="note">队列：—</div>
+    <h4 style="margin:14px 0 6px">撤回中继（NAT 后面也能收到）</h4>
+    <p class="note">
+      直连推送要求对端有公网入站；家用/办公机在 NAT 后面就推不过去。中继把方向反过来：
+      本机只出站（publish），对端也只出站（长轮询）。中继不验签、不改字段——真正的门槛
+      仍在收件方的 <span class="mono">ingest_revocation()</span>，所以中继被接管也只能多发垃圾，
+      伪造不了"谁撤回了什么"。
+    </p>
+    <div class="row">
+      <button id="relayRefresh">刷新中继状态</button>
+      <span id="relayMode" class="tag priv">未接入</span>
+    </div>
+    <div id="relayStat" class="note">中继：—</div>
     <pre id="subOut">—</pre>
 
     <h3>物理内核（米制 · 确定性）</h3>
@@ -415,6 +427,7 @@
           + '这条链派生出的所有凭证——包括被其它节点中继过的副本——从这一刻起都该判死。\n'
           + JSON.stringify(d, null, 2);
         await loadLinks(current);
+        await loadRelay();
       } catch (e) { $('lkOut').textContent = '撤链失败：' + e.message; }
     } else if (t.dataset.unsub) {
       try {
@@ -489,6 +502,25 @@
 
   $('subRefresh').onclick = loadSubs;
 
+  async function loadRelay() {
+    try {
+      const d = await j('GET', '/api/revrelay/stats');
+      const role = d.role || 'off';
+      const label = {off: '未接入', client: '中继客户端', relay: '本机是中继',
+                     'relay+client': '中继 + 客户端'}[role] || role;
+      $('relayMode').textContent = label;
+      $('relayMode').className = 'tag ' + (role === 'off' ? 'priv' : 'pub');
+      const base = (d.relay_url || '').replace(/\/api\/revrelay\/publish$/, '');
+      $('relayStat').innerHTML = role === 'off'
+        ? '未配置 <span class="mono">RELAY_URL</span>：撤回只走直连推送（R87 行为，逐字节一致）。'
+        : `中继 <span class="mono">${base || '—'}</span>`
+          + `<br>游标 <b>${d.cursor ?? 0}</b> · 本地中继表 <b>${d.events ?? 0}</b> 条`
+          + `（保留最近 ${d.keep ?? 0} 条）`;
+    } catch (e) { $('relayStat').textContent = '读中继状态失败：' + e.message; }
+  }
+
+  $('relayRefresh').onclick = loadRelay;
+
   $('subDrain').onclick = async () => {
     try {
       const d = await j('POST', '/api/entity/revocations/drain?limit=50');
@@ -560,6 +592,7 @@
   };
 
   loadList();
+  loadRelay();
 })();
 </script>
 </body>

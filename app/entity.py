@@ -363,7 +363,7 @@ def _sign_body(body: dict, with_jwk: bool = True) -> dict | None:
 
 
 def verify_receipt(body: dict, jwk: dict | None = None, trust: dict | None = None,
-                   revoked=None) -> dict:
+                   revoked=None, max_age: float | None = None, skew: float = 0) -> dict:
     """离线验证一份观察凭证：摘要自洽 + 签名有效 + 未过期。
 
     这是「见到就存在」的可计算形式——A 拿着 B 给的凭证，任何人（包括第三方）
@@ -372,6 +372,12 @@ def verify_receipt(body: dict, jwk: dict | None = None, trust: dict | None = Non
     密钥来源分三档，结果里用 `key_source` 如实标注：
       explicit（调用方给了固定公钥/trust 表）> self_declared（凭证自带）> local（本节点密钥）。
     `self_declared` 只证明「持有这把钥匙的人签了它」，不证明「这是谁」——身份绑定要靠 trust。
+
+    R88 补两个参数，用来表达"新鲜度"与"时钟不许假设同步"：
+      skew    —— 容忍两端时钟偏差（秒）：`expires_at + skew` 之后才算过期。默认 0，行为不变；
+      max_age —— 调用方自己的年龄上限（秒）：即使 `expires_at` 还没到，超过也判 `stale`。
+                 非实时通道（邮件、工单、离线拷贝）用它，比延长 TTL 干净得多。
+    `stale` 与 `expired` 是两个原因码：前者是"我的口径"，后者是"签发方的承诺"。
     """
     if not isinstance(body, dict) or not body.get("proof"):
         return {"ok": False, "reason": "no_proof"}
@@ -381,11 +387,16 @@ def verify_receipt(body: dict, jwk: dict | None = None, trust: dict | None = Non
         return {"ok": False, "reason": "digest_mismatch"}
     now = int(time.time())
     exp = int(core.get("expires_at") or 0)
-    if exp and now > exp:
-        return {"ok": False, "reason": "expired", "age_s": now - int(core.get("issued_at") or now)}
+    issued = int(core.get("issued_at") or now)
+    if exp and now > exp + max(0, int(skew)):
+        return {"ok": False, "reason": "expired", "age_s": now - issued,
+                "late_s": now - exp}
     if revoked and core.get("link_id") in set(revoked):
         # 密码学上没坏，但它所在的那条链已经被撤了——凭证必须跟着死
         return {"ok": False, "reason": "revoked", "link_id": core.get("link_id")}
+    if max_age is not None and now - issued > float(max_age):
+        return {"ok": False, "reason": "stale", "age_s": now - issued,
+                "max_age": float(max_age)}
 
     signer = proof.get("signer") or ""
     key, source = None, "local"

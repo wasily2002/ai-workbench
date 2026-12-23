@@ -64,6 +64,10 @@ class ObserveBody(BaseModel):
 
 class ReceiptBody(BaseModel):
     receipt: dict
+    # R88：新鲜度与时钟偏差。默认 0，行为与 R87 完全一致；
+    # `max_age` 是非实时通道的年龄上限（超了判 stale），`skew` 容忍两端时钟不同步。
+    max_age: float | None = None
+    skew: float = 0
 
 
 class WitnessBody(BaseModel):
@@ -170,8 +174,12 @@ def post_observe(did: str, body: ObserveBody, user: int = Depends(current_user))
 
 @router.post("/verify-receipt")
 def post_verify_receipt(body: ReceiptBody):
-    """离线验证一份观察凭证（不需要登录、不需要目标节点在线）。"""
-    return entity.verify_receipt(body.receipt)
+    """离线验证一份观察凭证（不需要登录、不需要目标节点在线）。
+
+    R88：可选 `max_age` / `skew`。跨机搬运（中继、邮件、离线拷贝）时，
+    「签发方的 60 s 承诺」和「我这边的年龄上限」是两件事，要能分开表达。
+    """
+    return entity.verify_receipt(body.receipt, max_age=body.max_age, skew=body.skew)
 
 
 @router.post("/witness")
@@ -400,6 +408,21 @@ def post_revoke(link_id: int, user: int = Depends(current_user)):
             raise _map(e)
         out.update(entity.push_revocation(conn, int(link_id)))
         return out
+
+
+@router.get("/links/{link_id}/revocation-envelope")
+def get_revocation_envelope(link_id: int):
+    """取一条撤链事件的**原始签名信封**（公开，无需登录）。
+
+    为什么需要单独的端点：`/{did}/revocations` 是清单（带 ledger 坐标，方便核对），
+    而"把这条撤回搬到另一个节点上"需要的是信封本身。R88 的中继场景里，收件方拿到的
+    就是这一个对象；把它做成 GET 也让离线补拉（邮件/U 盘/中继）有统一的真值来源。
+    """
+    with get_conn() as conn:
+        try:
+            return entity.revocation_payload(conn, int(link_id))
+        except entity.EntityError as e:
+            raise _map(e)
 
 
 @router.get("/{did}/links")

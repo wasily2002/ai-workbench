@@ -29,6 +29,14 @@ async def lifespan(app):
     except Exception as e:
         logger.warning("revpush worker skip: %s", e)
     try:
+        # R88：撤回中继的收件线程（只出站）。RELAY_URL 没配就什么也不做——
+        # 没有中继的部署与 R87 完全一致，这是"可选加装"而不是"强制改道"。
+        from app import revrelay
+        if revrelay.start_worker():
+            logger.info("revocation relay client started")
+    except Exception as e:
+        logger.warning("revrelay client skip: %s", e)
+    try:
         # 世界事件流 fanout（阶段 A）：轮询 world_events 广播到 /ws/worlds/{id}
         from app.ws_world import fanout_loop
         fanout_task = asyncio.create_task(fanout_loop())
@@ -65,6 +73,11 @@ async def lifespan(app):
         try:
             from app import revpush
             revpush.stop_worker()
+        except Exception:
+            pass
+        try:
+            from app import revrelay
+            revrelay.stop_worker()
         except Exception:
             pass
         try:

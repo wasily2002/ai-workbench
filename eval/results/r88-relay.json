@@ -1,0 +1,127 @@
+{
+  "round": "R88",
+  "measured_at": "2026-12-23 21:55:47",
+  "nodes": {
+    "relay": "http://127.0.0.1:54855",
+    "a": "http://127.0.0.1:54856",
+    "b": "http://127.0.0.1:54857",
+    "b2": "http://127.0.0.1:54858"
+  },
+  "did_a": "did:wb:LvoIGjdGN7TDsKcS3EK_p3",
+  "did_b": "did:wb:GjrBwJHhPOgLqrV7dTae07",
+  "link_id": 1,
+  "revoke_enqueue_ms": 21.887,
+  "longpoll_arrival_ms": 105.5,
+  "shortpoll_arrival_ms": 302.9,
+  "dead_callback_job": {
+    "id": 1,
+    "ref": "did:wb:e:9ce693dd7f0c1f3714b0937f:1",
+    "callback": "http://127.0.0.1:54897/api/entity/revocations/ingest",
+    "attempts": 1,
+    "revive_count": 0,
+    "status": "pending",
+    "next_at": "2026-12-23 21:55:50",
+    "last_error": "URLError"
+  },
+  "relay_stats": {
+    "events": 2,
+    "head": 2,
+    "keep": 5000,
+    "cursor": 0
+  },
+  "b_relay_stats": {
+    "events": 0,
+    "head": 0,
+    "keep": 5000,
+    "cursor": 2
+  },
+  "a_queue": {
+    "queue": {
+      "done": 1,
+      "pending": 1
+    },
+    "dead": 0,
+    "stats": {
+      "rate": 0.0,
+      "burst": 8,
+      "tokens": 8.0,
+      "edges_sent": 1,
+      "edges_failed": 1,
+      "inflight": 0,
+      "inflight_peak": 2,
+      "waited_ms": 0.0
+    },
+    "jobs": [
+      {
+        "id": 2,
+        "ref": "did:wb:e:9ce693dd7f0c1f3714b0937f:1",
+        "callback": "http://127.0.0.1:54855/api/revrelay/publish",
+        "attempts": 1,
+        "revive_count": 0,
+        "status": "done",
+        "next_at": "2026-12-23 13:55:43",
+        "last_error": null
+      },
+      {
+        "id": 1,
+        "ref": "did:wb:e:9ce693dd7f0c1f3714b0937f:1",
+        "callback": "http://127.0.0.1:54897/api/entity/revocations/ingest",
+        "attempts": 1,
+        "revive_count": 0,
+        "status": "pending",
+        "next_at": "2026-12-23 21:55:50",
+        "last_error": "URLError"
+      }
+    ]
+  },
+  "b_queue": {
+    "queue": {
+      "done": 1
+    },
+    "dead": 0,
+    "stats": {
+      "rate": 0.0,
+      "burst": 8,
+      "tokens": 8.0,
+      "edges_sent": 1,
+      "edges_failed": 0,
+      "inflight": 0,
+      "inflight_peak": 1,
+      "waited_ms": 0.0
+    },
+    "jobs": [
+      {
+        "id": 1,
+        "ref": "did:wb:e:9ce693dd7f0c1f3714b0937f:1",
+        "callback": "http://127.0.0.1:54855/api/revrelay/publish",
+        "attempts": 1,
+        "revive_count": 0,
+        "status": "done",
+        "next_at": "2026-12-23 13:55:43",
+        "last_error": null
+      }
+    ]
+  },
+  "dedupe": {
+    "first_dup": true,
+    "seq_stable": true
+  },
+  "forged": {
+    "accepted_by_relay": true,
+    "landed_on_b": false
+  },
+  "unsigned": {
+    "ok": false,
+    "status": 422,
+    "detail": "{\"detail\":\"unsigned\"}"
+  },
+  "checks": {
+    "P1_a_push_failed": true,
+    "P2_b_got_event_via_relay": true,
+    "P3_longpoll_faster_than_polling": true,
+    "P4_relay_deduped": true,
+    "P5_forged_sig_dropped": true,
+    "P6_relay_and_cursor_consistent": true
+  },
+  "all_pass": true
+}
