@@ -142,6 +142,26 @@
   .crosshair:after{top:7px;left:0;height:2px;width:16px}
   .dmg{position:fixed;inset:0;box-shadow:inset 0 0 120px rgba(248,113,113,.75);opacity:0;pointer-events:none;z-index:29;transition:opacity .25s}
   @media (max-width:1100px){.events{display:none}.hint{display:none}.missions{width:250px}}
+  /* R66：手机/竖屏平板。以前 5 块面板全按桌面尺寸叠在 3D 画面上，
+     一颗地球被「目标详情」整块盖住，等于手机上根本看不到星球。
+     这里只留一块可滚动的详情卡贴底，其余让位给画面。 */
+  @media (max-width:760px){
+    .topbar{height:auto;min-height:44px;padding:5px 10px;gap:6px;flex-wrap:wrap}
+    .brand{font-size:12.5px}
+    .top-right{gap:6px;flex-wrap:wrap}
+    .top-right .badge{font-size:10.5px;padding:2px 7px}
+    .top-right .btn{font-size:11px;padding:2px 7px}
+    .status,.missions,.events,.radar-wrap,.lodtip,.hint{display:none}
+    .detail{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:40vh;padding:9px 11px}
+    .detail .kv{font-size:11.5px}
+    .actionbar{bottom:calc(40vh + 16px);left:0;right:0;transform:none;padding:0 8px;gap:6px;
+      flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;scrollbar-width:none}
+    .actionbar::-webkit-scrollbar{display:none}
+    .actionbar button{flex:0 0 auto;white-space:nowrap;font-size:11px;padding:5px 9px}
+    .lockbar,.lockbar.show{display:none}
+    .toast{top:auto;bottom:calc(40vh + 104px);font-size:11px;padding:5px 12px;max-width:calc(100% - 24px);text-align:center}
+    #computePanel,#scenePanel,.geopanel{left:8px;right:8px;width:auto;max-height:50vh}
+  }
 </style>
 </head>
 <body>
@@ -376,6 +396,8 @@
     try { localStorage.setItem('wb_ship_profile', JSON.stringify(shipProfile)); } catch (_) {}
   }
   const cam = { yaw: Math.PI, pitch: 0.52, dist: 300 };
+  // 轨道相机：null = 跟船；有 target = 绕某颗天体（滚轮缩放、拖拽转向都复用 cam.yaw/pitch）
+  const viewOrbit = { target: null, dist: 0, R: 0 };
   const keys = new Set();
   let targets = [];           // {id,kind,name,x,z,r,mesh,label,data,discovered,isDefault,...}
   let byId = new Map();
@@ -530,14 +552,40 @@
   // 之前的程序化贴图能看出「蓝绿球」，但和用户给的实拍图差得远：
   // 海岸线是噪声、没有云系、没有城市夜景、没有地形起伏光照。
   // 这里直接用真实卫星影像，按「远景链上快照 → 近景引擎实时」两条路都换成真图。
-  const EARTH_TEX = { ready: false, map: null, clouds: null, lights: null, normal: null };
+  const EARTH_TEX = { ready: false, map: null, clouds: null, lights: null, normal: null, rough: null };
   const EARTH_TEX_URLS = {
     map: '/hud/tex/earth_atmos_2048.jpg',
     clouds: '/hud/tex/earth_clouds_1024.png',
     lights: '/hud/tex/earth_lights_2048.png',
     normal: '/hud/tex/earth_normal_2048.jpg',
+    specular: '/hud/tex/earth_specular_2048.jpg',
   };
   const earthRefs = [];        // 已建好的地球材质，贴图到位后统一替换
+  // 海洋高光：Google Earth 观感里最容易被忽略的一条——海面会反一个太阳光斑，陆地不会。
+  // 仓库里本来就有 earth_specular_2048.jpg（海=亮、陆=暗），但它一直没被用上。
+  // MeshStandardMaterial 只有 roughness 通道，所以把 specular 取反做成 roughnessMap：
+  // 亮海 → roughness≈0（镜面），暗陆 → roughness≈1（漫反射）。
+  function invertToRoughness(img) {
+    const W = 1024, H = 512;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0, W, H);
+    const d = g.getImageData(0, 0, W, H);
+    const p = d.data;
+    for (let i = 0; i < p.length; i += 4) {
+      const spec = (p[i] * 0.3 + p[i + 1] * 0.59 + p[i + 2] * 0.11) / 255;
+      // 下限 0.18：纯镜面（roughness=0）会把太阳反光烧成一块白斑，
+      // 海面要的是"一条能看出地球曲率的高光带"，不是镜子。
+      const r = Math.round(46 + (1 - Math.min(1, spec * 1.1)) * 209);
+      p[i] = p[i + 1] = p[i + 2] = r;
+      p[i + 3] = 255;
+    }
+    g.putImageData(d, 0, 0);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = THREE.RepeatWrapping;
+    return t;
+  }
   function loadEarthTextures() {
     const L = new THREE.TextureLoader();
     const load = (u, srgb) => new Promise((res, rej) => {
@@ -548,13 +596,16 @@
       load(EARTH_TEX_URLS.clouds, true),
       load(EARTH_TEX_URLS.lights, true),
       load(EARTH_TEX_URLS.normal, false),
-    ]).then(([map, clouds, lights, normal]) => {
-      Object.assign(EARTH_TEX, { ready: true, map, clouds, lights, normal });
+      load(EARTH_TEX_URLS.specular, false),
+    ]).then(([map, clouds, lights, normal, spec]) => {
+      let rough = null;
+      try { rough = invertToRoughness(spec.image); } catch (_) { rough = null; }
+      Object.assign(EARTH_TEX, { ready: true, map, clouds, lights, normal, rough });
       earthRefs.forEach(applyEarthTextures);
       return true;
     }).catch((err) => { console.warn('earth textures failed', err); return false; });
   }
-  // 把真图挂到一颗地球上：漫反射 + 法线（地形光照）+ 夜景自发光 + 云层
+  // 把真图挂到一颗地球上：漫反射 + 法线（地形光照）+ 海面高光 + 夜景自发光 + 云层
   function applyEarthTextures(job) {
     if (!EARTH_TEX.ready || !job || !job.mat) return false;
     const m = job.mat;
@@ -562,8 +613,8 @@
     m.bumpMap = null;
     m.normalMap = EARTH_TEX.normal;
     m.normalScale = new THREE.Vector2(0.9, 0.9);
-    m.roughnessMap = null;
-    m.roughness = 0.88;
+    m.roughnessMap = EARTH_TEX.rough;
+    m.roughness = 1.0;
     m.metalness = 0.0;
     m.emissiveMap = EARTH_TEX.lights;
     m.emissive = new THREE.Color(0xffffff);
@@ -698,8 +749,8 @@
       uniforms: {
         uColor: { value: new THREE.Color(colorHex) },
         uSun: { value: SUN_DIR.clone() },
-        uPow: { value: 3.4 },
-        uStrength: { value: 1.15 },
+        uPow: { value: 3.0 },
+        uStrength: { value: 1.32 },
       },
       vertexShader: [
         'varying vec3 vN; varying vec3 vV;',
@@ -912,16 +963,21 @@
     return sp;
   }
 
-  // 链上快照 ↔ 引擎实时 的档位切换
+  // 链上快照 ↔ 星球本体 ↔ 引擎实时 的三档切换
+  // R66：以前只有两档（链快照 / 引擎），于是在轨道上看每一颗星都是「压暗的圆图 + ⛓ 角标」，
+  // 整片天空像贴了一墙邮票，怎么调都像 Google Earth。现在中间补了 globe 档：
+  // 只要不是"引擎真离线"，远处也拿真球（真图 + 云 + 大气边缘光 + 昼夜线）给你看，
+  // 链快照退回到它本来的语义——离线时唯一能看的东西。
   function setPlanetLod(tg, lod) {
     if (!tg || tg.kind !== 'world' || tg.lod === lod) return;
     const live = lod === 'engine';
+    const showChain = lod === 'chain';
     tg.lod = lod;
-    tg.chain.visible = !live;
-    tg.mesh.visible = live;
-    if (tg.clouds) tg.clouds.visible = live && engineState.online !== false;
-    if (tg.atmo) tg.atmo.visible = live;
-    if (tg.ringMesh) tg.ringMesh.visible = live;
+    tg.chain.visible = showChain;
+    tg.mesh.visible = !showChain;
+    if (tg.clouds) tg.clouds.visible = !showChain;
+    if (tg.atmo) tg.atmo.visible = !showChain;
+    if (tg.ringMesh) tg.ringMesh.visible = !showChain;
     if (live && !tg.lodAnnounced) {
       tg.lodAnnounced = true;
       toast(`已接入引擎数据库 · ${tg.name}`);
@@ -935,10 +991,15 @@
       if (tg.kind !== 'world') continue;
       const d = camera.position.distanceTo(tg.group.position);
       const enter = tg.r * 14, exit = tg.r * 19;
-      const want = tg.lod === 'engine' ? (d > exit ? 'chain' : 'engine') : (d < enter ? 'engine' : 'chain');
-      let real = want;
-      if (want === 'engine' && engineState.online === false) real = 'chain';
-      if (want === 'engine' && engineState.online === null) probeEngine(false);
+      let real;
+      if (engineState.online === false) {
+        // 引擎真离线：远处只能看链上快照（这是它的原始语义），近处也接不上实时
+        real = 'chain';
+      } else if (tg.lod === 'engine') {
+        real = d > exit ? 'globe' : 'engine';
+      } else {
+        real = d < enter ? 'engine' : 'globe';
+      }
       if (real !== tg.lod) setPlanetLod(tg, real);
     }
     // 引擎掉线时，正在实时渲染的星体回落到链上快照
@@ -1502,7 +1563,28 @@
     const s = wpp * 0.40;
     sp.scale.set(sp.userData.tw * s, sp.userData.th * s, 1);
   }
-  function updateCamera(dt) {
+  // 视角归位：从轨道相机回到跟船视角
+  function resetCamera() {
+    if (viewOrbit.target) {
+      viewOrbit.target = null; viewOrbit.dist = 0;
+      toast('已回到飞船视角');
+    } else {
+      toast('视角归位');
+    }
+    cam.yaw = ship.heading + Math.PI; cam.pitch = 0.52; cam.dist = 300;
+  }
+  function updateCamera(dt) {    // 轨道相机（?view=orbit|approach 进入）：绕天体转，而不是绕船转。
+    // 这是"像 Google Earth 一样看星球"的前置条件——绕船转时星球永远贴着画面边缘。
+    if (viewOrbit.target) {
+      const t0 = viewOrbit.target;
+      const d = viewOrbit.dist;
+      const cx = t0.x + Math.sin(cam.yaw) * Math.cos(cam.pitch) * d;
+      const cy = t0.y + Math.sin(cam.pitch) * d;
+      const cz = t0.z + Math.cos(cam.yaw) * Math.cos(cam.pitch) * d;
+      camera.position.lerp(new THREE.Vector3(cx, cy, cz), 1 - Math.pow(0.0015, dt));
+      camera.lookAt(t0);
+      return;
+    }
     const target = tmpV.set(ship.x, 4, ship.z);
     const sp = Math.hypot(ship.vx, ship.vz);
     const back = cam.dist + Math.min(sp * 0.12, 60);
@@ -1728,7 +1810,7 @@
         <div class="kv"><span>算力（引擎方）</span><b>${t.load ? `${t.load.tris.toLocaleString('en-US')} 面 · ${t.load.texRes}×${t.load.texRes / 2}` : '—'}</b></div>
         <div class="kv"><span>world_id</span><b>${esc(d.world_id || '')}</b></div>
         <div class="kv"><span>成员</span><b>${d.members ?? 0}</b></div>
-        <div class="kv"><span>数据来源</span><b>${t.lod === 'engine' ? '引擎实时渲染' : (engineState.online === false ? '仅链上快照（引擎离线）' : '链上快照 · 待接入')}</b></div>
+        <div class="kv"><span>数据来源</span><b>${t.lod === 'engine' ? '引擎实时渲染' : (t.lod === 'globe' ? '星球本体（真图 + 云 + 大气）' : (engineState.online === false ? '仅链上快照（引擎离线）' : '链上快照 · 待接入'))}</b></div>
         <div class="kv"><span>链上块高</span><b>#${chainRecord(t.chainSeed).block}</b></div>
         <div class="kv"><span>快照时间</span><b>${chainRecord(t.chainSeed).snapshot_at}</b></div>
         <div class="kv"><span>归档</span><b>${chainRecord(t.chainSeed).source === 'published' ? '已发布（可校验）' : '本地派生'}</b></div>
@@ -2032,7 +2114,7 @@
     else if (e.code === 'KeyF') warpToLocked();
     else if (e.code === 'KeyR') doScan();
     else if (e.code === 'KeyX') fire();
-    else if (e.code === 'KeyH') { cam.yaw = ship.heading + Math.PI; cam.pitch = 0.52; cam.dist = 300; toast('视角归位'); }
+    else if (e.code === 'KeyH') { resetCamera(); }
     else if (e.code === 'KeyP') toggleShipModal();
   });
   addEventListener('keyup', e => {
@@ -2085,6 +2167,12 @@
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
     if (surface.active) { surface.camera.fov = clamp(surface.camera.fov + (e.deltaY > 0 ? 3 : -3), 35, 85); surface.camera.updateProjectionMatrix(); return; }
+    if (viewOrbit.target) {
+      // 绕星体：缩放的是相机到星心的距离，下限贴着大气层外缘
+      const R0 = viewOrbit.R || 20;
+      viewOrbit.dist = clamp(viewOrbit.dist * (e.deltaY < 0 ? 0.9 : 1.1), R0 * 1.25, R0 * 90);
+      return;
+    }
     cam.dist = clamp(cam.dist * (e.deltaY < 0 ? 0.9 : 1.1), 45, 600);
   }, { passive: false });
   addEventListener('resize', () => {
@@ -2102,7 +2190,7 @@
 
   // ---------- 按钮 ----------
   $('btnReload').onclick = () => loadUniverse().then(loadState);
-  $('btnCamera').onclick = () => { cam.yaw = ship.heading + Math.PI; cam.pitch = 0.52; cam.dist = 300; toast('视角归位'); };
+  $('btnCamera').onclick = () => resetCamera();
   $('btnScan').onclick = doScan;
   $('btnWarp').onclick = warpToLocked;
   $('btnInteract').onclick = interact;
@@ -5538,7 +5626,37 @@
     }
     // ?drive=1：直接开到车上。地表构建要 8–12 s，所以轮询等地表真的起来再挂挡
     if (new URLSearchParams(location.search).get('drive')) autoDriveWhenReady();
+    applyViewDeepLink();
   })();
+
+  // ?view=orbit|approach&focus=<world_id|index>：把相机送到某个天体的近距/远距。
+  // 这不是调试后门：视角本身是可以分享的链接（"我在这颗星的轨道上"），
+  // 顺带让"由远及近"这条路径可被验收——同一个 URL，任何人看到的都是同一档。
+  function applyViewDeepLink() {
+    const q = new URLSearchParams(location.search);
+    const view = (q.get('view') || '').toLowerCase();
+    if (view !== 'orbit' && view !== 'approach') return;
+    const key = q.get('focus') || '';
+    let t = key ? (byId.get('w:' + key) || byId.get(key)) : null;
+    if (!t && /^\d+$/.test(key)) t = targets.filter(x => x.kind === 'world')[Number(key)];
+    if (!t) t = (defaultWorldId && byId.get('w:' + defaultWorldId)) || targets.find(x => x.kind === 'world');
+    if (!t) return;
+    const back = view === 'approach' ? t.r * 7.5 : t.r * 34;   // approach → globe 档；orbit → 远一点
+    // 相机永远看船；要"看着星球"就得换成轨道相机，绕这颗星转
+    const ang = Math.atan2(t.x, t.z) + 0.55;
+    const ux = Math.sin(ang), uz = Math.cos(ang);
+    ship.x = t.x + ux * back;
+    ship.z = t.z + uz * back;
+    ship.y = 0; ship.vx = 0; ship.vz = 0;
+    cam.yaw = ang + Math.PI;                    // 从球的另一侧回望（船在球的可见面之前）
+    cam.pitch = 0.18;
+    cam.dist = 60;
+    viewOrbit.target = new THREE.Vector3(t.x, 0, t.z);
+    viewOrbit.R = t.r;
+    viewOrbit.dist = view === 'approach' ? t.r * 2.6 : t.r * 6.5;
+    lockTarget(t);
+    toast(view === 'approach' ? `近距视角 · ${t.name} · 滚轮缩放 · H 回飞船` : `轨道视角 · ${t.name} · 滚轮缩放 · H 回飞船`);
+  }
 
   // 等进入地表、车已生成，再把人挪到车旁并上车（不用手走到车边）
   function autoDriveWhenReady(tries = 60) {
