@@ -35,8 +35,9 @@ def test_scale_bar_uses_camera_geometry():
 def test_vehicle_has_slope_gravity_component():
     s = _read("hud/universe3d.html")
     car = s[s.index("function stepCar(dt)"):][:2600]
-    assert "const slope = clamp(Math.atan2(" in car
-    assert "groundY(hx, hz)" in car and "groundY(car.x, car.z)" in car
+    # R69：坡道不再沿车头取两点，改为四轮采样的前后轴高差（见 test_r69_*）
+    assert "const slope = rig.slope" in car
+    assert "groundY(" in s[s.index("function wheelRig(car)"):][:1600]
     # 上坡吃速度、下坡还给车：沿坡方向的重力分量
     assert "car.v -= ph.g * Math.sin(slope) * dt" in car
     assert "car.slope = slope" in car
@@ -46,7 +47,7 @@ def test_vehicle_has_slope_gravity_component():
 
 def test_friction_circle_limits_lateral_acceleration():
     s = _read("hud/universe3d.html")
-    car = s[s.index("function stepCar(dt)"):][:3200]
+    car = s[s.index("function stepCar(dt)"):][:3600]
     assert "const latMax = Math.max(0.6, mu * ph.g" in car, "横向极限 = μ·g·cosθ"
     assert "latNeed > latMax" in car
     assert "car.slip" in car, "超出抓地要标记打滑（HUD 会显示）"
@@ -67,7 +68,7 @@ def test_suspension_pitch_roll_follows_ground():
 def test_hud_exposes_slope_and_lateral_g():
     s = _read("hud/universe3d.html")
     assert 'id="surfSlope"' in s and 'id="surfLatG"' in s
-    hud = s[s.index("function updateSurfaceHud()"):][:2600]
+    hud = s[s.index("function updateSurfaceHud()"):][:3600]
     assert "Math.tan(sl) * 100" in hud, "坡度用百分比，开车的人都看百分比"
     assert "carNow.latG" in hud and "打滑" in hud
 

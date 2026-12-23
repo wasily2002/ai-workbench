@@ -271,6 +271,7 @@
     <div class="srow"><b id="surfPlanet">—</b><span class="badge on" id="surfTier">地表</span></div>
     <div class="srow"><span class="k">高度</span><b id="surfAlt">—</b><span class="k">速度</span><b id="surfSpd">—</b></div>
     <div class="srow"><span class="k">坡度</span><b id="surfSlope">—</b><span class="k">横向</span><b id="surfLatG">—</b></div>
+    <div class="srow"><span class="k">轴荷</span><b id="surfAxle">—</b><span class="k">悬架</span><b id="surfSusp">—</b></div>
     <div class="snote" id="surfTierNote">—</div>
     <div class="snote" id="surfPhys">物理内核 · 读取中…</div>
     <div class="snote" id="surfQuest">—</div>
@@ -5047,6 +5048,8 @@
     const startAlt = approachStartAlt(t, surface.R);
     surface.startAlt = startAlt;
     surface.descendSec = clamp(8.5 + Math.log10(1 + startAlt / 200000) * 2.2, 8.5, 14);
+    // ?land=1：跳过下潜动画直接落地。分享链接（"落到这栋楼门口"）不该先看十几秒云层。
+    if (LAND_FAST) surface.descendSec = 1.0;
     surface.pitch0 = startAlt > surface.R * 0.6 ? -1.5 : -1.25;
     surface.alt = startAlt;
     surface.yaw = 0; surface.pitch = surface.pitch0;
@@ -5203,16 +5206,10 @@
     toast('已返回轨道视角');
   }
 
-  function applySurfaceCamera() {    const c = surface.camera;
+  function applySurfaceCamera() {
+    const c = surface.camera;
     if (!c) return;
     if (surface.mode === 'ground') {
-      // R68：?drive=1 之前是由 autoDriveWhenReady 轮询上车的，地表构建一慢就整轮错过，
-      // 深链看起来"时灵时不灵"。改成一到地面就补挂挡，而且按住键（?press=）每帧保活。
-      if (wantDrive && !surface.driving && surface.car) {
-        surface.px = surface.car.x; surface.pz = surface.car.z;
-        toggleDrive(true);
-      }
-      if (surface.driving && holdKeys.size) for (const k of holdKeys) keys.add(k);
       if (surface.driving && surface.car) {
         const car = surface.car;
         const gy = groundY(car.x, car.z);
@@ -5345,7 +5342,43 @@
     return [nx, nz];
   }
 
-  // 载具街机物理：油门/刹车/转向随车速变化，撞楼则回弹
+  // R69 四轮底盘：紧凑级轿车，轴距 2.7 m、轮距 1.56 m、质心高 0.55 m。
+  // 之前是"单点接触 + 一个坡度"，车身只会点头不会扭；现在四个轮子各自采样地面，
+  // 车身姿态由四个轮子的高差决定，载荷在前/后、左/右之间转移，抓地随之变化。
+  const CAR_WB = 2.7, CAR_TRACK = 1.56, CAR_HCG = 0.55, CAR_KSPRING = 5.2;
+  // 四轮采样结果按「车没动」直接复用：原地怠速时 4 次高程场求值纯属浪费，
+  // 而 groundY 每帧要跑 4 次，低端机在 3 fps 时这 4 次会明显拉低帧率。
+  let rigCache = null;
+  function wheelRig(car) {
+    const ck = rigCache;
+    if (ck && Math.abs(ck.x - car.x) < 0.05 && Math.abs(ck.z - car.z) < 0.05 && Math.abs(ck.yaw - car.yaw) < 0.004) {
+      return ck.rig;
+    }
+    const f = { x: -Math.sin(car.yaw), z: -Math.cos(car.yaw) };   // 车头
+    const r = { x: -f.z, z: f.x };                               // 车身右侧
+    const at = (sx, sz) => groundY(car.x + f.x * sx + r.x * sz, car.z + f.z * sx + r.z * sz);
+    const hFL = at(CAR_WB / 2, -CAR_TRACK / 2), hFR = at(CAR_WB / 2, CAR_TRACK / 2);
+    const hRL = at(-CAR_WB / 2, -CAR_TRACK / 2), hRR = at(-CAR_WB / 2, CAR_TRACK / 2);
+    const front = (hFL + hFR) / 2, rear = (hRL + hRR) / 2;
+    const left = (hFL + hRL) / 2, right = (hFR + hRR) / 2;
+    const body = (hFL + hFR + hRL + hRR) / 4;
+    // 载荷：车身停在四轮平均高度上，某个轮下面的地更高 → 弹簧被压得更狠 → 载荷更大
+    const comp = [hFL - body, hFR - body, hRL - body, hRR - body].map((d) => clamp(0.25 + d * CAR_KSPRING, 0, 4));
+    const sum = comp[0] + comp[1] + comp[2] + comp[3] || 1;
+    const rig = {
+      hFL, hFR, hRL, hRR, body,
+      pitch: Math.atan2(front - rear, CAR_WB),       // 车头抬起为正
+      roll: Math.atan2(left - right, CAR_TRACK),     // 左高右低为正
+      slope: Math.atan2(front - rear, CAR_WB),
+      frontShare: (comp[0] + comp[1]) / sum,         // 前轴荷比
+      leftShare: (comp[0] + comp[2]) / sum,
+      loads: comp,
+    };
+    rigCache = { x: car.x, z: car.z, yaw: car.yaw, rig };
+    return rig;
+  }
+
+  // 载具物理：油门/刹车/转向 + 坡道重力 + 轮胎摩擦圆 + 载荷转移，撞楼则回弹
   function stepCar(dt) {
     const car = surface.car;
     if (!car) return;
@@ -5362,27 +5395,37 @@
     const airK = clamp(ph.air / 1.225, 0.015, 2.5);           // 大气密度比：火星 0.016、巨行星 0.13
     const maxV = (30 + boost * 14) / Math.pow(airK, 0.16);     // 空气越薄，极速越高
 
+    // 先量底盘：坡度、轴荷、左右载荷都从这里出，力与姿态各用一次
+    const rig = wheelRig(car);
+    car.rig = rig;
+    const slope = rig.slope;
+    car.slope = slope;
+
+    const vPrev = car.v;
     if (th) car.v += 8 * (0.6 + 0.4 * boost) * grip * dt;
     if (br) car.v -= (car.v > 0.8 ? 14 : 5) * grip * dt;
-    // R68 坡道：沿车头方向取两点高差 = 坡度。上坡吃掉 v·g·sinθ，下坡还给车。
-    // 之前车是"贴地滑行"，爬 30° 坡和跑平路一个加速度，这是最不像真车的部分。
-    const hAhead = 2.5;
-    const hx = car.x - Math.sin(car.yaw) * hAhead, hz = car.z - Math.cos(car.yaw) * hAhead;
-    const slope = clamp(Math.atan2(groundY(hx, hz) - groundY(car.x, car.z), hAhead), -0.62, 0.62);
+    // 坡道：上坡吃掉 v·g·sinθ，下坡还给车
     car.v -= ph.g * Math.sin(slope) * dt;
-    car.slope = slope;
     car.v -= car.v * Math.abs(car.v) * 0.0016 * airK * dt;    // 风阻 ∝ 空气密度
     car.v -= Math.sign(car.v) * 1.2 * gr * Math.cos(slope) * dt; // 滚阻 ∝ 重力法向分量
     if (!th && !br) car.v *= Math.max(0, 1 - 0.5 * dt);      // 松踏板自然减速
     car.v = clamp(car.v, -9, maxV);
     if (Math.abs(car.v) < 0.05) car.v = 0;
+    const accel = dt > 1e-4 ? (car.v - vPrev) / dt : 0;       // 纵向加速度（载荷转移用）
 
-    // R68 轮胎摩擦圆：横向加速度 a_lat = v·ω 不能超过 μ·g·cosθ。
-    // 超了就推头（转向被限住）并刮胎掉速 —— 高重心/低重力星球会明显更容易滑，
-    // 这样"同一脚油门在火星和地球不一样"才有物理依据，不只是极速不同。
+    // 纵向载荷转移：加速时重量往后坐（前轴变轻），刹车时前轴变重。
+    // 前轴轻 → 转向轮抓地差 → 推头。这就是"大油门拐弯拐不动"的来源。
+    const transfer = clamp(accel * CAR_HCG / (ph.g * CAR_WB), -0.45, 0.45);
+    const frontShare = clamp(rig.frontShare - transfer, 0.15, 0.85);
+    car.frontShare = frontShare;      // HUD 要显示"带着加速度"的实时轴荷，不是静态几何值
+    car.longG = ph.g > 1e-6 ? accel / ph.g : 0;
+    const steerGrip = clamp(frontShare / 0.5, 0.35, 1.25);
+
+    // R68 轮胎摩擦圆 + R69 载荷转移：横向极限 = μ·g·cosθ·(0.6 + 0.8·内侧轮荷比)
     const mu = 0.95;                                   // 干沥青
-    const latMax = Math.max(0.6, mu * ph.g * Math.cos(slope));
-    let yawRate = st * 1.55 * clamp(Math.abs(car.v) / 6, 0, 1) * (car.v < 0 ? -1 : 1);
+    const latShare = clamp(1 - Math.abs(rig.leftShare - 0.5) * 0.9, 0.55, 1);
+    const latMax = Math.max(0.6, mu * ph.g * Math.cos(slope) * latShare);
+    let yawRate = st * 1.55 * steerGrip * clamp(Math.abs(car.v) / 6, 0, 1) * (car.v < 0 ? -1 : 1);
     const latNeed = Math.abs(car.v * yawRate);
     car.slip = 0;
     if (latNeed > latMax && Math.abs(car.v) > 0.5) {
@@ -5415,17 +5458,22 @@
     car.z = r > lim ? fz * lim / r : fz;
     if (r > lim) car.v = 0;
 
-    surface.px = car.x; surface.pz = car.z; surface.py = groundY(car.x, car.z) + surface.eye;
+    surface.px = car.x; surface.pz = car.z;
+    surface.py = rig.body + surface.eye;
     surface.yaw = car.yaw + surface.lookYaw;
     if (!dragging) surface.lookYaw *= Math.max(0, 1 - 2.4 * dt);   // 松手自动回正
     if (surface.carMesh) {
-      surface.carMesh.position.set(car.x, groundY(car.x, car.z), car.z);
-      surface.carMesh.rotation.y = car.yaw;
-      // 悬挂姿态：车头随坡度俯仰、车身随横向 g 侧倾，都用一阶低通追，
-      // 不做瞬时对齐 —— 瞬时对齐看起来像"贴纸贴在坡上"，没有悬挂。
+      // 车身姿态 = 四轮高差（俯仰/侧倾）+ 侧向加速度带来的额外侧倾，一阶低通追。
+      // 不做瞬时对齐 —— 瞬时对齐看起来像"车贴纸贴在坡上"，没有悬挂。
       const k = Math.min(1, dt * 6);
-      car.pitch = (car.pitch || 0) + (-slope * 0.8 - (car.pitch || 0)) * k;
-      car.roll = (car.roll || 0) + (clamp((car.latG || 0) * 0.13, 0, 0.16) * Math.sign(yawRate || 1) - (car.roll || 0)) * k;
+      const lean = clamp((car.latG || 0) * 0.13, 0, 0.16) * Math.sign(yawRate || 1);
+      car.pitch = (car.pitch || 0) + (-rig.pitch - (car.pitch || 0)) * k;
+      car.roll = (car.roll || 0) + (-rig.roll + lean - (car.roll || 0)) * k;
+      // 车身高度：四轮平均 + 轻微弹跳（压缩量越小越颠，给一点"路感"）
+      const heave = (rig.loads.reduce((a, b) => a + b, 0) / 4 - 1) * 0.05;
+      car.heave = (car.heave || 0) + (heave - (car.heave || 0)) * k;
+      surface.carMesh.position.set(car.x, rig.body + car.heave, car.z);
+      surface.carMesh.rotation.y = car.yaw;
       surface.carMesh.rotation.x = car.pitch;
       surface.carMesh.rotation.z = car.roll;
     }
@@ -5518,6 +5566,7 @@
       }
       if (k >= 1 && surface.frozenAlt == null) {
         surface.mode = 'ground';
+        rigCache = null;       // 换星球/换地形后四轮采样缓存必须作废
         surface.px = 0; surface.pz = 96;
         surface.py = terrainBase(0, 96) + surface.eye;
         surface.alt = surface.py;
@@ -5535,6 +5584,24 @@
       return;
     }
     if (surface.mode !== 'ground') return;
+
+    // R68/R69：?drive=1 由仿真步兜底补挂挡（不再依赖一次性 setTimeout 轮询，
+    // 地表构建 8–12 s 时轮询容易整轮错过）。?press= 解析成 holdKeys，每帧保活。
+    // 放在仿真步而不是相机函数里：相机不该改状态。
+    if (wantDrive && !surface.driving && surface.car) {
+      surface.px = surface.car.x; surface.pz = surface.car.z;
+      toggleDrive(true);
+    }
+    if (surface.driving && holdKeys.size) for (const k of holdKeys) keys.add(k);
+
+    // ?warp=N：确定性快进 N 个 1/60 s 仿真步（同一 URL 永远同一结果）。
+    // 用途：分享链接要"直接看到车在 40 km/h 时的载荷转移"，而不是等用户手按 8 秒；
+    // 也是无头截图能拍到动态物理状态的唯一办法（虚拟时间下 rAF 只跑十几帧）。
+    if (warpLeft > 0 && surface.driving) {
+      const n = warpLeft; warpLeft = 0;
+      for (let i = 0; i < n; i++) stepCar(1 / 60);
+      applySurfaceCamera();
+    }
 
     // 时间轴回放：冻结仿真，用历史快照驱动车流、行人和相机
     if (surface.replay && surface.replay.on) { replayStep(); applySurfaceCamera(); return; }
@@ -5683,6 +5750,11 @@
     }
   }
 
+  // 弧度显示：抹掉 -0.00（对用户没有意义的负零）
+  function fmtRad(v) {
+    const n = v || 0;
+    return (Math.abs(n) < 0.005 ? 0 : n).toFixed(2);
+  }
   function updateSurfaceHud() {
     if (!surface.active) return;
     const t = surface.planet;
@@ -5707,6 +5779,16 @@
       : '—';
     $('surfLatG').textContent = ground
       ? (carNow ? `${(carNow.latG || 0).toFixed(2)} g${carNow.slip > 0.05 ? ' ⚠打滑' : ''}` : '—')
+      : '—';
+    // R69：轴荷比与四轮压缩量 —— 这是"四轮底盘"最直观的证据（加速时前轴变轻、刹车时变重）
+    const rig = carNow && carNow.rig ? carNow.rig : null;
+    const fs = carNow && typeof carNow.frontShare === 'number'
+      ? carNow.frontShare : (rig ? rig.frontShare : null);
+    $('surfAxle').textContent = ground && fs != null
+      ? `前 ${Math.round(fs * 100)}% / 后 ${100 - Math.round(fs * 100)}%`
+      : '—';
+    $('surfSusp').textContent = ground && rig
+      ? `${fmtRad(carNow.pitch)} / ${fmtRad(carNow.roll)} rad`
       : '—';
     const nowMs = performance.now();
     if (nowMs - (surface.visAt || 0) > 500) { surface.visAt = nowMs; surface.vis = visStats(); }
@@ -5773,6 +5855,8 @@
   // 放在启动阶段解析一次，stepSurface 每帧据此补挂挡、保活按键。
   const driveQuery = new URLSearchParams(location.search);
   const wantDrive = !!driveQuery.get('drive');
+  const LAND_FAST = !!driveQuery.get('land');   // ?land=1：跳过下潜动画直接落地
+  let warpLeft = Math.max(0, Math.min(3600, Number(driveQuery.get('warp')) || 0));  // ?warp=N：快进 N 步
   const holdKeys = new Set();
   {
     const MAP = { up: 'up', down: 'down', left: 'left', right: 'right', boost: 'boost', jump: 'jump', fire: 'fire' };
