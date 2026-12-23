@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta charset="utf-8">
+<title>AI 工作台 · 意识体（见到就存在）</title>
+<style>
+  :root{--bg:#060b14;--panel:#0b1524;--line:#1b2b45;--line2:#22374f;--text:#e6eefb;
+        --muted:#8ba0bd;--accent:#2f6bff;--ok:#7ee2b8;--bad:#ffb4b4;--warn:#ffd166}
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);
+    font-family:"Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;font-size:13px}
+  header{height:48px;display:flex;align-items:center;gap:10px;padding:0 16px;
+    border-bottom:1px solid var(--line);background:#070e19}
+  header b{font-size:14px;letter-spacing:.5px}
+  .badge{font-size:11px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:3px 9px}
+  .mono{font-family:"Cascadia Mono",Consolas,monospace;font-size:11px;color:#8ba0bd;word-break:break-all}
+  main{display:grid;grid-template-columns:1fr 1fr;align-items:stretch}
+  section{padding:14px 16px}
+  section+section{border-left:1px solid var(--line);background:var(--panel)}
+  h3{font-size:12px;color:var(--muted);font-weight:500;margin:0 0 9px;letter-spacing:.6px}
+  h3:not(:first-child){margin-top:20px}
+  button{background:#0f1d31;color:var(--text);border:1px solid var(--line2);border-radius:8px;
+    padding:5px 10px;font-size:12px;cursor:pointer;font-family:inherit}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button:disabled{opacity:.45;cursor:default}
+  button.mini{background:#122238;border:1px solid #1d3552;color:#9db8dc;border-radius:5px;
+    font-size:11px;padding:2px 8px;white-space:nowrap}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  select,input{background:#0a1626;color:#dce8f8;border:1px solid var(--line2);border-radius:7px;
+    padding:4px 8px;font-size:11.5px;font-family:inherit;min-width:90px}
+  input.wide{min-width:230px}
+  .frm{display:grid;grid-template-columns:1.5fr .95fr 1fr auto;gap:8px;margin-bottom:8px}
+  .frm input,.frm select{width:100%;min-width:0}
+  .frm2{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;margin-bottom:9px}
+  .frm2 input,.frm2 select{width:100%;min-width:0}
+  .frm2.rev{grid-template-columns:auto 1fr}
+  textarea{width:100%;min-height:70px;background:#08111e;color:#cfe0f8;border:1px solid var(--line2);
+    border-radius:8px;padding:8px;font-family:"Cascadia Mono",Consolas,monospace;font-size:11.5px;
+    resize:vertical;margin-bottom:9px}
+  .note{font-size:11.5px;color:var(--muted);line-height:1.75}
+  .note b{color:var(--warn);font-weight:500}
+  .ent{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 0;border-bottom:1px solid #101d2f}
+  .ent2{padding:8px 0;border-bottom:1px solid #101d2f}
+  .ent2 .l1,.ent2 .l2{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .ent2 .l2{margin-top:4px}
+  .ent2 b{font-weight:500;color:#dce8f8}
+  .ent2 .sp{flex:1}
+  .ent b{font-weight:500;color:#dce8f8}
+  .ent em{font-style:normal;color:var(--muted);font-size:11px}
+  .ent .sp{flex:1}
+  .tag{font-size:10.5px;padding:1px 7px;border-radius:9px;border:1px solid #1d3552;color:#9db8dc}
+  .tag.pub{background:rgba(126,226,184,.12);color:var(--ok);border-color:rgba(126,226,184,.35)}
+  .tag.priv{background:rgba(255,180,180,.10);color:var(--bad);border-color:rgba(255,180,180,.30)}
+  pre{background:#08111e;border:1px solid var(--line);border-radius:8px;padding:9px 10px;
+    margin:6px 0 0;font-family:"Cascadia Mono",Consolas,monospace;font-size:11px;color:#b9cde8;
+    white-space:pre-wrap;max-height:240px;overflow:auto}
+  .verdict{margin-top:8px;font-size:12px;line-height:1.7}
+  .verdict.no{color:var(--bad)} .verdict.yes{color:var(--ok)}
+  @media (max-width:860px){
+    header{padding:0 12px;overflow-x:auto}
+    header .badge{white-space:nowrap;flex:0 0 auto}
+    main{grid-template-columns:1fr}
+    section+section{border-left:none;border-top:1px solid var(--line)}
+    input.wide{min-width:150px}
+    .frm{grid-template-columns:1fr 1fr}
+    .frm button{grid-column:1/-1}
+    .frm2{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+<nav id="hudNav"></nav><script src="nav.js" defer></script>
+
+<header>
+  <b>AI 工作台 · 意识体</b>
+  <span class="badge" id="actorBadge">身份 —</span>
+  <span class="badge" id="countBadge">意识体 —</span>
+</header>
+
+<main>
+  <section>
+    <h3>我的意识体</h3>
+    <p class="note">
+      每一个意识体都是一个独立引擎：它有自己的 DID、能力清单、状态，和对外接口。
+      它的 <span class="mono">exists</span> 是客观的；别人要拿到它的描述，必须先和它建一条链。
+    </p>
+    <div class="frm">
+      <input id="eName" placeholder="名字，如 斑斑">
+      <select id="eKind">
+        <option value="animal">动物</option>
+        <option value="person">人</option>
+        <option value="vehicle">车</option>
+        <option value="plant">植物</option>
+        <option value="bot">机器人</option>
+        <option value="object">物件</option>
+        <option value="place">地点</option>
+      </select>
+      <select id="eVis">
+        <option value="link">仅建链可见</option>
+        <option value="private">完全私有</option>
+        <option value="public">公开</option>
+      </select>
+      <button class="primary" id="eAdd">注册 / 更新</button>
+    </div>
+    <div class="frm2">
+      <input id="eCaps" placeholder="能力，逗号分隔" value="move,speak">
+      <span class="note" style="margin:0">同一 owner 下同名 = 同一个 DID（更新，不是新增）。</span>
+    </div>
+    <div id="entList" class="note">读列表…</div>
+
+    <h3>改它的状态（只有 owner 能改）</h3>
+    <div class="frm2">
+      <input id="stDid" placeholder="did:wb:e:…（点上面「用这个 DID」自动填）">
+      <button id="stLoad">读一次</button>
+    </div>
+    <textarea id="stJson" spellcheck="false" placeholder='{"pos":[0,0,0],"battery":80}'></textarea>
+    <div class="frm2 rev">
+      <button class="primary" id="stSave">保存状态</button>
+      <span class="note" id="stMsg" style="margin:0">改的是它自己的数据；观察方拿到的描述会跟着变，链号不变。</span>
+    </div>
+
+    <h3>它的引擎接口</h3>
+    <p class="note">
+      约定每个意识体都能被单独寻址：<span class="mono">GET /api/entity/{did}/exists</span> ·
+      <span class="mono">GET /api/entity/{did}/observe?as=…</span> ·
+      <span class="mono">POST /api/entity/{did}/state</span>。
+      前端、机器人、另一个星球上的引擎，走的都是同一组接口——这就是"它自己也是一个引擎"的落点。
+    </p>
+  </section>
+
+  <section>
+    <h3>观察台（见到才存在）</h3>
+    <p class="note">
+      填一个 DID，先问<b>存在</b>（任何人都能问），再试<b>观察</b>（必须有链）。
+      没有链时只会返回 <span class="mono">not_observable</span> —— 这就是"我本存在，但你还没接触到我"。
+      观察方故意默认填一个<b>访客</b>身份：用自己的身份看自己的东西永远成功，看不出这条规则。
+    </p>
+    <div class="row">
+      <input id="obDid" placeholder="did:wb:e:…" class="wide">
+      <input id="obAs" placeholder="以谁的身份看" class="wide" value="user:guest">
+      <button id="obAsk">问存在</button>
+      <button class="primary" id="obSee">试着观察</button>
+    </div>
+    <div id="obVerdict" class="verdict note">还没查。</div>
+    <pre id="obOut">—</pre>
+
+    <h3>建链 / 撤链</h3>
+    <div class="row">
+      <input id="lkFrom" placeholder="被观察的意识体 DID" class="wide">
+      <input id="lkTo" placeholder="观察方身份：user:2 或 did:wb:e:…" class="wide" value="user:guest">
+      <input id="lkScope" placeholder="范围（逗号分隔，留空=全部）" class="wide">
+      <button id="lkDo">建链</button>
+      <button id="lkVerify" title="重新校验 w_default 的哈希链">校验账本</button>
+    </div>
+    <div id="lkList" class="note">还没有链。选中一个意识体后这里显示它的链。</div>
+    <pre id="lkOut">—</pre>
+
+    <h3>物理内核（米制 · 确定性）</h3>
+    <p class="note">
+      同一个初始态 + 同样的帧数 → 同样的 <span class="mono">state_hash</span>，别人可以复算。
+      换行星只换参数，不改代码：火星上跳得高、月球上没有风。
+    </p>
+    <div class="row">
+      <select id="phPlanet">
+        <option value="earth">地球 9.81</option>
+        <option value="mars">火星 3.72</option>
+        <option value="moon">月球 1.62</option>
+        <option value="giant">巨行星 24.8</option>
+        <option value="blackhole">黑洞（尺度演示）</option>
+      </select>
+      <label class="note">风 <input id="phWind" value="0" size="4"> m/s</label>
+      <label class="note">雨 <input id="phRain" value="0" size="4"> mm/h</label>
+      <label class="note">帧 <input id="phTicks" value="120" size="4"></label>
+      <button class="primary" id="phDrop">丢一个 1.7 m 的人</button>
+    </div>
+    <pre id="phOut">—</pre>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const tk = () => localStorage.getItem('wb_token') || '';
+  const q = new URLSearchParams(location.search);
+  if (q.get('token')) localStorage.setItem('wb_token', q.get('token'));
+
+  async function j(method, path, body) {
+    const h = {};
+    if (body) h['Content-Type'] = 'application/json';
+    if (tk()) h['Authorization'] = 'Bearer ' + tk();
+    const r = await fetch(path, { method, headers: h, body: body ? JSON.stringify(body) : undefined });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const msg = typeof d.detail === 'string' ? d.detail : (path + ' ' + r.status);
+      const err = new Error(msg); err.status = r.status; throw err;
+    }
+    return d;
+  }
+
+  let ACTOR = '';
+  let current = '';
+
+  function entRow(e) {
+    const vis = e.visibility === 'public' ? '<span class="tag pub">公开</span>'
+      : e.visibility === 'private' ? '<span class="tag priv">私有</span>' : '<span class="tag">建链可见</span>';
+    const KIND = { animal: '动物', person: '人', vehicle: '车', plant: '植物',
+                   bot: '机器人', object: '物件', place: '地点' };
+    return `<div class="ent2">
+      <div class="l1">
+        <b>${e.name}</b>
+        <span class="tag">${KIND[e.kind] || e.kind}</span>
+        ${vis}
+        <em>${(e.capabilities || []).join(' · ') || '无能力声明'}</em>
+      </div>
+      <div class="l2">
+        <span class="mono">${e.did}</span>
+        <span class="sp"></span>
+        <button class="mini" data-pick="${e.did}">用这个 DID</button>
+        <button class="mini" data-links="${e.did}">看链</button>
+        <button class="mini" data-obs="${e.did}">谁看过</button>
+      </div>
+    </div>`;
+  }
+
+  async function loadList() {
+    try {
+      const d = await j('GET', '/api/entity');
+      ACTOR = d.actor || '';
+      $('actorBadge').textContent = '身份 ' + (ACTOR || '—');
+      const es = d.entities || [];
+      $('countBadge').textContent = `意识体 ${es.length}`;
+      $('entList').innerHTML = es.length ? es.map(entRow).join('')
+        : '还没有。上面填个名字点「注册」，它就存在了。';
+    } catch (e) {
+      $('entList').textContent = '读列表失败：' + e.message;
+    }
+  }
+
+  $('eAdd').onclick = async () => {
+    const name = $('eName').value.trim();
+    if (!name) { $('eName').focus(); return; }
+    const caps = $('eCaps').value.split(',').map(s => s.trim()).filter(Boolean);
+    try {
+      const e = await j('POST', '/api/entity', {
+        name, kind: $('eKind').value, visibility: $('eVis').value,
+        capabilities: caps, world_id: 'w_default',
+        state: { pos: [0, 0, 0], battery: 100 },
+      });
+      $('eName').value = '';
+      $('obDid').value = e.did;
+      $('lkFrom').value = e.did;
+      await loadList();
+    } catch (err) { $('obVerdict').textContent = '注册失败：' + err.message; }
+  };
+
+  $('obAsk').onclick = async () => {
+    const did = $('obDid').value.trim();
+    if (!did) return;
+    try {
+      const d = await j('GET', `/api/entity/${encodeURIComponent(did)}/exists`);
+      $('obVerdict').className = 'verdict ' + (d.exists ? 'yes' : 'no');
+      $('obVerdict').textContent = d.exists
+        ? `它存在。但它是什么、能做什么——问到这一步为止，再往下就是它的隐私。`
+        : `不存在：没有任何引擎在响应这个 DID。`;
+      $('obOut').textContent = JSON.stringify(d, null, 2);
+    } catch (e) {
+      $('obVerdict').className = 'verdict no';
+      $('obVerdict').textContent = '查询失败：' + e.message;
+    }
+  };
+
+  $('obSee').onclick = async () => {
+    const did = $('obDid').value.trim();
+    if (!did) return;
+    const as = $('obAs').value.trim();
+    try {
+      const d = await j('GET', `/api/entity/${encodeURIComponent(did)}/observe`
+        + (as ? `?as=${encodeURIComponent(as)}` : ''));
+      $('obVerdict').className = 'verdict yes';
+      $('obVerdict').textContent = `观察成功（via ${d.via}，链号 ${d.link_seq}）。`
+        + ` 能力：${(d.capabilities || []).join(' · ') || '未授权任何能力'}；`
+        + ` 描述带节点签名：${d.proof ? '有' : '无'}`;
+      $('obOut').textContent = JSON.stringify(d, null, 2);
+    } catch (e) {
+      $('obVerdict').className = 'verdict no';
+      if (e.message.startsWith('not_observable')) {
+        $('obVerdict').innerHTML = `被拒：<span class="mono">${e.message}</span> —— `
+          + `它确实存在，但你和它之间没有发生过数据交换，所以你拿不到任何描述。`;
+      } else {
+        $('obVerdict').textContent = '观察失败：' + e.message;
+      }
+      $('obOut').textContent = '—';
+    }
+  };
+
+  $('lkDo').onclick = async () => {
+    const from = $('lkFrom').value.trim(), to = $('lkTo').value.trim();
+    if (!from || !to) return;
+    const scope = $('lkScope').value.split(',').map(s => s.trim()).filter(Boolean);
+    try {
+      const d = await j('POST', `/api/entity/${encodeURIComponent(from)}/link`,
+        { to_did: to, scope });
+      $('lkOut').textContent = '已建链，已写入账本（事件序号 ' + d.seq + '）：\n'
+        + JSON.stringify(d, null, 2);
+      $('obAs').value = to;
+      await loadLinks(from);
+    } catch (e) { $('lkOut').textContent = '建链失败：' + e.message; }
+  };
+
+  async function loadLinks(did) {
+    current = did;
+    try {
+      const d = await j('GET', `/api/entity/${encodeURIComponent(did)}/links`);
+      const ls = d.links || [];
+      $('lkList').innerHTML = ls.length ? ls.map(l => `<div class="ent">
+        <span class="mono">#${l.id}</span>
+        <em>→ ${l.to_did}</em>
+        <span class="tag ${l.status === 'active' ? 'pub' : 'priv'}">${l.status === 'active' ? '生效' : '已撤'}</span>
+        <em>账本 #${l.ledger_seq ?? '—'}</em>
+        <span class="sp"></span>
+        ${l.status === 'active' ? `<button class="mini" data-revoke="${l.id}">撤链</button>` : ''}
+      </div>`).join('') : '这个意识体还没有任何链：它对世界只有"存在"，没有"描述"。';
+    } catch (e) { $('lkList').textContent = '读链失败：' + e.message; }
+  }
+
+  document.addEventListener('click', async (ev) => {
+    const t = ev.target;
+    if (t.dataset.pick) {
+      $('obDid').value = t.dataset.pick; $('lkFrom').value = t.dataset.pick;
+      $('stDid').value = t.dataset.pick;
+      await loadLinks(t.dataset.pick);
+    } else if (t.dataset.links) {
+      $('lkFrom').value = t.dataset.links; await loadLinks(t.dataset.links);
+    } else if (t.dataset.obs) {
+      try {
+        const d = await j('GET', `/api/entity/${encodeURIComponent(t.dataset.obs)}/observations?limit=12`);
+        const os = d.observations || [];
+        $('lkList').innerHTML = os.length ? os.map(o => `<div class="ent">
+          <span class="tag ${o.ok ? 'pub' : 'priv'}">${o.ok ? '放行' : '被拒'}</span>
+          <em>${o.observer_did || '匿名'}</em>
+          <span class="mono">${o.reason}</span>
+          <span class="sp"></span><em>${o.created_at}</em>
+        </div>`).join('') : '还没被任何人观察过。';
+      } catch (e) { $('lkList').textContent = '读观察记录失败：' + e.message; }
+    } else if (t.dataset.revoke) {
+      try {
+        const d = await j('POST', `/api/entity/links/${t.dataset.revoke}/revoke`);
+        $('lkOut').textContent = '已撤链（账本序号 ' + d.seq + '）\n' + JSON.stringify(d, null, 2);
+        await loadLinks(current);
+      } catch (e) { $('lkOut').textContent = '撤链失败：' + e.message; }
+    }
+  });
+
+  $('phDrop').onclick = async () => {
+    const planet = $('phPlanet').value;
+    const wind = Number($('phWind').value) || 0;
+    const rain = Number($('phRain').value) || 0;
+    const ticks = Number($('phTicks').value) || 120;
+    $('phOut').textContent = '求解中…';
+    try {
+      const d = await j('POST', '/api/physics/replay', {
+        planet, dt: 1 / 60, ticks,
+        weather: { wind: [wind, 0, 0], rain_mm_h: rain },
+        bodies: [{ id: 'p', kind: 'person', pos: [0, 20, 0], size: [0.5, 1.7, 0.3], mass: 70 }],
+      });
+      const b = d.bodies[0];
+      $('phOut').textContent =
+        `行星 ${d.env.label} · g=${d.env.g} m/s² · 空气 ${d.env.air_density} kg/m³`
+        + ` · 风 ${d.env.wind_ms[0]} m/s · 雨 ${d.env.rain_mm_h} mm/h\n`
+        + `落点 y=${b.pos[1].toFixed(3)} m · x=${b.pos[0].toFixed(3)} m`
+        + ` · 最低点 ${d.lowest_m} m · 最快 ${d.fastest_ms} m/s\n`
+        + `state_hash ${d.state_hash}\n`
+        + `（同样的输入在别的机器上跑，必须得到同一个 hash）`;
+    } catch (e) { $('phOut').textContent = '求解失败：' + e.message; }
+  };
+
+  $('lkVerify').onclick = async () => {
+    try {
+      const d = await j('GET', '/api/worlds/w_default/ledger');
+      $('lkOut').textContent = (d.ok ? '哈希链自洽，无分叉。' : '校验未通过，见下。')
+        + `\n事件 ${d.count} 条 · 有签名 ${d.signed} · 无签名 ${d.unsigned} · 头 seq ${d.head.seq}`
+        + `\nhead ${d.head.hash}\n` + (d.forks && d.forks.length ? JSON.stringify(d.forks, null, 2) : '');
+    } catch (e) {
+      $('lkOut').textContent = '校验失败：' + e.message
+        + (e.status === 403 ? '（不是这个世界的成员）'
+          : e.status === 404 ? '（这个世界在 worlds 表里不存在）' : '');
+    }
+  };
+
+  $('stLoad').onclick = async () => {
+    const did = $('stDid').value.trim();
+    if (!did) { $('stDid').focus(); return; }
+    try {
+      const d = await j('GET', `/api/entity/${encodeURIComponent(did)}/observe`);
+      $('stJson').value = JSON.stringify(d.state || {}, null, 2);
+      $('stMsg').textContent = `${d.kind} · 能力 ${(d.capabilities || []).join('/') || '无'} · via ${d.via}`;
+    } catch (e) { $('stMsg').textContent = '读状态失败：' + e.message; }
+  };
+
+  $('stSave').onclick = async () => {
+    const did = $('stDid').value.trim();
+    if (!did) { $('stDid').focus(); return; }
+    let state;
+    try { state = JSON.parse($('stJson').value || '{}'); }
+    catch { $('stMsg').textContent = '状态必须是一段合法 JSON。'; return; }
+    try {
+      const d = await j('POST', `/api/entity/${encodeURIComponent(did)}/state`, { state });
+      $('stJson').value = JSON.stringify(d.state || {}, null, 2);
+      $('stMsg').textContent = `已写入（${d.updated_at}）。再点「试着观察」验证描述已更新。`;
+      await loadList();
+    } catch (e) {
+      $('stMsg').textContent = e.message === 'not_owner'
+        ? '被拒：not_owner —— 只有它自己的 owner 能改它的状态。'
+        : '保存失败：' + e.message;
+    }
+  };
+
+  loadList();
+})();
+</script>
+</body>
+</html>

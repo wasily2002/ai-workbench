@@ -301,3 +301,23 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 - `POST /api/lora/runner/uninstall` 撤销计划任务
 - `POST /api/lora/runs/{name}/once` 手动推一段（body `{target,steps,budget,base_model,lr,r,limit}`；锁被占返回 `skipped:"locked"`）
 - `POST /api/lora/runs/{name}/pause` 暂停该 run（runner 看到 `paused` 即退出）
+
+### R65 物理内核 + 意识体（存在 ≠ 被描述）
+- `GET  /api/physics/planets` 行星预设（earth/moon/mars/giant/blackhole：g、大气密度、半径、辐照度、extreme）
+- `POST /api/physics/scenes` 建场景（`planet` / `dt` / `weather{wind,rain_mm_h,g,air_density,sun_wm2}` / `bodies[]`），返回初态 hash
+- `GET  /api/physics/scenes?planet=&limit=` 场景列表
+- `GET  /api/physics/scenes/{id}` 场景 + 环境 + 当前 bodies
+- `POST /api/physics/scenes/{id}/step` 推进 N 帧（body `{ticks,dt}`），返回 `state_hash/lowest_m/fastest_ms`，进度落库
+- `DELETE /api/physics/scenes/{id}` 删场景
+- `POST /api/physics/replay` 不落库直接跑（body 带 `ticks`，1–3600；0/超界 → 400），给"别人复算我的结果"用
+- `GET  /api/entity/whoami` 我在这张存在图上的身份（`actor` = `did:wb:…` 或 `user:<id>`）
+- `GET  /api/entity?world_id=` 我拥有的意识体
+- `POST /api/entity` 注册/更新（同名 = 同一个 DID：`did:wb:e:<sha256(owner|name)[:24]>`）
+- `GET  /api/entity/{did}/exists` **无需登录**：只回答在不在，不泄露 kind/name/owner
+- `GET  /api/entity/{did}/observe?as=` 观察：public 放行 / owner 放行 / 有 active 链放行，否则 `403 not_observable:not_linked|private`；返回体带 EC-P256 `proof`
+- `POST /api/entity/{did}/link` 建链（只有 owner；不能自链；写 `world_events` 的 `entity.link.granted`）
+- `POST /api/entity/links/{id}/revoke` 撤链（写 `entity.link.revoked`）
+- `GET  /api/entity/{did}/links` 链列表（含 `ledger_seq`）
+- `GET  /api/entity/{did}/observations?limit=` 谁看过我 / 谁在未授权试探（被拒也留痕）
+- `POST /api/entity/{did}/state` 改它自己的状态（仅 owner；观察方拿到的描述随之变化）
+- 迁移：`096_physics.sql`（`physics_scenes`）、`097_entity.sql`（`entities`/`entity_links`/`entity_observations`）、`098_system_world.sql`（把 `w_default` 补成真实公开世界，否则建链的账本无法按世界校验）
