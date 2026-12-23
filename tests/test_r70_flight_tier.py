@@ -67,8 +67,10 @@ def test_landing_hands_back_to_ground_tier():
     s = _hud()
     st = _fn(s, "stopAir(landed)", 1600)
     assert "surface.car.x = air.x" in st and "surface.car.z = air.z" in st, "落地交回同一台车、同一坐标"
-    a = _fn(s, "stepAir(dt)", 4200)
-    assert "air.vs > -3.6" in a and "Math.abs(air.roll) < 0.22" in a, "着陆判据：下降率 + 姿态"
+    a = _fn(s, "stepAir(dt)", 9000)
+    # R72 把着陆判据做成跑道感知的：跑道上 -4.2 m/s，草地 -3.6 m/s
+    assert "const vsLimit = rwy.on ? -4.2 : -3.6" in a and "air.vs > vsLimit" in a, "着陆判据：下降率 + 姿态"
+    assert "Math.abs(air.roll) < 0.22" in a
     assert "air.crashed" in a and "stopAir(true)" in a
 
 

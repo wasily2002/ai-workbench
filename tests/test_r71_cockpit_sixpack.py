@@ -36,7 +36,8 @@ def test_cockpit_mesh_wired_into_flight_state():
     s = _hud()
     start = _fn(s, "startAir()", 1400)
     assert "air.cock = cockpitMesh()" in start, "起飞时按需创建内壳"
-    step = _fn(s, "stepAir(dt)", 5000)
+    # R72 之后 stepAir 长了（多出起飞滑跑段），按函数体整体取，别用固定窗口切
+    step = _fn(s, "stepAir(dt)", 9000)
     assert "air.cock.position.set(air.x, air.y, air.z)" in step
     assert "air.cock.rotation.set(air.pitch, air.yaw, -air.roll, 'YXZ')" in step, "内壳跟随同一姿态"
 

@@ -29,9 +29,11 @@ import math
 # ---------------- 行星 ----------------
 
 PLANETS: dict[str, dict] = {
+    # 地表风：给的是"常态风"（不是静风）。地球 4 m/s 级阵风是机场常态，
+    # 火星 10 m/s 级是尘暴季常态，巨行星取上层云带量级；月球/黑洞没有大气，恒为 0。
     "earth": {
         "label": "地球", "g": 9.80665, "air_density": 1.225, "radius_km": 6371.0,
-        "sun_wm2": 1361.0, "default_wind": [0.0, 0.0, 0.0], "extreme": False,
+        "sun_wm2": 1361.0, "default_wind": [3.4, 0.0, 2.6], "extreme": False,
     },
     "moon": {
         "label": "月球", "g": 1.62, "air_density": 0.0, "radius_km": 1737.4,
@@ -39,11 +41,11 @@ PLANETS: dict[str, dict] = {
     },
     "mars": {
         "label": "火星", "g": 3.721, "air_density": 0.020, "radius_km": 3389.5,
-        "sun_wm2": 586.0, "default_wind": [0.0, 0.0, 0.0], "extreme": False,
+        "sun_wm2": 586.0, "default_wind": [9.0, 0.0, 6.0], "extreme": False,
     },
     "giant": {
         "label": "巨行星", "g": 24.79, "air_density": 0.16, "radius_km": 69911.0,
-        "sun_wm2": 50.0, "default_wind": [0.0, 0.0, 0.0], "extreme": False,
+        "sun_wm2": 50.0, "default_wind": [6.0, 0.0, 4.0], "extreme": False,
     },
     "blackhole": {
         # 真黑洞的 g 没有工程意义（潮汐力才是主角）；这里给 1e8 只是让"掉下去"可见，
