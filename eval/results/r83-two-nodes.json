@@ -1,0 +1,62 @@
+{
+ "nodes": {
+  "A": {
+   "base": "http://127.0.0.1:8010",
+   "did": "did:wb:FviI2gJK1MMqJQ64M9P-VY"
+  },
+  "B": {
+   "base": "http://127.0.0.1:8011",
+   "did": "did:wb:mt3bncSSTd-FJCbIsDNo6X"
+  }
+ },
+ "entity": "did:wb:e:189a9d8ac9606e08878fcbbf",
+ "link_id": 4,
+ "single_receipt": {
+  "ok": true,
+  "reason": "valid",
+  "key_source": "self_declared"
+ },
+ "chain": {
+  "ok": true,
+  "reason": "valid",
+  "hops": 2,
+  "distinct_signers": 2,
+  "path": [
+   "did:wb:mt3bncSSTd-FJCbIsDNo6X",
+   "did:wb:FviI2gJK1MMqJQ64M9P-VY"
+  ]
+ },
+ "strict": {
+  "before": "origin:untrusted_signer",
+  "after": "valid"
+ },
+ "live_before": {
+  "ok": true,
+  "reason": "valid"
+ },
+ "revocations_at_B": 1,
+ "after_revoke": {
+  "ok": false,
+  "reason": "origin:revoked"
+ },
+ "latency": {
+  "observe@B": {
+   "n": 20,
+   "p50_ms": 32.5,
+   "p95_ms": 47.3,
+   "max_ms": 51.4
+  },
+  "witness@A": {
+   "n": 20,
+   "p50_ms": 12.8,
+   "p95_ms": 31.6,
+   "max_ms": 34.6
+  },
+  "chain2@A": {
+   "n": 20,
+   "p50_ms": 5.2,
+   "p95_ms": 14.1,
+   "max_ms": 19.7
+  }
+ }
+}

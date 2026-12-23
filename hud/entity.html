@@ -234,6 +234,7 @@
         <button class="mini" data-pick="${e.did}">用这个 DID</button>
         <button class="mini" data-links="${e.did}">看链</button>
         <button class="mini" data-obs="${e.did}">谁看过</button>
+        <button class="mini" data-revs="${e.did}">撤回清单</button>
       </div>
     </div>`;
   }
@@ -391,9 +392,24 @@
     } else if (t.dataset.revoke) {
       try {
         const d = await j('POST', `/api/entity/links/${t.dataset.revoke}/revoke`);
-        $('lkOut').textContent = '已撤链（账本序号 ' + d.seq + '）\n' + JSON.stringify(d, null, 2);
+        $('lkOut').textContent = '已撤链（账本序号 ' + d.seq + '）\n'
+          + '这条链派生出的所有凭证——包括被其它节点中继过的副本——从这一刻起都该判死。\n'
+          + JSON.stringify(d, null, 2);
         await loadLinks(current);
       } catch (e) { $('lkOut').textContent = '撤链失败：' + e.message; }
+    } else if (t.dataset.revs) {
+      // R83：撤回清单是公开的，第三方据此把旧凭证判死；不需要登录
+      try {
+        const d = await j('GET', `/api/entity/${encodeURIComponent(t.dataset.revs)}/revocations`);
+        const rs = d.revocations || [];
+        $('lkList').innerHTML = rs.length ? rs.map(r => `<div class="ent">
+          <span class="mono">#${r.link_id}</span>
+          <em>→ ${r.to_did || '—'}</em>
+          <span class="tag priv">已撤</span>
+          <em>账本 #${r.ledger_seq ?? '—'}</em>
+          <span class="sp"></span><em>${r.revoked_at || ''}</em>
+        </div>`).join('') : '这个意识体没有被撤回的链。';
+      } catch (e) { $('lkList').textContent = '读撤回清单失败：' + e.message; }
     }
   });
 

@@ -74,6 +74,20 @@ class WitnessBody(BaseModel):
 
 class ChainBody(BaseModel):
     chain: list | dict
+    strict: bool = False        # R83：true 时用本机 node_trust 表当信任锚
+    revoked: list[int] | None = None   # R83：已知撤回的 link_id（跨节点由撤回清单提供）
+
+
+class LiveBody(BaseModel):
+    """R83：一份凭证"密码学有效"之外，还要问"它那条链还活着吗"。"""
+    receipt: dict
+    revoked: list[int] | None = None    # 不给就查本机库（同节点场景）
+
+
+class TrustBody(BaseModel):
+    did: str
+    jwk: dict
+    label: str = ""
 
 
 def _map(e: entity.EntityError) -> HTTPException:
@@ -155,8 +169,69 @@ def post_witness(body: WitnessBody, user: int = Depends(current_user)):
 
 @router.post("/verify-chain")
 def post_verify_chain(body: ChainBody):
-    """离线验证多跳凭证链（A→B→C），每跳用各自 JWK 验签，不需要登录。"""
-    return entity.verify_chain(body.chain)
+    """离线验证多跳凭证链（A→B→C），每跳用各自 JWK 验签，不需要登录。
+
+    `strict=true` 时改用本机 `node_trust` 表当信任锚——凭证自带的公钥不再被采信。
+    """
+    trust = None
+    if body.strict:
+        with get_conn() as conn:
+            trust = entity.trust_map(conn)
+    return entity.verify_chain(body.chain, trust=trust, revoked=body.revoked)
+
+
+@router.post("/verify-live")
+def post_verify_live(body: LiveBody):
+    """凭证 + 撤回状态一起判：链被撤了，未过期的凭证也必须失效。
+
+    级联不需要遍历：一条链上的所有跳共享同一个 `link_id`（见 `_granted`），
+    所以撤回一条链就等于撤回它派生出的全部凭证，包括被中继过多次的那些。
+    """
+    revoked = body.revoked
+    link_status = None
+    if revoked is None:
+        with get_conn() as conn:
+            core_link = body.receipt.get("link_id")
+            if core_link:
+                link_status = entity.is_live(conn, core_link, expect_did=body.receipt.get("did"))
+                if link_status["status"] == "revoked":
+                    revoked = [core_link]
+            else:
+                # public 观察不依赖链，本来就没有 link_id；不能因为"查不到链"就把它判死
+                link_status = {"live": True, "status": "no_link_public"}
+    res = entity.verify_receipt(body.receipt, revoked=revoked)
+    res["link"] = link_status
+    return res
+
+
+@router.get("/{did}/revocations")
+def get_revocations(did: str, limit: int = 200):
+    """公开的撤回清单（无需登录）：第三方据此把一个已撤链上的旧凭证判死。"""
+    with get_conn() as conn:
+        return {"did": did, "revocations": entity.revocations(conn, did, limit)}
+
+
+@router.get("/trust")
+def get_trust(user: int = Depends(current_user)):
+    with get_conn() as conn:
+        return {"trust": entity.trust_list(conn)}
+
+
+@router.post("/trust")
+def post_trust(body: TrustBody, user: int = Depends(current_user)):
+    """记一个对端节点的公钥（只存公钥；谁加的、什么时候都可查）。"""
+    with get_conn() as conn:
+        actor = _actor(conn, user)
+        try:
+            return entity.trust_add(conn, body.did, body.jwk, body.label, actor)
+        except entity.EntityError as e:
+            raise _map(e)
+
+
+@router.delete("/trust/{did}")
+def delete_trust(did: str, user: int = Depends(current_user)):
+    with get_conn() as conn:
+        return entity.trust_remove(conn, did)
 
 
 @router.get("/node-key")

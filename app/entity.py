@@ -199,6 +199,52 @@ def links_of(conn, from_did: str) -> list[dict]:
         " FROM entity_links WHERE from_did=? ORDER BY id DESC", (from_did,)).fetchall()]
 
 
+# ---------------- R83：撤回与「活着的凭证」 ----------------
+
+def is_live(conn, link_id, expect_did: str | None = None) -> dict:
+    """这条链现在还活着吗？凭证在密码学上有效 ≠ 它还该被承认。
+
+    `expect_did` 是防护：link_id 只在"产生它的那个节点"的库里唯一，
+    别的节点的 1 号和本机的 1 号是两条毫不相干的链。给了 expect_did 就核对归属，
+    对不上就报 `foreign_link_id`——**不能因为本机碰巧有个同号链被撤过，就把别人的凭证判死**。
+    """
+    try:
+        lid = int(link_id or 0)
+    except (TypeError, ValueError):
+        return {"live": False, "status": "bad_link_id"}
+    if not lid:
+        return {"live": False, "status": "no_link"}
+    r = conn.execute("SELECT from_did, status, revoked_at FROM entity_links WHERE id=?",
+                     (lid,)).fetchone()
+    if not r:
+        return {"live": False, "status": "unknown_link"}
+    if expect_did and r["from_did"] != expect_did:
+        return {"live": False, "status": "foreign_link_id", "local_from_did": r["from_did"]}
+    return {"live": r["status"] == "active", "status": r["status"],
+            "revoked_at": r["revoked_at"]}
+
+
+def revocations(conn, from_did: str | None = None, limit: int = 200) -> list[dict]:
+    """可公开的撤回清单：谁撤了哪条链、什么时候、对应账本事件。
+
+    第三方拿不到我的数据库也能核：清单条目带 `ledger_seq/hash/signature`，
+    与账本对得上就说明"这条链确实被撤了"，而不是某个节点口头说说。
+    """
+    sql = ("SELECT l.id AS link_id, l.from_did, l.to_did, l.revoked_at, l.ledger_seq,"
+           " e.hash AS event_hash, e.signature AS event_signature, e.did AS event_signer"
+           " FROM entity_links l LEFT JOIN world_events e"
+           "   ON e.world_id = (SELECT world_id FROM entities WHERE did=l.from_did)"
+           "  AND e.seq = l.ledger_seq"
+           " WHERE l.status='revoked'")
+    args: list = []
+    if from_did:
+        sql += " AND l.from_did=?"
+        args.append(from_did)
+    sql += " ORDER BY l.revoked_at DESC LIMIT ?"
+    args.append(int(limit))
+    return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
+
 # ---------------- 观察 ----------------
 
 def observe(conn, did: str, observer_did: str, world_id: str | None = None,
@@ -311,7 +357,8 @@ def _sign_body(body: dict, with_jwk: bool = True) -> dict | None:
     return None
 
 
-def verify_receipt(body: dict, jwk: dict | None = None, trust: dict | None = None) -> dict:
+def verify_receipt(body: dict, jwk: dict | None = None, trust: dict | None = None,
+                   revoked=None) -> dict:
     """离线验证一份观察凭证：摘要自洽 + 签名有效 + 未过期。
 
     这是「见到就存在」的可计算形式——A 拿着 B 给的凭证，任何人（包括第三方）
@@ -331,16 +378,19 @@ def verify_receipt(body: dict, jwk: dict | None = None, trust: dict | None = Non
     exp = int(core.get("expires_at") or 0)
     if exp and now > exp:
         return {"ok": False, "reason": "expired", "age_s": now - int(core.get("issued_at") or now)}
+    if revoked and core.get("link_id") in set(revoked):
+        # 密码学上没坏，但它所在的那条链已经被撤了——凭证必须跟着死
+        return {"ok": False, "reason": "revoked", "link_id": core.get("link_id")}
 
     signer = proof.get("signer") or ""
     key, source = None, "local"
-    if trust and signer in trust:
+    if trust is not None and signer in trust:
         key, source = trust[signer], "explicit"
     elif jwk:
         key, source = jwk, "explicit"
     elif isinstance(proof.get("jwk"), dict):
         key, source = proof["jwk"], "self_declared"
-    if trust and signer and signer not in trust:
+    if trust is not None and signer and signer not in trust:
         return {"ok": False, "reason": "untrusted_signer", "signer": signer}
     try:
         from app import node_identity
@@ -394,7 +444,12 @@ def witness(receipt: dict, ttl: int | None = None) -> dict:
     return hop
 
 
-def verify_chain(chain, now: int | None = None, trust: dict | None = None) -> dict:
+def _ni_self_entry(ni) -> dict:
+    return {ni.node_did(): ni.public_jwk()}
+
+
+def verify_chain(chain, now: int | None = None, trust: dict | None = None,
+                 revoked=None) -> dict:
     """验证一条 A→B→C 的凭证链，每跳用自己的公钥离线验签。
 
     `chain` 形如 `[receipt, hop1, hop2, ...]`，也可以是嵌套的最后一跳（会自动向内展开）。
@@ -402,6 +457,10 @@ def verify_chain(chain, now: int | None = None, trust: dict | None = None) -> di
     单机上 path 只会有本节点一个 DID——那是事实，不做成"看起来像多节点"的样子。
     """
     now = int(now if now is not None else time.time())
+    if trust is not None:
+        # 自己永远信自己：信任表里不该需要先登记本节点，否则严格模式连自己的中继都验不过
+        from app import node_identity as _ni
+        trust = {**_ni_self_entry(_ni), **trust}
     # 允许只传最外层一跳：沿 parent 向内展开
     if isinstance(chain, dict):
         flat = []
@@ -419,7 +478,7 @@ def verify_chain(chain, now: int | None = None, trust: dict | None = None) -> di
     if len(chain) > CHAIN_MAX_HOPS:
         return {"ok": False, "reason": "too_long", "hops": len(chain)}
 
-    origin_result = verify_receipt(chain[0], trust=trust)
+    origin_result = verify_receipt(chain[0], trust=trust, revoked=revoked)
     if not origin_result.get("ok"):
         return {"ok": False, "reason": f"origin:{origin_result.get('reason')}",
                 "hops": len(chain)}
@@ -442,7 +501,7 @@ def verify_chain(chain, now: int | None = None, trust: dict | None = None) -> di
         jwk = hop.get("jwk")
         if not isinstance(jwk, dict):
             return {"ok": False, "reason": f"hop{i}:no_jwk", "hops": len(chain)}
-        if trust:
+        if trust is not None:
             pinned = trust.get(hop.get("by"))
             if not isinstance(pinned, dict):
                 return {"ok": False, "reason": f"hop{i}:untrusted_signer", "hops": len(chain)}
@@ -469,6 +528,50 @@ def verify_chain(chain, now: int | None = None, trust: dict | None = None) -> di
             "distinct_signers": len({p for p in path if p}),
             "did": core.get("did"), "via": core.get("via"),
             "expires_in": int(core.get("expires_at") or 0) - now}
+
+
+def trust_add(conn, did: str, jwk: dict, label: str = "", added_by: str = "") -> dict:
+    """把对端节点的公钥记为本节点承认的身份（可审计，只存公钥）。
+
+    R82 的 `trust` 只能当参数临时传，等于每次验链都要有人手工递表；真实节点要长期记住，
+    并且"谁在什么时候加的"必须能查——否则信任表本身就是最大的攻击面。
+    """
+    if not did or not isinstance(jwk, dict) or jwk.get("kty") != "EC":
+        raise EntityError("bad_trust_entry", 400)
+    existing = conn.execute("SELECT did FROM node_trust WHERE did=?", (did,)).fetchone()
+    payload = json.dumps(jwk, ensure_ascii=False, sort_keys=True)
+    if existing:
+        conn.execute("UPDATE node_trust SET jwk_json=?, label=?, added_by=?,"
+                     " updated_at=datetime('now') WHERE did=?", (payload, label, added_by, did))
+        action = "updated"
+    else:
+        conn.execute("INSERT INTO node_trust(did, jwk_json, label, added_by)"
+                     " VALUES (?,?,?,?)", (did, payload, label, added_by))
+        action = "added"
+    conn.commit()
+    return {"ok": True, "action": action, "did": did, "label": label}
+
+
+def trust_list(conn) -> list[dict]:
+    out = []
+    for r in conn.execute("SELECT did, jwk_json, label, added_by, created_at, updated_at"
+                          " FROM node_trust ORDER BY did").fetchall():
+        out.append({"did": r["did"], "jwk": _json(r["jwk_json"], {}), "label": r["label"],
+                    "added_by": r["added_by"], "created_at": r["created_at"],
+                    "updated_at": r["updated_at"]})
+    return out
+
+
+def trust_map(conn) -> dict:
+    """`{did: jwk}`，直接喂给 `verify_chain(trust=...)`。"""
+    return {r["did"]: _json(r["jwk_json"], {}) for r in
+            conn.execute("SELECT did, jwk_json FROM node_trust").fetchall()}
+
+
+def trust_remove(conn, did: str) -> dict:
+    conn.execute("DELETE FROM node_trust WHERE did=?", (did,))
+    conn.commit()
+    return {"ok": True, "removed": did}
 
 
 def _log_obs(conn, did: str, observer_did: str, link_id, ok: bool, reason: str) -> None:
