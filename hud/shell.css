@@ -1,0 +1,67 @@
+/* HUD 外壳公共层（R93）
+ *
+ * 只放**行为**，不放皮肤：断点、可点区域、焦点环、溢出与省略号工具类、
+ * 以及"登录过期"提示条。皮肤仍归各页自己的 <style> 与 app.css —— 用户明确要求
+ * 保持现有 UI 只做必要修改，所以这里不重排布局、不统一 header 外观。
+ *
+ * 载入方式：nav.js 在 <head> 里补一个 <link>，所以 16 个 HUD 页面不需要逐页改 HTML，
+ * 也不会出现"某页忘了引、某页引了旧版本"的分叉。
+ */
+
+/* ---- 断点 token（写在注释里，给后来改样式的人一个统一口径） ----
+ *   small    ≤ 360px   最窄真机（iPhone SE 一代 320）
+ *   mobile   ≤ 480px   竖屏手机
+ *   tablet   ≤ 900px   平板竖屏 / 手机横屏
+ *   desktop  > 900px
+ */
+
+/* ---- 可点区域：手指标配 ≥44×44，只在**可交互**元素上强制，不碰纯文字 ---- */
+@media (max-width: 900px) {
+  #hudNav a,
+  button,
+  [role="button"],
+  .btn,
+  .tab,
+  select,
+  input[type="checkbox"],
+  input[type="radio"] {
+    min-height: 44px;
+  }
+  /* 行内链接不撑高，否则正文行距会散开 */
+  p a, li a, .row a:not(.btn) { min-height: 0; }
+}
+
+/* ---- 键盘可达：鼠标点击不出焦点环，Tab 走查必须看得见 ---- */
+:focus { outline: none; }
+:focus-visible {
+  outline: 2px solid #2f6bff;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* ---- 溢出工具类 ---- */
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.clamp-2 {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---- 登录态过期提示条 ----
+ * 之前：坏 token 时页面照常渲染，只是数字全是 0 / 列表全空——用户以为"数据没了"。
+ * 现在：任何 401 都会在顶部钉一条可点返回登录页的条，不再静默。
+ */
+#wbAuthBar {
+  position: fixed; left: 0; right: 0; top: 0; z-index: 900;
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 10px 14px; box-sizing: border-box;
+  background: #3a1d1d; color: #ffd9d9; border-bottom: 1px solid #7a3a3a;
+  font: 13px/1.4 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+#wbAuthBar a {
+  color: #fff; text-decoration: none; border: 1px solid #ffd9d9;
+  padding: 6px 12px; border-radius: 6px; min-height: 32px; display: inline-flex;
+  align-items: center;
+}
+#wbAuthBar a:hover { background: rgba(255, 255, 255, .12); }
+body.wb-auth-bad { padding-top: 46px; }

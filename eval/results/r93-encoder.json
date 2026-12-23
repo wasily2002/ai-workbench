@@ -1,0 +1,361 @@
+{
+ "dim": 128,
+ "vocab": 14920,
+ "docs": 5529,
+ "build_s": 3.1,
+ "in_domain": {
+  "n": 24,
+  "hit1": 12,
+  "hit3": 14,
+  "hit8": 14
+ },
+ "baseline_lexical_hit8": 11,
+ "out_of_domain": {
+  "n": 10,
+  "false_hit": 6
+ },
+ "latency_ms": {
+  "p50": 0.4,
+  "p95": 0.8
+ },
+ "threshold_sweep": [
+  {
+   "t": 0.3,
+   "in_pass": 24,
+   "ood_false": 6
+  },
+  {
+   "t": 0.4,
+   "in_pass": 24,
+   "ood_false": 6
+  },
+  {
+   "t": 0.5,
+   "in_pass": 23,
+   "ood_false": 6
+  },
+  {
+   "t": 0.55,
+   "in_pass": 21,
+   "ood_false": 6
+  },
+  {
+   "t": 0.6,
+   "in_pass": 16,
+   "ood_false": 6
+  },
+  {
+   "t": 0.65,
+   "in_pass": 14,
+   "ood_false": 6
+  },
+  {
+   "t": 0.7,
+   "in_pass": 13,
+   "ood_false": 6
+  },
+  {
+   "t": 0.8,
+   "in_pass": 6,
+   "ood_false": 4
+  }
+ ],
+ "details": [
+  {
+   "id": "cal-1",
+   "q": "工作台主色是什么蓝色",
+   "expect": [
+    "2f6bff"
+   ],
+   "rank": null,
+   "top1": "R90_REPORT.md",
+   "top1_sim": 0.632
+  },
+  {
+   "id": "cal-2",
+   "q": "界面统一用什么中文字体",
+   "expect": [
+    "noto sans sc"
+   ],
+   "rank": null,
+   "top1": "AI_COPILOT.md",
+   "top1_sim": 0.738
+  },
+  {
+   "id": "cal-3",
+   "q": "地面高度有几个真值来源",
+   "expect": [
+    "surfaceheight"
+   ],
+   "rank": 1,
+   "top1": "R75_REPORT.md",
+   "top1_sim": 0.711
+  },
+  {
+   "id": "cal-4",
+   "q": "惊讶门控什么时候才会去检索",
+   "expect": [
+    "惊讶门控",
+    "惊讶"
+   ],
+   "rank": 1,
+   "top1": "R75_PAPER_silicon-carbon-cognition.md",
+   "top1_sim": 0.908
+  },
+  {
+   "id": "cal-5",
+   "q": "元认知三态是哪三个",
+   "expect": [
+    "元认知"
+   ],
+   "rank": 1,
+   "top1": "R75_PAPER_silicon-carbon-cognition.md",
+   "top1_sim": 0.705
+  },
+  {
+   "id": "cal-6",
+   "q": "观测准入公理说的是什么",
+   "expect": [
+    "观测准入"
+   ],
+   "rank": 1,
+   "top1": "R75_PAPER_silicon-carbon-cognition.md",
+   "top1_sim": 0.841
+  },
+  {
+   "id": "cal-7",
+   "q": "撤回事件是怎么推到别的节点的",
+   "expect": [
+    "撤回"
+   ],
+   "rank": 1,
+   "top1": "R75_PAPER_silicon-carbon-cognition.md",
+   "top1_sim": 0.601
+  },
+  {
+   "id": "cal-8",
+   "q": "节点身份用什么标识",
+   "expect": [
+    "did:wb"
+   ],
+   "rank": 3,
+   "top1": "NODE_API.md",
+   "top1_sim": 0.689
+  },
+  {
+   "id": "cal-9",
+   "q": "进近灯 PAPI 是什么颜色",
+   "expect": [
+    "papi"
+   ],
+   "rank": 2,
+   "top1": "R72_REPORT.md",
+   "top1_sim": 0.771
+  },
+  {
+   "id": "cal-10",
+   "q": "跑道可见性是怎么判定的",
+   "expect": [
+    "跑道"
+   ],
+   "rank": null,
+   "top1": "R90_REPORT.md",
+   "top1_sim": 0.729
+  },
+  {
+   "id": "cal-11",
+   "q": "报价页默认显示什么",
+   "expect": [
+    "上传入口"
+   ],
+   "rank": null,
+   "top1": "group.html",
+   "top1_sim": 0.481
+  },
+  {
+   "id": "cal-12",
+   "q": "工作台签到入口在哪",
+   "expect": [
+    "积分条"
+   ],
+   "rank": 1,
+   "top1": "DIGITAL_WORLD_ARCH.md",
+   "top1_sim": 0.862
+  },
+  {
+   "id": "cal-13",
+   "q": "移动端操作区怎么排版",
+   "expect": [
+    "图标在上"
+   ],
+   "rank": null,
+   "top1": "WORLD_3D.md",
+   "top1_sim": 0.594
+  },
+  {
+   "id": "cal-14",
+   "q": "沙特市场玩具要做什么认证",
+   "expect": [
+    "saber"
+   ],
+   "rank": null,
+   "top1": "WORLD_3D.md",
+   "top1_sim": 0.579
+  },
+  {
+   "id": "cal-15",
+   "q": "网站上传后权限怎么设置",
+   "expect": [
+    "chown"
+   ],
+   "rank": null,
+   "top1": "RECEIPT_2_0.md",
+   "top1_sim": 0.524
+  },
+  {
+   "id": "cal-16",
+   "q": "真机调试怎么连设备",
+   "expect": [
+    "adb"
+   ],
+   "rank": null,
+   "top1": "UNIVERSE_3D.md",
+   "top1_sim": 0.584
+  },
+  {
+   "id": "cal-17",
+   "q": "华为手机装包怎么绕过备案校验",
+   "expect": [
+    "appmarket"
+   ],
+   "rank": null,
+   "top1": "AI_FILING.md",
+   "top1_sim": 0.825
+  },
+  {
+   "id": "cal-18",
+   "q": "群聊里怎么让 AI 干活",
+   "expect": [
+    "群聊"
+   ],
+   "rank": 1,
+   "top1": "GROUP_CHAT.md",
+   "top1_sim": 0.7
+  },
+  {
+   "id": "cal-19",
+   "q": "室内导航用什么算法",
+   "expect": [
+    "a*"
+   ],
+   "rank": 1,
+   "top1": "INDOOR.md",
+   "top1_sim": 0.565
+  },
+  {
+   "id": "cal-20",
+   "q": "火星上的重力是多少",
+   "expect": [
+    "火星"
+   ],
+   "rank": 1,
+   "top1": "R68_REPORT.md",
+   "top1_sim": 0.929
+  },
+  {
+   "id": "cal-21",
+   "q": "星图远档怎么加载星球贴图",
+   "expect": [
+    "星球"
+   ],
+   "rank": 1,
+   "top1": "R66_REPORT.md",
+   "top1_sim": 0.727
+  },
+  {
+   "id": "cal-22",
+   "q": "死信是怎么重投的",
+   "expect": [
+    "死信"
+   ],
+   "rank": 1,
+   "top1": "R75_PAPER_silicon-carbon-cognition.md",
+   "top1_sim": 0.891
+  },
+  {
+   "id": "cal-23",
+   "q": "数据库写入被锁是什么原因",
+   "expect": [
+    "wal"
+   ],
+   "rank": null,
+   "top1": "R83_REPORT.md",
+   "top1_sim": 0.548
+  },
+  {
+   "id": "cal-24",
+   "q": "限速用的什么算法",
+   "expect": [
+    "令牌桶"
+   ],
+   "rank": 1,
+   "top1": "R75_PAPER_silicon-carbon-cognition.md",
+   "top1_sim": 0.552
+  },
+  {
+   "id": "cal-25",
+   "q": "唐朝一共有多少位皇帝",
+   "ood": true,
+   "top1": "EVOLVE.md",
+   "top1_sim": 0.876
+  },
+  {
+   "id": "cal-26",
+   "q": "明天上海的天气怎么样",
+   "ood": true,
+   "top1": "AI_COPILOT.md",
+   "top1_sim": 0.955
+  },
+  {
+   "id": "cal-27",
+   "q": "量子色动力学的渐近自由怎么证明",
+   "ood": true,
+   "top1": "R75_PAPER_silicon-carbon-cognition.md",
+   "top1_sim": 0.723
+  },
+  {
+   "id": "cal-28",
+   "q": "宋代官窑和汝窑有什么区别",
+   "ood": true,
+   "top1": "LORA.md",
+   "top1_sim": 0.842
+  },
+  {
+   "id": "cal-31",
+   "q": "法语动词第二组变位规则是什么",
+   "ood": true,
+   "top1": "R75_PAPER_silicon-carbon-cognition.md",
+   "top1_sim": 0.837
+  },
+  {
+   "id": "cal-32",
+   "q": "贝尔不等式实验说明了什么",
+   "ood": true,
+   "top1": "R75_PAPER_silicon-carbon-cognition.md",
+   "top1_sim": 0.77
+  }
+ ],
+ "separable": false,
+ "sim_stats": {
+  "in_max": 0.929,
+  "in_median": 0.702,
+  "ood_max": 0.955
+ },
+ "gate": {
+  "beats_baseline": true,
+  "ood_safe": false,
+  "fast_enough": true,
+  "separable": false
+ },
+ "verdict": "off"
+}

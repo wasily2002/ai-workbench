@@ -22,12 +22,15 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import sqlite3
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
+
+logger = logging.getLogger(__name__)
 
 TAU_DEFAULT = 0.62          # 判定「知道」的置信度门槛
 TAU_MIN, TAU_MAX = 0.45, 0.88
@@ -773,6 +776,7 @@ def _corpus() -> list[tuple[str, str, set]]:
     eqs = _eval_questions() if os.getenv("COGNITION_EVAL_ISOLATION", "1") != "0" else set()
     pairs = _eval_pairs() if os.getenv("COGNITION_EVAL_ISOLATION", "1") != "0" else []
     skip_dirs = {"eval", "tests", "node_modules", ".git"}
+    stamps: list[tuple[str, int, int]] = []
     for root in roots:
         for dirpath, dirs, files in os.walk(root):
             dirs[:] = [d for d in dirs if d.lower() not in skip_dirs]
@@ -783,8 +787,10 @@ def _corpus() -> list[tuple[str, str, set]]:
                     continue
                 p = os.path.join(dirpath, fn)
                 try:
-                    if os.path.getsize(p) > 2_000_000:
+                    st = os.stat(p)
+                    if st.st_size > 2_000_000:
                         continue
+                    stamps.append((p, st.st_size, st.st_mtime_ns))
                     txt = open(p, encoding="utf-8", errors="ignore").read()
                 except OSError:
                     continue
@@ -814,7 +820,142 @@ def _corpus() -> list[tuple[str, str, set]]:
     _DOC_INDEX["idf_hi"] = max(idf.values()) if idf else math.log(2)
     _DOC_INDEX["key"] = roots
     _DOC_INDEX["sections"] = secs
+    _DOC_INDEX["fp"] = _fingerprint(roots, stamps)
     return secs
+
+
+# ---------------------------------------------------------------- R93：索引落盘
+# 词级索引每次进程重建约 9 s（5500 段 × jieba 分词）。这 9 s 落在两个地方：
+# 用户第一次提问（界面看起来像卡住）、以及 14 个测试夹具（全量测试从 6.5 min 涨到 9.4 min）。
+# 落盘缓存把「每次重建」变「每次按 mtime 校验后载入」。
+LEX_CACHE_VERSION = "v1"
+
+
+def _cache_dir() -> str:
+    base = os.getenv("WORKBENCH_WORKSPACE") or os.path.expanduser("~/.ai-workbench")
+    d = os.path.join(base, "index", "lex")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _fingerprint(roots: tuple[str, ...], stamps: list[tuple[str, int, int]]) -> str:
+    """语料指纹：路径 + 大小 + mtime，外加所有影响切分的开关。
+
+    必须把 `COGNITION_EVAL_ISOLATION` 这类开关算进去——否则关掉隔离跑一次实验，
+    缓存里就留着"带答案键"的语料，之后开着隔离也读不回来。
+    """
+    import hashlib
+    h = hashlib.sha1()
+    h.update(LEX_CACHE_VERSION.encode())
+    for r in roots:
+        h.update(os.path.abspath(r).lower().encode())
+    for flag in ("COGNITION_EVAL_ISOLATION", "COGNITION_QUOTE_GUARD", "COGNITION_DROP_META"):
+        h.update((flag + "=" + os.getenv(flag, "1")).encode())
+    for p, size, mt in sorted(stamps):
+        h.update(f"{os.path.abspath(p).lower()}|{size}|{mt}".encode())
+    return h.hexdigest()[:16]
+
+
+def lex_cache_info() -> dict:
+    """只读：最近一份缓存的段数与时间（自检面板用，绝不触发构建、也不load 大文件）。"""
+    try:
+        names = [f for f in os.listdir(_cache_dir()) if f.endswith(".meta.json")]
+    except Exception:
+        return {}
+    if not names:
+        return {}
+    try:
+        newest = max((os.stat(os.path.join(_cache_dir(), f)).st_mtime, f) for f in names)[1]
+        with open(os.path.join(_cache_dir(), newest), encoding="utf-8") as f:
+            meta = json.load(f)
+    except Exception:
+        return {}
+    return {"file": newest.replace(".meta.json", ""), "sections": int(meta.get("sections", 0)),
+            "at": meta.get("at"), "fp": meta.get("fp")}
+
+
+def _lex_load(fp: str):
+    """载入缓存。任何异常都当成「没缓存」——缓存坏了不许让检索挂掉。"""
+    if os.getenv("COGNITION_LEX_CACHE", "1") == "0" or not fp:
+        return None
+    path = os.path.join(_cache_dir(), f"lex-{fp}.json.gz")
+    if not os.path.exists(path):
+        return None
+    try:
+        import gzip
+        import json as _json
+        t0 = time.perf_counter()
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            data = _json.load(f)
+        if data.get("version") != LEX_CACHE_VERSION:
+            return None
+        _DOC_INDEX.update({
+            "tok_sets": [set(s) for s in data["tok_sets"]], "tok_counts": data["tok_counts"],
+            "tok_dl": data["tok_dl"], "tok_avgdl": data["tok_avgdl"],
+            "lower": data["lower"], "nospace": data["nospace"],
+            "tok_idf": data["tok_idf"], "tok_hi": data["tok_hi"],
+            "tok_df": data["tok_df"], "tok_n": data["tok_n"],
+            "cooc": None,                      # 懒建：只在使用扩展时才需要
+            "cache": {"hit": True, "ms": round((time.perf_counter() - t0) * 1000, 1)},
+        })
+        return _DOC_INDEX["tok_sets"]
+    except Exception as e:
+        logger.warning("lex cache load failed: %s", e)
+        return None
+
+
+def _lex_save(fp: str, payload: dict) -> None:
+    if os.getenv("COGNITION_LEX_CACHE", "1") == "0" or not fp:
+        return
+    import gzip
+    import json as _json
+    path = os.path.join(_cache_dir(), f"lex-{fp}.json.gz")
+    tmp = path + ".tmp"
+    try:
+        t0 = time.perf_counter()
+        with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=3) as f:
+            _json.dump(payload, f)
+        os.replace(tmp, path)
+        meta_path = os.path.join(_cache_dir(), f"lex-{fp}.meta.json")
+        try:
+            with open(meta_path, "w", encoding="utf-8") as mf:
+                _json.dump({"fp": fp, "sections": payload.get("tok_n", 0),
+                            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}, mf)
+        except OSError:
+            pass
+        _DOC_INDEX["cache"] = {"hit": False, "ms": round((time.perf_counter() - t0) * 1000, 1)}
+        # 只保留最近 3 份：语料每改一次就是一个新指纹，不清理会越积越多
+        olds = sorted((os.stat(os.path.join(_cache_dir(), f)).st_mtime, f)
+                      for f in os.listdir(_cache_dir()) if f.endswith(".json.gz"))
+        for _mt, name in olds[:-3]:
+            try:
+                os.remove(os.path.join(_cache_dir(), name))
+            except OSError:
+                pass
+    except Exception as e:
+        logger.warning("lex cache save failed: %s", e)
+
+
+def _cooc() -> dict:
+    """同段共现表（R91）。懒建：`EXPAND_MODE=off` 时一次都不该算。"""
+    cooc = _DOC_INDEX.get("cooc")
+    if cooc is not None:
+        return cooc
+    sets = _DOC_INDEX.get("tok_sets") or []
+    df = _DOC_INDEX.get("tok_df") or {}
+    mid = {w for w, c in df.items() if 3 <= c <= 400}
+    pairs: dict[str, dict[str, int]] = {}
+    for s in sets:
+        ws = [w for w in s if w in mid]
+        for a_i in range(len(ws)):
+            a = ws[a_i]
+            pa = pairs.setdefault(a, {})
+            for b_i in range(a_i + 1, len(ws)):
+                b = ws[b_i]
+                pa[b] = pa.get(b, 0) + 1
+                pairs.setdefault(b, {})[a] = pairs.setdefault(b, {}).get(a, 0) + 1
+    _DOC_INDEX["cooc"] = pairs
+    return pairs
 
 
 def _query_terms(query: str) -> tuple[list[str], list[str]]:
@@ -862,6 +1003,9 @@ def _tok_index(secs) -> tuple[list[set], dict, float]:
     import math
     if _DOC_INDEX.get("tok_n") == len(secs) and _DOC_INDEX.get("tok_sets") is not None:
         return _DOC_INDEX["tok_sets"], _DOC_INDEX["tok_idf"], _DOC_INDEX["tok_hi"]
+    cached = _lex_load(_DOC_INDEX.get("fp") or "")
+    if cached is not None and len(cached) == len(secs):
+        return cached, _DOC_INDEX["tok_idf"], _DOC_INDEX["tok_hi"]
     sets = [set(_content_tokens(t)) for _p, t, _b in secs]
     # 词频与平均长度：排序要用 BM25（见 doc_lookup），它需要 tf 与 |d|/avgdl
     counts = []
@@ -881,26 +1025,18 @@ def _tok_index(secs) -> tuple[list[set], dict, float]:
     n = max(len(sets), 1)
     idf = {w: math.log(1 + n / (1 + c)) for w, c in df.items()}
     hi = max(idf.values()) if idf else math.log(2)
-    # R91：同段共现表。语料里"限速"和"令牌桶"从不出现在同一句话里扮演同义词，
-    # 但会反复出现在**同一段**里——这就是词面检索唯一能拿到的"这两个词在讲同一件事"
-    # 的证据。只收中频词（df 3–400）：高频词（的/工作台）共现没有信息量，
-    # 只出现一次的词共现是噪声。
-    pairs: dict[str, dict[str, int]] = {}
-    mid = {w for w, c in df.items() if 3 <= c <= 400}
-    for s in sets:
-        ws = [w for w in s if w in mid]
-        for a_i in range(len(ws)):
-            a = ws[a_i]
-            pa = pairs.setdefault(a, {})
-            for b_i in range(a_i + 1, len(ws)):
-                b = ws[b_i]
-                pa[b] = pa.get(b, 0) + 1
-                pb = pairs.setdefault(b, {})
-                pb[a] = pb.get(a, 0) + 1
     _DOC_INDEX.update({"tok_sets": sets, "tok_counts": counts, "tok_dl": dl,
                        "tok_avgdl": max(avgdl, 1.0), "lower": lower, "nospace": nospace,
                        "tok_idf": idf, "tok_hi": hi, "tok_n": len(secs),
-                       "cooc": pairs, "tok_df": df})
+                       "cooc": None, "tok_df": df})
+    # R93：落盘。只存「分词结果」这一层，二进制共现表（R91）不落盘——它在
+    # EXPAND_MODE=off 时根本用不上，落盘只会把文件撑大几倍。
+    _lex_save(_DOC_INDEX.get("fp") or "", {
+        "version": LEX_CACHE_VERSION, "tok_n": len(secs),
+        "tok_sets": [list(s) for s in sets],   # set 不能 JSON 化，落盘存 list
+        "tok_counts": counts, "tok_dl": dl, "tok_avgdl": max(avgdl, 1.0),
+        "lower": lower, "nospace": nospace, "tok_idf": idf, "tok_hi": hi, "tok_df": df,
+    })
     return sets, idf, hi
 
 
@@ -932,7 +1068,7 @@ def _expand_terms(known: list[str], seen: set[str]) -> dict[str, float]:
     if os.getenv("COGNITION_EXPAND", "1") == "0":
         return {}
     import math
-    cooc = _DOC_INDEX.get("cooc") or {}
+    cooc = _cooc()
     idf = _DOC_INDEX.get("tok_idf") or {}
     df = _DOC_INDEX.get("tok_df") or {}
     n = max(_DOC_INDEX.get("tok_n", 0), 1)

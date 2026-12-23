@@ -60,6 +60,56 @@ html.hudnav-shrink body{height:calc(100vh - 44px) !important;box-sizing:border-b
 @media (max-width:1180px){#hudNav .tip{display:none}}
 `;
 
+  // ---- R93：外壳公共层只在这里引一次 -------------------------------------------------
+  // shell.css 放"行为"（44px 可点区域、焦点环、溢出工具类、登录过期条），
+  // 皮肤仍在各页。走 nav.js 注入而不是逐页加 <link>，是为了不出现"某页忘了引"。
+  (function shell() {
+    if (!document.querySelector('link[data-wb-shell]')) {
+      const l = document.createElement('link');
+      l.rel = 'stylesheet';
+      l.href = 'shell.css';
+      l.dataset.wbShell = '1';
+      document.head.appendChild(l);
+    }
+  })();
+
+  // ---- R93：登录态过期不再静默 ------------------------------------------------------
+  // 以前坏 token 时页面照常渲染，数字全 0、列表全空，看起来像"数据丢了"。
+  // 现在：任何接口回 401 就在顶部钉一条"登录已过期 + 重新登录"，只钉一条。
+  const LOGIN_URL = '/login.html';
+  function authBad(msg) {
+    if (document.getElementById('wbAuthBar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'wbAuthBar';
+    bar.innerHTML = `<span>${msg || '登录已过期，请重新登录'}</span>` +
+      `<a href="${LOGIN_URL}">去登录</a>`;
+    document.body.appendChild(bar);
+    document.body.classList.add('wb-auth-bad');
+  }
+  if (typeof window.fetch === 'function' && !window.__wbFetchPatched) {
+    window.__wbFetchPatched = true;
+    const orig = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      return orig(input, init).then((res) => {
+        if (res && res.status === 401) authBad();
+        return res;
+      }, (err) => { throw err; });
+    };
+  }
+  if (!localStorage.getItem('wb_token')) {
+    // 注意：HUD 的**读**接口在本地单用户模式下是放行的（本地信任模型），坏 token 也回 200、
+    // 只是数据为空。所以"等 401 再报错"根本等不到——必须主动问一次 /api/auth/me，
+    // 这是唯一会真的判 401 的端点。一次请求，10 ms 内回。
+    authBad('尚未登录，页面数据为空');
+  } else {
+    fetch('/api/auth/me', { headers: { Authorization: 'Bearer ' + localStorage.getItem('wb_token') } })
+      .catch(() => {})
+      .then((r) => { if (r && r.status === 401) return r.json().catch(() => ({})); return null; })
+      .then((j) => { if (j) authBad('登录已过期，请重新登录'); })
+      .catch(() => {});
+  }
+  window.wbAuthBad = authBad;
+
   // 全屏页（canvas / overflow:hidden）不能给 body 加内边距，改为把贴顶的固定层整体下移
   function shiftTopLayers() {
     const H = 44;

@@ -56,6 +56,12 @@ MATRIX = [
     (23, "FIX-1 鉴权中间件 + /metrics 先拦后计", "test", "tests/test_fix_1_8.py::test_auth_middleware_blocks_unauthenticated"),
     (24, "FIX-2 collections rule_json / batch_tag 一次性撤销", "test", "tests/test_fix_1_8.py::test_batch_tag_undo_is_one_time"),
     (25, "FIX-3 合同签署双路径验签 + 证据包双哈希", "test", "tests/test_fix_1_8.py::test_compliance_pack_create_and_verify"),
+    # R93：五类降级（库/中继/模型/语料/任务）以前各说各话，坏在哪只能靠人猜。
+    # 现在只有一个出口：/api/selfcheck 必须五类俱全，且给出总判定。
+    (26, "五类降级统一出口 /api/selfcheck", "http", "/api/selfcheck",
+     lambda d: len(d.get("items", [])) == 5
+     and d.get("level") in ("ok", "warn", "bad")
+     and all(i.get("name") and i.get("detail") for i in d.get("items", []))),
 ]
 
 

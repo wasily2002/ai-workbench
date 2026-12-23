@@ -1,0 +1,2257 @@
+{
+ "checks": 79,
+ "viewports": [
+  "desktop",
+  "tablet",
+  "mobile",
+  "small"
+ ],
+ "ran": [
+  "tablet",
+  "small"
+ ],
+ "ok": 79,
+ "bad": [],
+ "warn": [
+  {
+   "page": "files",
+   "kind": "tap",
+   "viewport": null,
+   "warnings": [
+    "no-effect"
+   ]
+  },
+  {
+   "page": "entity",
+   "kind": "tap",
+   "viewport": null,
+   "warnings": [
+    "no-effect"
+   ]
+  }
+ ],
+ "results": [
+  {
+   "page": "index",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 驾驶舱",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 2472,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 节点值班面板 · 自"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "驾驶舱"
+  },
+  {
+   "page": "universe",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 宇宙",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 460,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI Workben"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "星图"
+  },
+  {
+   "page": "universe3d",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 宇宙 3D",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 674,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI Workben"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "星图 3D"
+  },
+  {
+   "page": "world",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "世界图书馆 · AI Workbench",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 719,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI Workben"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "我的星球"
+  },
+  {
+   "page": "world3d",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "世界 · AI Workbench",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 351,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 20 FPS · 位"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "星球 3D"
+  },
+  {
+   "page": "planet",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "我的星球 · FPS 视角",
+    "scrollW": 1824,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 384,
+    "clipped": true,
+    "over": [
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "dp-head",
+      "right": 1807
+     },
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "",
+      "right": 1495
+     },
+     {
+      "tag": "h3",
+      "id": "panelTitle",
+      "cls": "",
+      "right": 1495
+     },
+     {
+      "tag": "button",
+      "id": "btnClosePanel",
+      "cls": "icon-btn",
+      "right": 1807
+     },
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "dp-body",
+      "right": 1807
+     },
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "search-box",
+      "right": 1807
+     }
+    ],
+    "textLen": 308,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI Workben"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "行星"
+  },
+  {
+   "page": "market",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 插件市场",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 428,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI Workben"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "书店"
+  },
+  {
+   "page": "files",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 文件（本机编辑）",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 393,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI 工作台 · 文"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "文件"
+  },
+  {
+   "page": "group",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 报价 · 图纸核对",
+    "scrollW": 1751,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 311,
+    "clipped": true,
+    "over": [
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "h",
+      "right": 1751
+     },
+     {
+      "tag": "b",
+      "id": "mcount",
+      "cls": "",
+      "right": 1504
+     },
+     {
+      "tag": "span",
+      "id": "closePanel",
+      "cls": "x",
+      "right": 1739
+     },
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "tabs",
+      "right": 1751
+     },
+     {
+      "tag": "button",
+      "id": "tabMem",
+      "cls": "on",
+      "right": 1546
+     },
+     {
+      "tag": "button",
+      "id": "tabTask",
+      "cls": "",
+      "right": 1643
+     }
+    ],
+    "textLen": 3937,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI 群聊 ＋ 新建"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "群聊"
+  },
+  {
+   "page": "copilot",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 副驾",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 3994,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI 工作台 · 副"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "副驾"
+  },
+  {
+   "page": "indoor",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 室内（中观）",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 487,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI 工作台 · 室"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "室内"
+  },
+  {
+   "page": "micro",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 微观（厘米级抓放）",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 434,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI 工作台 · 微"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "微观"
+  },
+  {
+   "page": "entity",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 意识体（见到就存在）",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 1308,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI 工作台 · 意"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "意识体"
+  },
+  {
+   "page": "evolve",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 进化（样本 → 路由 → 基准）",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 14523,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI 工作台 · 进"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "进化"
+  },
+  {
+   "page": "plugins",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 插件",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 989,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI Workben"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "插件"
+  },
+  {
+   "page": "control",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · PC 控制",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 3993,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI Workben"
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "控制台"
+  },
+  {
+   "page": "pay",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "收银台 · AI 工作台",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 280,
+    "head": "工作台收银台 沙箱 应付金额 ¥-- — 商品 — 通道 — 状态 — 创建时间 — 支付时间 — 还没有订单号，先在下面选金额下单 模拟支付成功 退款 刷新 "
+   },
+   "issues": [],
+   "viewport": "desktop",
+   "label": "计费"
+  },
+  {
+   "page": "index",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 驾驶舱",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": false,
+    "over": [
+     {
+      "tag": "table",
+      "id": "",
+      "cls": "",
+      "right": 444
+     },
+     {
+      "tag": "thead",
+      "id": "",
+      "cls": "",
+      "right": 444
+     },
+     {
+      "tag": "tr",
+      "id": "",
+      "cls": "",
+      "right": 444
+     },
+     {
+      "tag": "th",
+      "id": "",
+      "cls": "",
+      "right": 444
+     },
+     {
+      "tag": "tbody",
+      "id": "worldRows",
+      "cls": "",
+      "right": 444
+     },
+     {
+      "tag": "tr",
+      "id": "",
+      "cls": "",
+      "right": 444
+     }
+    ],
+    "textLen": 2427,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ 节点值班面板 · 自动刷新 15s · 上次更新 02:29:30 暂停自动刷新 刷新 地表 · 开车 WAS"
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "驾驶舱"
+  },
+  {
+   "page": "universe",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 宇宙",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 154,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 宇宙 13 星体 · 2 空间站 · 2 碎片 坐标 0 , 0 速度 0 u/"
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "星图"
+  },
+  {
+   "page": "universe3d",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 宇宙 3D",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": true,
+    "over": [
+     {
+      "tag": "button",
+      "id": "btnInteract",
+      "cls": "",
+      "right": 438
+     },
+     {
+      "tag": "kbd",
+      "id": "",
+      "cls": "",
+      "right": 428
+     },
+     {
+      "tag": "button",
+      "id": "btnEnterBuilding",
+      "cls": "",
+      "right": 504
+     },
+     {
+      "tag": "kbd",
+      "id": "",
+      "cls": "",
+      "right": 494
+     }
+    ],
+    "textLen": 165,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 宇宙 3D 13 星体 · 2 空间站 · 11 碎片 引擎 · 在线 20ms"
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "星图 3D"
+  },
+  {
+   "page": "world",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "世界图书馆 · AI Workbench",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": true,
+    "over": [
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "top-actions",
+      "right": 509
+     },
+     {
+      "tag": "select",
+      "id": "worldSwitcher",
+      "cls": "",
+      "right": 416
+     },
+     {
+      "tag": "a",
+      "id": "",
+      "cls": "",
+      "right": 462
+     },
+     {
+      "tag": "button",
+      "id": "",
+      "cls": "ghost",
+      "right": 462
+     },
+     {
+      "tag": "a",
+      "id": "",
+      "cls": "",
+      "right": 509
+     },
+     {
+      "tag": "button",
+      "id": "",
+      "cls": "ghost",
+      "right": 509
+     }
+    ],
+    "textLen": 620,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 我的图书馆 library · 默认图书馆 · private · t_6f7b"
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "我的星球"
+  },
+  {
+   "page": "world3d",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "世界 · AI Workbench",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 225,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ 20 FPS · 位置 0.0, -9.0 世界 · 可走动 第一人称漫游：能走进建筑物，图书馆里的书可以拿"
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "星球 3D"
+  },
+  {
+   "page": "planet",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "我的星球 · FPS 视角",
+    "scrollW": 774,
+    "clientW": 390,
+    "vw": 774,
+    "overflow": 384,
+    "clipped": true,
+    "over": [],
+    "textLen": 263,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 我的星球 w_lib_t_6f7b1dea FPS 视角 返回星图 返回工作台 "
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "行星"
+  },
+  {
+   "page": "market",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 插件市场",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 383,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 插件市场 去中心化插件市场 registry → sha256 → Ed2551"
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "书店"
+  },
+  {
+   "page": "files",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 文件（本机编辑）",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": false,
+    "over": [
+     {
+      "tag": "button",
+      "id": "save",
+      "cls": "primary",
+      "right": 400
+     }
+    ],
+    "textLen": 348,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 文件 根 1 个 编辑 9 次 · 涉及 5 个文件 打开 ↑ 找 ▸ ai-workben"
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "文件"
+  },
+  {
+   "page": "group",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 报价 · 图纸核对",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": true,
+    "over": [
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "h",
+      "right": 737
+     },
+     {
+      "tag": "b",
+      "id": "mcount",
+      "cls": "",
+      "right": 455
+     },
+     {
+      "tag": "span",
+      "id": "closePanel",
+      "cls": "x",
+      "right": 725
+     },
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "tabs",
+      "right": 737
+     },
+     {
+      "tag": "button",
+      "id": "tabMem",
+      "cls": "on",
+      "right": 508
+     },
+     {
+      "tag": "button",
+      "id": "tabTask",
+      "cls": "",
+      "right": 617
+     }
+    ],
+    "textLen": 3834,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 群聊 ＋ 新建群 ⌨ 面对面建群 待办我 报 报价 · 图纸核对 AI 助手有 13 个文件（8 个可检"
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "群聊"
+  },
+  {
+   "page": "copilot",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 副驾",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 3943,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ ≡ AI 工作台 · 副驾 qwen2.5-1.5b-instruct-q4_k_m · 本会话 · 待加载 "
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "副驾"
+  },
+  {
+   "page": "indoor",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 室内（中观）",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 442,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 室内 3 · 4 层 · 4 间/层 digest 5d380b76e8… 宽 m 深 m "
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "室内"
+  },
+  {
+   "page": "micro",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 微观（厘米级抓放）",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 389,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 微观 臂 · 6 轴 · 可达 1.05 m 抓取阈值 5 mm 起点 x y z 终点 x"
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "微观"
+  },
+  {
+   "page": "entity",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 意识体（见到就存在）",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 1263,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 意识体 身份 user:14 意识体 0 我的意识体 每一个意识体都是一个独立引擎：它有自"
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "意识体"
+  },
+  {
+   "page": "evolve",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 进化（样本 → 路由 → 基准）",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": false,
+    "over": [
+     {
+      "tag": "span",
+      "id": "sampleBadge",
+      "cls": "badge",
+      "right": 416
+     },
+     {
+      "tag": "span",
+      "id": "routeBadge",
+      "cls": "badge",
+      "right": 487
+     },
+     {
+      "tag": "span",
+      "id": "vecBadge",
+      "cls": "badge",
+      "right": 634
+     },
+     {
+      "tag": "span",
+      "id": "dsBadge",
+      "cls": "badge",
+      "right": 729
+     },
+     {
+      "tag": "span",
+      "id": "gapBadge",
+      "cls": "badge",
+      "right": 851
+     },
+     {
+      "tag": "table",
+      "id": "",
+      "cls": "",
+      "right": 572
+     }
+    ],
+    "textLen": 14487,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 进化 真 LoRA ↓ 样本 158（成功 156 · 136 种说法） 路由 114 向量"
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "进化"
+  },
+  {
+   "page": "plugins",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 插件",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 944,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 插件系统 插件 L3 仿真插件系统 · 服务端是世界状态权威 · 权限默认最小 "
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "插件"
+  },
+  {
+   "page": "control",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · PC 控制",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 3948,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · PC 控制 文件浏览 列出 可访问根：D:\\wasily-work\\ai-wor"
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "控制台"
+  },
+  {
+   "page": "pay",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "收银台 · AI 工作台",
+    "scrollW": 390,
+    "clientW": 390,
+    "vw": 390,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 280,
+    "head": "工作台收银台 沙箱 应付金额 ¥-- — 商品 — 通道 — 状态 — 创建时间 — 支付时间 — 还没有订单号，先在下面选金额下单 模拟支付成功 退款 刷新 "
+   },
+   "issues": [],
+   "viewport": "mobile",
+   "label": "计费"
+  },
+  {
+   "page": "index",
+   "kind": "tap",
+   "target": {
+    "cx": 1200,
+    "cy": 108,
+    "label": "暂停自动刷新",
+    "tag": "button",
+    "href": ""
+   },
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "issues": [],
+   "url_after": "/hud/index.html|",
+   "changed": {
+    "text": true,
+    "modal": false,
+    "dom": false,
+    "state": false,
+    "url": false
+   }
+  },
+  {
+   "page": "files",
+   "kind": "tap",
+   "target": {
+    "cx": 229,
+    "cy": 117,
+    "label": "打开",
+    "tag": "button",
+    "href": ""
+   },
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "issues": [],
+   "url_after": "/hud/files.html|",
+   "changed": {
+    "text": false,
+    "modal": false,
+    "dom": false,
+    "state": false,
+    "url": false
+   },
+   "warnings": [
+    "no-effect"
+   ]
+  },
+  {
+   "page": "evolve",
+   "kind": "tap",
+   "target": {
+    "cx": 70,
+    "cy": 147,
+    "label": "① 回填历史样本",
+    "tag": "button",
+    "href": ""
+   },
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "issues": [],
+   "url_after": "/hud/evolve.html|",
+   "changed": {
+    "text": true,
+    "modal": false,
+    "dom": true,
+    "state": false,
+    "url": false
+   }
+  },
+  {
+   "page": "control",
+   "kind": "tap",
+   "target": {
+    "cx": 1276,
+    "cy": 175,
+    "label": "列出",
+    "tag": "button",
+    "href": ""
+   },
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "issues": [],
+   "url_after": "/hud/control.html|",
+   "changed": {
+    "text": false,
+    "modal": false,
+    "dom": true,
+    "state": false,
+    "url": false
+   }
+  },
+  {
+   "page": "market",
+   "kind": "tap",
+   "target": {
+    "cx": 1188,
+    "cy": 214,
+    "label": "加载",
+    "tag": "button",
+    "href": ""
+   },
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "issues": [],
+   "url_after": "/hud/market.html|",
+   "changed": {
+    "text": true,
+    "modal": false,
+    "dom": true,
+    "state": false,
+    "url": false
+   }
+  },
+  {
+   "page": "entity",
+   "kind": "tap",
+   "target": {
+    "cx": 664,
+    "cy": 202,
+    "label": "注册 / 更新",
+    "tag": "button",
+    "href": ""
+   },
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "issues": [],
+   "url_after": "/hud/entity.html|",
+   "changed": {
+    "text": false,
+    "modal": false,
+    "dom": false,
+    "state": false,
+    "url": false
+   },
+   "warnings": [
+    "no-effect"
+   ]
+  },
+  {
+   "page": "index",
+   "kind": "offline",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "127.0.0.1",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 93,
+    "head": "按空格键即可开始游戏 请试试以下办法： 检查网线、调制解调器和路由器 重新连接到 Wi-Fi 网络 运行 Windows 网络诊断 ERR_INTERNET"
+   },
+   "issues": [],
+   "hint_visible": true,
+   "viewport": "desktop"
+  },
+  {
+   "page": "copilot",
+   "kind": "offline",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "127.0.0.1",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 93,
+    "head": "按空格键即可开始游戏 请试试以下办法： 检查网线、调制解调器和路由器 重新连接到 Wi-Fi 网络 运行 Windows 网络诊断 ERR_INTERNET"
+   },
+   "issues": [],
+   "hint_visible": true,
+   "viewport": "desktop"
+  },
+  {
+   "page": "files",
+   "kind": "offline",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "127.0.0.1",
+    "scrollW": 1440,
+    "clientW": 1440,
+    "vw": 1440,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 93,
+    "head": "按空格键即可开始游戏 请试试以下办法： 检查网线、调制解调器和路由器 重新连接到 Wi-Fi 网络 运行 Windows 网络诊断 ERR_INTERNET"
+   },
+   "issues": [],
+   "hint_visible": true,
+   "viewport": "desktop"
+  },
+  {
+   "page": "index",
+   "kind": "expired",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [
+    "http://127.0.0.1:8010/api/auth/me",
+    "http://127.0.0.1:8010/hud/blank.html"
+   ],
+   "textLen": 2488,
+   "issues": [],
+   "login_hint": true,
+   "viewport": "desktop"
+  },
+  {
+   "page": "copilot",
+   "kind": "expired",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [
+    "http://127.0.0.1:8010/api/auth/me",
+    "http://127.0.0.1:8010/hud/blank.html"
+   ],
+   "textLen": 3985,
+   "issues": [],
+   "login_hint": true,
+   "viewport": "desktop"
+  },
+  {
+   "page": "index",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 驾驶舱",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 2427,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ 节点值班面板 · 自动刷新 15s · 上次更新 02:31:54 暂停自动刷新 刷新 地表 · 开车 WAS"
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "驾驶舱"
+  },
+  {
+   "page": "universe",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 宇宙",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 154,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 宇宙 13 星体 · 2 空间站 · 2 碎片 坐标 0 , 0 速度 0 u/"
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "星图"
+  },
+  {
+   "page": "universe3d",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 宇宙 3D",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 396,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 宇宙 3D 13 星体 · 2 空间站 · 11 碎片 引擎 · 在线 26ms"
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "星图 3D"
+  },
+  {
+   "page": "world",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "世界图书馆 · AI Workbench",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 620,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 我的图书馆 library · 默认图书馆 · private · t_6f7b"
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "我的星球"
+  },
+  {
+   "page": "world3d",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "世界 · AI Workbench",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 306,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ 20 FPS · 位置 0.0, -9.0 WASD 走动 · Shift 奔跑 · 空格 跳跃 C 蹲下 ·"
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "星球 3D"
+  },
+  {
+   "page": "planet",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "我的星球 · FPS 视角",
+    "scrollW": 1152,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 384,
+    "clipped": true,
+    "over": [
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "dp-head",
+      "right": 1135
+     },
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "",
+      "right": 823
+     },
+     {
+      "tag": "h3",
+      "id": "panelTitle",
+      "cls": "",
+      "right": 823
+     },
+     {
+      "tag": "button",
+      "id": "btnClosePanel",
+      "cls": "icon-btn",
+      "right": 1135
+     },
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "dp-body",
+      "right": 1135
+     },
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "search-box",
+      "right": 1135
+     }
+    ],
+    "textLen": 263,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 我的星球 w_lib_t_6f7b1dea FPS 视角 返回星图 返回工作台 "
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "行星"
+  },
+  {
+   "page": "market",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 插件市场",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 383,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 插件市场 去中心化插件市场 registry → sha256 → Ed2551"
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "书店"
+  },
+  {
+   "page": "files",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 文件（本机编辑）",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 348,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 文件 根 1 个 编辑 9 次 · 涉及 5 个文件 打开 ↑ 找 ▸ ai-workben"
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "文件"
+  },
+  {
+   "page": "group",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 报价 · 图纸核对",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": true,
+    "over": [
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "h",
+      "right": 1091
+     },
+     {
+      "tag": "b",
+      "id": "mcount",
+      "cls": "",
+      "right": 832
+     },
+     {
+      "tag": "span",
+      "id": "closePanel",
+      "cls": "x",
+      "right": 1079
+     },
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "tabs",
+      "right": 1091
+     },
+     {
+      "tag": "button",
+      "id": "tabMem",
+      "cls": "on",
+      "right": 878
+     },
+     {
+      "tag": "button",
+      "id": "tabTask",
+      "cls": "",
+      "right": 980
+     }
+    ],
+    "textLen": 3892,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 群聊 ＋ 新建群 ⌨ 面对面建群 待办我 报 报价 · 图纸核对 AI 助手有 13 个文件（8 个可检"
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "群聊"
+  },
+  {
+   "page": "copilot",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 副驾",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 3943,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ ≡ AI 工作台 · 副驾 qwen2.5-1.5b-instruct-q4_k_m · 本会话 · 待加载 "
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "副驾"
+  },
+  {
+   "page": "indoor",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 室内（中观）",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 442,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 室内 3 · 4 层 · 4 间/层 digest 5d380b76e8… 宽 m 深 m "
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "室内"
+  },
+  {
+   "page": "micro",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 微观（厘米级抓放）",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 389,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 微观 臂 · 6 轴 · 可达 1.05 m 抓取阈值 5 mm 起点 x y z 终点 x"
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "微观"
+  },
+  {
+   "page": "entity",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 意识体（见到就存在）",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 1263,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 意识体 身份 user:14 意识体 0 我的意识体 每一个意识体都是一个独立引擎：它有自"
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "意识体"
+  },
+  {
+   "page": "evolve",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 进化（样本 → 路由 → 基准）",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": false,
+    "over": [
+     {
+      "tag": "span",
+      "id": "gapBadge",
+      "cls": "badge",
+      "right": 851
+     }
+    ],
+    "textLen": 14487,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 进化 真 LoRA ↓ 样本 158（成功 156 · 136 种说法） 路由 114 向量"
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "进化"
+  },
+  {
+   "page": "plugins",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 插件",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 944,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 插件系统 插件 L3 仿真插件系统 · 服务端是世界状态权威 · 权限默认最小 "
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "插件"
+  },
+  {
+   "page": "control",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · PC 控制",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 3952,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · PC 控制 文件浏览 列出 可访问根：D:\\wasily-work\\ai-wor"
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "控制台"
+  },
+  {
+   "page": "pay",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "收银台 · AI 工作台",
+    "scrollW": 768,
+    "clientW": 768,
+    "vw": 768,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 280,
+    "head": "工作台收银台 沙箱 应付金额 ¥-- — 商品 — 通道 — 状态 — 创建时间 — 支付时间 — 还没有订单号，先在下面选金额下单 模拟支付成功 退款 刷新 "
+   },
+   "issues": [],
+   "viewport": "tablet",
+   "label": "计费"
+  },
+  {
+   "page": "index",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 驾驶舱",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": false,
+    "over": [
+     {
+      "tag": "table",
+      "id": "",
+      "cls": "",
+      "right": 444
+     },
+     {
+      "tag": "thead",
+      "id": "",
+      "cls": "",
+      "right": 444
+     },
+     {
+      "tag": "tr",
+      "id": "",
+      "cls": "",
+      "right": 444
+     },
+     {
+      "tag": "th",
+      "id": "",
+      "cls": "",
+      "right": 444
+     },
+     {
+      "tag": "tbody",
+      "id": "worldRows",
+      "cls": "",
+      "right": 444
+     },
+     {
+      "tag": "tr",
+      "id": "",
+      "cls": "",
+      "right": 444
+     }
+    ],
+    "textLen": 2427,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ 节点值班面板 · 自动刷新 15s · 上次更新 02:32:57 暂停自动刷新 刷新 地表 · 开车 WAS"
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "驾驶舱"
+  },
+  {
+   "page": "universe",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 宇宙",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 154,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 宇宙 13 星体 · 2 空间站 · 2 碎片 坐标 0 , 0 速度 0 u/"
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "星图"
+  },
+  {
+   "page": "universe3d",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 宇宙 3D",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": true,
+    "over": [
+     {
+      "tag": "button",
+      "id": "btnWarp",
+      "cls": "",
+      "right": 371
+     },
+     {
+      "tag": "kbd",
+      "id": "",
+      "cls": "",
+      "right": 361
+     },
+     {
+      "tag": "button",
+      "id": "btnInteract",
+      "cls": "",
+      "right": 438
+     },
+     {
+      "tag": "kbd",
+      "id": "",
+      "cls": "",
+      "right": 428
+     },
+     {
+      "tag": "button",
+      "id": "btnEnterBuilding",
+      "cls": "",
+      "right": 504
+     },
+     {
+      "tag": "kbd",
+      "id": "",
+      "cls": "",
+      "right": 494
+     }
+    ],
+    "textLen": 165,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 宇宙 3D 13 星体 · 2 空间站 · 11 碎片 引擎 · 在线 18ms"
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "星图 3D"
+  },
+  {
+   "page": "world",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "世界图书馆 · AI Workbench",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": true,
+    "over": [
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "top-actions",
+      "right": 509
+     },
+     {
+      "tag": "select",
+      "id": "worldSwitcher",
+      "cls": "",
+      "right": 416
+     },
+     {
+      "tag": "a",
+      "id": "",
+      "cls": "",
+      "right": 462
+     },
+     {
+      "tag": "button",
+      "id": "",
+      "cls": "ghost",
+      "right": 462
+     },
+     {
+      "tag": "a",
+      "id": "",
+      "cls": "",
+      "right": 509
+     },
+     {
+      "tag": "button",
+      "id": "",
+      "cls": "ghost",
+      "right": 509
+     }
+    ],
+    "textLen": 620,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 我的图书馆 library · 默认图书馆 · private · t_6f7b"
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "我的星球"
+  },
+  {
+   "page": "world3d",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "世界 · AI Workbench",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 225,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ 20 FPS · 位置 0.0, -9.0 世界 · 可走动 第一人称漫游：能走进建筑物，图书馆里的书可以拿"
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "星球 3D"
+  },
+  {
+   "page": "planet",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "我的星球 · FPS 视角",
+    "scrollW": 704,
+    "clientW": 320,
+    "vw": 704,
+    "overflow": 384,
+    "clipped": true,
+    "over": [],
+    "textLen": 263,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 我的星球 w_lib_t_6f7b1dea FPS 视角 返回星图 返回工作台 "
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "行星"
+  },
+  {
+   "page": "market",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 插件市场",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": false,
+    "over": [
+     {
+      "tag": "span",
+      "id": "",
+      "cls": "more",
+      "right": 385
+     },
+     {
+      "tag": "span",
+      "id": "",
+      "cls": "",
+      "right": 385
+     }
+    ],
+    "textLen": 383,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 插件市场 去中心化插件市场 registry → sha256 → Ed2551"
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "书店"
+  },
+  {
+   "page": "files",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 文件（本机编辑）",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": false,
+    "over": [
+     {
+      "tag": "button",
+      "id": "save",
+      "cls": "primary",
+      "right": 400
+     }
+    ],
+    "textLen": 348,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 文件 根 1 个 编辑 9 次 · 涉及 5 个文件 打开 ↑ 找 ▸ ai-workben"
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "文件"
+  },
+  {
+   "page": "group",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 报价 · 图纸核对",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": true,
+    "over": [
+     {
+      "tag": "span",
+      "id": "",
+      "cls": "del",
+      "right": 323
+     },
+     {
+      "tag": "span",
+      "id": "",
+      "cls": "add",
+      "right": 378
+     },
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "h",
+      "right": 604
+     },
+     {
+      "tag": "b",
+      "id": "mcount",
+      "cls": "",
+      "right": 384
+     },
+     {
+      "tag": "span",
+      "id": "closePanel",
+      "cls": "x",
+      "right": 592
+     },
+     {
+      "tag": "div",
+      "id": "",
+      "cls": "tabs",
+      "right": 604
+     }
+    ],
+    "textLen": 3834,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 群聊 ＋ 新建群 ⌨ 面对面建群 待办我 报 报价 · 图纸核对 AI 助手有 13 个文件（8 个可检"
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "群聊"
+  },
+  {
+   "page": "copilot",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 副驾",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 3943,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ ≡ AI 工作台 · 副驾 qwen2.5-1.5b-instruct-q4_k_m · 本会话 · 待加载 "
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "副驾"
+  },
+  {
+   "page": "indoor",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 室内（中观）",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 442,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 室内 3 · 4 层 · 4 间/层 digest 5d380b76e8… 宽 m 深 m "
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "室内"
+  },
+  {
+   "page": "micro",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 微观（厘米级抓放）",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": true,
+    "over": [],
+    "textLen": 389,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 微观 臂 · 6 轴 · 可达 1.05 m 抓取阈值 5 mm 起点 x y z 终点 x"
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "微观"
+  },
+  {
+   "page": "entity",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 意识体（见到就存在）",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 1263,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 意识体 身份 user:14 意识体 0 我的意识体 每一个意识体都是一个独立引擎：它有自"
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "意识体"
+  },
+  {
+   "page": "evolve",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI 工作台 · 进化（样本 → 路由 → 基准）",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": false,
+    "over": [
+     {
+      "tag": "span",
+      "id": "sampleBadge",
+      "cls": "badge",
+      "right": 416
+     },
+     {
+      "tag": "span",
+      "id": "routeBadge",
+      "cls": "badge",
+      "right": 487
+     },
+     {
+      "tag": "span",
+      "id": "vecBadge",
+      "cls": "badge",
+      "right": 634
+     },
+     {
+      "tag": "span",
+      "id": "dsBadge",
+      "cls": "badge",
+      "right": 729
+     },
+     {
+      "tag": "span",
+      "id": "gapBadge",
+      "cls": "badge",
+      "right": 851
+     },
+     {
+      "tag": "table",
+      "id": "",
+      "cls": "",
+      "right": 572
+     }
+    ],
+    "textLen": 14487,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 工作台 · 进化 真 LoRA ↓ 样本 158（成功 156 · 136 种说法） 路由 114 向量"
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "进化"
+  },
+  {
+   "page": "plugins",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · 插件",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": false,
+    "over": [
+     {
+      "tag": "a",
+      "id": "",
+      "cls": "",
+      "right": 327
+     },
+     {
+      "tag": "span",
+      "id": "",
+      "cls": "more",
+      "right": 391
+     },
+     {
+      "tag": "span",
+      "id": "",
+      "cls": "",
+      "right": 391
+     }
+    ],
+    "textLen": 944,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · 插件系统 插件 L3 仿真插件系统 · 服务端是世界状态权威 · 权限默认最小 "
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "插件"
+  },
+  {
+   "page": "control",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "AI Workbench · PC 控制",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 3968,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI Workbench · PC 控制 文件浏览 列出 可访问根：D:\\wasily-work\\ai-wor"
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "控制台"
+  },
+  {
+   "page": "pay",
+   "kind": "load",
+   "exceptions": [],
+   "console_errors": [],
+   "http_errors": [],
+   "metrics": {
+    "title": "收银台 · AI 工作台",
+    "scrollW": 320,
+    "clientW": 320,
+    "vw": 320,
+    "overflow": 0,
+    "clipped": false,
+    "over": [],
+    "textLen": 280,
+    "head": "工作台收银台 沙箱 应付金额 ¥-- — 商品 — 通道 — 状态 — 创建时间 — 支付时间 — 还没有订单号，先在下面选金额下单 模拟支付成功 退款 刷新 "
+   },
+   "issues": [],
+   "viewport": "small",
+   "label": "计费"
+  }
+ ]
+}
