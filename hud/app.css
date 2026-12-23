@@ -39,7 +39,21 @@ a { color: var(--primary-2); text-decoration: none; }
 .grid { display: grid; gap: 14px; }
 .grid.k4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .grid.k2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-@media (max-width: 900px) { .grid.k4, .grid.k2 { grid-template-columns: 1fr; } }
+
+/* R92：栅格子项默认 min-width:auto，会把「一张 6 列表格的最小内容宽度」当成整页宽度。
+   驾驶舱在 390px 手机上因此被撑到 585px —— 整页横向滚动、右上角按钮跑到屏幕外。
+   规矩：格子不许被内容撑开，宽表格在卡片里自己横滚。 */
+.wrap.grid { grid-template-columns: minmax(0, 1fr); }
+.grid > * { min-width: 0; }
+body { overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .grid.k4, .grid.k2 { grid-template-columns: 1fr; }
+  .wrap { padding: 14px; }
+  .top { padding: 10px 12px; gap: 10px; flex-wrap: wrap; }
+  .card { overflow-x: auto; }
+  .card table { min-width: 100%; }
+  .row.between { flex-wrap: wrap; }
+}
 .card {
   background: linear-gradient(180deg, rgba(20, 31, 53, 0.92), rgba(13, 20, 38, 0.92));
   border: 1px solid var(--line); border-radius: var(--radius); padding: 16px;

@@ -15,6 +15,17 @@ logger = logging.getLogger("workbench")
 async def lifespan(app):
     fanout_task = None
     plugin_tick = None
+    # R92：先对库做一次体检。代码升级到 103、库还停在 102 时，接口不会报「迁移没跑」，
+    # 只会抛 no such table → 500；本地单用户没有 DBA，所以这里直接补齐并记账。
+    try:
+        from app import schema_guard
+        rep = schema_guard.ensure()
+        if rep.get("applied"):
+            logger.warning("schema 自动补迁移：%s → v%s", ",".join(rep["applied"]), rep.get("version"))
+        elif rep.get("failed"):
+            logger.error("schema 补迁移失败：%s", rep["failed"])
+    except Exception as e:
+        logger.error("schema guard skip: %s", e)
     try:
         from app.tasks_boot import start_all
         await start_all()
@@ -166,10 +177,21 @@ def health():
         pass
     if alerts_24h:
         reasons.append(f"quota_alerts_24h:{alerts_24h}")
+    # R92：库落后于代码是「降级」，必须让调用方一眼看见（以前只有一个易误读的计数）
+    try:
+        from app import schema_guard
+        sch = schema_guard.health_fields()
+    except Exception as e:
+        sch = {"schema_ok": False, "schema_error": str(e)}
+    if sch.get("schema_ok") is False:
+        if sch.get("schema_pending"):
+            reasons.append("schema_pending:" + ",".join(sch["schema_pending"]))
+        else:
+            reasons.append("schema_error:" + str(sch.get("schema_error") or "unknown"))
     return {"ok": True, "files": files, "chunks": chunks,
             "schema_versions": schema, "db": DB_PATH,
             "degraded": bool(reasons), "degraded_reasons": reasons,
-            "tasks_running": tasks_running, "quota_alerts_24h": alerts_24h}
+            "tasks_running": tasks_running, "quota_alerts_24h": alerts_24h, **sch}
 
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "web")

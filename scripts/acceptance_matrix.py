@@ -29,8 +29,10 @@ EXPECTED_MIGRATIONS = len(_list_migration_files())
 # (编号, 名称, 类型, 目标)
 MATRIX = [
     (1, "health ok", "http", "/api/health", lambda d: d.get("ok") is True),
-    (2, f"migrations={EXPECTED_MIGRATIONS}", "http", "/api/health",
-     lambda d: d.get("schema_versions") == EXPECTED_MIGRATIONS),
+    (2, f"schema 已到 {EXPECTED_MIGRATIONS} 且无待应用", "http", "/api/health",
+     # R92：「schema_versions」是 schema_migrations 的行数，缺号（052）会让人误以为是版本；
+     # 真正的判据是「有没有待应用的迁移」，由 /api/health 的 schema_pending 直说。
+     lambda d: d.get("schema_pending") == [] and d.get("schema_ok") is True),
     (3, "支付宝裸 base64 公钥兼容", "test", "tests/test_payment_crypto.py::test_alipay_bare_base64_key"),
     (4, "回调时间窗超时被拒", "test", "tests/test_payment_crypto.py::test_alipay_time_skew_rejected"),
     (5, "微信证书回调 success", "test", "tests/test_payment_crypto.py::test_wechat_cert_callback_success"),

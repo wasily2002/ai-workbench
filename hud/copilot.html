@@ -246,6 +246,12 @@
     .cards{grid-template-columns:1fr}
     .bubble{max-width:92%}
     .badge#skillBadge{display:none}
+    /* R92：手机上顶栏原来不换行，模型徽标 nowrap 把整页撑到 534px（390 屏）；
+       品牌名让位、徽标省略号，顶栏允许换到第二行。 */
+    header{height:auto;min-height:44px;padding:6px 10px;gap:8px;flex-wrap:wrap;row-gap:4px}
+    header .brand{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+    header #modelBadge{max-width:min(54vw,240px);overflow:hidden;text-overflow:ellipsis;display:inline-block}
+    header .sp{flex:0 0 auto}
   }
 </style>
 </head>

@@ -124,6 +124,8 @@ def fetch(conn, since: int, limit: int = 128) -> list[dict]:
 
 
 def head(conn) -> int:
+    if not _has_relay_table(conn):
+        return 0
     row = conn.execute("SELECT COALESCE(MAX(seq),0) AS s FROM relay_events").fetchone()
     return int(row["s"] if row else 0)
 
@@ -140,16 +142,36 @@ def prune(conn, keep: int | None = None) -> int:
     return cur.rowcount or 0
 
 
+def _has_relay_table(conn) -> bool:
+    """R92：迁移 103 没应用时 `/api/revrelay/stats` 会 500（no such table）。
+
+    统计是只读观测，缺表的事实应该**如实显示成「没装中继」**，而不是把面板打黑。
+    """
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='relay_events'"
+        ).fetchone()
+        return bool(row)
+    except Exception:
+        return False
+
+
 def stats(conn) -> dict:
+    if not _has_relay_table(conn):
+        return {"events": 0, "head": 0, "keep": RELAY_MAX, "ready": False,
+                "reason": "relay_events 不存在（迁移 103 未应用）"}
     row = conn.execute("SELECT COUNT(*) AS n, COALESCE(MAX(seq),0) AS s"
                        " FROM relay_events").fetchone()
-    return {"events": int(row["n"]), "head": int(row["s"]), "keep": RELAY_MAX}
+    return {"events": int(row["n"]), "head": int(row["s"]), "keep": RELAY_MAX, "ready": True}
 
 
 # ---------------- 收件方侧（跑在 NAT 后面的节点上） ----------------
 
 def cursor_get(conn) -> int:
-    row = conn.execute("SELECT seq FROM relay_cursor WHERE id=1").fetchone()
+    try:
+        row = conn.execute("SELECT seq FROM relay_cursor WHERE id=1").fetchone()
+    except Exception:  # 迁移 103 未应用：当作「还没读到任何东西」
+        return 0
     return int(row["seq"]) if row else 0
 
 
