@@ -267,6 +267,11 @@
 
   <div class="surfveil" id="surfVeil"></div>
 
+  <!-- R71：座舱六联仪表（本地 2D Canvas，不引贴图资源）3 列 × 2 行，
+       左上角贴边，宽度受 48vw 限制 —— 右侧详情卡从 ~400px 起，不重叠 -->
+  <canvas id="sixpack" width="360" height="156" style="display:none;position:fixed;left:16px;bottom:150px;width:min(360px,48vw);height:auto;
+    background:#0b1524;border:1px solid #1b2b45;border-radius:8px;z-index:6"></canvas>
+
   <div class="surfhud" id="surfHud">
     <div class="srow"><b id="surfPlanet">—</b><span class="badge on" id="surfTier">地表</span></div>
     <div class="srow carrow"><span class="k">高度</span><b id="surfAlt">—</b><span class="k">速度</span><b id="surfSpd">—</b></div>
@@ -885,8 +890,8 @@
         job.cloudMat.needsUpdate = true;
       }
       if (job.chain && tex.map.image) {
-        job.chain.material.map = bakeChainSnapshot(tex.map.image, job.worldId, job.kind);
-        job.chain.material.needsUpdate = true;
+        const snap = bakeChainSnapshot(tex.map.image, job.worldId, job.kind);
+        if (snap) { job.chain.material.map = snap; job.chain.material.needsUpdate = true; }
       }
     } catch (err) {
       console.warn('planet texture failed', job.kind, err);
@@ -936,9 +941,25 @@
     // 兼容旧调用：无 world_id 时按 seed 派生
     return localChainRecord(seedStr);
   }
-  function bakeChainSnapshot(srcCanvas, worldId, kind) {
+  // 贴图源可能是 canvas，也可能是 ImageBitmap / HTMLImageElement（地球卫星图走这条），
+  // 后面的像素抽样需要 2D 上下文，所以先统一成 canvas —— 否则会抛
+  // "srcCanvas.getContext is not a function"，链上快照那一环整个丢掉。
+  function toCanvasSrc(img) {
+    if (!img) return null;
+    if (typeof img.getContext === 'function') return img;
+    const w = img.width || img.videoWidth || 0;
+    const h = img.height || img.videoHeight || 0;
+    if (!w || !h) return null;
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    cv.getContext('2d').drawImage(img, 0, 0, w, h);
+    return cv;
+  }
+  function bakeChainSnapshot(srcImage, worldId, kind) {
     const key = worldId + ':' + kind;
     if (chainTexCache.has(key)) return chainTexCache.get(key);
+    const srcCanvas = toCanvasSrc(srcImage);
+    if (!srcCanvas) return null;
     const S = CHAIN_SNAPSHOT_SIZE, C = S / 2;
     const sw = srcCanvas.width, sh = srcCanvas.height;
     const sctx = srcCanvas.getContext('2d');
@@ -1660,6 +1681,8 @@
       renderer.render(surface.scene, surface.camera);
       hudT += dt;
       if (hudT > 0.1) { hudT = 0; updateSurfaceHud(); }
+      // R71：座舱六联仪表按帧绘制（指针要 60 Hz 顺，不能跟着 10 Hz 的文本 HUD）
+      if (air.on && surface.camMode === 1) drawSixPack();
       saveTimer += dt;
       if (saveTimer > 6 && dirty) { saveTimer = 0; saveState(); }
       requestAnimationFrame(frame);
@@ -3968,8 +3991,31 @@
   const AIR_CD0 = 0.033, AIR_KIND = 0.045;
   const air = {
     on: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, gamma: 0,
-    v: 62, vs: 0, thr: 0.72, alpha: 0, stall: 0, mesh: null, crashed: 0,
+    v: 62, vs: 0, thr: 0.72, alpha: 0, stall: 0, mesh: null, cock: null, crashed: 0,
   };
+
+  // 座舱内壳：只在座舱视角显示（进座舱时藏外壳、显内壳，才像"坐在里面"）。
+  // 几何按 C172 座舱的真实相对位置摆：眼点在机身原点上方 1.95 m、风挡前 0.85 m，
+  // 因此面板/遮光罩在视野下沿，立柱在视野左右极边，顶框在视野上沿 —— 视野中间是通透的。
+  function cockpitMesh() {
+    const g = new THREE.Group();
+    const shell = new THREE.MeshStandardMaterial({ color: 0x2b3846, roughness: 0.85, side: THREE.DoubleSide });
+    const panelM = new THREE.MeshStandardMaterial({ color: 0x121820, roughness: 0.95 });
+    // 仪表台（下沿）：面板 + 遮光罩，向前下方倾斜，刚好压在画面底部
+    const dash = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.22, 0.5), panelM);
+    dash.position.set(0, 1.5, -0.6); dash.rotation.x = -0.16; g.add(dash);
+    const glareshield = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.05, 0.34), shell);
+    glareshield.position.set(0, 1.62, -0.56); glareshield.rotation.x = -0.1; g.add(glareshield);
+    // 左右风挡立柱：放在 ±0.62 m（视角外沿），做细，别把画面切碎
+    for (const sx of [-0.62, 0.62]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.9, 0.045), shell);
+      post.position.set(sx, 1.95, -0.68); post.rotation.z = sx > 0 ? -0.06 : 0.06; g.add(post);
+    }
+    // 顶框：贴着视野上沿的一条边
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.04, 0.06), shell);
+    topBar.position.set(0, 2.44, -0.66); g.add(topBar);
+    return g;
+  }
 
   function planeMesh() {
     const g = new THREE.Group();
@@ -4010,12 +4056,134 @@
     return g;
   }
 
-  // 起飞：放在城市上空 220 m、机头朝外（-Z），空速 62 m/s（≈223 km/h，巡航量级）
+  // ---------- R71：六联仪表（2D Canvas，不引贴图资源） ----------
+  // 为什么用 Canvas 而不是 Three.js 贴图：仪表要 60 Hz 顺滑跟随姿态，
+  // 贴图每帧上传纹理反而更贵；2D 画布还能直接写中文标签，与 HUD 同一套字体。
+  const KT = 1.943844;      // m/s → 节
+  function gaugeFrame(g, cx, cy, r, label) {
+    g.strokeStyle = '#2c3f5c'; g.lineWidth = 2;
+    g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = '#7f93ae'; g.font = '9px "Noto Sans SC",system-ui,sans-serif';
+    g.textAlign = 'center'; g.fillText(label, cx, cy + r + 11);
+  }
+  // 仪表盘落位：宽屏贴左下（右侧详情卡从 ~400 px 起，不重叠）；窄屏挪到左上，
+  // 因为手机上半屏是空的、下半屏被详情卡占满。
+  function placeSixPack(cv) {
+    const narrow = innerWidth <= 760;
+    if (cv.dataset.layout === (narrow ? 'n' : 'w') && cv.dataset.w === String(innerWidth)) return;
+    cv.dataset.layout = narrow ? 'n' : 'w';
+    cv.dataset.w = String(innerWidth);
+    if (narrow) {
+      cv.style.top = '96px'; cv.style.bottom = 'auto';
+      cv.style.width = Math.round(Math.min(268, innerWidth * 0.58)) + 'px';
+    } else {
+      cv.style.top = 'auto'; cv.style.bottom = '150px';
+      cv.style.width = Math.round(Math.min(360, innerWidth * 0.48)) + 'px';
+    }
+  }
+  function drawSixPack() {
+    const cv = $('sixpack');
+    if (!cv) return;
+    cv.style.display = 'block';
+    placeSixPack(cv);
+    const g = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = '#0b1524'; g.fillRect(0, 0, W, H);
+    // 失速：红框常亮 + 填充闪烁 + 居中大字 —— 常亮保证任何一帧都能看到，闪烁负责抓注意力
+    if (air.stall > 0.15) {
+      g.strokeStyle = '#ff4d4d'; g.lineWidth = 3; g.strokeRect(1.5, 1.5, W - 3, H - 3);
+      g.fillStyle = 'rgba(24,6,8,0.88)'; g.fillRect(W / 2 - 40, H / 2 - 14, 80, 26);
+      g.fillStyle = '#ff6b6b'; g.font = 'bold 18px "Noto Sans SC",system-ui,sans-serif';
+      g.textAlign = 'center'; g.fillText('失速', W / 2, H / 2 + 6);
+      if ((performance.now() % 600) < 300) { g.fillStyle = 'rgba(255,77,77,0.18)'; g.fillRect(0, 0, W, H); }
+    }
+    // 3 列 × 2 行网格：这样在 1440 宽屏里只占左上 360 px，不会压住右侧详情卡
+    const COLS = 3, cw = W / COLS, ch = H / 2;
+    const r = Math.min(cw, ch) / 2 - 14;
+    let cy = 0;
+    const cxOf = (i) => { cy = ch * (Math.floor(i / COLS) + 0.5) - 4; return cw * ((i % COLS) + 0.5); };
+    const needle = (cx, ang, len, color) => {
+      g.strokeStyle = color; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.sin(ang) * len, cy - Math.cos(ang) * len); g.stroke();
+    };
+    // ① 空速
+    {
+      const cx = cxOf(0); gaugeFrame(g, cx, cy, r, `空速 ${(air.v * KT).toFixed(0)} kt`);
+      const kt = air.v * KT, f = clamp(kt / 180, 0, 1);
+      needle(cx, -Math.PI * 0.75 + f * Math.PI * 1.5, r - 6, kt > 110 ? '#ffd166' : '#e8eef8');
+    }
+    // ② 姿态仪（地平线随滚转/俯仰）
+    {
+      const cx = cxOf(1); gaugeFrame(g, cx, cy, r, '姿态');
+      g.save(); g.beginPath(); g.arc(cx, cy, r - 2, 0, Math.PI * 2); g.clip();
+      g.translate(cx, cy); g.rotate(air.roll);
+      const off = clamp(air.pitch * 90, -r, r);
+      g.fillStyle = '#2b6ea8'; g.fillRect(-r, -r * 2 + off, r * 2, r * 2);
+      g.fillStyle = '#6b4a2a'; g.fillRect(-r, off, r * 2, r * 2);
+      g.strokeStyle = '#e8eef8'; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(-r, off); g.lineTo(r, off); g.stroke();
+      g.restore();
+      g.strokeStyle = '#ffd166'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(cx - 12, cy); g.lineTo(cx - 4, cy); g.moveTo(cx + 4, cy); g.lineTo(cx + 12, cy); g.stroke();
+    }
+    // ③ 高度
+    {
+      const cx = cxOf(2); gaugeFrame(g, cx, cy, r, `高度 ${air.y.toFixed(0)} m`);
+      needle(cx, (air.y % 1000) / 1000 * Math.PI * 2 - Math.PI, r - 6, '#e8eef8');
+    }
+    // ④ 升降率 ±10 m/s（橙刻度 = 3° 下滑道应有的下降率，进近时把指针压到刻度上）
+    {
+      const cx = cxOf(3);
+      const vsIdeal = -air.v * Math.tan(3 * Math.PI / 180);
+      gaugeFrame(g, cx, cy, r, `升降 ${air.vs >= 0 ? '+' : ''}${air.vs.toFixed(1)}｜3° ${vsIdeal.toFixed(1)}`);
+      const f = clamp((air.vs + 10) / 20, 0, 1);
+      needle(cx, -Math.PI * 0.5 + f * Math.PI, r - 6, air.vs < -3 ? '#ff9f6b' : '#e8eef8');
+      const fi = clamp((vsIdeal + 10) / 20, 0, 1);
+      const ai = -Math.PI * 0.5 + fi * Math.PI;
+      g.strokeStyle = '#ffd166'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(cx + Math.sin(ai) * (r - 1), cy - Math.cos(ai) * (r - 1));
+      g.lineTo(cx + Math.sin(ai) * (r - 7), cy - Math.cos(ai) * (r - 7)); g.stroke();
+    }
+    // ⑤ 航向罗盘
+    {
+      const cx = cxOf(4);
+      const deg = ((air.yaw * 180 / Math.PI) % 360 + 360) % 360;
+      gaugeFrame(g, cx, cy, r, `航向 ${deg.toFixed(0)}°`);
+      g.save(); g.translate(cx, cy); g.rotate(-air.yaw);
+      g.strokeStyle = '#55708f'; g.lineWidth = 1;
+      for (let i = 0; i < 12; i++) {
+        const a = i * Math.PI / 6;
+        g.beginPath(); g.moveTo(Math.sin(a) * (r - 6), -Math.cos(a) * (r - 6));
+        g.lineTo(Math.sin(a) * (r - 1), -Math.cos(a) * (r - 1)); g.stroke();
+      }
+      g.fillStyle = '#9fb3cc'; g.font = '8px system-ui'; g.textAlign = 'center';
+      g.fillText('N', 0, -r + 12); g.fillText('S', 0, r - 4);
+      g.restore();
+      g.fillStyle = '#ffd166';
+      g.beginPath(); g.moveTo(cx, cy - r + 2); g.lineTo(cx - 3, cy - r + 8); g.lineTo(cx + 3, cy - r + 8); g.fill();
+    }
+    // ⑥ 油门 + 3° 进近参考（vs_ideal = −v·tan3°，真实下滑道）
+    {
+      const cx = cxOf(5); gaugeFrame(g, cx, cy, r, `油门 ${Math.round(air.thr * 100)}%`);
+      const f = clamp(air.thr, 0, 1);
+      g.strokeStyle = '#24344c'; g.lineWidth = 5;
+      g.beginPath(); g.arc(cx, cy, r - 8, Math.PI * 0.75, Math.PI * 2.25); g.stroke();
+      g.strokeStyle = '#4f7cff';
+      g.beginPath(); g.arc(cx, cy, r - 8, Math.PI * 0.75, Math.PI * 0.75 + f * Math.PI * 1.5); g.stroke();
+    }
+  }
+
   function startAir() {
     if (!surface.active || surface.mode !== 'ground' || !surface.local) return false;
     if (!air.mesh) {
       air.mesh = planeMesh();
       surface.local.add(air.mesh);
+    }
+    if (!air.cock) {
+      air.cock = cockpitMesh();
+      air.cock.visible = false;
+      surface.local.add(air.cock);
     }
     const cx = 0, cz = -900;
     air.x = cx; air.z = cz;
@@ -4023,6 +4191,10 @@
     // 机头朝 +Z（yaw = π）：从城市北侧起飞、正对城区飞 —— 起飞第一眼就该看见城市天际线
     air.yaw = Math.PI; air.pitch = 0; air.roll = 0; air.gamma = 0;
     air.v = 62; air.thr = 0.72; air.stall = 0; air.alpha = 0;
+    // ?stall=1：把飞机直接放进「已失速」初态（大俯仰 + 下沉航迹 + 低速），
+    // 用来演示/验收失速告警（抖杆 + 六联表闪红）。和 ?land=1 / ?warp=N 一样是演示初态钩子，
+    // 不改物理公式本身：这里的迎角由 pitch − gamma 算出来，一样会走 CL 塌陷那条路。
+    if (STALL_DEMO) { air.pitch = 0.5; air.gamma = -0.12; air.v = 36; air.thr = 0.25; }
     air.on = true;
     if (surface.driving) toggleDrive(false);
     air.mesh.visible = true;
@@ -4038,6 +4210,8 @@
     air.on = false;
     const gy = groundY(air.x, air.z);
     if (air.mesh) air.mesh.visible = false;
+    if (air.cock) air.cock.visible = false;
+    const six = $('sixpack'); if (six) six.style.display = 'none';
     if (landed && surface.car) {
       // 落地即交回地面档：同一世界坐标、同一台车，不下黑屏
       surface.car.x = air.x; surface.car.z = air.z; surface.car.yaw = air.yaw; surface.car.v = 0;
@@ -4123,6 +4297,14 @@
       air.mesh.rotation.set(air.pitch, air.yaw, -air.roll, 'YXZ');
       const prop = air.mesh.userData.prop;
       if (prop) prop.rotation.z += dt * (6 + air.thr * 42);
+    }
+    // R71：座舱内壳跟随同一姿态；进座舱（camMode 1）显内壳、藏外壳
+    if (air.cock) {
+      air.cock.position.set(air.x, air.y, air.z);
+      air.cock.rotation.set(air.pitch, air.yaw, -air.roll, 'YXZ');
+      const inCock = surface.camMode === 1;
+      air.cock.visible = inCock;
+      if (air.mesh) air.mesh.visible = !inCock;
     }
   }
 
@@ -5364,7 +5546,8 @@
     surface.mode = 'idle';
     surface.replay = null;
     surface.history = null;
-    air.on = false; air.mesh = null;    // R70：回轨道前必须停飞，否则下一颗星球沿用旧姿态
+    air.on = false; air.mesh = null; air.cock = null;    // R70/R71：回轨道前必须停飞并清掉座舱，否则下一颗星球沿用旧姿态
+    { const six = $('sixpack'); if (six) six.style.display = 'none'; }
     setSurfaceMode(false);
     { const gp = $('geoPanel'); if (gp) gp.classList.remove('on'); }
     keys.clear();
@@ -5395,6 +5578,10 @@
   function applySurfaceCamera() {
     const c = surface.camera;
     if (!c) return;
+    // 六联仪表只在座舱视角出现：追尾视角下它没意义，还挡住地形
+    if (!(air.on && surface.camMode === 1)) {
+      const six = $('sixpack'); if (six) six.style.display = 'none';
+    }
     if (surface.mode === 'ground') {
       if (air.on && air.mesh) {
         // 飞行档相机：追尾（按翼展 11 m 取距）或座舱
@@ -5402,11 +5589,25 @@
         const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
         if (surface.camMode === 1) {
           air.mesh.visible = false;
+          // 座舱内外壳的显隐跟"用哪台相机"绑定，放在相机里最稳（物理步被 pause 冻住时也不会漏）
+          if (air.cock) {
+            air.cock.visible = true;
+            air.cock.position.set(air.x, air.y, air.z);
+            air.cock.rotation.set(air.pitch, air.yaw, -air.roll, 'YXZ');
+          }
           c.position.set(air.x + fx * 0.2, air.y + 1.95, air.z + fz * 0.2);
           c.rotation.set(air.pitch * 0.9, yaw, -air.roll * 0.6, 'YXZ');
+          // 失速抖杆：失速越深抖得越明显（真实塞斯纳的失速警告就是抖杆器）
+          if (air.stall > 0.15) {
+            const k = Math.min(1, air.stall) * 0.05;
+            c.position.x += (Math.random() - 0.5) * k;
+            c.position.y += (Math.random() - 0.5) * k * 1.4;
+            c.rotation.z += (Math.random() - 0.5) * k * 0.6;
+          }
           c.fov = 74;
         } else {
           air.mesh.visible = true;
+          if (air.cock) air.cock.visible = false;
           const back = 26 + Math.min(14, air.v * 0.12);
           // 相机俯角随离地高度增加：500 m 高空平视时，正下方的城市会整个掉出画面下沿
           const agl = Math.max(0, air.y - groundY(air.x, air.z));
@@ -6111,6 +6312,7 @@
   const holdSim = !!driveQuery.get('pause');    // ?pause=1：warp 之后定格，演示/截图用
   { const cq = Number(driveQuery.get('cam')); if (cq === 0 || cq === 1) surface.camMode = cq; }  // ?cam=1 座舱
   const LAND_FAST = !!driveQuery.get('land');   // ?land=1：跳过下潜动画直接落地
+  const STALL_DEMO = !!driveQuery.get('stall'); // ?stall=1：起飞即大迎角低速（失速演示）
   let warpLeft = Math.max(0, Math.min(3600, Number(driveQuery.get('warp')) || 0));  // ?warp=N：快进 N 步
   const holdKeys = new Set();
   {
@@ -6224,7 +6426,9 @@
       }
       surface.px = surface.car.x; surface.pz = surface.car.z;
       surface.py = groundY(surface.px, surface.pz) + surface.eye;
-      if (new URLSearchParams(location.search).get('fly')) { startAir(); return; }
+      // 只补飞一次：这个 500 ms 轮询是历史上"地表没就绪就重试"的兜底，
+      // 之前无条件 startAir() 会把已经在飞的飞机每 0.5 s 重置回起飞初态（俯仰/油门/位置全丢）。
+      if (new URLSearchParams(location.search).get('fly')) { if (!air.on) startAir(); return; }
       toggleDrive(true);
       toast('已上车：WASD 驾驶，Shift 加速，空格/↓ 刹车，C 换视角');
     }, 500);
@@ -6252,6 +6456,13 @@
                  air: () => (air.on ? { on: true, x: +air.x.toFixed(1), y: +air.y.toFixed(1), z: +air.z.toFixed(1), v: +air.v.toFixed(1), vs: +air.vs.toFixed(2), pitch: +air.pitch.toFixed(3), roll: +air.roll.toFixed(3), stall: +air.stall.toFixed(2), thr: +air.thr.toFixed(2) } : { on: false }),
                  fly: (on) => (on ? startAir() : stopAir(!!on)),
                  camMode: () => surface.camMode,
+                 // R71：座舱与六联仪表（探针用，看仪表是否真在跟状态走）
+                 cockpit: () => ({
+                   visible: !!(air.cock && air.cock.visible),
+                   sixpack: (() => { const s = $('sixpack'); return !!(s && s.style.display !== 'none'); })(),
+                   kt: +(air.v * KT).toFixed(1),
+                   vsIdeal3deg: +(-air.v * Math.tan(3 * Math.PI / 180)).toFixed(2),
+                 }),
                  // R50：场景主题（换主题会重建地表场景，位置/朝向/是否在车上都保留）
                  theme: () => (surface.theme ? JSON.parse(JSON.stringify(surface.theme)) : null),
                  themeId: () => surface.themeId || null,
