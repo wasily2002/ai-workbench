@@ -1,0 +1,198 @@
+{
+  "n_questions": 8,
+  "round1": {
+    "n": 8,
+    "trigger_rate": 1.0,
+    "know_rate": 0.0,
+    "from_memory": 0.0,
+    "with_source": 0.875
+  },
+  "round2": {
+    "n": 8,
+    "trigger_rate": 0.125,
+    "know_rate": 0.875,
+    "from_memory": 0.875,
+    "with_source": 1.0
+  },
+  "delta_trigger": 0.875,
+  "delta_know": 0.875,
+  "rows_round1": [
+    {
+      "q": "报价页默认显示什么",
+      "state": "lookup",
+      "score": 0.38,
+      "looked_up": true,
+      "from_memory": false,
+      "tiers": [
+        "doc"
+      ],
+      "refs": 3
+    },
+    {
+      "q": "工作台签到入口在哪",
+      "state": "lookup",
+      "score": 0.38,
+      "looked_up": true,
+      "from_memory": false,
+      "tiers": [
+        "doc"
+      ],
+      "refs": 1
+    },
+    {
+      "q": "移动端操作区怎么排版",
+      "state": "lookup",
+      "score": 0.38,
+      "looked_up": true,
+      "from_memory": false,
+      "tiers": [],
+      "refs": 0
+    },
+    {
+      "q": "地面高度有几个真值来源",
+      "state": "lookup",
+      "score": 0.38,
+      "looked_up": true,
+      "from_memory": false,
+      "tiers": [
+        "doc"
+      ],
+      "refs": 2
+    },
+    {
+      "q": "惊讶门控什么时候触发检索",
+      "state": "lookup",
+      "score": 0.38,
+      "looked_up": true,
+      "from_memory": false,
+      "tiers": [
+        "memory"
+      ],
+      "refs": 3
+    },
+    {
+      "q": "论文里元认知三态是哪三个",
+      "state": "lookup",
+      "score": 0.38,
+      "looked_up": true,
+      "from_memory": false,
+      "tiers": [
+        "doc"
+      ],
+      "refs": 1
+    },
+    {
+      "q": "场坪的裙边是怎么处理的",
+      "state": "lookup",
+      "score": 0.38,
+      "looked_up": true,
+      "from_memory": false,
+      "tiers": [
+        "memory"
+      ],
+      "refs": 2
+    },
+    {
+      "q": "观测准入公理说的是什么",
+      "state": "lookup",
+      "score": 0.38,
+      "looked_up": true,
+      "from_memory": false,
+      "tiers": [
+        "memory"
+      ],
+      "refs": 3
+    }
+  ],
+  "rows_round2": [
+    {
+      "q": "报价页默认显示什么",
+      "state": "know",
+      "score": 0.86,
+      "looked_up": false,
+      "from_memory": true,
+      "tiers": [
+        "memory"
+      ],
+      "refs": 1
+    },
+    {
+      "q": "工作台签到入口在哪",
+      "state": "know",
+      "score": 0.86,
+      "looked_up": false,
+      "from_memory": true,
+      "tiers": [
+        "memory"
+      ],
+      "refs": 1
+    },
+    {
+      "q": "移动端操作区怎么排版",
+      "state": "lookup",
+      "score": 0.38,
+      "looked_up": true,
+      "from_memory": false,
+      "tiers": [
+        "memory"
+      ],
+      "refs": 2
+    },
+    {
+      "q": "地面高度有几个真值来源",
+      "state": "know",
+      "score": 0.86,
+      "looked_up": false,
+      "from_memory": true,
+      "tiers": [
+        "memory"
+      ],
+      "refs": 1
+    },
+    {
+      "q": "惊讶门控什么时候触发检索",
+      "state": "know",
+      "score": 0.86,
+      "looked_up": false,
+      "from_memory": true,
+      "tiers": [
+        "memory"
+      ],
+      "refs": 1
+    },
+    {
+      "q": "论文里元认知三态是哪三个",
+      "state": "know",
+      "score": 0.86,
+      "looked_up": false,
+      "from_memory": true,
+      "tiers": [
+        "memory"
+      ],
+      "refs": 1
+    },
+    {
+      "q": "场坪的裙边是怎么处理的",
+      "state": "know",
+      "score": 0.86,
+      "looked_up": false,
+      "from_memory": true,
+      "tiers": [
+        "memory"
+      ],
+      "refs": 1
+    },
+    {
+      "q": "观测准入公理说的是什么",
+      "state": "know",
+      "score": 0.86,
+      "looked_up": false,
+      "from_memory": true,
+      "tiers": [
+        "memory"
+      ],
+      "refs": 1
+    }
+  ],
+  "note": "本地离线（无联网），二级检索为 docs/ 资料；第二轮命中来自第一轮写入的签名快记忆。"
+}

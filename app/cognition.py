@@ -210,22 +210,39 @@ def evidence(text: str) -> tuple[float, float, str | None]:
     return s, gap, (rtool or vtool)
 
 
-def judge(text: str, session_id: int | None = None, save: bool = True) -> dict:
-    """一次认知判定：先看慢速层自信不自信，再决定要不要去查。"""
+def judge(text: str, session_id: int | None = None, save: bool = True,
+          allow_web: bool = True) -> dict:
+    """一次认知判定：先看快记忆有没有据可查，再看慢速层自不自信，最后才决定去查。"""
     from app import evolve
     with _db() as c:
         tau = float(_state_get(c, "tau", TAU_DEFAULT))
         tau_lookup = float(_state_get(c, "tau_lookup", TAU_LOOKUP_DEFAULT))
-    score, gap, tool = evidence(text)
+    mem_score = memory_confidence(text)
+    if mem_score:
+        score, gap, tool = mem_score, 0.0, None
+    else:
+        score, gap, tool = evidence(text)
     state = classify(score, tau, tau_lookup)
     r = surprise(score)
-    lookup = needs_lookup(state, r, tau)
-    hits = recall(text, k=3) if lookup else []
+    lookup_wanted = needs_lookup(state, r, tau) and not mem_score
+    refs, tiers, web_error = [], [], ""
+    if mem_score:
+        # 记忆直达也要把来源亮出来：没有来源的"知道"和幻觉无法区分
+        m = recall(text, k=1)
+        if m:
+            refs = [{"tier": "memory", "title": m[0]["key"], "url": m[0]["source_uri"],
+                     "snippet": (m[0]["value"] or "")[:160]}]
+        tiers = ["memory"]
+    if lookup_wanted:
+        got = lookup(text, budget=3, allow_web=allow_web)
+        tiers, web_error = got["tiers"], got["web_error"]
+        refs = [{"tier": h["tier"], "title": h["title"], "url": h["url"],
+                 "snippet": (h.get("snippet") or "")[:160]} for h in got["hits"]]
     out = {
         "state": state, "score": round(score, 3), "gap": round(gap, 3), "surprise": round(r, 3),
-        "tau": round(tau, 3), "looked_up": bool(lookup), "tool": tool,
-        "refs": [{"id": h["id"], "key": h["key"], "source_uri": h["source_uri"],
-                  "verified": h["verified"]} for h in hits],
+        "tau": round(tau, 3), "looked_up": bool(lookup_wanted), "tool": tool,
+        "from_memory": bool(mem_score), "tiers": tiers, "web_error": web_error,
+        "refs": refs,
         "text": text[:200],
     }
     if save:
@@ -330,7 +347,10 @@ def recall(query: str, k: int = 5) -> list[dict]:
     for r in rows:
         if not verify(r):
             continue
-        s = evolve._dice(qb, evolve.bigrams(r["key"] + " " + (r["value"] or "")))
+        # 分别算 key 与 value 的相似度再取大：拼在一起算会被长正文稀释，
+        # 同一句话再问也拿不到满分（R77 实测踩过：R2 仍判 lookup）。
+        s = max(evolve._dice(qb, evolve.bigrams(r["key"])),
+                evolve._dice(qb, evolve.bigrams(r["value"] or "")))
         if s > 0:
             scored.append((s, r))
     scored.sort(key=lambda x: -x[0])
@@ -347,4 +367,248 @@ def forget(mid: int) -> dict:
         c.execute("DELETE FROM cognition_memory WHERE id=?", (mid,))
         c.commit()
         return {"ok": True, "id": mid}
+
+
+# ---------------- 外部记忆（M_net）：三级检索 ----------------
+#
+# 论文 §4.5 的落地：本地签名记忆 → 本地资料（剧本/文档）→ 互联网。
+# 关键设计不是"能搜",而是**搜不到时敢说搜不到**：
+# 三级全空就返回空，宁可不答，也不让参数层编一个没有来源的答案。
+
+WEB_TIMEOUT = 6.0
+WEB_MAX = 3
+DOC_ROOTS_DEFAULT = ("docs", "hud")
+
+
+class WebProvider:
+    """搜索引擎适配器。默认实现走 DuckDuckGo HTML 端点；离线时优雅失败。"""
+
+    name = "duckduckgo"
+
+    def search(self, query: str, k: int = WEB_MAX) -> list[dict]:
+        import httpx
+        r = httpx.get("https://html.duckduckgo.com/html/", params={"q": query},
+                      timeout=WEB_TIMEOUT, headers={"User-Agent": "Mozilla/5.0 (compatible; ai-workbench)"})
+        r.raise_for_status()
+        import html as _html
+        import re as _re
+        out = []
+        for m in _re.finditer(
+                r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', r.text, _re.S):
+            url, title = m.group(1), _re.sub(r"<[^>]+>", "", m.group(2))
+            out.append({"title": _html.unescape(title.strip()), "url": _html.unescape(url),
+                        "snippet": "", "tier": "web", "source": self.name})
+            if len(out) >= k:
+                break
+        return out
+
+
+class NullProvider:
+    name = "offline"
+
+    def search(self, query: str, k: int = WEB_MAX) -> list[dict]:
+        return []
+
+
+def _provider() -> WebProvider | NullProvider:
+    if os.getenv("COGNITION_WEB", "1") in ("0", "false", "False", ""):
+        return NullProvider()
+    return WebProvider()
+
+
+def _doc_roots() -> list[str]:
+    raw = os.getenv("COGNITION_DOC_ROOTS") or ",".join(DOC_ROOTS_DEFAULT)
+    roots = []
+    for r in raw.split(","):
+        p = os.path.expanduser(r.strip())
+        if not os.path.isabs(p):
+            p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), p)
+        if os.path.isdir(p):
+            roots.append(p)
+    return roots
+
+
+def _sections(txt: str, max_len: int = 240) -> list[str]:
+    """把文档切成「一到两句话」的小块。
+
+    这版是 R77 实测后的第二稿：早先按空行切，md 里还能凑合，但 html（几乎没空行）
+    会被切成上千字的巨块，分母一大 dice 就掉到 0.05 以下，命中全丢。
+    按句切 + 相邻合并，块长 ≈ 100–240 字，dice 才有分辨率，摘出来的片段也真好读。
+    """
+    import re
+    # 先按标题分节，保留「标题 + 正文」的上下文；再按句切成小块
+    secs, cur = [], []
+    for line in txt.splitlines():
+        if line.startswith("#") and "".join(cur).strip():
+            secs.append("\n".join(cur).strip())
+            cur = [line]
+        else:
+            cur.append(line)
+    if "".join(cur).strip():
+        secs.append("\n".join(cur).strip())
+    if len(secs) <= 1:
+        secs = [txt]
+
+    out = []
+    for sec in secs:
+        pieces = [p.strip() for p in re.split(r"(?<=[。！？；!?;\n])", sec) if p.strip()]
+        buf = ""
+        for p in pieces:
+            if buf and len(buf) + len(p) > max_len:
+                out.append(buf.strip())
+                buf = p
+            else:
+                buf = (buf + p) if buf else p
+        if buf.strip():
+            out.append(buf.strip())
+    return [s for s in out if len(s) >= 8]
+
+
+DOC_MIN = 0.45           # 查询词覆盖率门槛（IDF 加权）：低于它就当没查到，绝不硬凑一段
+_DOC_INDEX: dict = {"key": None, "sections": []}   # [(path, text, bigrams)]
+
+
+def _corpus() -> list[tuple[str, str, set]]:
+    """建一次「句块 → 二元组」倒排用的语料，进程内缓存。
+
+    评测产物（*eval*.json）不进语料：那是答案的落盘记录，拿它当知识库会自问自答。
+    """
+    import math
+    from app import evolve
+    roots = tuple(_doc_roots())
+    if _DOC_INDEX["key"] == roots and _DOC_INDEX["sections"]:
+        return _DOC_INDEX["sections"]
+    secs: list[tuple[str, str, set]] = []
+    for root in roots:
+        for dirpath, _dirs, files in os.walk(root):
+            for fn in files:
+                if not fn.endswith((".md", ".html", ".txt", ".json")):
+                    continue
+                if "eval" in fn.lower():
+                    continue
+                p = os.path.join(dirpath, fn)
+                try:
+                    if os.path.getsize(p) > 2_000_000:
+                        continue
+                    txt = open(p, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+                for sec in _sections(txt):
+                    secs.append((p, sec, set(evolve.bigrams(sec))))
+    # 文档频率 → idf：「裙边」这种稀有词的证据力要远大于「怎么」「什么」
+    df: dict[str, int] = {}
+    for _p, _s, sb in secs:
+        for b in sb:
+            df[b] = df.get(b, 0) + 1
+    n = max(len(secs), 1)
+    idf = {b: math.log(1 + n / (1 + c)) for b, c in df.items()}
+    _DOC_INDEX["idf"] = idf
+    _DOC_INDEX["key"] = roots
+    _DOC_INDEX["sections"] = secs
+    return secs
+
+
+def doc_lookup(query: str, k: int = 3) -> list[dict]:
+    """二级：本地资料（docs/、hud/ 下的 md 与 html）。不联网也能"查"。
+
+    打分口径 = 查询词的 IDF 加权覆盖率：
+    「这句话里的稀有词，有多少在这段里出现过」。比 dice 稳得多——
+    dice 会被段落长度和「怎么/什么」这类高频词吃掉，稀有词命中反而被稀释（R77 实测）。
+    """
+    import math
+    from app import evolve
+    qb = [b for b in dict.fromkeys(evolve.bigrams(query)) if b]
+    if not qb:
+        return []
+    secs = _corpus()
+    idf = _DOC_INDEX.get("idf", {})
+    total = sum(idf.get(b, math.log(2)) for b in qb) or 1.0
+    best_by_file: dict[str, dict] = {}
+    for p, text, sb in secs:
+        num = sum(idf.get(b, math.log(2)) for b in qb if b in sb)
+        if not num:
+            continue
+        score = num / total
+        if score < DOC_MIN:
+            continue
+        cur = best_by_file.get(p)
+        if cur is None or score > cur["score"]:
+            best_by_file[p] = {"path": p, "text": text, "score": score}
+    hits = [{"title": _rel(p), "url": "file:///" + p.replace("\\", "/"),
+             "snippet": h["text"][:280], "tier": "doc",
+             "score": round(h["score"], 3), "source": "local-docs"}
+            for p, h in best_by_file.items()]
+    hits.sort(key=lambda h: -h["score"])
+    return hits[:k]
+
+
+def _rel(p: str) -> str:
+    best = p
+    for root in _doc_roots():
+        try:
+            r = os.path.relpath(p, os.path.dirname(root))
+        except ValueError:
+            continue
+        if len(r) < len(best):
+            best = r
+    return best
+
+
+def lookup(query: str, budget: int = 3, allow_web: bool = True) -> dict:
+    """三级检索。返回 {hits, tiers_used, web_error}，并把命中写入签名快记忆。"""
+    tiers: list[str] = []
+    hits: list[dict] = []
+
+    mem = recall(query, k=budget)
+    if mem:
+        tiers.append("memory")
+        for h in mem:
+            hits.append({"title": h["key"], "url": h["source_uri"], "snippet": h["value"],
+                         "tier": "memory", "score": h["score"], "source": "signed-memory"})
+
+    if len(hits) < budget:
+        d = doc_lookup(query, k=budget - len(hits))
+        if d:
+            tiers.append("doc")
+            hits.extend(d)
+
+    web_error = ""
+    if len(hits) < budget and allow_web:
+        prov = _provider()
+        try:
+            w = prov.search(query, k=budget - len(hits))
+            if w:
+                tiers.append("web")
+                hits.extend(w)
+            else:
+                tiers.append("web:" + prov.name)
+        except Exception as e:                      # 网络不可达：记下来，不编答案
+            web_error = f"{type(e).__name__}: {str(e)[:80]}"
+            tiers.append("web:error")
+
+    # 查得即落库（带签名与来源）：下一次同类问题就不必再查——这就是"学会了"
+    # key 用「提问原句」而不是标题：同一句话再问，dice=1.0，必然命中。
+    stored = []
+    for h in hits:
+        if h["tier"] == "web" and not h.get("snippet"):
+            continue
+        body = (h.get("snippet") or h.get("title") or "").strip()
+        if not body:
+            continue
+        value = (f"【{h.get('title') or '来源'}】" + body)[:1500]
+        rec = remember(query[:200], value, h.get("url") or "", ttl=int(h.get("ttl") or 7 * 86400))
+        stored.append({"id": rec["id"], "source_uri": rec["source_uri"]})
+    return {"hits": hits[:budget], "tiers": tiers, "web_error": web_error, "stored": stored}
+
+
+def memory_confidence(query: str, floor: float = 0.62) -> float:
+    """快记忆里已经有带签名的答案 → 这件事算「知道」。
+
+    这是双速记忆之间唯一的在线通道：查过的东西不必再查。
+    """
+    hits = recall(query, k=1)
+    if not hits:
+        return 0.0
+    return 0.86 if hits[0]["score"] >= floor else 0.0
+
 

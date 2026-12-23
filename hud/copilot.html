@@ -127,6 +127,18 @@
   .li i{display:block;font-style:normal;color:var(--muted);font-size:11.5px;margin-top:2px}
   .li em{float:right;font-style:normal;font-size:11px;color:#93c5fd}
 
+  /* R77 认知芯片：让用户看见模型对自己知识状态的判断（知道 / 需查 / 不知道） */
+  .cg{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
+  .cg .c{display:inline-flex;align-items:center;gap:5px;font-size:11px;line-height:20px;
+        padding:1px 8px;border-radius:999px;border:1px solid var(--line2);
+        background:rgba(47,107,255,.10);color:#c7d2fe}
+  .cg .dot{width:6px;height:6px;border-radius:50%;background:#2f6bff;flex:none}
+  .cg .c.lookup{background:rgba(245,158,11,.12);border-color:#7c5a1c;color:#fcd34d}
+  .cg .c.lookup .dot{background:#f59e0b}
+  .cg .c.unknown{background:rgba(148,163,184,.10);border-color:#334155;color:#94a3b8}
+  .cg .c.unknown .dot{background:#94a3b8}
+  .cg .num{color:var(--muted)}
+
   /* R63 来源芯片：每条有真来源的回答底下挂一排，点开就是原文 */
   .refs{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
   .refs .rl{font-size:11px;color:var(--muted);margin-right:2px;line-height:22px}
@@ -699,6 +711,28 @@
     } catch (e) { toast('导出失败：' + e.message); }
   }
 
+  const CG_LABEL = { know: '知道', lookup: '需查', unknown: '不知道' };
+  async function cognitionChip(text, box) {
+    try {
+      const r = await fetch('/api/cognition/judge', {
+        method: 'POST', headers: hdr(true), body: JSON.stringify({ text })
+      });
+      if (!r.ok) return;
+      const d = await r.json();
+      const cls = d.state === 'know' ? '' : (d.state === 'lookup' ? ' lookup' : ' unknown');
+      const tips = (d.refs || []).map(x => `[${x.tier}] ${x.title} ${x.url || ''}`).join('\n');
+      const tiers = (d.tiers || []).join(' → ');
+      box.innerHTML =
+        `<span class="c${cls}" title="${esc(tips || '无来源')}"><i class="dot"></i>${CG_LABEL[d.state] || d.state}</span>` +
+        `<span class="c num" title="置信度 s / 判定门槛 τ">s=${d.score} τ=${d.tau}</span>` +
+        (d.from_memory ? '<span class="c" title="这条答案来自本机签名记忆，不必再查">记忆命中</span>' : '') +
+        (d.looked_up
+          ? `<span class="c${cls}" title="${esc(tiers)}">检索 ${(d.refs || []).length} 条${d.web_error ? ' · 外网不可达' : ''}</span>`
+          : '') +
+        ((d.refs || []).length ? `<span class="c" title="${esc(tips)}">来源 ${d.refs.length}</span>` : '');
+    } catch (_) { /* 认知层不可用时静默：不能因为一个芯片拖垮主流程 */ }
+  }
+
   async function streamTurn(body, opt) {
     const wrap = $('wrap') || stream;
     const el = document.createElement('div');
@@ -713,6 +747,12 @@
         <b data-act="regen">重新生成</b></div></div>`;
     wrap.appendChild(el);
     const mdEl = el.querySelector('.md'), toolsEl = el.querySelector('.tools'), metaEl = el.querySelector('.meta');
+    // R77：认知芯片。跟正文并行请求，不阻塞流式回答（约 1–2 s 才返回，慢也不能拖累打字）。
+    const cgEl = document.createElement('div');
+    cgEl.className = 'cg';
+    mdEl.parentNode.insertBefore(cgEl, mdEl);
+    const cgAsk = (body && !body.confirm && body.text) ? String(body.text) : '';
+    if (cgAsk) cognitionChip(cgAsk, cgEl);
     let raw = '', got = false, needScroll = true;
     let raf = 0;
     const flush = () => {
@@ -1047,6 +1087,9 @@
       if (want && list.some(s => s.id === want)) await openSession(want);
       else if (list.length) await openSession(list[0].id);
       else { showEmpty(); await refreshSessions(); }
+      // ?ask=<问题>：把一句话深链进对话（收藏、外部页面跳转、无头自检都用这条）
+      const ask = q.get('ask');
+      if (ask) setTimeout(() => { try { send(ask); } catch (_) {} }, 260);
     } catch (e) { showEmpty(); }
   }
 

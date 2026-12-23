@@ -1,0 +1,36 @@
+{
+  "mode": "negatives",
+  "n": 3,
+  "rows": [
+    {
+      "q": "唐朝一共有多少位皇帝",
+      "state": "lookup",
+      "score": 0.38,
+      "looked_up": true,
+      "tiers": [
+        "doc"
+      ],
+      "refs": [
+        "docs\\R75_PAPER_silicon-carbon-cognition.md",
+        "docs\\R76_REPORT.md"
+      ]
+    },
+    {
+      "q": "明天上海的天气怎么样",
+      "state": "lookup",
+      "score": 0.38,
+      "looked_up": true,
+      "tiers": [],
+      "refs": []
+    },
+    {
+      "q": "量子色动力学的渐近自由怎么证明",
+      "state": "lookup",
+      "score": 0.38,
+      "looked_up": true,
+      "tiers": [],
+      "refs": []
+    }
+  ],
+  "note": "本机无互联网、docs/ 里也没有这些内容；允许 lookup 但 refs 必须为空或不相关。"
+}
