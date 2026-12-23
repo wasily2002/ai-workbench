@@ -257,16 +257,21 @@ def post_revocation_event(body: RevocationEventBody):
     """接收对端推送的撤回事件并落本地（无需登录，但要过签名）。
 
     为什么要落本地：撤回的语义是"从这一刻起作废"，不是"下次你去查的时候作废"。
+    R85：首次落本地后继续转发给本节点的订阅者——A 撤回能在 B 处拐个弯到 C，
+    而 C 从未联系过 A；转发的是**原始签名信封**，谁撤回的不会被中继改写。
     """
+    from app import revpush
     trust = None
     if body.strict:
         with get_conn() as conn:
             trust = entity.trust_map(conn)
     with get_conn() as conn:
         try:
-            return entity.ingest_revocation(conn, body.event, trust=trust)
+            out = entity.ingest_revocation(conn, body.event, trust=trust)
         except entity.EntityError as e:
             raise _map(e)
+        out["forwarded"] = revpush.gossip(conn, body.event) if out.get("new") else 0
+        return out
 
 
 @router.get("/foreign-revocations")
@@ -275,6 +280,25 @@ def get_foreign_revocations(from_did: str = "", limit: int = 200,
     """我收到的、别人家的撤回事件（本地缓存）。"""
     with get_conn() as conn:
         return {"revocations": entity.foreign_revocations(conn, from_did or None, limit)}
+
+
+@router.get("/revocations/queue")
+def get_revocation_queue(user: int = Depends(current_user)):
+    """投递队列现状：pending / done / failed 各多少，方便运维看链路是否堵着。"""
+    from app import revpush
+    with get_conn() as conn:
+        return {"queue": revpush.pending_count(conn),
+                "jobs": [dict(r) for r in conn.execute(
+                    "SELECT id, ref, callback, attempts, status, next_at, last_error"
+                    " FROM push_jobs ORDER BY id DESC LIMIT 20").fetchall()]}
+
+
+@router.post("/revocations/drain")
+def post_revocation_drain(limit: int = 20, user: int = Depends(current_user)):
+    """手动把投递队列走一遍（排障用；正常由后台线程每秒扫一次）。"""
+    from app import revpush
+    with get_conn() as conn:
+        return revpush.drain(conn, limit)
 
 
 @router.get("/trust")
@@ -321,13 +345,13 @@ def post_link(did: str, body: LinkBody, user: int = Depends(current_user)):
 
 @router.post("/links/{link_id}/revoke")
 def post_revoke(link_id: int, user: int = Depends(current_user)):
-    """撤链 + **主动广播**（R84）：撤回不该等别人下次来查才生效。"""
+    """撤链 + **入队广播**（R85）：撤链不等订阅者应答，投递交给后台队列。"""
     with get_conn() as conn:
         try:
             out = entity.revoke(conn, link_id, _actor(conn, user))
         except entity.EntityError as e:
             raise _map(e)
-        out["pushed"] = entity.push_revocation(conn, int(link_id))
+        out.update(entity.push_revocation(conn, int(link_id)))
         return out
 
 

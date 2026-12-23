@@ -174,14 +174,18 @@
     <p class="note">
       撤回不是"下次你来查才生效"。订阅方登记回调后，撤链那一瞬间事件就被推过去；
       对方验签落本地缓存，此后验凭证不必回源——这就是级联的工程版。
+      投递走队列：撤链接口只入队、立刻返回，投递失败按 5 s×次数退避重试，最多 5 次；
+      收到的一方会继续往下转发（gossip），所以没直连过的节点也能知道。
     </p>
     <div class="row">
       <input id="subDid" placeholder="订阅方节点 DID（did:wb:…）" class="wide">
       <input id="subCb" placeholder="回调地址 http://127.0.0.1:8011/api/entity/revocations/ingest" class="wide">
       <button id="subAdd">登记订阅</button>
       <button id="subRefresh">刷新</button>
+      <button id="subDrain" title="正常由后台线程每秒扫一次，这里用于排障">立即投递</button>
     </div>
     <div id="subList" class="note">还没有订阅者。</div>
+    <div id="qStat" class="note">队列：—</div>
     <pre id="subOut">—</pre>
 
     <h3>物理内核（米制 · 确定性）</h3>
@@ -468,6 +472,11 @@
         <span class="sp"></span>
         <button class="mini" data-unsub="${s.id}">移除</button>
       </div>`).join('') : '还没有订阅者：撤链时只有本机能感知到。';
+      const qj = await j('GET', '/api/entity/revocations/queue');
+      const qq = qj.queue || {};
+      const n = (k) => (qq[k] || 0);
+      $('qStat').innerHTML = `队列：<b>${n('pending')}</b> 待投 · ${n('done')} 已投 · `
+        + `<span class="${n('failed') ? 'warn' : ''}">${n('failed')} 失败</span>`;
       const f = await j('GET', '/api/entity/foreign-revocations?limit=10');
       const fs = f.revocations || [];
       $('subOut').textContent = '本地已收对端撤回 ' + fs.length + ' 条\n'
@@ -476,6 +485,14 @@
   }
 
   $('subRefresh').onclick = loadSubs;
+
+  $('subDrain').onclick = async () => {
+    try {
+      const d = await j('POST', '/api/entity/revocations/drain?limit=50');
+      $('subOut').textContent = `投递：成功 ${d.sent} · 失败 ${d.failed} · 仍待投 ${d.due}`;
+      await loadSubs();
+    } catch (e) { $('subOut').textContent = '投递失败：' + e.message; }
+  };
 
   $('subAdd').onclick = async () => {
     const node_did = $('subDid').value.trim(), callback = $('subCb').value.trim();

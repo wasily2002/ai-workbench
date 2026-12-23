@@ -22,6 +22,13 @@ async def lifespan(app):
     except Exception as e:
         logger.warning("tasks_boot skip: %s", e)
     try:
+        # R85：撤回投递队列的后台线程（撤链只入队，投递与重试在这里跑）
+        from app import revpush
+        revpush.start_worker()
+        logger.info("revocation push worker started")
+    except Exception as e:
+        logger.warning("revpush worker skip: %s", e)
+    try:
         # 世界事件流 fanout（阶段 A）：轮询 world_events 广播到 /ws/worlds/{id}
         from app.ws_world import fanout_loop
         fanout_task = asyncio.create_task(fanout_loop())
@@ -55,6 +62,11 @@ async def lifespan(app):
             plugin_tick.cancel()
         if fanout_task:
             fanout_task.cancel()
+        try:
+            from app import revpush
+            revpush.stop_worker()
+        except Exception:
+            pass
         try:
             from app.tasks_boot import stop_all
             await stop_all()

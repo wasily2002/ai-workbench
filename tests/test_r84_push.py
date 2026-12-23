@@ -106,8 +106,10 @@ def test_push_reaches_subscriber_callback():
         assert r.status_code == 200, r.text
         r = client.post(f"/api/entity/links/{link['link_id']}/revoke", headers=A)
         assert r.status_code == 200, r.text
-        pushed = r.json()["pushed"]
-        assert any(p["ok"] for p in pushed), pushed
+        # R85：撤链只入队，投递由队列负责；这里手动把队列走一遍以保持确定性
+        assert r.json()["queued"] >= 1, r.json()
+        drained = client.post("/api/entity/revocations/drain", headers=B).json()
+        assert drained["sent"] >= 1, drained
         assert len(sink.bodies) == 1 and sink.bodies[0]["event"]["link_id"] == link["link_id"]
         subs = client.get("/api/entity/revocations/subscriptions", headers=B).json()
         assert subs["subscriptions"][0]["last_push_ok"] == 1
@@ -125,7 +127,9 @@ def test_push_failure_does_not_rollback_revocation():
                 json={"node_did": "did:wb:dead", "callback": "http://127.0.0.1:9/none"})
     r = client.post(f"/api/entity/links/{link['link_id']}/revoke", headers=A)
     assert r.status_code == 200 and r.json()["status"] == "revoked"
-    assert all(not p["ok"] for p in r.json()["pushed"])
+    assert r.json()["queued"] >= 1
+    drained = client.post("/api/entity/revocations/drain", headers=B).json()
+    assert drained["failed"] >= 1, drained                 # 死地址：投递失败但撤回成立
     subs = client.get("/api/entity/revocations/subscriptions", headers=B).json()
     assert subs["subscriptions"][0]["last_push_ok"] == 0
     for s in subs["subscriptions"]:

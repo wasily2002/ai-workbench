@@ -1,0 +1,49 @@
+{
+ "nodes": {
+  "A": {
+   "base": "http://127.0.0.1:8010",
+   "did": "did:wb:FviI2gJK1MMqJQ64M9P-VY"
+  },
+  "B": {
+   "base": "http://127.0.0.1:8011",
+   "did": "did:wb:mt3bncSSTd-FJCbIsDNo6X"
+  },
+  "C": {
+   "base": "http://127.0.0.1:8012",
+   "did": "did:wb:y4sgOk4f3RF_MiefDH1pWp"
+  }
+ },
+ "chain": "B 撤链 → A 收并转发 → C 收到（C 从未联系 B）",
+ "revoke_ms": 57.0,
+ "revoke_response": {
+  "status": "revoked",
+  "queued": 1,
+  "seq": 10
+ },
+ "at_A": {
+  "arrived": true,
+  "ms": 534.7,
+  "source": "did:wb:mt3bncSSTd-FJCbIsDNo6X"
+ },
+ "at_C": {
+  "arrived": true,
+  "ms": 1240.8,
+  "source": "did:wb:mt3bncSSTd-FJCbIsDNo6X"
+ },
+ "live_before_at_C": {
+  "ok": true,
+  "reason": "valid"
+ },
+ "live_after_at_C": {
+  "ok": false,
+  "reason": "revoked",
+  "link": {
+   "live": false,
+   "status": "unknown_link"
+  }
+ },
+ "queue_A": {
+  "done": 4
+ },
+ "queue_C": {}
+}

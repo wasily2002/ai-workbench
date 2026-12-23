@@ -50,7 +50,11 @@ def test_drive_deeplink_lands_and_drives():
     fn = fn[: fn.index("\n  }\n") + 4]
     # 没进地表时自己落下去（否则 ?drive=1 在星图上空等）
     assert "enterSurface(t)" in fn
-    assert "toggleDrive(true)" in fn
+    # R68 起不再由一次性轮询补挂挡（地表要建 8–12 s，轮询会整轮错过），
+    # 改由仿真步每帧检查 wantDrive 兜底；这里按现状断言兜底真的存在
+    i = s.index("if (wantDrive && !surface.driving")
+    tail = s[i: i + 400]
+    assert "toggleDrive(true)" in tail, "?drive=1 必须有兜底挂挡"
     assert "get('drive')" in s
 
 

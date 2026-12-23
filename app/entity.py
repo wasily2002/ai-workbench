@@ -661,6 +661,8 @@ def ingest_revocation(conn, payload: dict, trust: dict | None = None) -> dict:
         raise EntityError("verify_error", 400)
     if not ok:
         raise EntityError("bad_signature", 400)
+    existed = conn.execute("SELECT 1 FROM foreign_revocations WHERE from_did=? AND link_id=?",
+                           (core["from_did"], int(core["link_id"]))).fetchone() is not None
     conn.execute(
         "INSERT INTO foreign_revocations(from_did, link_id, world_id, ledger_seq, event_hash,"
         " event_signature, revoked_at, source) VALUES (?,?,?,?,?,?,?,?)"
@@ -669,7 +671,7 @@ def ingest_revocation(conn, payload: dict, trust: dict | None = None) -> dict:
          int(core.get("ledger_seq") or 0), core.get("event_hash"), core.get("event_signature"),
          core.get("revoked_at"), signer))
     conn.commit()
-    return {"ok": True, "key_source": source, "signer": signer,
+    return {"ok": True, "key_source": source, "signer": signer, "new": not existed,
             "from_did": core["from_did"], "link_id": int(core["link_id"])}
 
 
@@ -695,34 +697,19 @@ def sub_remove(conn, sub_id: int) -> dict:
     return {"ok": True, "removed": int(sub_id)}
 
 
-def push_revocation(conn, link_id: int, timeout: float = 1.5) -> list[dict]:
-    """把一条撤回事件推给所有订阅者。推送失败不影响撤回本身（撤是已落账的事实），
-    但失败要记账：`last_push_ok/last_error` 留着，运维一眼能看出谁的链路断了。"""
-    import json as _json_mod
-    import urllib.request
+def push_revocation(conn, link_id: int) -> dict:
+    """把撤回事件排进投递队列（R85 起不再同步发送）。
+
+    R84 是同步推：撤链请求要等每一个订阅者应答完才返回。订阅者一多，撤链就被最慢的那个拖住。
+    现在只入队：签名信封算一次、按回调各排一条 job，由 `app/revpush.py` 的后台线程按
+    `next_at` 投递并退避重试。撤回本身仍然是已落账的事实，投递失败不改结论。
+    """
+    from app import revpush
     try:
         payload = revocation_payload(conn, link_id)
     except EntityError as e:
-        return [{"ok": False, "reason": e.code}]
-    # 线上格式统一包一层信封：`{"event": …}`，接收端因此可以只看 event 字段做分发
-    body = _json_mod.dumps({"event": payload}, ensure_ascii=False).encode()
-    results = []
-    for s in sub_list(conn):
-        ok, err = False, ""
-        try:
-            req = urllib.request.Request(s["callback"], data=body, method="POST",
-                                         headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                ok = 200 <= resp.status < 300
-                if not ok:
-                    err = f"http_{resp.status}"
-        except Exception as e:                       # 对方不在线是常态，不算致命
-            err = f"{type(e).__name__}"
-        conn.execute("UPDATE node_subs SET last_push_at=datetime('now'), last_push_ok=?,"
-                     " last_error=? WHERE id=?", (1 if ok else 0, err, s["id"]))
-        results.append({"callback": s["callback"], "ok": ok, "error": err})
-    conn.commit()
-    return results
+        return {"queued": 0, "reason": e.code}
+    return {"queued": revpush.enqueue(conn, payload)}
 
 
 def foreign_revocations(conn, from_did: str | None = None, limit: int = 200) -> list[dict]:
