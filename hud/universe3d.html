@@ -3092,24 +3092,64 @@
 
   function buildSky(kind) {
     const look = surface.look || SURFACE_KINDS[kind] || SURFACE_KINDS.earth;
+    // R98：云。原来天空是纯渐变 —— 天空占画面 40%，没有云的天空在现代游戏里一眼假。
+    // 云不放在几何平面上（那张 600 km 的云平面在 5 km 高空、3 km 一格，低视角下和
+    // 6.24 的城市贴图是同一个 mip 陷阱），而是直接在穹顶着色器里按方向投影 + fbm 画：
+    // 分辨率只受屏幕像素限制，天顶到地平线都有正确的透视收敛。
+    const cloudOn = (() => {
+      const th = surface.theme;
+      if (th && th.cloud != null) return clamp(Number(th.cloud) || 0, 0, 2.5);
+      return 1;
+    })();
     const mat = new THREE.ShaderMaterial({
       uniforms: {
         top: { value: new THREE.Color(look.sky) },
         horizon: { value: new THREE.Color(look.horizon) },
-        sunDir: { value: new THREE.Vector3(-0.42, 0.34, -0.84).normalize() },
+        sunDir: { value: new THREE.Vector3(-0.38, 0.72, -0.58).normalize() },
         sunCol: { value: new THREE.Color(look.sun) },
+        uCov: { value: 0.44 },
+        uAmt: { value: 0.9 },
+        uCloudOn: { value: cloudOn },
       },
       vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: [
         'uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunCol;',
+        'uniform float uCov; uniform float uAmt; uniform float uCloudOn;',
         'varying vec3 vDir;',
+        'float hash21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }',
+        'float vnoise(vec2 p){',
+        '  vec2 i = floor(p), f = fract(p);',
+        '  f = f * f * (3.0 - 2.0 * f);',
+        '  float a = hash21(i), b = hash21(i + vec2(1.0, 0.0));',
+        '  float c = hash21(i + vec2(0.0, 1.0)), d = hash21(i + vec2(1.0, 1.0));',
+        '  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);',
+        '}',
+        'float fbm(vec2 p){',
+        '  float s = 0.0, a = 0.5;',
+        '  for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.07 + 11.3; a *= 0.5; }',
+        '  return s;',
+        '}',
         'void main(){',
-        '  float h = clamp(vDir.y, -1.0, 1.0);',
+        '  vec3 dir = normalize(vDir);',
+        '  float h = clamp(dir.y, -1.0, 1.0);',
         '  float t = pow(clamp(h, 0.0, 1.0), 0.55);',
         '  vec3 col = mix(horizon, top, t);',
-        '  float d = max(dot(normalize(vDir), normalize(sunDir)), 0.0);',
+        '  float d = max(dot(dir, normalize(sunDir)), 0.0);',
         '  col += sunCol * pow(d, 900.0) * 1.1;',
         '  col += sunCol * pow(d, 24.0) * 0.10;',
+        '  if (uCloudOn > 0.001 && h > 0.004) {',
+        '    vec2 cp = dir.xz / max(h, 0.004);',
+        '    float c1 = fbm(cp * 0.85);',
+        '    float c2 = fbm(cp * 2.55 + 31.7);',
+        '    float dens = c1 * 0.68 + c2 * 0.32;',
+        '    float cov = smoothstep(uCov, uCov + 0.24, dens);',
+        '    cov *= smoothstep(0.02, 0.26, h);',
+        '    cov = clamp(cov * uCloudOn, 0.0, 1.0);',
+        '    float lit = clamp(d * 0.9 + 0.56, 0.0, 1.0);',
+        '    vec3 ccol = mix(vec3(0.63, 0.67, 0.75), vec3(1.03, 1.01, 1.0), lit);',
+        '    ccol = mix(ccol, sunCol * 1.05, pow(cov, 3.0) * 0.30 * d);',
+        '    col = mix(col, ccol, cov * uAmt);',
+        '  }',
         '  col = mix(col, horizon * 0.7, clamp(-h * 3.0, 0.0, 1.0));',
         '  gl_FragColor = vec4(col, 1.0);',
         '}'].join('\n'),
@@ -3609,7 +3649,7 @@
     const v = new THREE.Vector3();
     for (let i = 0; i < p.count; i++) {
       v.fromBufferAttribute(p, i);
-      const n = 0.74 + 0.36 * Math.abs(Math.sin(v.x * 1.63 + v.y * 2.31 + v.z * 1.07));
+      const n = 0.86 + 0.17 * Math.abs(Math.sin(v.x * 1.63 + v.y * 2.31 + v.z * 1.07));
       v.multiplyScalar(n);
       p.setXYZ(i, v.x, v.y * 0.94, v.z);
       // 顶点色：整体偏深绿，越靠上越亮（阳光从上面来），底部压到几乎黑绿
@@ -4109,8 +4149,53 @@
       const crownA = new THREE.InstancedMesh(crownGeoA, crownMat, tier.trees);
       const crownB = new THREE.InstancedMesh(crownGeoB, crownMat, tier.trees);
       trunks.frustumCulled = crownA.frustumCulled = crownB.frustumCulled = false;
-      let ti = 0, guard = 0;
-      while (ti < tier.trees && guard < tier.trees * 12) {
+      let ti = 0;
+      const cap = tier.trees;
+      // R98：行道树。街景里最显眼的一层是「沿人行道等距成排」，原来树只在街区内随机撒，
+      // 结果两侧基本看不见树。现在先按路网把行道树种满（离路缘 15.5 m、间距 16 m、
+      // 路口 26 m 内跳过 —— 要留转弯视距），剩余预算再给街区内部与城外。
+      const put = (x, z, sc, yaw) => {
+        if (ti >= cap) return false;
+        for (let b = 0; b < buildings.length; b++) {
+          const bb = buildings[b];
+          if (Math.abs(x - bb.x) < bb.hw + 3.2 && Math.abs(z - bb.z) < bb.hd + 3.2) return false;
+        }
+        const gy = groundY(x, z);
+        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+        m.compose(new THREE.Vector3(x, gy - 0.2, z), q, new THREE.Vector3(sc, sc, sc));
+        trunks.setMatrixAt(ti, m);
+        m.compose(new THREE.Vector3(x, gy + 4.3 * sc, z), q, new THREE.Vector3(sc * 1.05, sc * 1.55, sc * 1.05));
+        crownA.setMatrixAt(ti, m);
+        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 1.1 * sc, gy + 6.6 * sc, z + (srnd() - 0.5) * 1.1 * sc),
+                  q, new THREE.Vector3(sc * 0.95, sc * 1.05, sc * 0.95));
+        crownB.setMatrixAt(ti, m);
+        ti++;
+        return true;
+      };
+      const lanes = [0, -1, 1, -2, 2];
+      outer:
+      for (let li = 0; li < lanes.length; li++) {
+        for (let axis = 0; axis < 2; axis++) {
+          const g = lanes[li] * CITY_ROAD_STEP;
+          for (let step = -18; step <= 18; step++) {
+            const along = step * 16 + (gfr(Math.sin(step * 7.31 + g * 0.013) * 43758.5453) - 0.5) * 4;
+            for (let sd = -1; sd <= 1; sd += 2) {
+              if (ti >= cap) break outer;
+              const off = sd * 15.5;
+              const x = axis === 0 ? g + off : along;
+              const z = axis === 0 ? along : g + off;
+              if (Math.hypot(x, z) > surface.cityR * 0.99) continue;
+              const og = (((axis === 0 ? z : x) % CITY_ROAD_STEP) + CITY_ROAD_STEP) % CITY_ROAD_STEP;
+              if (Math.min(og, CITY_ROAD_STEP - og) < 26) continue;
+              const hh = gfr(Math.sin(x * 3.1 + z * 5.7) * 1213.5);
+              put(x, z, 0.56 + hh * 0.16, hh * TAU);
+            }
+          }
+        }
+      }
+      // 剩余预算：街区内部 62% / 城外 38%
+      let guard = 0;
+      while (ti < cap && guard < cap * 12) {
         guard++;
         let x, z;
         if (srnd() < 0.62 && cells.length) {
@@ -4124,24 +4209,7 @@
           x = Math.cos(th) * r; z = Math.sin(th) * r;
         }
         if (Math.hypot(x - 0, z - 96) < 26) continue;
-        let hit = false;
-        for (let b = 0; b < buildings.length; b++) {
-          const bb = buildings[b];
-          if (Math.abs(x - bb.x) < bb.hw + 4 && Math.abs(z - bb.z) < bb.hd + 4) { hit = true; break; }
-        }
-        if (hit) continue;
-        const s = 0.8 + srnd() * 0.75;
-        const gy = groundY(x, z);
-        const yaw = srnd() * TAU;
-        m.compose(new THREE.Vector3(x, gy - 0.2, z), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw),
-                  new THREE.Vector3(s, s, s));
-        trunks.setMatrixAt(ti, m);
-        m.compose(new THREE.Vector3(x, gy + 4.3 * s, z), q, new THREE.Vector3(s * 1.05, s * 1.55, s * 1.05));
-        crownA.setMatrixAt(ti, m);
-        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 1.1 * s, gy + 6.6 * s, z + (srnd() - 0.5) * 1.1 * s),
-                  q, new THREE.Vector3(s * 0.95, s * 1.05, s * 0.95));
-        crownB.setMatrixAt(ti, m);
-        ti++;
+        put(x, z, 0.8 + srnd() * 0.75, srnd() * TAU);
       }
       trunks.count = crownA.count = crownB.count = ti;
       trunks.instanceMatrix.needsUpdate = crownA.instanceMatrix.needsUpdate = crownB.instanceMatrix.needsUpdate = true;
