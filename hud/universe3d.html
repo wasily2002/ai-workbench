@@ -256,6 +256,7 @@
     <div class="srow"><b id="surfPlanet">—</b><span class="badge on" id="surfTier">地表</span></div>
     <div class="srow"><span class="k">高度</span><b id="surfAlt">—</b><span class="k">速度</span><b id="surfSpd">—</b></div>
     <div class="snote" id="surfTierNote">—</div>
+    <div class="snote" id="surfPhys">物理内核 · 读取中…</div>
     <div class="snote" id="surfQuest">—</div>
     <div class="sact">
       <button id="actDrive" class="act primary">上车（F）</button>
@@ -302,6 +303,9 @@
     <div class="grow"><span>楼高</span><input id="scnBldgH" type="range" min="0.4" max="2.4" step="0.05"><b class="scnval" id="scnBldgHV">1</b></div>
     <div class="grow"><span>楼密</span><input id="scnBldgN" type="range" min="0.2" max="1.6" step="0.05"><b class="scnval" id="scnBldgNV">1</b></div>
     <div class="grow"><span>云</span><input id="scnCloud" type="range" min="0" max="2.5" step="0.05"><b class="scnval" id="scnCloudV">1</b></div>
+    <!-- R67 上帝视角的时间：转动太阳等于给这颗星球定"现在几点"，
+         昼夜线、城市灯、飞船受光会同时跟着走。 -->
+    <div class="grow"><span>太阳</span><input id="scnSun" type="range" min="0" max="360" step="1" value="31"><b class="scnval" id="scnSunV">31°</b></div>
     <div class="gbtns"><button id="scnApply">应用（预览）</button><button id="scnSave" class="ghost">存到这颗星球</button></div>
     <div class="gbtns" style="margin-top:6px"><button id="scnReset" class="ghost">恢复默认</button><button id="scnClose" class="ghost">关闭</button></div>
     <div class="gnote" id="scnNote">—</div>
@@ -577,7 +581,7 @@
       const spec = (p[i] * 0.3 + p[i + 1] * 0.59 + p[i + 2] * 0.11) / 255;
       // 下限 0.18：纯镜面（roughness=0）会把太阳反光烧成一块白斑，
       // 海面要的是"一条能看出地球曲率的高光带"，不是镜子。
-      const r = Math.round(46 + (1 - Math.min(1, spec * 1.1)) * 209);
+      const r = Math.round(96 + (1 - Math.min(1, spec * 1.1)) * 159);
       p[i] = p[i + 1] = p[i + 2] = r;
       p[i + 3] = 255;
     }
@@ -605,6 +609,32 @@
       return true;
     }).catch((err) => { console.warn('earth textures failed', err); return false; });
   }
+  // R67 昼夜线：给材质注入「只让夜面自发光」的裁剪。
+  // 做法不动材质类型，只在标准材质的 fragment 里插一段：
+  //   ndl = dot(世界法线, 太阳方向)
+  //   night = smoothstep(0.12, -0.22, ndl)   // 晨昏线两侧留一段过渡，不是硬切
+  //   totalEmissiveRadiance *= night
+  // 世界法线用 `vec4(normal,0.0) * viewMatrix`（行向量乘 = 转置乘 = view 的逆旋转），
+  // 这是 three 自己在 inverseTransformDirection 里用的同一招，不额外传 varying。
+  function addNightSideMask(mat) {
+    if (!mat || mat.userData.nightMask) return mat;
+    mat.userData.nightMask = true;
+    mat.onBeforeCompile = (sh) => {
+      // 直接共享 SUN_DIR 这个 Vector3 引用：改太阳方位时不用重建材质
+      sh.uniforms.uSunDir = { value: SUN_DIR };
+      sh.fragmentShader = 'uniform vec3 uSunDir;\n' + sh.fragmentShader;
+      sh.fragmentShader = sh.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+         vec3 wbN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+         float wbNdl = dot(wbN, normalize(uSunDir));
+         float wbNight = smoothstep(0.12, -0.22, wbNdl);
+         totalEmissiveRadiance *= wbNight;`
+      );
+    };
+    mat.needsUpdate = true;
+    return mat;
+  }
   // 把真图挂到一颗地球上：漫反射 + 法线（地形光照）+ 海面高光 + 夜景自发光 + 云层
   function applyEarthTextures(job) {
     if (!EARTH_TEX.ready || !job || !job.mat) return false;
@@ -619,6 +649,9 @@
     m.emissiveMap = EARTH_TEX.lights;
     m.emissive = new THREE.Color(0xffffff);
     m.emissiveIntensity = 0.55;
+    // R67：城市灯只在夜面亮。之前 emissiveMap 无遮罩，白天大陆被点成灰白一片，
+    // 谁都能看出来"这不是地球"——Google Earth 的城市灯从来只出现在晨昏线以西。
+    addNightSideMask(m);
     m.color.setRGB(1, 1, 1);
     m.needsUpdate = true;
     if (job.cloudMat) {
@@ -4953,6 +4986,30 @@
     } catch (_) { return fallback; }
   }
 
+  // R67：地表载具的物理参数来自 R65 的物理内核（/api/physics/planets），
+  // 页面里不再写死 9.8 和 1.225。行星外观（earth/desert/ice/gas…）与内核行星不是一套命名，
+  // 这里做一次显式映射：海洋星按地球、沙漠按火星、冰封按月球、气态/熔岩按巨行星。
+  const PHYS_KIND_MAP = { earth: 'earth', ocean: 'earth', desert: 'mars', ice: 'moon', gas: 'giant', volcanic: 'giant' };
+  let physCache = null;
+  function loadPlanetPhysics(t) {
+    const key = PHYS_KIND_MAP[t.planetKind] || 'earth';
+    const apply = (list) => {
+      const p = (list || []).find(x => x.name === key) || (list || []).find(x => x.name === 'earth');
+      if (!p) return null;
+      surface.phys = { g: p.g, air: p.air_density, key: p.name, label: p.label || p.name };
+      const el = $('surfPhys');
+      if (el) el.textContent = `物理内核 · 重力 ${p.g.toFixed(2)} m/s² · 空气 ${p.air_density} kg/m³ · ${p.label}`;
+      return surface.phys;
+    };
+    if (physCache) { apply(physCache); return Promise.resolve(surface.phys); }
+    return fetch('/api/physics/planets').then(r => r.ok ? r.json() : null).then((d) => {
+      const list = (d && d.planets) || null;
+      if (!list) return null;
+      physCache = list;
+      return apply(list);
+    }).catch(() => null);
+  }
+
   function enterSurface(t) {
     if (!t || t.kind !== 'world') { toast('先锁定一颗星体'); return; }
     if (t.planetKind === 'gas') { toast('气态巨行星无法着陆，仅可轨道观测'); return; }
@@ -4966,6 +5023,7 @@
     surface.tier = SURFACE_TIERS[pickStartTier(t)];
     surface.mode = 'descent';
     surface.t = 0;
+    loadPlanetPhysics(t);        // 载具物理参数（重力/大气）随后台内核，不写死在页面里
     surface.t0 = performance.now();
     // 由远及近：起始高度按轨道上这颗球的角直径反推，切场景时大小不变；
     // 距离越远，下潜时间越长（对数增长），近地那几十公里仍然是原来那几秒的节奏。
@@ -5271,12 +5329,19 @@
     const br = keys.has('down') ? 1 : 0;
     const st = (keys.has('left') ? 1 : 0) - (keys.has('right') ? 1 : 0);
     const boost = keys.has('boost') ? 1 : 0;
-    const maxV = 30 + boost * 14;
+    // R67：抓地与风阻都吃物理内核的参数。
+    // grip 在 g=1g 时最大（地球开起来最"跟脚"），低重力打滑、高重力拽不动，
+    // 所以用 4r/(1+r)² 这条在 r=1 处取 1 的曲线，而不是线性放大。
+    const ph = surface.phys || { g: 9.80665, air: 1.225 };
+    const gr = clamp(ph.g / 9.80665, 0.02, 6);
+    const grip = clamp(4 * gr / ((1 + gr) * (1 + gr)), 0.12, 1.0);
+    const airK = clamp(ph.air / 1.225, 0.015, 2.5);           // 大气密度比：火星 0.016、巨行星 0.13
+    const maxV = (30 + boost * 14) / Math.pow(airK, 0.16);     // 空气越薄，极速越高
 
-    if (th) car.v += 8 * (0.6 + 0.4 * boost) * dt;
-    if (br) car.v -= (car.v > 0.8 ? 14 : 5) * dt;
-    car.v -= car.v * Math.abs(car.v) * 0.0016 * dt;          // 风阻
-    car.v -= Math.sign(car.v) * 1.2 * dt;                    // 滚阻
+    if (th) car.v += 8 * (0.6 + 0.4 * boost) * grip * dt;
+    if (br) car.v -= (car.v > 0.8 ? 14 : 5) * grip * dt;
+    car.v -= car.v * Math.abs(car.v) * 0.0016 * airK * dt;    // 风阻 ∝ 空气密度
+    car.v -= Math.sign(car.v) * 1.2 * gr * dt;                // 滚阻 ∝ 重力
     if (!th && !br) car.v *= Math.max(0, 1 - 0.5 * dt);      // 松踏板自然减速
     car.v = clamp(car.v, -9, maxV);
     if (Math.abs(car.v) < 0.05) car.v = 0;
@@ -5614,6 +5679,8 @@
   buildShip();
   renderMissions();
   bindSurfaceActions();
+  applySunDeepLink();           // 太阳方位要在建材质之前定下来（昼夜线跟着它走）
+  bindSunSlider();              // 场景面板里的「太阳」滑杆 = 上帝视角改时间
   loadEarthTextures();          // 真地球贴图与星图并行加载，谁先到都不影响首屏
   (async () => {
     await loadUniverse();
@@ -5628,6 +5695,42 @@
     if (new URLSearchParams(location.search).get('drive')) autoDriveWhenReady();
     applyViewDeepLink();
   })();
+
+  // ?sun=<度>&tilt=<度>：太阳方位。「这个星球现在几点」只有昼夜线能表达，
+  // 没有它，验收夜面城市灯就只能靠运气等它自己转过来。
+  function applySunDeepLink() {
+    const q = new URLSearchParams(location.search);
+    const az = q.get('sun');
+    if (az == null) return;
+    const deg = parseFloat(az);
+    if (!isFinite(deg)) return;
+    setSunAzimuth(deg, q.get('tilt') != null ? parseFloat(q.get('tilt')) : 0.433);
+  }
+  // 太阳滑杆不进场景主题：主题描述「这颗星长什么样」，太阳描述「现在几点」，两件事。
+  function bindSunSlider() {
+    const el = $('scnSun'), lab = $('scnSunV');
+    if (!el) return;
+    const q = new URLSearchParams(location.search);
+    const init = q.get('sun') != null ? Number(q.get('sun')) : Number(el.value || 31);
+    if (isFinite(init)) el.value = String(Math.round(init));
+    const sync = () => {
+      const v = Math.round(Number(el.value) || 0);
+      setSunAzimuth(v);
+      if (lab) lab.textContent = v + '°';
+    };
+    el.oninput = sync;
+    sync();
+  }
+
+  // 统一改太阳：keyLight 与着色器里的 uSunDir 共享同一个 Vector3，
+  // 所以这里只改这一处，星球夜面、飞船受光、星尘亮度会一起变。
+  function setSunAzimuth(deg, tiltRad) {
+    const a = deg * Math.PI / 180;
+    const tilt = typeof tiltRad === 'number' && isFinite(tiltRad) ? tiltRad : 0.433;
+    SUN_DIR.set(Math.cos(a) * Math.cos(tilt), Math.sin(tilt), Math.sin(a) * Math.cos(tilt)).normalize();
+    keyLight.position.copy(SUN_DIR).multiplyScalar(3000);
+    return Math.round(deg);
+  }
 
   // ?view=orbit|approach&focus=<world_id|index>：把相机送到某个天体的近距/远距。
   // 这不是调试后门：视角本身是可以分享的链接（"我在这颗星的轨道上"），
@@ -5680,6 +5783,7 @@
   // 暴露只读调试句柄，便于自动化验收
   window.__uni3d = { ship, cam, targets: () => targets, enemies, stats: () => stats, missions: () => missions, save: saveState, lock: (id) => lockTarget(byId.get(id)), others: () => otherShips.size, frames: () => frameCount, elapsed: () => elapsed, interact, scan: doScan, warp: warpToLocked, fire, keys, scene, camera, planetTextures, planetRing, atmosphereMesh, PLANET_LOOK, THREE, chainRecord,
                  engine: () => ({ online: engineState.online, latency: engineState.latency, error: engineState.lastError }),
+                 sun: setSunAzimuth,
                  reload: () => loadUniverse(),
                  shipProfile, shipStats, setShipPreset: (k) => { if (SHIP_PRESETS[k]) { shipProfile.preset = k; applyShipProfile(true); renderShipPresets(); refreshShipPanel(); } },
                  toggleShipModal,

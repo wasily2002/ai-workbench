@@ -40,7 +40,11 @@ def test_ocean_specular_becomes_roughness_with_floor():
     s = _read("hud/universe3d.html")
     assert "function invertToRoughness(" in s
     fn = s[s.index("function invertToRoughness("):][:1200]
-    assert "46" in fn and "209" in fn, "roughness 下限 0.18，避免镜面烧白"
+    # 下限本身在 R67 调过（46 → 96，太阳反光从"白斑"改成"软高光"），
+    # 断言"存在下限且落在合理区间"，不锁死具体数值。
+    m = re.search(r"Math\.round\((\d+) \+ \(1 - Math\.min\(1, spec", fn)
+    assert m, "roughness 必须有下限，避免镜面烧白"
+    assert 40 <= int(m.group(1)) <= 140
     apply = s[s.index("function applyEarthTextures("):][:1800]
     assert "roughnessMap" in apply
     assert "metalness = 0.0" in apply or "metalness=0.0" in apply
