@@ -98,8 +98,14 @@ class SubBody(BaseModel):
 
 
 class RevocationEventBody(BaseModel):
-    """R84：收到对端推送的撤回事件。`strict` 时只认本机信任表里的公钥。"""
-    event: dict
+    """R84：收到对端推送的撤回事件。`strict` 时只认本机信任表里的公钥。
+
+    R86：同一条线上格式可以是单条 `{"event": …}`，也可以是批量 `{"events": [...]}`。
+    批量不是新协议，只是把"一次握手投多条"这个显然的优化做进来；单条格式逐字节不变，
+    R84/R85 的节点不需要改。
+    """
+    event: dict | None = None
+    events: list[dict] | None = None
     strict: bool = False
 
 
@@ -261,17 +267,37 @@ def post_revocation_event(body: RevocationEventBody):
     而 C 从未联系过 A；转发的是**原始签名信封**，谁撤回的不会被中继改写。
     """
     from app import revpush
+    events = body.events if body.events else ([body.event] if body.event else [])
+    if not events:
+        raise HTTPException(422, "event_required")
+    if len(events) > 128:
+        raise HTTPException(413, "batch_too_large")
     trust = None
     if body.strict:
         with get_conn() as conn:
             trust = entity.trust_map(conn)
+    outs = []
     with get_conn() as conn:
-        try:
-            out = entity.ingest_revocation(conn, body.event, trust=trust)
-        except entity.EntityError as e:
-            raise _map(e)
-        out["forwarded"] = revpush.gossip(conn, body.event) if out.get("new") else 0
-        return out
+        for ev in events:
+            try:
+                out = entity.ingest_revocation(conn, ev, trust=trust)
+            except entity.EntityError as e:
+                # 批量里坏一条不该把整批扔掉：记下原因，其余照常落库与转发
+                outs.append({"ok": False, "reason": e.code})
+                continue
+            out["forwarded"] = revpush.gossip(conn, ev) if out.get("new") else 0
+            outs.append(out)
+        if len(outs) == 1:
+            one = outs[0]
+            if one.get("ok") is False:
+                # 单条投递保持 R84 的语义：坏签名就是 422，别伪装成"已收到"
+                raise HTTPException(422, one.get("reason") or "bad_event")
+            return one
+        return {"ok": all(o.get("ok") is not False for o in outs),
+                "count": len(outs),
+                "new": sum(1 for o in outs if o.get("new")),
+                "forwarded": sum(int(o.get("forwarded") or 0) for o in outs),
+                "items": outs}
 
 
 @router.get("/foreign-revocations")
@@ -299,6 +325,19 @@ def post_revocation_drain(limit: int = 20, user: int = Depends(current_user)):
     from app import revpush
     with get_conn() as conn:
         return revpush.drain(conn, limit)
+
+
+@router.post("/revocations/revive")
+def post_revocation_revive(older_than: float | None = None,
+                           user: int = Depends(current_user)):
+    """死信重投：把冷却够了的 failed 复位成 pending（R86）。
+
+    发送方不假设"对面永远不回来"——对端维护几分钟、链路抖一段，事件不该就此永久停在
+    failed。后台线程每 60 s 自己会做一次；这个端点用于排障时立刻触发。
+    """
+    from app import revpush
+    with get_conn() as conn:
+        return {"revived": revpush.revive_failed(conn, older_than)}
 
 
 @router.get("/trust")

@@ -183,6 +183,7 @@
       <button id="subAdd">登记订阅</button>
       <button id="subRefresh">刷新</button>
       <button id="subDrain" title="正常由后台线程每秒扫一次，这里用于排障">立即投递</button>
+      <button id="subRevive" title="把冷却够了的失败任务复位后重投（后台每 60 s 也会做一次）">重投死信</button>
     </div>
     <div id="subList" class="note">还没有订阅者。</div>
     <div id="qStat" class="note">队列：—</div>
@@ -503,6 +504,15 @@
         + '\n此后本节点每次撤链都会把签名事件推给它。';
       await loadSubs();
     } catch (e) { $('subOut').textContent = '登记失败：' + e.message; }
+  };
+
+  $('subRevive').onclick = async () => {
+    try {
+      const d = await j('POST', '/api/entity/revocations/revive?older_than=0');
+      const q = await j('POST', '/api/entity/revocations/drain?limit=50');
+      $('subOut').textContent = `死信复位 ${d.revived} 条 → 投递：成功 ${q.sent} · 失败 ${q.failed}`;
+      await loadSubs();
+    } catch (e) { $('subOut').textContent = '重投失败：' + e.message; }
   };
 
   $('lkVerify').onclick = async () => {

@@ -1,0 +1,104 @@
+{
+ "fanout": [
+  {
+   "live": 1,
+   "dead": 0,
+   "concurrency": 8,
+   "batch": 16,
+   "revoke_ms": 31.1,
+   "queued": 1,
+   "drained_ms": 312.7,
+   "all_arrived_ms": 191.9
+  },
+  {
+   "live": 10,
+   "dead": 0,
+   "concurrency": 8,
+   "batch": 16,
+   "revoke_ms": 16.7,
+   "queued": 10,
+   "drained_ms": 401.1,
+   "all_arrived_ms": 279.3
+  },
+  {
+   "live": 50,
+   "dead": 0,
+   "concurrency": 8,
+   "batch": 16,
+   "revoke_ms": 39.8,
+   "queued": 50,
+   "drained_ms": 360.4,
+   "all_arrived_ms": 241.2
+  },
+  {
+   "live": 10,
+   "dead": 0,
+   "concurrency": 1,
+   "batch": 1,
+   "revoke_ms": 14.4,
+   "queued": 10,
+   "drained_ms": 269.8,
+   "all_arrived_ms": 222.1,
+   "legacy": true
+  },
+  {
+   "live": 50,
+   "dead": 0,
+   "concurrency": 1,
+   "batch": 1,
+   "revoke_ms": 16.8,
+   "queued": 50,
+   "drained_ms": 903.3,
+   "all_arrived_ms": 784.0,
+   "legacy": true
+  },
+  {
+   "live": 8,
+   "dead": 7,
+   "concurrency": 1,
+   "batch": 1,
+   "revoke_ms": 33.8,
+   "queued": 8,
+   "drained_ms": null,
+   "all_arrived_ms": 10851.9
+  },
+  {
+   "live": 8,
+   "dead": 7,
+   "concurrency": 8,
+   "batch": 16,
+   "revoke_ms": 17.3,
+   "queued": 8,
+   "drained_ms": null,
+   "all_arrived_ms": 109.1
+  }
+ ],
+ "batch": [
+  {
+   "events": 10,
+   "batch": 1,
+   "requests": 10,
+   "drained_ms": 2092.2
+  },
+  {
+   "events": 10,
+   "batch": 16,
+   "requests": 2,
+   "drained_ms": 487.9
+  }
+ ],
+ "revive": {
+  "failed_before": 1,
+  "revive": {
+   "revived": 1
+  },
+  "drain": {
+   "sent": 1,
+   "failed": 0,
+   "due": 1,
+   "edges": 1
+  },
+  "delivered": true,
+  "failed_after": 0
+ }
+}

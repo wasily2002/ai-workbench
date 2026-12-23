@@ -14,6 +14,17 @@ def _conn():
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 5000")
+    # R86：WAL 不是性能玄学，是正确性前提——本进程有后台投递线程在写，请求线程也在写，
+    # 回滚日志模式下两者互斥，一个长事务就能把另一个饿到 "database is locked"
+    # （R86 实测：串行投 8 条死边时事务开了 12 s，同进程的登录请求 500）。
+    # WAL 下读不被写阻塞；写仍然串行，这是 SQLite 的语义，不需要也不该绕开。
+    # 测试里用 DELETE：conftest 靠"每模块还原一份基线库文件"隔离状态，-wal/-shm 旁挂文件
+    # 在 Windows 上会被未关闭的句柄锁住，反而让基线还原失败（R86 踩到）。
+    if os.getenv("WORKBENCH_JOURNAL", "WAL").upper() != "DELETE":
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+        except sqlite3.DatabaseError:
+            pass
     return conn
 
 

@@ -11,6 +11,9 @@ os.environ["WORKBENCH_WORKSPACE"] = os.path.join(
     tempfile.gettempdir(), "ai-workbench-test-%d" % os.getpid())
 os.environ.setdefault("WORKBENCH_API_TOKEN", "")
 os.environ.setdefault("ALLOW_X_USER_ID", "true")
+# R86：生产用 WAL（后台投递线程与请求线程并发写），但测试靠"每模块还原基线库文件"
+# 隔离状态，-wal/-shm 旁挂文件在 Windows 上会被未关闭句柄锁住导致还原失败。
+os.environ.setdefault("WORKBENCH_JOURNAL", "DELETE")
 os.environ.setdefault("COMPUTE_PROVIDER_TOKEN", "")
 # R62.1：适配器选择会落盘到 ~/.ai-workbench/lora/pin.json，测试里必须指到临时目录，
 # 否则本机钉住的 lora:xxx 会跨测试泄漏，让「哪个模型是当前」的断言全乱。
