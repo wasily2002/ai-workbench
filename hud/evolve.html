@@ -666,7 +666,7 @@
       const name = t.dataset.eval;
       t.disabled = true;
       // 分片跑：这台机器上一条请求跑太久会被宿主直接杀掉，所以 5 条一片，边跑边报进度
-      const CHUNK = 5;
+      const CHUNK = 3;
       const all = [], errs = [];
       let off = 0, secs = 0;
       try {
@@ -747,7 +747,8 @@
         }).join('');
       }
       $('segNote').insertAdjacentHTML('beforeend',
-        `<br><span class="mono">计划任务 ${t.installed ? '已注册' : '未注册'}</span>` +
+        `<br><span class="mono">计划任务 ${t.installed ? '已注册' : '未注册'}` +
+        (t.installed && t.owner ? ` · 服务 ${t.owner}` : '') + `</span>` +
         (t.raw ? ` · <span class="mono" style="opacity:.6">${(t.raw || '').split('\n').slice(0, 2).join(' / ')}</span>` : ''));
     } catch (e) {
       $('segRuns').textContent = '读分段进度失败：' + e.message;

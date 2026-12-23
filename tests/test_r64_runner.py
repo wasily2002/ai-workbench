@@ -107,9 +107,61 @@ def test_lock_excludes_second_runner_then_releases():
     assert not lora_runner.LOCK.exists()
 
 
-def test_finish_registers_adapter_and_marks_done():
+def test_remove_task_refuses_foreign_owner(monkeypatch):
+    """R64.1 的真实事故：跑一次单元测试就把线上计划任务删了。
+
+    现在 remove_task(owner=…) 必须先核对 task.json 里的归属，不是自己的就不动。
+    """
+    calls = []
+    monkeypatch.setattr(lora_runner.subprocess, "run",
+                        lambda *a, **k: calls.append(a) or type("R", (), {"returncode": 0})())
+    lora_runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
+    lora_runner.TASK_FILE.write_text('{"name": "wb-r64b"}', encoding="utf-8")
+    try:
+        assert lora_runner.remove_task(owner="wb-test-finish") is False
+        assert calls == [], "不该真去调 schtasks 删别人的调度"
+        assert lora_runner.TASK_FILE.exists(), "别人的归属记录也不能清"
+
+        assert lora_runner.remove_task(owner="wb-r64b") is True
+        assert calls and calls[0][0][:2] == ["schtasks", "/Delete"]
+    finally:
+        lora_runner.TASK_FILE.unlink(missing_ok=True)
+
+
+def test_gc_segs_keeps_only_latest(monkeypatch, tmp_path):
+    """每段 13 MB，60 段 780 MB：只留最近 2 段，且绝不删当前段。"""
+    monkeypatch.setattr(lora_runner, "ADAPTER_ROOT", tmp_path, raising=False)
+    import app.lora_train as lt
+    monkeypatch.setattr(lt, "ADAPTER_ROOT", tmp_path, raising=False)
+    name = "wb-gc"
+    for i in (1, 2, 3, 4):
+        d = tmp_path / f"{name}-seg{i:02d}"
+        d.mkdir()
+        (d / "adapter_model.safetensors").write_bytes(b"x" * 32)
+    keep = str(tmp_path / f"{name}-seg04")
+    assert lora_runner._gc_segs(name, keep=2, protect=keep) == 2
+    left = sorted(p.name for p in tmp_path.glob(f"{name}-seg*"))
+    assert left == [f"{name}-seg03", f"{name}-seg04"]
+
+
+def test_gc_never_deletes_current_seg(monkeypatch, tmp_path):
+    import app.lora_train as lt
+    monkeypatch.setattr(lt, "ADAPTER_ROOT", tmp_path, raising=False)
+    name = "wb-gc2"
+    for i in (1, 2, 3):
+        (tmp_path / f"{name}-seg{i:02d}").mkdir()
+    # keep=0 也不许把保护段删掉
+    lora_runner._gc_segs(name, keep=0, protect=str(tmp_path / f"{name}-seg03"))
+    assert (tmp_path / f"{name}-seg03").exists()
+
+
+def test_finish_registers_adapter_and_marks_done(monkeypatch):
     """训满后必须落到 lora_adapters（页面/推理靠 name 选它），并标 done。"""
     from app import lora_train
+    # 这条测试不许碰宿主机的计划任务（R64.1 就是在这里把线上调度删掉的）
+    monkeypatch.setattr(lora_runner, "task_installed", lambda: False)
+    monkeypatch.setattr(lora_runner, "remove_task", lambda **k: (_ for _ in ()).throw(
+        AssertionError("没装任务时不该去删任务")))
     name = "wb-test-finish"
     _wipe(name)
     try:

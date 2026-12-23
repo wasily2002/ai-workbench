@@ -232,7 +232,7 @@ def get_runner_task():
     """计划任务是否已注册（真正的外部调度，跟这个服务在不在没关系）。"""
     from app import lora_runner
     return {"task": lora_runner.TASK_NAME, "installed": lora_runner.task_installed(),
-            "raw": lora_runner.task_info()[:600]}
+            "owner": lora_runner.task_owner(), "raw": lora_runner.task_info()[:600]}
 
 
 @router.post("/runner/install")
@@ -250,7 +250,7 @@ def post_runner_install(b: RunBody):
 @router.post("/runner/uninstall")
 def post_runner_uninstall():
     from app import lora_runner
-    return {"ok": lora_runner.remove_task()}
+    return {"ok": lora_runner.remove_task(force=True)}
 
 
 @router.post("/runs/{name}/once")
