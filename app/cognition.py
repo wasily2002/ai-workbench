@@ -615,16 +615,50 @@ def _corpus() -> list[tuple[str, str, set]]:
     return secs
 
 
-def doc_lookup(query: str, k: int = 3) -> list[dict]:
+PERSONAS = ("product", "report", "paper")
+PERSONA_BONUS = 0.05          # 产品语料同分优先；不足以让弱命中压过强命中
+PERSONA_FALLBACK = 0.55       # 产品层最高分低于此值时才去研究档案里翻（R81 实测值）
+
+
+def persona_of(path: str) -> str:
+    """给语料段打 persona 标签（R81）。
+
+    为什么必须分：`docs/R7x_REPORT.md` 与论文里写着方法的阈值与数字，它们既是
+    「系统对自己的记录」，又会和产品问题抢召回的 top1。R79、R80 连续两轮被
+    「报告里写了评测题面」反噬，说明靠自律不够——分层是结构约束，不是风格约定。
+
+    - `paper`：论文（含 docx/pdf 无关，只看文件名带 paper）
+    - `report`：轮次报告 / 评测与过程记录
+    - `product`：其余（README、API 索引、legal、hud 页面等对外资料）
+    """
+    name = os.path.basename(path).lower()
+    if "paper" in name:
+        return "paper"
+    if "report" in name or name.startswith(("r7", "r8")) and "eval" in name:
+        return "report"
+    return "product"
+
+
+def _persona_split(secs: list[tuple[str, str, set]]) -> tuple[list, list]:
+    prod, arch = [], []
+    for s in secs:
+        (prod if persona_of(s[0]) == "product" else arch).append(s)
+    return prod, arch
+
+
+def doc_lookup(query: str, k: int = 3, personas: tuple[str, ...] | None = None) -> list[dict]:
     """二级：本地资料（docs/、hud/ 下的 md 与 html）。不联网也能"查"。
 
-    三段式：
+    四段式：
     1. **词形快路**：IDF 加权查询覆盖率 ≥ DOC_MIN(0.30) 直接收——零模型成本。
     2. **语义慢路（R78，默认关）**：覆盖率落在 [RERANK_MIN, DOC_MIN) 的边界候选，交给
        句向量精排；逐段现场编码，实测 14.7 s/次，已否决，只留离线开关。
     3. **离线语义索引（R80，默认关）**：段向量线下算一次落库，在线只编码查询一句 + 一次
        矩阵乘。分工是「语义出候选、词形验候选」——因为实测这一层 r@8 = 11/16 而 r@1 只有
        5/16：它擅长把答案捞进候选池，不擅长判断对错。域外拒答仍由词形那把尺负责。
+    4. **persona 分层（R81）**：先只在 `product` 语料里找；**产品语料一条都不中**才回退到
+       轮次报告与论文，并在结果里标 `persona=report|paper`——让「这是研究记录，不是产品
+       说明」对用户可见，而不是让报告悄悄冒充产品文档。
 
     为什么需要第二段：字面覆盖率解决不了同义改写（「手机窄屏上按钮怎么摆」对不上
     「移动端操作区用图标在上、文字在下」），也解决不了反向错误（文档里恰好引用过
@@ -643,26 +677,46 @@ def doc_lookup(query: str, k: int = 3) -> list[dict]:
     # 稀有词守卫：问句里最有信息量的那个二元组若一个都没命中，覆盖率再高也不算懂
     # （R79：「一共有多少位皇帝」靠「多少」这类通用二元组就能刷到 0.82）
     rare_need = RARE_RATIO * max(qidf.values())
-    best_by_file: dict[str, dict] = {}
-    border: list[dict] = []
-    for p, text, sb in secs:
-        hit = [b for b in qb if b in sb]
-        if not hit:
-            continue
-        num = sum(qidf[b] for b in hit)
-        cov = num / total
-        if max(qidf[b] for b in hit) < rare_need:
-            continue
-        cur = best_by_file.get(p)
-        if cov >= DOC_MIN:
-            if cur is None or cov > cur["score"]:
-                best_by_file[p] = {"path": p, "text": text, "score": cov, "via": "lexical"}
-        elif cov >= RERANK_MIN:
-            if cur is not None and cur.get("score", 0) >= DOC_MIN:
+
+    def _scan(subset) -> tuple[dict, list]:
+        best: dict[str, dict] = {}
+        border: list[dict] = []
+        for p, text, sb in subset:
+            hit = [b for b in qb if b in sb]
+            if not hit:
                 continue
-            border.append({"path": p, "text": text, "score": cov})
-    border.sort(key=lambda x: -x["score"])
-    border = border[:RERANK_TOPK]
+            cov = sum(qidf[b] for b in hit) / total
+            if max(qidf[b] for b in hit) < rare_need:
+                continue
+            # 产品语料同分时排前面：+0.05 只是打破平局，不足以让弱命中压过强命中
+            score = cov + (PERSONA_BONUS if persona_of(p) == "product" else 0.0)
+            cur = best.get(p)
+            if cov >= DOC_MIN:
+                if cur is None or score > cur["score"]:
+                    best[p] = {"path": p, "text": text, "score": score, "via": "lexical"}
+            elif cov >= RERANK_MIN:
+                if cur is not None and cur.get("score", 0) >= DOC_MIN:
+                    continue
+                border.append({"path": p, "text": text, "score": score})
+        border.sort(key=lambda x: -x["score"])
+        return best, border[:RERANK_TOPK]
+
+    if personas:
+        subset = [s for s in secs if persona_of(s[0]) in personas]
+        best_by_file, border = _scan(subset)
+    else:
+        prod, arch = _persona_split(secs)
+        best_by_file, border = _scan(prod)
+        # 产品语料优先，但**不独占**：产品文档解答不了「系统内部细节」这类问题时，
+        # 报告与论文仍然要给得出来，只是排在后面并标注 persona。
+        prod_top = max((h["score"] for h in best_by_file.values()), default=0.0)
+        if prod_top < PERSONA_FALLBACK:
+            arch_best, arch_border = _scan(arch)
+            for p, h in arch_best.items():
+                cur = best_by_file.get(p)
+                if cur is None or h["score"] > cur["score"]:
+                    best_by_file[p] = h
+            border = (border + arch_border)[:RERANK_TOPK]
 
     if border and _rerank_enabled():
         sims = _semantic(query, [b["text"] for b in border])
@@ -714,7 +768,7 @@ def doc_lookup(query: str, k: int = 3) -> list[dict]:
     hits = [{"title": _rel(p), "url": "file:///" + p.replace("\\", "/"),
              "snippet": h["text"][:280], "tier": "doc",
              "score": round(h["score"], 3), "via": h.get("via", "lexical"),
-             "source": "local-docs"}
+             "persona": persona_of(p), "source": "local-docs"}
             for p, h in best_by_file.items()]
     hits.sort(key=lambda h: -h["score"])
     return hits[:k]

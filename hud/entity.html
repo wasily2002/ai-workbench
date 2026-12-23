@@ -142,7 +142,21 @@
       <button id="obAsk">问存在</button>
       <button class="primary" id="obSee">试着观察</button>
     </div>
+    <div class="row">
+      <span class="note" style="margin:0">相机（米制）</span>
+      <input id="camX" value="0" size="5" placeholder="x">
+      <input id="camY" value="1.7" size="5" placeholder="y">
+      <input id="camZ" value="0" size="5" placeholder="z">
+      <span class="note" style="margin:0">朝向</span>
+      <input id="camYaw" value="0" size="5" placeholder="yaw°">
+      <span class="note" style="margin:0">FOV</span>
+      <input id="camFov" value="60" size="4" placeholder="fov">
+      <label class="note" style="margin:0"><input type="checkbox" id="camOn" checked> 启用几何门控</label>
+      <button id="obVerify" title="离线验证最近一份凭证">验证凭证</button>
+    </div>
     <div id="obVerdict" class="verdict note">还没查。</div>
+    <div id="obGeo" class="note" style="margin:0">几何：未判定</div>
+    <div id="obProof" class="note" style="margin:0">凭证：未验证</div>
     <pre id="obOut">—</pre>
 
     <h3>建链 / 撤链</h3>
@@ -271,27 +285,57 @@
     }
   };
 
+  let lastReceipt = null;
+
   $('obSee').onclick = async () => {
     const did = $('obDid').value.trim();
     if (!did) return;
     const as = $('obAs').value.trim();
+    const camOn = $('camOn').checked;
+    const camera = camOn ? {
+      pos: { x: Number($('camX').value) || 0, y: Number($('camY').value) || 0,
+             z: Number($('camZ').value) || 0 },
+      yaw: (Number($('camYaw').value) || 0) * Math.PI / 180,
+      fov_h: Number($('camFov').value) || 60,
+    } : null;
     try {
-      const d = await j('GET', `/api/entity/${encodeURIComponent(did)}/observe`
-        + (as ? `?as=${encodeURIComponent(as)}` : ''));
+      const d = await j('POST', `/api/entity/${encodeURIComponent(did)}/observe`,
+        { as_did: as, camera, ttl: 60 });
+      lastReceipt = d;
       $('obVerdict').className = 'verdict yes';
+      const left = d.expires_at ? Math.max(0, d.expires_at - Math.floor(Date.now() / 1000)) : 0;
       $('obVerdict').textContent = `观察成功（via ${d.via}，链号 ${d.link_seq}）。`
         + ` 能力：${(d.capabilities || []).join(' · ') || '未授权任何能力'}；`
-        + ` 描述带节点签名：${d.proof ? '有' : '无'}`;
+        + ` 描述带节点签名：${d.proof ? '有' : '无'}；凭证 ${left}s 后失效`;
+      $('obGeo').textContent = d.geo
+        ? `几何：${d.geo.visible ? '可见' : '不可见'}（${d.geo.reason}）· 距离 ${d.geo.distance ?? '—'} m`
+        : '几何：未启用（只做了授权判定）';
       $('obOut').textContent = JSON.stringify(d, null, 2);
     } catch (e) {
       $('obVerdict').className = 'verdict no';
+      $('obGeo').textContent = '几何：未通过';
       if (e.message.startsWith('not_observable')) {
         $('obVerdict').innerHTML = `被拒：<span class="mono">${e.message}</span> —— `
           + `它确实存在，但你和它之间没有发生过数据交换，所以你拿不到任何描述。`;
+      } else if (e.message.startsWith('not_in_view')) {
+        $('obVerdict').innerHTML = `被拒：<span class="mono">${e.message}</span> —— `
+          + `链是通的，但这一帧它不在你视野里（视锥/遮挡/距离）。挪一下相机再试。`;
       } else {
         $('obVerdict').textContent = '观察失败：' + e.message;
       }
       $('obOut').textContent = '—';
+    }
+  };
+
+  $('obVerify').onclick = async () => {
+    if (!lastReceipt) { $('obProof').textContent = '还没有可验证的凭证，先观察一次。'; return; }
+    try {
+      const r = await j('POST', '/api/entity/verify-receipt', { receipt: lastReceipt });
+      $('obProof').textContent = r.ok
+        ? `凭证有效：签名 ✓ 摘要 ✓ 剩余 ${r.expires_in}s（via ${r.via}）`
+        : `凭证无效：${r.reason}`;
+    } catch (e) {
+      $('obProof').textContent = '验证失败：' + e.message;
     }
   };
 

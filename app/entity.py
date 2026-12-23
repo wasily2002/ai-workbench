@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import time
 from typing import Any
 
 from app.db import get_conn
@@ -200,8 +201,16 @@ def links_of(conn, from_did: str) -> list[dict]:
 
 # ---------------- 观察 ----------------
 
-def observe(conn, did: str, observer_did: str, world_id: str | None = None) -> dict:
-    """观察一个意识体。没有链（且不是 public）→ not_observable。"""
+def observe(conn, did: str, observer_did: str, world_id: str | None = None,
+            camera: dict | None = None, occluders: list[dict] | None = None,
+            ttl: int = 60) -> dict:
+    """观察一个意识体。两道门必须同时开。
+
+    1. **数据准入**：没有链（且不是 public / owner）→ not_observable:*。
+    2. **几何可见**（R81，仅当调用方给了 `camera`）→ not_in_view:*：视锥外、被遮挡、
+       超出远平面、或目标自己没有 `pose`。给了相机就按真实米制判定，不给就退回 R65 行为
+       （纯授权判定），保证旧调用方不破。
+    """
     ent = get(conn, did)
     if not ent:
         _log_obs(conn, did, observer_did, None, False, "not_found")
@@ -209,27 +218,57 @@ def observe(conn, did: str, observer_did: str, world_id: str | None = None) -> d
         raise EntityError("not_found", 404)
 
     if ent["visibility"] == "public":
-        return _granted(conn, ent, observer_did, None, 0, "public")
-    if observer_did and observer_did == ent["owner_did"]:
-        return _granted(conn, ent, observer_did, None, 0, "owner")
+        out = _granted(conn, ent, observer_did, None, 0, "public", ttl=ttl)
+    elif observer_did and observer_did == ent["owner_did"]:
+        out = _granted(conn, ent, observer_did, None, 0, "owner", ttl=ttl)
+    else:
+        row = conn.execute(
+            "SELECT * FROM entity_links WHERE from_did=? AND to_did=? AND status='active'",
+            (did, observer_did or "")).fetchone()
+        if not row:
+            reason = "private" if ent["visibility"] == "private" else "not_linked"
+            _log_obs(conn, did, observer_did, None, False, reason)
+            conn.commit()
+            raise EntityError(f"not_observable:{reason}", 403)
+        out = _granted(conn, ent, observer_did, row["id"], int(row["ledger_seq"] or 0),
+                       "linked", scope=_json(row["scope"], []), ttl=ttl)
 
-    row = conn.execute(
-        "SELECT * FROM entity_links WHERE from_did=? AND to_did=? AND status='active'",
-        (did, observer_did or "")).fetchone()
-    if not row:
-        reason = "private" if ent["visibility"] == "private" else "not_linked"
-        _log_obs(conn, did, observer_did, None, False, reason)
-        conn.commit()
-        raise EntityError(f"not_observable:{reason}", 403)
+    if camera is not None:
+        from app import visibility
+        occ = occluders
+        if occ is None:
+            occ = _world_occluders(conn, ent["world_id"], exclude={did})
+        geo = visibility.check(camera, ent["state"], occ)
+        out["geo"] = geo
+        if not geo["visible"]:
+            _log_obs(conn, did, observer_did, None, False, f"not_in_view:{geo['reason']}")
+            conn.commit()
+            raise EntityError(f"not_in_view:{geo['reason']}", 403)
+    return out
 
-    scope = _json(row["scope"], [])
-    return _granted(conn, ent, observer_did, row["id"], int(row["ledger_seq"] or 0),
-                    "linked", scope=scope)
+
+def _world_occluders(conn, world_id: str, exclude: set[str] | None = None) -> list[dict]:
+    """同世界里有 `pose`/`size` 的实体，作为遮挡候选。缺 pose 的自然被 `box_from` 跳过。"""
+    ex = exclude or set()
+    rows = conn.execute(
+        "SELECT did, state_json FROM entities WHERE world_id=?", (world_id,)).fetchall()
+    out = []
+    for r in rows:
+        if r["did"] in ex:
+            continue
+        st = _json(r["state_json"], {})
+        if isinstance(st, dict) and st.get("pose"):
+            out.append(st)
+    return out
+
 
 
 def _granted(conn, ent: dict, observer_did: str, link_id, link_seq: int, via: str,
-             scope: list[str] | None = None) -> dict:
-    """发一份"描述"。带节点签名：证明这份描述是本节点在这条链之后给出的。"""
+             scope: list[str] | None = None, ttl: int = 60) -> dict:
+    """发一份"描述"。带节点签名与有效期：证明这份描述是本节点在这条链之后、这段时间内给出的。
+
+    `expires_at` 是 R81 加的：没有时效的凭证一旦被转发，就等于永久授权。
+    """
     state = dict(ent["state"] or {})
     caps = list(ent["capabilities"] or [])
     if scope:
@@ -237,23 +276,63 @@ def _granted(conn, ent: dict, observer_did: str, link_id, link_seq: int, via: st
         state = {k: v for k, v in state.items() if k in scope}
         caps = [c for c in caps if c in scope]
 
+    issued_at = int(time.time())
+    expires_at = issued_at + max(int(ttl or 60), 1)
     body = {"did": ent["did"], "kind": ent["kind"], "capabilities": caps, "state": state,
-            "link_id": link_id, "link_seq": link_seq, "via": via}
-    proof = None
-    try:
-        from app import node_identity
-        payload = json.dumps(body, ensure_ascii=False, sort_keys=True)
-        digest = hashlib.sha256(payload.encode()).hexdigest()
-        sig = node_identity.sign_event(ent["world_id"], link_seq, digest)
-        if sig:
-            proof = {"alg": "EC-P256-SHA256", "signer": node_identity.node_did(),
-                     "message": digest, "signature": sig}
-    except Exception:
-        proof = None
-
+            "link_id": link_id, "link_seq": link_seq, "via": via, "world_id": ent["world_id"],
+            "issued_at": issued_at, "expires_at": expires_at}
+    proof = _sign_body(body)
     _log_obs(conn, ent["did"], observer_did, link_id, True, via)
     conn.commit()
     return {**body, "proof": proof, "observable": True, "engine_url": ent.get("engine_url")}
+
+
+def _digest(body: dict) -> str:
+    payload = json.dumps(body, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _sign_body(body: dict) -> dict | None:
+    try:
+        from app import node_identity
+        digest = _digest(body)
+        sig = node_identity.sign_event(body.get("world_id", ""), int(body.get("link_seq") or 0),
+                                       digest)
+        if sig:
+            return {"alg": "EC-P256-SHA256", "signer": node_identity.node_did(),
+                    "message": digest, "signature": sig}
+    except Exception:
+        return None
+    return None
+
+
+def verify_receipt(body: dict) -> dict:
+    """离线验证一份观察凭证：摘要自洽 + 签名有效 + 未过期。
+
+    这是「见到就存在」的可计算形式——A 拿着 B 给的凭证，任何人（包括第三方）
+    都能在不解密、不重放的前提下确认：B 确实在这条链之后、这段时间内被 A 看过。
+    """
+    if not isinstance(body, dict) or not body.get("proof"):
+        return {"ok": False, "reason": "no_proof"}
+    proof = body["proof"]
+    core = {k: v for k, v in body.items() if k not in ("proof", "observable", "engine_url", "geo")}
+    if _digest(core) != proof.get("message"):
+        return {"ok": False, "reason": "digest_mismatch"}
+    now = int(time.time())
+    exp = int(core.get("expires_at") or 0)
+    if exp and now > exp:
+        return {"ok": False, "reason": "expired", "age_s": now - int(core.get("issued_at") or now)}
+    try:
+        from app import node_identity
+        ok = node_identity.verify_event(node_identity.public_jwk(), core.get("world_id", ""),
+                                        int(core.get("link_seq") or 0), proof["message"],
+                                        proof["signature"])
+    except Exception as e:                        # 签名库缺失/密钥不对：宁可判无效
+        return {"ok": False, "reason": f"verify_error:{type(e).__name__}"}
+    if not ok:
+        return {"ok": False, "reason": "bad_signature"}
+    return {"ok": True, "reason": "valid", "did": core.get("did"), "via": core.get("via"),
+            "expires_in": exp - now}
 
 
 def _log_obs(conn, did: str, observer_did: str, link_id, ok: bool, reason: str) -> None:

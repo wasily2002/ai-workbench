@@ -54,6 +54,18 @@ class StateBody(BaseModel):
     state: dict = Field(default_factory=dict)
 
 
+class ObserveBody(BaseModel):
+    """R81：带相机的观察。给了 camera 就按真实米制做视锥/遮挡判定。"""
+    as_did: str = ""
+    camera: dict | None = None
+    occluders: list[dict] | None = None
+    ttl: int = 60
+
+
+class ReceiptBody(BaseModel):
+    receipt: dict
+
+
 def _map(e: entity.EntityError) -> HTTPException:
     return HTTPException(e.status, e.code)
 
@@ -99,6 +111,31 @@ def get_observe(did: str, as_did: str = Query("", alias="as"),
             return entity.observe(conn, did, observer)
         except entity.EntityError as e:
             raise _map(e)
+
+
+@router.post("/{did}/observe")
+def post_observe(did: str, body: ObserveBody, user: int = Depends(current_user)):
+    """带几何门控的观察：数据准入 ✓ 且 视锥/遮挡 ✓ 才给描述。"""
+    with get_conn() as conn:
+        observer = body.as_did or _actor(conn, user)
+        try:
+            return entity.observe(conn, did, observer, camera=body.camera,
+                                  occluders=body.occluders, ttl=body.ttl)
+        except entity.EntityError as e:
+            raise _map(e)
+
+
+@router.post("/verify-receipt")
+def post_verify_receipt(body: ReceiptBody):
+    """离线验证一份观察凭证（不需要登录、不需要目标节点在线）。"""
+    return entity.verify_receipt(body.receipt)
+
+
+@router.get("/node-key")
+def get_node_key():
+    """本节点公钥（JWK）。第三方验签用；不含任何私钥信息。"""
+    from app import node_identity
+    return {"did": node_identity.node_did(), "jwk": node_identity.public_jwk()}
 
 
 @router.post("/{did}/link")
