@@ -1769,6 +1769,8 @@
       if (hudT > 0.1) { hudT = 0; updateSurfaceHud(); }
       // R71：座舱六联仪表按帧绘制（指针要 60 Hz 顺，不能跟着 10 Hz 的文本 HUD）
       if (air.on && surface.camMode === 1) drawSixPack();
+      // R96：草簇风摆。着色器里只做一次 sin，成本可忽略；没有这一步草是"贴纸"。
+      if (surface.grassShader) surface.grassShader.uniforms.uTime.value = t * 0.001;
       saveTimer += dt;
       if (saveTimer > 6 && dirty) { saveTimer = 0; saveState(); }
       requestAnimationFrame(frame);
@@ -2841,7 +2843,13 @@
   function terrainShade(x, z, base, kind, out) {
     const r = Math.hypot(x, z);
     const look = surface.look || SURFACE_KINDS[kind] || SURFACE_KINDS.earth;
-    const hN = clamp((base - surface.cityY) / (terrainRelief() * 1.5) + 0.34, 0, 1);
+    // R96：海拔色带原来直接用「相对 cityY 的高度 / relief」。
+    // 城区一段 300 m 的缓坡就能让 hN 从 0.34 推到 0.9，色带从草绿跳到灰黄，
+    // 画面里就是"路这边是草坪、那边是一片白色水泥地"，而两者其实是同一张
+    // 3 m 一格的草地贴图。30 km 内把 hN 压回低地色带，坡地不再变色。
+    const flatK = clamp(1 - r / 30000, 0, 1) * 0.85;
+    let hN = clamp((base - surface.cityY) / (terrainRelief() * 1.5) + 0.34, 0, 1);
+    if (flatK > 0) hN = lerp(hN, Math.min(hN, 0.40), flatK);
     const c = ramp(look.ground, hN);
     // 远近压暗必须用「绝对半径」而不是各自网格的 r1：
     // 三段地形（near / far / far 之外的远景层）在 24 km 接缝处，用 r1 会算出 0.86 vs 1.00 的
@@ -2856,8 +2864,12 @@
     let cg = c[1] / 255 * shade * (1 + warm * 0.03);
     let cb = c[2] / 255 * shade * (1 - warm * 0.12);
     // 雪线按星球起伏标尺走：约 0.62H 起积雪、+0.28H 全白
+    // R96：但 relief 很小的星球上 0.62H 只有几米，整座城（海拔 9 m）就被判成雪线以上，
+    // 于是"路这边是白色水泥地、那边是草坪" —— 其实是雪色覆盖。加绝对下限 40 m：
+    // 低于城市 40 m 的相对高差一律不积雪。
     const H = terrainRelief();
-    const snow = clamp((base - surface.cityY - H * 0.62) / (H * 0.28), 0, 1);
+    const snowStart = Math.max(H * 0.62, 40);
+    const snow = clamp((base - surface.cityY - snowStart) / (H * 0.28 + 1), 0, 1);
     if (snow > 0) {
       const sn = snow * snow;
       cr = lerp(cr, 0.92, sn); cg = lerp(cg, 0.94, sn); cb = lerp(cb, 0.96, sn);
@@ -2882,8 +2894,9 @@
     const idx = [];
     const look = SURFACE_KINDS[kind] || SURFACE_KINDS.earth;
     // R95：一格 64 m 太粗 —— 近景草地上 64 m 才有一次草纹，人眼只能读到"纯色塑料绿"。
-    // 改成 8 m 一格：1 m 内就能看到草叶/土块，mipmap 在几百米外自然收成平均草色。
-    const TILE = 8;
+    // R96：再收到 3 m 一格。Grass004 一张图代表约 2 m 真实草地，8 m 一格等于把草叶放大
+    // 四倍，贴到地上就是"苔藓地毯"；3 m 才接近真实草叶尺度（远处由 mip 收成平均草色）。
+    const TILE = 3;
     let k = 0;
     const tmp = [0, 0, 0];
     for (let i = 0; i <= radialSteps; i++) {
@@ -2935,10 +2948,17 @@
     const mat = useMap === false
       ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.02 })
       : PBRKit.surface(groundName, {
-          tileMeters: null, rough: 1, metal: 0.02, normalScale: kind === 'ice' ? 0.35 : 0.75,
+          tileMeters: null, rough: 1, metal: 0.0, normalScale: 0.22,
           color: groundTint, keepColor: true, extra: { vertexColors: true },
         });
     const mesh = new THREE.Mesh(geo, mat);
+    // R96：近景极坐标地形与远景直角网格在城区几乎共面（两者 y 只差几厘米），
+    // 深度测试里远景层会赢 —— 于是在城里看到的"大片无纹理水泥地"其实是
+    // 3200 m 一格、256² 程序噪声的远景层，而不是脚下这张 3 m 一格的草地贴图。
+    // 让近景层在深度上前移，城区地面才真的由真实草地材质决定。
+    mat.polygonOffset = true;
+    mat.polygonOffsetFactor = -2;
+    mat.polygonOffsetUnits = -4;
     mesh.frustumCulled = false;
     return mesh;
   }
@@ -2948,13 +2968,13 @@
   // 看上去就是「放射状明暗条纹」。直角网格的三角面大小一致，不存在极坐标奇点。
   // 它铺满整个可视范围（不从某个半径开始），画在中近景地形「下面」，
   // 靠 polygonOffset 后退 → 中近景边缘之外自然由它接着，没有一圈接缝。
-  function buildGridTerrain(kind, extent, cells, offsetFactor) {
+  function buildGridTerrain(kind, extent, cells, offsetFactor, holeR) {
     const n = cells + 1, step = extent * 2 / cells;
     const verts = n * n;
     const pos = new Float32Array(verts * 3);
     const col = new Float32Array(verts * 3);
     const uv = new Float32Array(verts * 2);
-    const idx = new Uint32Array(cells * cells * 6);
+    const idxAll = new Uint32Array(cells * cells * 6);
     const tmp = [0, 0, 0];
     // 贴图宽度固定成 3.2 km 一格：只用来给远景补低频色差，让它的色调接得上中近景
     const TILEW = 3200;
@@ -2964,22 +2984,41 @@
       for (let i = 0; i < n; i++, k++) {
         const x = -extent + i * step;
         const base = terrainBase(x, z);
-        pos[k * 3] = x; pos[k * 3 + 1] = base + terrainCurve(x, z); pos[k * 3 + 2] = z;
+        // R96：远景网格一格 15.6 km，它的斜平面在城区会高出近景地形几十厘米，
+        // 把脚下真实草地贴图整体挡住（"城里一片无纹理水泥地"就是这么来的）。
+        // 城内把远景层压下去 2.2 m，26 km 外归零，接缝处不会出现台阶。
+        const dip = 2.2 * clamp(1 - Math.hypot(x, z) / 26000, 0, 1);
+        pos[k * 3] = x; pos[k * 3 + 1] = base + terrainCurve(x, z) - dip; pos[k * 3 + 2] = z;
         uv[k * 2] = x / TILEW; uv[k * 2 + 1] = z / TILEW;
         terrainShade(x, z, base, kind, tmp);
         col[k * 3] = tmp[0]; col[k * 3 + 1] = tmp[1]; col[k * 3 + 2] = tmp[2];
       }
     }
     let t = 0;
+    // R96：挖掉近景地形已经覆盖的那一圈（holeR 由档位 draw 半径给）。
+    // 远景网格一格 15.6 km，它在大三角插值时能高出近景地面几十米 —— 城区
+    // 1–9 km 范围内一直在被远景层"盖被子"，画面上就是一大块没有贴图细节、
+    // 边界顺着远景三角走的深绿多边形。挖洞后这块完全交给近景地形。
+    const idxArr = [];
+    const hole2 = (holeR || 0) * (holeR || 0);
     for (let j = 0; j < cells; j++) {
       for (let i = 0; i < cells; i++) {
         const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
+        if (hole2) {
+          // 用**四角到原点的最小距离**判定，而不是格心：1000 km 层一格 15.6 km，
+          // 格心离原点 7.8 km 就已经在洞外了，可它那块三角正压在城区上。
+          const x0 = -extent + i * step, x1 = x0 + step;
+          const z0 = -extent + j * step, z1 = z0 + step;
+          const dmin = Math.min(x0 * x0 + z0 * z0, x1 * x1 + z0 * z0,
+                                x0 * x0 + z1 * z1, x1 * x1 + z1 * z1);
+          if (dmin < hole2) continue;
+        }
         // 直角网格里 x 是 +i、z 是 +j，cross(+x, +z) = -y，
         // 所以绕序必须反过来（a,c,b）法线才朝上，否则整块地形会被背面剔除掉
-        idx[t++] = a; idx[t++] = c; idx[t++] = b;
-        idx[t++] = b; idx[t++] = c; idx[t++] = d;
+        idxArr.push(a, c, b, b, c, d);
       }
     }
+    const idx = new Uint32Array(idxArr);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -3008,8 +3047,11 @@
     const g = new THREE.Group();
     const cells = tier.ang >= 160 ? 160 : (tier.ang >= 128 ? 144 : 128);
     const tBuild = performance.now();
-    g.add(buildGridTerrain(kind, 150000, cells, 2));
-    g.add(buildGridTerrain(kind, 1000000, cells, 4));
+    // 近景极坐标地形铺到 tier.draw（低档 9 km / 高档 24 km），远景层在它覆盖的
+    // 范围内挖洞 —— 见 buildGridTerrain 的 holeR 注释。
+    const holeR = (tier.draw || 9000) * 0.78;
+    g.add(buildGridTerrain(kind, 150000, cells, 2, holeR));
+    g.add(buildGridTerrain(kind, 1000000, cells, 4, holeR));
     g.userData.cells = cells;
     g.userData.buildMs = +(performance.now() - tBuild).toFixed(1);
     return g;
@@ -3557,6 +3599,170 @@
   if ($('cmpRefresh')) $('cmpRefresh').addEventListener('click', refreshCompute);
   if ($('cmpClose')) $('cmpClose').addEventListener('click', () => toggleComputePanel(false));
 
+  // R96：树冠几何。二十面体按位置做确定性噪声扰动 + 顶点色（下暗上亮），
+  // 再配 flatShading —— 低面数也能读成"一蓬叶子"，而不是一个光滑球。
+  // 不用贴图：树冠在几十米外只占十几像素，贴图只会变成噪点。
+  function foliageGeometry(r = 2.2, detail = 1) {
+    const g = new THREE.IcosahedronGeometry(r, detail);
+    const p = g.attributes.position;
+    const col = new Float32Array(p.count * 3);
+    const v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i);
+      const n = 0.74 + 0.36 * Math.abs(Math.sin(v.x * 1.63 + v.y * 2.31 + v.z * 1.07));
+      v.multiplyScalar(n);
+      p.setXYZ(i, v.x, v.y * 0.94, v.z);
+      // 顶点色：整体偏深绿，越靠上越亮（阳光从上面来），底部压到几乎黑绿
+      const up = 0.5 + 0.5 * Math.sin((v.y / r) * 1.2);
+      const l = 0.20 + 0.30 * up + 0.10 * (n - 0.74);
+      col[i * 3] = l * 0.52; col[i * 3 + 1] = l; col[i * 3 + 2] = l * 0.42;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    return g;
+  }
+
+  // R96：草叶贴图。程序画若干根带弯曲的草叶（二次曲线填充 + 顶部收尖），
+  // 64–128 px 足够 —— 真实感来自"有叶形和透明边"，不来自分辨率。
+  function grassBladeTexture(res = 128) {
+    const c = document.createElement('canvas');
+    c.width = c.height = res;
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, res, res);
+    const blades = 10;
+    for (let i = 0; i < blades; i++) {
+      const x0 = res * (0.06 + 0.88 * (i / (blades - 1))) + (Math.random() - 0.5) * 5;
+      const h = res * (0.42 + Math.random() * 0.55);
+      const bend = (Math.random() - 0.5) * 0.9;
+      const w = 2.2 + Math.random() * 2.4;
+      const l = 142 + Math.random() * 66;
+      g.beginPath();
+      g.moveTo(x0 - w, res);
+      g.quadraticCurveTo(x0 - w * 0.35 + bend * res * 0.16, res - h * 0.55,
+                         x0 + bend * res * 0.20, res - h);
+      g.quadraticCurveTo(x0 + w * 0.55 + bend * res * 0.10, res - h * 0.5, x0 + w, res);
+      g.closePath();
+      // 上一版 l=84–136 + 材质 color 0xa9c98d 两次相乘，落到 ~0.2 亮度 → 黑绿。
+      // 现在贴图本身接近草的漫反射反照率（~0.55 绿），材质 color 纯白，不再二次压暗。
+      g.fillStyle = `rgba(${Math.round(l * 0.70)},${Math.round(l)},${Math.round(l * 0.50)},1)`;
+      g.fill();
+    }
+    // R96：透明像素的 RGB 也要填成草绿。canvas 透明区默认 RGB=0，
+    // 纹理线性过滤到草叶边缘时会把 RGB 拉向纯黑 —— 这片黑边在远处就是
+    // "草地上撒了一把黑色碎纸屑"（截图里那堆黑点）。alpha 保持 0，
+    // alphaTest 依旧把透明区丢掉，只是不再往黑色混。
+    {
+      const img = g.getImageData(0, 0, res, res);
+      const d = img.data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 8) { d[i] = 104; d[i + 1] = 156; d[i + 2] = 74; }
+      }
+      g.putImageData(img, 0, 0);
+    }
+    const t = new THREE.CanvasTexture(c);
+    if (PBRKit && PBRKit.markSRGB) PBRKit.markSRGB(t);
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    return t;
+  }
+
+  // R96：一簇草 = 两个交叉的竖直面片（8 顶点 / 4 三角 + 索引），
+  // 法线朝外斜上，避免正午时整簇全黑。
+  function grassTuftGeometry(w = 0.95, h = 0.8) {
+    const g = new THREE.BufferGeometry();
+    const hw = w / 2;
+    const pos = new Float32Array([
+      -hw, 0, 0, hw, 0, 0, hw, h, 0, -hw, h, 0,
+      0, 0, -hw, 0, 0, hw, 0, h, hw, 0, h, -hw,
+    ]);
+    const uv = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1]);
+    // R96：法线一律朝上，和脚下草地同光照。
+    // 而且**每个面片正反各建一遍**（索引里正写一次、反写一次，共用顶点）：
+    // DoubleSide 材质在片元着色器里会对背面执行 normal = -normal，
+    // 背面就变成朝下、只能吃半球光的地面色 → 远看一片黑点。
+    // 复制一圈反向三角形让两面都是 gl_FrontFacing，法线始终朝上。
+    const nrm = new Float32Array(24);
+    for (let i = 0; i < 8; i++) nrm[i * 3 + 1] = 1;
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    g.setIndex([0, 1, 2, 0, 2, 3, 3, 2, 1, 3, 1, 0,
+                4, 5, 6, 4, 6, 7, 7, 6, 5, 7, 5, 4]);
+    return g;
+  }
+
+  // R96：草场。一片固定容量、随玩家按 4.4 m 网格重铺的草簇场。
+  // 位置由「格子坐标 hash」决定（不是每次随机），所以车往前走时草不会跳变，
+  // 只是边缘一批旧簇被新簇替换 —— 这是现代游戏草地流式加载的最小版本。
+  const GRASS_STEP = 3.6, GRASS_R = 120;
+  const gfr = (v) => v - Math.floor(v);
+
+  function makeGrassField(group, cap) {
+    const mat = new THREE.MeshStandardMaterial({
+      map: grassBladeTexture(), alphaTest: 0.36, side: THREE.FrontSide,
+      roughness: 0.93, metalness: 0.0, color: 0xffffff,
+    });
+    mat.customProgramCacheKey = () => 'r96-grass-sway';
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = { value: 0 };
+      sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         #ifdef USE_INSTANCING
+         float ph = instanceMatrix[3].x * 0.31 + instanceMatrix[3].z * 0.47;
+         #else
+         float ph = 0.0;
+         #endif
+         float sway = sin(uTime * 1.7 + ph) * 0.16 * uv.y;
+         transformed.x += sway * 0.85;
+         transformed.z += sway * 0.45;`);
+      surface.grassShader = sh;
+    };
+    const mesh = new THREE.InstancedMesh(grassTuftGeometry(1.35, 0.62), mat, cap);
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    group.add(mesh);
+    return mesh;
+  }
+
+  function refillGrass(cx, cz) {
+    const mesh = surface.grass;
+    if (!mesh) return 0;
+    const cap = mesh.instanceMatrix.count;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0),
+          v = new THREE.Vector3(), s = new THREE.Vector3();
+    const road = CITY_ROAD_STEP;
+    const gx0 = Math.floor((cx - GRASS_R) / GRASS_STEP), gx1 = Math.ceil((cx + GRASS_R) / GRASS_STEP);
+    const gz0 = Math.floor((cz - GRASS_R) / GRASS_STEP), gz1 = Math.ceil((cz + GRASS_R) / GRASS_STEP);
+    let i = 0;
+    for (let gx = gx0; gx <= gx1 && i < cap; gx++) {
+      for (let gz = gz0; gz <= gz1 && i < cap; gz++) {
+        const h1 = gfr(Math.sin(gx * 12.9898 + gz * 78.233) * 43758.5453);
+        if (h1 > 0.80) continue;                       // 20% 空地，避免地毯式的均匀
+        const h2 = gfr(Math.sin(gx * 39.3468 + gz * 11.135) * 24634.6345);
+        const h3 = gfr(Math.sin(gx * 79.1 + gz * 44.7) * 12345.6789);
+        const h4 = gfr(Math.sin(gx * 17.3 + gz * 91.7) * 5432.1098);
+        const x = gx * GRASS_STEP + (h2 - 0.5) * GRASS_STEP * 0.92;
+        const z = gz * GRASS_STEP + (h3 - 0.5) * GRASS_STEP * 0.92;
+        const dx = x - cx, dz = z - cz;
+        if (dx * dx + dz * dz > GRASS_R * GRASS_R) continue;
+        // 让开路面：道路中心在 120 m 格线上（不是格子中点）——写成 |v-60| 会差半格，
+        // 上一版就把草撒在沥青上了。
+        const offX = ((x % road) + road) % road, offZ = ((z % road) + road) % road;
+        if (Math.min(Math.min(offX, road - offX), Math.min(offZ, road - offZ)) < 13) continue;
+        const sc = 0.72 + h4 * 0.75;
+        v.set(x, groundY(x, z) - 0.06, z);
+        q.setFromAxisAngle(up, h1 * TAU);
+        s.set(sc * (0.85 + h2 * 0.5), sc, sc * (0.85 + h3 * 0.4));
+        m.compose(v, q, s);
+        mesh.setMatrixAt(i++, m);
+      }
+    }
+    mesh.count = i;
+    mesh.instanceMatrix.needsUpdate = true;
+    surface.grassCX = cx; surface.grassCZ = cz;
+    return i;
+  }
+
   function buildCity(tier, kind, look, group) {
     const buildings = [];
     if (!look.city) return buildings;
@@ -3724,11 +3930,22 @@
     }
 
     // 树（只种在街区内部，避开道路与楼体）
+    // R96：圆锥树 → 树干 + 两层蓬松树冠。"树是一个绿色圆锥"是现代游戏画质里最刺眼的
+    // 玩具特征之一，而换成锥台树干 + 噪声扰动的二十面体树冠后，仍然只是两个 InstancedMesh，
+    // 低档开销可以忽略；树冠用 flatShading + 顶点色，远看有体积、近看有棱面。
     if (tier.trees > 0) {
-      const treeGeo = new THREE.ConeGeometry(2.2, 7, 6);
-      const treeMat = new THREE.MeshStandardMaterial({ color: 0x33502c, roughness: 0.95 });
-      const trees = new THREE.InstancedMesh(treeGeo, treeMat, tier.trees);
-      trees.frustumCulled = false;
+      const trunkGeo = new THREE.CylinderGeometry(0.13, 0.30, 4.8, 6, 1);
+      trunkGeo.translate(0, 2.4, 0);
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3b2b, roughness: 0.96, metalness: 0.0 });
+      const crowns = [];
+      const crownGeoA = foliageGeometry(2.35, 1);
+      const crownGeoB = foliageGeometry(1.5, 1);
+      const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.0,
+                                                        vertexColors: true, flatShading: true });
+      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, tier.trees);
+      const crownA = new THREE.InstancedMesh(crownGeoA, crownMat, tier.trees);
+      const crownB = new THREE.InstancedMesh(crownGeoB, crownMat, tier.trees);
+      trunks.frustumCulled = crownA.frustumCulled = crownB.frustumCulled = false;
       let ti = 0, guard = 0;
       while (ti < tier.trees && guard < tier.trees * 12) {
         guard++;
@@ -3751,12 +3968,32 @@
         }
         if (hit) continue;
         const s = 0.8 + srnd() * 0.75;
-        m.compose(new THREE.Vector3(x, terrainBase(x, z) + 3.5 * s, z), q.identity(), new THREE.Vector3(s, s, s));
-        trees.setMatrixAt(ti++, m);
+        const gy = groundY(x, z);
+        const yaw = srnd() * TAU;
+        m.compose(new THREE.Vector3(x, gy - 0.2, z), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw),
+                  new THREE.Vector3(s, s, s));
+        trunks.setMatrixAt(ti, m);
+        m.compose(new THREE.Vector3(x, gy + 4.3 * s, z), q, new THREE.Vector3(s * 1.05, s * 1.55, s * 1.05));
+        crownA.setMatrixAt(ti, m);
+        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 1.1 * s, gy + 6.6 * s, z + (srnd() - 0.5) * 1.1 * s),
+                  q, new THREE.Vector3(s * 0.95, s * 1.05, s * 0.95));
+        crownB.setMatrixAt(ti, m);
+        ti++;
       }
-      trees.count = ti;
-      trees.instanceMatrix.needsUpdate = true;
-      group.add(trees);
+      trunks.count = crownA.count = crownB.count = ti;
+      trunks.instanceMatrix.needsUpdate = crownA.instanceMatrix.needsUpdate = crownB.instanceMatrix.needsUpdate = true;
+      group.add(trunks); group.add(crownA); group.add(crownB);
+      surface.treeCount = ti;
+      q.identity();   // 树用了 q 做朝向，后面草簇与停车继续复用它，必须先复位
+    }
+    // 草簇：现代游戏近景地面靠"玩家周围一圈带 alpha 的草簇 + 风摆"，
+    // 只靠地表贴图在掠射角下 mip 一平均就只剩一片均匀绿（上一轮实测的"塑料绿"）。
+    // 关键不在簇数而在**铺在谁周围**：全局撒 1200 簇密度只有每 900 m² 一簇，脚下是空的；
+    // 所以这里只建 Mesh，实际铺装交给 refillGrass(玩家坐标)，随移动按格子重铺。
+    if (tier.trees > 0) {
+      surface.grassCap = Math.min(5000, 900 + Math.round((tier.trees || 0) * 45));
+      surface.grass = makeGrassField(group, surface.grassCap);
+      surface.grassCX = NaN; surface.grassCZ = NaN;
     }
     // 停放车辆（给街道一点“活着”的城市感）
     const carN = Math.round(nB * 0.22);
@@ -5744,12 +5981,16 @@
 
     // R95：1.65 是"室内三点光"的量级，正午户外平行光在 three 里要 2.3–2.6 才像太阳；
     // 环境光同步抬一点，否则楼体暗面直接掉成纯黑（街道档验证过）。
-    const sunI = surface.theme ? clamp(Number(surface.theme.sunI) || 2.35, 0.4, 3.2) : 2.35;
-    const hemi = new THREE.HemisphereLight(0xa9c6e8, 0x3a3324, 0.95 * clamp(sunI / 2.35, 0.35, 1.35));
+    const sunI = surface.theme ? clamp(Number(surface.theme.sunI) || 2.05, 0.4, 3.2) : 2.05;
+    const hemi = new THREE.HemisphereLight(0xa9c6e8, 0x3a3324, 0.78 * clamp(sunI / 2.05, 0.35, 1.35));
     scene2.add(hemi);
     scene2.hemi = hemi;
     const sun = new THREE.DirectionalLight(look.sun, sunI);
-    sun.position.set(-0.42, 0.34, -0.84).normalize().multiplyScalar(4000);
+    // R96：太阳仰角从 21°（0.34）抬到 43°。原来太阳压得很低又正好在行驶方向前方，
+    // 逆光掠射下整个前方草地在 GGX 高光里被抬到纯白（截图里"路左边一大片白色水泥地"，
+    // 放大看是过曝的草地）。真实正午/上午的太阳不会这样，抬高仰角后草地回到草绿，
+    // 阴影也变短、更像航拍片里的城市。
+    sun.position.set(-0.38, 0.72, -0.58).normalize().multiplyScalar(4000);
     scene2.add(sun);
     scene2.add(sun.target);
     surface.sunLight = sun;
@@ -6685,6 +6926,17 @@
 
   function stepSurface(dt) {
     const tier = surface.tier;
+    // R96：草场流式重铺。位移超过 25 m 才重铺（一次约 1400 簇，成本 ~2 ms）。
+    // 70 m 以上直接关掉：飞行档 220 m 看下去，120 m 半径的草簇会糊成一整块
+    // 饱和绿补丁（截图里城市中间那块绿多边形就是它），而那个高度根本分辨不出草。
+    if (surface.grass) {
+      const hiAlt = surface.alt > 70;
+      surface.grass.visible = !hiAlt;
+      if (!hiAlt &&
+          !(Math.abs(surface.px - surface.grassCX) < 25 && Math.abs(surface.pz - surface.grassCZ) < 25)) {
+        try { refillGrass(surface.px, surface.pz); } catch (_) {}
+      }
+    }
     if (surface.mode === 'descent') {
       surface.t += dt;
       const DUR = surface.descendSec || 8.5;
