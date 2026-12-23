@@ -2736,20 +2736,24 @@
     }
     return rwyPadY;
   }
-  // 对外统一入口：地形高度 = 原始地貌 → 机场平整带混合
-  function terrainBase(x, z) {
-    const raw = terrainBaseRaw(x, z);
+  // R75：高度只留一个真值来源。
+  // R73/R74 两轮的坑（道面被平台盖住、轮子陷进道面、场坪标高错位）根子都是
+  // "groundY = terrainBase + curve 与 rwyPadElevation 两套口径各算各的"。
+  // 现在：surfaceHeight() 是唯一入口，terrainBase() 只是"去掉星球曲率的那一层"，
+  // 所以任何地方写 terrainBase(x,z) + terrainCurve(x,z) 都恒等于 surfaceHeight(x,z)，
+  // 物理、渲染、放置（人/车/花/鸟/建筑）不可能再算出三个不同的地面。
+  function surfaceHeight(x, z) {
+    const raw = terrainBaseRaw(x, z) + terrainCurve(x, z);
     const w = runwayPadW(x, z);
-    return w ? lerp(raw, rwyPadElevation(), w) : raw;
+    if (w <= 0) return raw;
+    if (w >= 1) return rwyPadElevation();          // 场坪是平的，不叠曲率
+    return lerp(raw, rwyPadElevation(), w);        // 边缘连续过渡
+  }
+  function terrainBase(x, z) {
+    return surfaceHeight(x, z) - terrainCurve(x, z);
   }
   function groundY(x, z) {
-    // R73 修：跑道场坪是**平的**，不能再叠星球曲率。
-    // 之前 groundY = terrainBase + curve，而平台网格用的是 rwyPadElevation() 绝对值，
-    // 两者在本场差了 0.6 m —— 飞机轮子等于陷在道面里半米（R73 最后一处几何不一致）。
-    const w = runwayPadW(x, z);
-    const g = terrainBase(x, z) + terrainCurve(x, z);
-    if (w >= 1) return rwyPadElevation();
-    return w > 0 ? lerp(g, rwyPadElevation(), w) : g;
+    return surfaceHeight(x, z);                    // 保留旧名，语义即 surfaceHeight
   }
 
   // 地形顶点着色（极坐标网格和直角网格共用一份，避免两套颜色写歪）

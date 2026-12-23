@@ -49,9 +49,13 @@ def test_airfield_uses_one_elevation_datum():
 
 def test_ground_y_is_flat_inside_the_apron():
     s = _hud()
-    g = _fn(s, "groundY(x, z)", 700)
-    assert "if (w >= 1) return rwyPadElevation();" in g, "场坪是平的，不能再叠星球曲率"
-    assert "lerp(g, rwyPadElevation(), w)" in g, "边缘要连续过渡，不能断层"
+    # R75：groundY 只是 surfaceHeight 的别名，场坪内直接返回场坪标高（不叠星球曲率）
+    assert "function surfaceHeight(x, z)" in s
+    sh = _fn(s, "surfaceHeight(x, z)", 700)
+    assert "if (w >= 1) return rwyPadElevation();" in sh, "场坪是平的，不能再叠星球曲率"
+    assert "lerp(raw, rwyPadElevation(), w)" in sh, "边缘要连续过渡，不能断层"
+    g = _fn(s, "groundY(x, z)", 300)
+    assert "return surfaceHeight(x, z);" in g, "groundY 必须是别名，不许再自己算一套"
 
 
 def test_terrain_has_a_hole_under_the_airfield():

@@ -60,8 +60,10 @@ def test_runway_platform_is_graded_into_terrain():
     # 因为取平均值时围界外的高顶点会被粗三角面架到跑道上空，把跑道整条盖掉。
     assert "terrainBaseRaw(x, z) + terrainCurve(x, z)" in pad, "标高必须取未平整的原始地形"
     assert "hi + 2.4" in pad, "场坪高出原始地形最高点 2.4 m，几何上不可能被地形盖住"
-    assert "return w ? lerp(raw, rwyPadElevation(), w) : raw;" in s, \
-        "地形基准里混入机场平整带（真实机场是削山填方的平台）"
+    # R75：高度收敛到 surfaceHeight() 一个入口；terrainBase 只是"去掉曲率的那一层"
+    assert "function surfaceHeight(x, z)" in s, "地面高度必须只有一个真值来源"
+    assert "if (w >= 1) return rwyPadElevation();" in s, "硬平台内就是场坪标高，不叠曲率"
+    assert "return lerp(raw, rwyPadElevation(), w);" in s, "边缘连续过渡"
     p = _fn(s, "runwayPadW(x, z)", 700)
     assert "PAD_HARD_W" in p and "PAD_HARD_L" in p and "PAD_FADE" in p, \
         "硬平台范围要比一个极坐标三角面宽，否则又会架桥"
