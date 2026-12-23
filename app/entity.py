@@ -292,25 +292,34 @@ def _digest(body: dict) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
-def _sign_body(body: dict) -> dict | None:
+def _sign_body(body: dict, with_jwk: bool = True) -> dict | None:
+    """签一份凭证。R82 起把签名者公钥一并放进 `proof.jwk`：
+    远程节点没有本机的密钥环，只能靠随凭证携带的公钥先验完整性（身份绑定靠 trust 固定表）。"""
     try:
         from app import node_identity
         digest = _digest(body)
         sig = node_identity.sign_event(body.get("world_id", ""), int(body.get("link_seq") or 0),
                                        digest)
         if sig:
-            return {"alg": "EC-P256-SHA256", "signer": node_identity.node_did(),
-                    "message": digest, "signature": sig}
+            out = {"alg": "EC-P256-SHA256", "signer": node_identity.node_did(),
+                   "message": digest, "signature": sig}
+            if with_jwk:
+                out["jwk"] = node_identity.public_jwk()
+            return out
     except Exception:
         return None
     return None
 
 
-def verify_receipt(body: dict) -> dict:
+def verify_receipt(body: dict, jwk: dict | None = None, trust: dict | None = None) -> dict:
     """离线验证一份观察凭证：摘要自洽 + 签名有效 + 未过期。
 
     这是「见到就存在」的可计算形式——A 拿着 B 给的凭证，任何人（包括第三方）
     都能在不解密、不重放的前提下确认：B 确实在这条链之后、这段时间内被 A 看过。
+
+    密钥来源分三档，结果里用 `key_source` 如实标注：
+      explicit（调用方给了固定公钥/trust 表）> self_declared（凭证自带）> local（本节点密钥）。
+    `self_declared` 只证明「持有这把钥匙的人签了它」，不证明「这是谁」——身份绑定要靠 trust。
     """
     if not isinstance(body, dict) or not body.get("proof"):
         return {"ok": False, "reason": "no_proof"}
@@ -322,9 +331,21 @@ def verify_receipt(body: dict) -> dict:
     exp = int(core.get("expires_at") or 0)
     if exp and now > exp:
         return {"ok": False, "reason": "expired", "age_s": now - int(core.get("issued_at") or now)}
+
+    signer = proof.get("signer") or ""
+    key, source = None, "local"
+    if trust and signer in trust:
+        key, source = trust[signer], "explicit"
+    elif jwk:
+        key, source = jwk, "explicit"
+    elif isinstance(proof.get("jwk"), dict):
+        key, source = proof["jwk"], "self_declared"
+    if trust and signer and signer not in trust:
+        return {"ok": False, "reason": "untrusted_signer", "signer": signer}
     try:
         from app import node_identity
-        ok = node_identity.verify_event(node_identity.public_jwk(), core.get("world_id", ""),
+        key = key or node_identity.public_jwk()
+        ok = node_identity.verify_event(key, core.get("world_id", ""),
                                         int(core.get("link_seq") or 0), proof["message"],
                                         proof["signature"])
     except Exception as e:                        # 签名库缺失/密钥不对：宁可判无效
@@ -332,7 +353,122 @@ def verify_receipt(body: dict) -> dict:
     if not ok:
         return {"ok": False, "reason": "bad_signature"}
     return {"ok": True, "reason": "valid", "did": core.get("did"), "via": core.get("via"),
-            "expires_in": exp - now}
+            "expires_in": exp - now, "key_source": source, "signer": signer}
+
+
+CHAIN_MAX_HOPS = 4
+CHAIN_TTL = 60           # 中继那一跳的默认有效期；且不得超过上游凭证的 expires_at
+
+
+def witness(receipt: dict, ttl: int | None = None) -> dict:
+    """本节点收到一份别人的观察凭证，作为中继再签一层（A→B→C 的中间那一步）。
+
+    为什么需要：星球之间是链式关系的，A 的凭证要能穿过 B 交到 C 手上，而 C 不该
+    相信 B 的口头转述——只能相信「B 对 A 那份原文的哈希签了字」。所以每一跳签的是
+    **上一跳整份信封的摘要**，不是其中的业务字段；改一个字，下一跳的摘要就对不上。
+    用上一跳自己的 `expires_at` 兜底，中继不能让凭证续命。
+    """
+    if not isinstance(receipt, dict) or not receipt.get("proof"):
+        raise EntityError("no_proof", 400)
+    from app import node_identity
+    now = int(time.time())
+    origin = receipt
+    while isinstance(origin.get("parent"), dict):     # 中继要签的是"这份凭证所属的那条链"
+        origin = origin["parent"]                     # 的 world/seq，否则续一跳就验不过
+    world_id = origin.get("world_id", "")
+    link_seq = int(origin.get("link_seq") or 0)
+    parent_digest = _digest(receipt)
+    parent_exp = int(receipt.get("expires_at") or 0)
+    ttl = int(ttl if ttl is not None else CHAIN_TTL)
+    expires_at = now + max(ttl, 1)
+    if parent_exp:
+        expires_at = min(expires_at, parent_exp)      # 不续命
+    body = {"by": node_identity.node_did(), "jwk": node_identity.public_jwk(),
+            "issued_at": now, "expires_at": expires_at}
+    sig = node_identity.sign_event(world_id, link_seq, parent_digest)
+    if not sig:
+        raise EntityError("sign_unavailable", 503)
+    hop = {"parent": receipt, "by": body["by"], "jwk": body["jwk"],
+           "issued_at": now, "expires_at": expires_at,
+           "proof": {"alg": "EC-P256-SHA256", "message": parent_digest, "signature": sig}}
+    return hop
+
+
+def verify_chain(chain, now: int | None = None, trust: dict | None = None) -> dict:
+    """验证一条 A→B→C 的凭证链，每跳用自己的公钥离线验签。
+
+    `chain` 形如 `[receipt, hop1, hop2, ...]`，也可以是嵌套的最后一跳（会自动向内展开）。
+    返回 `{ok, reason, hops, path, did, via, expires_in, distinct_signers}`。
+    单机上 path 只会有本节点一个 DID——那是事实，不做成"看起来像多节点"的样子。
+    """
+    now = int(now if now is not None else time.time())
+    # 允许只传最外层一跳：沿 parent 向内展开
+    if isinstance(chain, dict):
+        flat = []
+        cur = chain
+        while isinstance(cur, dict):
+            if cur.get("parent") is not None:
+                flat.append(cur)
+                cur = cur["parent"]
+            else:
+                flat.append(cur)
+                break
+        chain = list(reversed(flat))
+    if not isinstance(chain, list) or not chain:
+        return {"ok": False, "reason": "empty_chain"}
+    if len(chain) > CHAIN_MAX_HOPS:
+        return {"ok": False, "reason": "too_long", "hops": len(chain)}
+
+    origin_result = verify_receipt(chain[0], trust=trust)
+    if not origin_result.get("ok"):
+        return {"ok": False, "reason": f"origin:{origin_result.get('reason')}",
+                "hops": len(chain)}
+    core = {k: v for k, v in chain[0].items()
+            if k not in ("proof", "observable", "engine_url", "geo")}
+    world_id, link_seq = core.get("world_id", ""), int(core.get("link_seq") or 0)
+
+    from app import node_identity
+    path = [chain[0]["proof"].get("signer")]
+    prev_issued = int(core.get("issued_at") or 0)
+    for i, hop in enumerate(chain[1:], start=1):
+        parent = hop.get("parent")
+        if not isinstance(parent, dict):
+            return {"ok": False, "reason": f"hop{i}:no_parent", "hops": len(chain)}
+        if _digest(hop["parent"]) != (hop.get("proof") or {}).get("message"):
+            return {"ok": False, "reason": f"hop{i}:digest_mismatch", "hops": len(chain)}
+        if hop.get("parent") != chain[i - 1]:
+            # parent 必须正好是数组里的上一份信封，防止用别的凭证顶替
+            return {"ok": False, "reason": f"hop{i}:digest_discontinuous", "hops": len(chain)}
+        jwk = hop.get("jwk")
+        if not isinstance(jwk, dict):
+            return {"ok": False, "reason": f"hop{i}:no_jwk", "hops": len(chain)}
+        if trust:
+            pinned = trust.get(hop.get("by"))
+            if not isinstance(pinned, dict):
+                return {"ok": False, "reason": f"hop{i}:untrusted_signer", "hops": len(chain)}
+            jwk = pinned                       # 固定表优先，凭证自带的公钥不被采信
+        try:
+            ok = node_identity.verify_event(jwk, world_id, link_seq,
+                                            hop["proof"]["message"], hop["proof"]["signature"])
+        except Exception as e:
+            return {"ok": False, "reason": f"hop{i}:verify_error:{type(e).__name__}",
+                    "hops": len(chain)}
+        if not ok:
+            return {"ok": False, "reason": f"hop{i}:bad_signature", "hops": len(chain)}
+        issued = int(hop.get("issued_at") or 0)
+        exp = int(hop.get("expires_at") or 0)
+        if exp and now > exp:
+            return {"ok": False, "reason": f"hop{i}:expired", "hops": len(chain)}
+        if issued and prev_issued and issued < prev_issued:
+            return {"ok": False, "reason": f"hop{i}:time_travel", "hops": len(chain)}
+        prev_issued = issued
+        path.append(hop.get("by"))
+        prev_digest = (hop.get("proof") or {}).get("message")
+
+    return {"ok": True, "reason": "valid", "hops": len(chain), "path": path,
+            "distinct_signers": len({p for p in path if p}),
+            "did": core.get("did"), "via": core.get("via"),
+            "expires_in": int(core.get("expires_at") or 0) - now}
 
 
 def _log_obs(conn, did: str, observer_did: str, link_id, ok: bool, reason: str) -> None:

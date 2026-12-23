@@ -1,0 +1,336 @@
+[
+ {
+  "name": "front_10m",
+  "camera": {
+   "pos": {
+    "x": 0,
+    "y": 1.7,
+    "z": 0
+   },
+   "yaw": 0.0,
+   "fov_h": 60.0
+  },
+  "target": {
+   "pose": {
+    "x": 0,
+    "y": 0,
+    "z": -10
+   },
+   "size": {
+    "w": 1,
+    "h": 2,
+    "d": 1
+   }
+  },
+  "occluders": [],
+  "expect": {
+   "visible": true,
+   "reason": "in_view",
+   "distance": 10.02
+  }
+ },
+ {
+  "name": "behind_10m",
+  "camera": {
+   "pos": {
+    "x": 0,
+    "y": 1.7,
+    "z": 0
+   },
+   "yaw": 0.0,
+   "fov_h": 60.0
+  },
+  "target": {
+   "pose": {
+    "x": 0,
+    "y": 0,
+    "z": 10
+   },
+   "size": {
+    "w": 1,
+    "h": 2,
+    "d": 1
+   }
+  },
+  "occluders": [],
+  "expect": {
+   "visible": false,
+   "reason": "out_of_frustum",
+   "distance": 10.02
+  }
+ },
+ {
+  "name": "too_far_6km",
+  "camera": {
+   "pos": {
+    "x": 0,
+    "y": 1.7,
+    "z": 0
+   },
+   "yaw": 0.0,
+   "fov_h": 60.0
+  },
+  "target": {
+   "pose": {
+    "x": 0,
+    "y": 0,
+    "z": -6000
+   },
+   "size": {
+    "w": 1,
+    "h": 2,
+    "d": 1
+   }
+  },
+  "occluders": [],
+  "expect": {
+   "visible": false,
+   "reason": "too_far",
+   "distance": 6000.0
+  }
+ },
+ {
+  "name": "side_60deg",
+  "camera": {
+   "pos": {
+    "x": 0,
+    "y": 1.7,
+    "z": 0
+   },
+   "yaw": 0.0,
+   "fov_h": 60.0
+  },
+  "target": {
+   "pose": {
+    "x": 8.66,
+    "y": 0,
+    "z": -5
+   },
+   "size": {
+    "w": 1,
+    "h": 2,
+    "d": 1
+   }
+  },
+  "occluders": [],
+  "expect": {
+   "visible": false,
+   "reason": "out_of_frustum",
+   "distance": 10.02
+  }
+ },
+ {
+  "name": "wall_blocks",
+  "camera": {
+   "pos": {
+    "x": 0,
+    "y": 1.7,
+    "z": 0
+   },
+   "yaw": 0.0,
+   "fov_h": 60.0
+  },
+  "target": {
+   "pose": {
+    "x": 0,
+    "y": 0,
+    "z": -20
+   },
+   "size": {
+    "w": 1,
+    "h": 2,
+    "d": 1
+   }
+  },
+  "occluders": [
+   {
+    "pose": {
+     "x": 0,
+     "y": 0,
+     "z": -10
+    },
+    "size": {
+     "w": 8,
+     "h": 3,
+     "d": 0.4
+    }
+   }
+  ],
+  "expect": {
+   "visible": false,
+   "reason": "occluded",
+   "distance": 20.01
+  }
+ },
+ {
+  "name": "low_wall_ok",
+  "camera": {
+   "pos": {
+    "x": 0,
+    "y": 1.7,
+    "z": 0
+   },
+   "yaw": 0.0,
+   "fov_h": 60.0
+  },
+  "target": {
+   "pose": {
+    "x": 0,
+    "y": 4,
+    "z": -20
+   },
+   "size": {
+    "w": 1,
+    "h": 2,
+    "d": 1
+   }
+  },
+  "occluders": [
+   {
+    "pose": {
+     "x": 0,
+     "y": 0,
+     "z": -10
+    },
+    "size": {
+     "w": 8,
+     "h": 1,
+     "d": 0.4
+    }
+   }
+  ],
+  "expect": {
+   "visible": true,
+   "reason": "in_view",
+   "distance": 20.27
+  }
+ },
+ {
+  "name": "no_pose",
+  "camera": {
+   "pos": {
+    "x": 0,
+    "y": 1.7,
+    "z": 0
+   },
+   "yaw": 0.0,
+   "fov_h": 60.0
+  },
+  "target": {
+   "battery": 88
+  },
+  "occluders": [],
+  "expect": {
+   "visible": false,
+   "reason": "no_pose",
+   "distance": null
+  }
+ },
+ {
+  "name": "look_vector",
+  "camera": {
+   "pos": {
+    "x": -15,
+    "y": 1.7,
+    "z": -18
+   },
+   "look": {
+    "x": 0.99,
+    "y": -0.11,
+    "z": -0.13
+   },
+   "fov_h": 60.0
+  },
+  "target": {
+   "pose": {
+    "x": 0,
+    "y": 0,
+    "z": -20
+   },
+   "size": {
+    "w": 1,
+    "h": 2,
+    "d": 1
+   }
+  },
+  "occluders": [
+   {
+    "pose": {
+     "x": 0,
+     "y": 0,
+     "z": -10
+    },
+    "size": {
+     "w": 8,
+     "h": 3,
+     "d": 0.4
+    }
+   }
+  ],
+  "expect": {
+   "visible": true,
+   "reason": "in_view",
+   "distance": 15.15
+  }
+ },
+ {
+  "name": "pitch_down",
+  "camera": {
+   "pos": {
+    "x": 0,
+    "y": 50,
+    "z": 0
+   },
+   "yaw": 0.0,
+   "pitch": -1.2
+  },
+  "target": {
+   "pose": {
+    "x": 0,
+    "y": 0,
+    "z": -20
+   },
+   "size": {
+    "w": 2,
+    "h": 2,
+    "d": 2
+   }
+  },
+  "occluders": [],
+  "expect": {
+   "visible": true,
+   "reason": "in_view",
+   "distance": 52.92
+  }
+ },
+ {
+  "name": "edge_in",
+  "camera": {
+   "pos": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "yaw": 0.0,
+   "fov_h": 90.0
+  },
+  "target": {
+   "pose": {
+    "x": 0,
+    "y": 0,
+    "z": -10
+   },
+   "size": {
+    "w": 20,
+    "h": 2,
+    "d": 1
+   }
+  },
+  "occluders": [],
+  "expect": {
+   "visible": true,
+   "reason": "in_view",
+   "distance": 10.05
+  }
+ }
+]

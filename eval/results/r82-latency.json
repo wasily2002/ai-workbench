@@ -1,0 +1,48 @@
+{
+ "base": "http://127.0.0.1:8010",
+ "target": "did:wb:e:a3bc4f0d14fd5686b7ca2991",
+ "n": 30,
+ "budget_ms": 200.0,
+ "paths": {
+  "observe": {
+   "n": 30,
+   "p50_ms": 31.0,
+   "p95_ms": 41.9,
+   "max_ms": 42.6
+  },
+  "verify": {
+   "n": 30,
+   "p50_ms": 15.7,
+   "p95_ms": 26.6,
+   "max_ms": 36.5
+  },
+  "witness": {
+   "n": 30,
+   "p50_ms": 19.3,
+   "p95_ms": 30.9,
+   "max_ms": 31.3
+  },
+  "chain2": {
+   "n": 30,
+   "p50_ms": 15.4,
+   "p95_ms": 27.3,
+   "max_ms": 28.6
+  },
+  "chain3": {
+   "n": 30,
+   "p50_ms": 15.3,
+   "p95_ms": 24.3,
+   "max_ms": 27.1
+  }
+ },
+ "verdict": {
+  "observe": true,
+  "verify": true,
+  "witness": true,
+  "chain2": true,
+  "chain3": true
+ },
+ "chain2_reason": "valid",
+ "chain3_reason": "valid",
+ "chain3_signers": 1
+}

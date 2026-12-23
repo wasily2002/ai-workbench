@@ -197,6 +197,7 @@
     <div class="row"><span class="k">船体</span><div class="bar hull"><i id="hudHull"></i></div></div>
     <div class="row"><span class="k">扫描</span><span id="hudScan">就绪</span></div>
     <div class="row"><span class="k">击落 / 存档</span><span id="hudKills">0 · <span id="saveState" class="muted">—</span></span></div>
+    <div class="row"><span class="k">视野</span><span id="hudPresence" title="与本机后端 observe 同一套视锥判据">—</span></div>
   </section>
 
   <aside class="panel detail">
@@ -1672,6 +1673,54 @@
     camera.lookAt(target);
   }
 
+  // ---------- R82：逐帧视野盘点（前端跑与后端 observe 同一套视锥判据） ----------
+  // 为什么在前端重算一遍：渲染循环 60 Hz，不能每帧回后端问「这一帧我看得见谁」。
+  // 口径由 hud/visibility.js 镜像 app/visibility.py，两边用 eval/fixtures/visibility_golden.json 对齐。
+  // 本盘点只做统计与留痕，不改动 mesh.visible（three 自己的视锥剔除已负责渲染裁剪）。
+  let VIS = null;
+  import('./visibility.js').then((m) => { VIS = m; }).catch(() => { VIS = null; });
+  const presence = { inView: 0, total: 0, ms: 0, reasons: {}, t: 0 };
+
+  function hudCamera() {
+    const v = (camera.fov * Math.PI) / 180;                       // three 的 fov 是竖直
+    const hDeg = (2 * Math.atan(Math.tan(v / 2) * camera.aspect) * 180) / Math.PI;
+    const d = new THREE.Vector3(); camera.getWorldDirection(d);
+    return {
+      pos: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+      look: { x: d.x, y: d.y, z: d.z },
+      fov_h: hDeg, near: camera.near, far: camera.far,
+    };
+  }
+
+  function presencePass() {
+    const t0 = performance.now();
+    const cam = VIS.cameraFrom(hudCamera());
+    const states = [];
+    for (const tg of targets) {
+      const r = Math.max(1, tg.r || 1);
+      states.push({
+        id: tg.id,
+        state: { pose: { x: tg.x, y: (tg.kind === 'world' ? -r : 0), z: tg.z },
+                 size: { w: 2 * r, h: 2 * r, d: 2 * r } },
+      });
+    }
+    const out = VIS.cull(cam, states, []);
+    let seen = 0; const reasons = {};
+    for (const o of out) {
+      const k = o.visible ? 'in_view' : o.reason;
+      reasons[k] = (reasons[k] || 0) + 1;
+      if (o.visible) seen++;
+    }
+    presence.inView = seen;
+    presence.total = out.length;
+    presence.reasons = reasons;
+    presence.ms = Math.round((performance.now() - t0) * 1000) / 1000;
+    presence.t++;
+    const el = document.getElementById('hudPresence');
+    if (el) el.textContent = `${seen} / ${out.length} 目标 · 剔除 ${presence.ms.toFixed(2)} ms`;
+    if (window.__uni3d) window.__uni3d.presence = presence;
+  }
+
   function frame(t) {
     const rawDt = (t - last) / 1000;                 // 墙钟帧间隔（性能统计用，不钳位）
     const dt = Math.min(0.05, rawDt);                // 仿真步长（钳位，防止卡顿后瞬移）
@@ -1706,6 +1755,8 @@
     updateCamera(dt);
     updatePlanetLods();
     updateScaleBar();
+    // R82：每 10 帧盘一次视野（人眼感知不到抖动，成本≈0）；渲染循环里不阻塞
+    if (VIS && frameCount % 10 === 0) { try { presencePass(); } catch (e) { /* 统计失败不影响渲染 */ } }
     // 星球缓慢自转（真实太空里行星不会呼吸缩放）/ 碎片旋转 / 空间站自转
     for (const tg of targets) {
       if (tg.kind === 'world') {

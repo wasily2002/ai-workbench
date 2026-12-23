@@ -66,6 +66,16 @@ class ReceiptBody(BaseModel):
     receipt: dict
 
 
+class WitnessBody(BaseModel):
+    """R82：把别人的凭证作为中继再签一层（A→B，B 拿给 C）。"""
+    receipt: dict
+    ttl: int = 60
+
+
+class ChainBody(BaseModel):
+    chain: list | dict
+
+
 def _map(e: entity.EntityError) -> HTTPException:
     return HTTPException(e.status, e.code)
 
@@ -129,6 +139,24 @@ def post_observe(did: str, body: ObserveBody, user: int = Depends(current_user))
 def post_verify_receipt(body: ReceiptBody):
     """离线验证一份观察凭证（不需要登录、不需要目标节点在线）。"""
     return entity.verify_receipt(body.receipt)
+
+
+@router.post("/witness")
+def post_witness(body: WitnessBody, user: int = Depends(current_user)):
+    """把一份上游凭证作为中继再签一层：C 拿到的是「B 对 A 原文的哈希签了字」。
+
+    中继不复制业务字段、也不延长有效期——`expires_at` 只能被压短。
+    """
+    try:
+        return entity.witness(body.receipt, ttl=body.ttl)
+    except entity.EntityError as e:
+        raise _map(e)
+
+
+@router.post("/verify-chain")
+def post_verify_chain(body: ChainBody):
+    """离线验证多跳凭证链（A→B→C），每跳用各自 JWK 验签，不需要登录。"""
+    return entity.verify_chain(body.chain)
 
 
 @router.get("/node-key")
