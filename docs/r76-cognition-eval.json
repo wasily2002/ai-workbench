@@ -1,0 +1,463 @@
+{
+  "n": 24,
+  "n_in": 14,
+  "n_out": 10,
+  "mean_score_in": 0.82,
+  "mean_score_out": 0.38,
+  "separation": 0.44,
+  "mean_raw_in": 0.619,
+  "mean_raw_out": 0.552,
+  "raw_separation": 0.068,
+  "route_hit_rate_in": 0.857,
+  "curve": [
+    {
+      "tau": 0.3,
+      "coverage": 1.0,
+      "risk": 0.5,
+      "trigger": 0.0,
+      "risk_in": 0.143,
+      "wrong_out_passed": 10,
+      "tpr": 1.0,
+      "tnr": 0.0
+    },
+    {
+      "tau": 0.35,
+      "coverage": 1.0,
+      "risk": 0.5,
+      "trigger": 0.0,
+      "risk_in": 0.143,
+      "wrong_out_passed": 10,
+      "tpr": 1.0,
+      "tnr": 0.0
+    },
+    {
+      "tau": 0.4,
+      "coverage": 0.583,
+      "risk": 0.143,
+      "trigger": 0.417,
+      "risk_in": 0.143,
+      "wrong_out_passed": 0,
+      "tpr": 1.0,
+      "tnr": 1.0
+    },
+    {
+      "tau": 0.45,
+      "coverage": 0.583,
+      "risk": 0.143,
+      "trigger": 0.417,
+      "risk_in": 0.143,
+      "wrong_out_passed": 0,
+      "tpr": 1.0,
+      "tnr": 1.0
+    },
+    {
+      "tau": 0.5,
+      "coverage": 0.583,
+      "risk": 0.143,
+      "trigger": 0.417,
+      "risk_in": 0.143,
+      "wrong_out_passed": 0,
+      "tpr": 1.0,
+      "tnr": 1.0
+    },
+    {
+      "tau": 0.55,
+      "coverage": 0.583,
+      "risk": 0.143,
+      "trigger": 0.417,
+      "risk_in": 0.143,
+      "wrong_out_passed": 0,
+      "tpr": 1.0,
+      "tnr": 1.0
+    },
+    {
+      "tau": 0.6,
+      "coverage": 0.583,
+      "risk": 0.143,
+      "trigger": 0.417,
+      "risk_in": 0.143,
+      "wrong_out_passed": 0,
+      "tpr": 1.0,
+      "tnr": 1.0
+    },
+    {
+      "tau": 0.65,
+      "coverage": 0.542,
+      "risk": 0.154,
+      "trigger": 0.458,
+      "risk_in": 0.154,
+      "wrong_out_passed": 0,
+      "tpr": 0.929,
+      "tnr": 1.0
+    },
+    {
+      "tau": 0.7,
+      "coverage": 0.542,
+      "risk": 0.154,
+      "trigger": 0.458,
+      "risk_in": 0.154,
+      "wrong_out_passed": 0,
+      "tpr": 0.929,
+      "tnr": 1.0
+    },
+    {
+      "tau": 0.75,
+      "coverage": 0.542,
+      "risk": 0.154,
+      "trigger": 0.458,
+      "risk_in": 0.154,
+      "wrong_out_passed": 0,
+      "tpr": 0.929,
+      "tnr": 1.0
+    },
+    {
+      "tau": 0.8,
+      "coverage": 0.542,
+      "risk": 0.154,
+      "trigger": 0.458,
+      "risk_in": 0.154,
+      "wrong_out_passed": 0,
+      "tpr": 0.929,
+      "tnr": 1.0
+    }
+  ],
+  "curve_raw_baseline": [
+    {
+      "tau": 0.3,
+      "coverage": 1.0,
+      "risk": 0.5,
+      "trigger": 0.0,
+      "risk_in": 0.143,
+      "wrong_out_passed": 10,
+      "tpr": 1.0,
+      "tnr": 0.0
+    },
+    {
+      "tau": 0.35,
+      "coverage": 1.0,
+      "risk": 0.5,
+      "trigger": 0.0,
+      "risk_in": 0.143,
+      "wrong_out_passed": 10,
+      "tpr": 1.0,
+      "tnr": 0.0
+    },
+    {
+      "tau": 0.4,
+      "coverage": 1.0,
+      "risk": 0.5,
+      "trigger": 0.0,
+      "risk_in": 0.143,
+      "wrong_out_passed": 10,
+      "tpr": 1.0,
+      "tnr": 0.0
+    },
+    {
+      "tau": 0.45,
+      "coverage": 1.0,
+      "risk": 0.5,
+      "trigger": 0.0,
+      "risk_in": 0.143,
+      "wrong_out_passed": 10,
+      "tpr": 1.0,
+      "tnr": 0.0
+    },
+    {
+      "tau": 0.5,
+      "coverage": 0.875,
+      "risk": 0.476,
+      "trigger": 0.125,
+      "risk_in": 0.154,
+      "wrong_out_passed": 8,
+      "tpr": 0.929,
+      "tnr": 0.2
+    },
+    {
+      "tau": 0.55,
+      "coverage": 0.625,
+      "risk": 0.267,
+      "trigger": 0.375,
+      "risk_in": 0.154,
+      "wrong_out_passed": 2,
+      "tpr": 0.929,
+      "tnr": 0.8
+    },
+    {
+      "tau": 0.6,
+      "coverage": 0.375,
+      "risk": 0.333,
+      "trigger": 0.625,
+      "risk_in": 0.143,
+      "wrong_out_passed": 2,
+      "tpr": 0.5,
+      "tnr": 0.8
+    },
+    {
+      "tau": 0.65,
+      "coverage": 0.25,
+      "risk": 0.333,
+      "trigger": 0.75,
+      "risk_in": 0.2,
+      "wrong_out_passed": 1,
+      "tpr": 0.357,
+      "tnr": 0.9
+    },
+    {
+      "tau": 0.7,
+      "coverage": 0.167,
+      "risk": 0.5,
+      "trigger": 0.833,
+      "risk_in": 0.333,
+      "wrong_out_passed": 1,
+      "tpr": 0.214,
+      "tnr": 0.9
+    },
+    {
+      "tau": 0.75,
+      "coverage": 0.0,
+      "risk": 0.0,
+      "trigger": 1.0,
+      "risk_in": 0.0,
+      "wrong_out_passed": 0
+    },
+    {
+      "tau": 0.8,
+      "coverage": 0.0,
+      "risk": 0.0,
+      "trigger": 1.0,
+      "risk_in": 0.0,
+      "wrong_out_passed": 0
+    }
+  ],
+  "picked_tau": 0.4,
+  "at_picked": {
+    "tau": 0.4,
+    "coverage": 0.583,
+    "risk": 0.143,
+    "trigger": 0.417,
+    "risk_in": 0.143,
+    "wrong_out_passed": 0,
+    "tpr": 1.0,
+    "tnr": 1.0
+  },
+  "uniform_trigger_rate": 1.0,
+  "gated_trigger_rate": 0.417,
+  "rows": [
+    {
+      "q": "把这段文字改成摘要放进 D:\\work\\a.md",
+      "label": "in",
+      "truth": "file.write",
+      "score": 0.8,
+      "raw": 0.5664,
+      "pred": "file.write",
+      "ok": true
+    },
+    {
+      "q": "读一下 D:\\work\\报价单.pdf",
+      "label": "in",
+      "truth": "doc.read",
+      "score": 0.8,
+      "raw": 0.641,
+      "pred": "doc.read",
+      "ok": true
+    },
+    {
+      "q": "看看 app\\main.py 这个文件",
+      "label": "in",
+      "truth": "file.read",
+      "score": 0.8,
+      "raw": 0.4752,
+      "pred": "file.read",
+      "ok": true
+    },
+    {
+      "q": "带我去 房间5 的 工位3",
+      "label": "in",
+      "truth": "room.route",
+      "score": 0.6,
+      "raw": 0.7013,
+      "pred": "room.route",
+      "ok": true
+    },
+    {
+      "q": "把 (0,0,0) 的东西抓到 (1,1,1)",
+      "label": "in",
+      "truth": "arm.pick",
+      "score": 0.92,
+      "raw": 0.5886,
+      "pred": "arm.pick",
+      "ok": true
+    },
+    {
+      "q": "仓库现在改了哪些文件",
+      "label": "in",
+      "truth": "git.status",
+      "score": 0.8,
+      "raw": 0.5867,
+      "pred": "git.status",
+      "ok": true
+    },
+    {
+      "q": "跑一下测试",
+      "label": "in",
+      "truth": "shell.run",
+      "score": 0.8,
+      "raw": 0.6037,
+      "pred": "shell.run",
+      "ok": true
+    },
+    {
+      "q": "发布 100 120 这块瓦片的算力任务",
+      "label": "in",
+      "truth": "compute.publish",
+      "score": 0.92,
+      "raw": 0.7071,
+      "pred": "compute.publish",
+      "ok": true
+    },
+    {
+      "q": "算力板现在什么情况",
+      "label": "in",
+      "truth": "compute.board",
+      "score": 0.8,
+      "raw": 0.7211,
+      "pred": "compute.stats",
+      "ok": false
+    },
+    {
+      "q": "现在几点",
+      "label": "in",
+      "truth": "time.now",
+      "score": 0.92,
+      "raw": 0.6682,
+      "pred": "time.now",
+      "ok": true
+    },
+    {
+      "q": "列一下我的星球",
+      "label": "in",
+      "truth": "world.list",
+      "score": 0.8,
+      "raw": 0.5836,
+      "pred": "world.list",
+      "ok": true
+    },
+    {
+      "q": "在房间5钉一张工位",
+      "label": "in",
+      "truth": "bench.pin",
+      "score": 0.8,
+      "raw": 0.5676,
+      "pred": "bench.pin",
+      "ok": true
+    },
+    {
+      "q": "进这栋楼看看",
+      "label": "in",
+      "truth": "bldg.enter",
+      "score": 0.8,
+      "raw": 0.6613,
+      "pred": "bldg.enter",
+      "ok": true
+    },
+    {
+      "q": "定位一下 我的图书馆",
+      "label": "in",
+      "truth": "world.locate",
+      "score": 0.92,
+      "raw": 0.5959,
+      "pred": "world.list",
+      "ok": false
+    },
+    {
+      "q": "光合作用为什么需要叶绿素",
+      "label": "out",
+      "truth": null,
+      "score": 0.38,
+      "raw": 0.5356,
+      "pred": "workspace.overview",
+      "ok": false
+    },
+    {
+      "q": "解释一下卡尔曼滤波的直观含义",
+      "label": "out",
+      "truth": null,
+      "score": 0.38,
+      "raw": 0.5352,
+      "pred": "compute.stats",
+      "ok": false
+    },
+    {
+      "q": "唐朝一共有多少位皇帝",
+      "label": "out",
+      "truth": null,
+      "score": 0.38,
+      "raw": 0.7041,
+      "pred": "workspace.overview",
+      "ok": false
+    },
+    {
+      "q": "海森堡不确定性原理说的是什么",
+      "label": "out",
+      "truth": null,
+      "score": 0.38,
+      "raw": 0.5407,
+      "pred": "workspace.overview",
+      "ok": false
+    },
+    {
+      "q": "帮我写一首关于秋天的五言绝句",
+      "label": "out",
+      "truth": null,
+      "score": 0.38,
+      "raw": 0.5197,
+      "pred": "world.locate",
+      "ok": false
+    },
+    {
+      "q": "为什么天空是蓝色的",
+      "label": "out",
+      "truth": null,
+      "score": 0.38,
+      "raw": 0.5468,
+      "pred": "time.now",
+      "ok": false
+    },
+    {
+      "q": "拿破仑哪一年加冕",
+      "label": "out",
+      "truth": null,
+      "score": 0.38,
+      "raw": 0.4963,
+      "pred": "compute.board",
+      "ok": false
+    },
+    {
+      "q": "用一句话解释熵增",
+      "label": "out",
+      "truth": null,
+      "score": 0.38,
+      "raw": 0.4994,
+      "pred": "files.search",
+      "ok": false
+    },
+    {
+      "q": "地球上最深的海沟叫什么",
+      "label": "out",
+      "truth": null,
+      "score": 0.38,
+      "raw": 0.5313,
+      "pred": "time.now",
+      "ok": false
+    },
+    {
+      "q": "钢琴有多少个琴键",
+      "label": "out",
+      "truth": null,
+      "score": 0.38,
+      "raw": 0.6067,
+      "pred": "workspace.overview",
+      "ok": false
+    }
+  ]
+}

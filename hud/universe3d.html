@@ -4183,9 +4183,17 @@
     const AW = RWY.wid + PAD_HARD_W * 2, AL = RWY.len + PAD_HARD_L * 2;
     const apGeo = new THREE.PlaneGeometry(AW, AL, 12, 30);
     apGeo.rotateX(-Math.PI / 2);
+    // R76：场坪不再是"一整块同色梯形"。真实机场的填方平台是夯土/草皮铺面，
+    // 与周边地形没有一刀切的白线；观感问题的根子就是"边缘同色硬边界 + 比草地亮一截"。
+    // 修法：顶点色——裙边完全取该点地形色，平台内渐变到略压暗的铺面色，
+    // 于是"地-坪交界"由几何与颜色同时连续过渡，不再靠贴图补。
+    const apCol = terrainShade(RWY.cx, RWY.cz, padY, surface.kind, [0, 0, 0]);
+    const padTone = [apCol[0] * 0.90, apCol[1] * 0.90, apCol[2] * 0.91];
     {
       const pa = apGeo.attributes.position;
       const halfW = AW / 2, halfL = AL / 2;
+      const colors = new Float32Array(pa.count * 3);
+      const tmp = [0, 0, 0];
       for (let i = 0; i < pa.count; i++) {
         const lx = pa.getX(i), lz = pa.getZ(i);
         const x = lx + RWY.cx, z = lz + RWY.cz;
@@ -4195,13 +4203,19 @@
         const terr = terrainBaseRaw(x, z) + terrainCurve(x, z);
         // 裙边落到地形下方 1.2 m：场坪是"夯起来的"，边上是斜坡，不是刀切
         pa.setY(i, lerp(Math.min(terr, padY - 1.2), padY + 0.02, k));
+        // 颜色用平滑过渡（smoothstep），避免线性插值在裙边留下可见色带
+        const kk = k * k * (3 - 2 * k);
+        terrainShade(x, z, Math.min(terr, padY), surface.kind, tmp);
+        colors[i * 3 + 0] = lerp(tmp[0], padTone[0], kk);
+        colors[i * 3 + 1] = lerp(tmp[1], padTone[1], kk);
+        colors[i * 3 + 2] = lerp(tmp[2], padTone[2], kk);
       }
       pa.needsUpdate = true;
+      apGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       apGeo.computeVertexNormals();
     }
-    const apCol = terrainShade(RWY.cx, RWY.cz, padY, surface.kind, [0, 0, 0]);
     const apron = new THREE.Mesh(apGeo, new THREE.MeshStandardMaterial({
-      color: new THREE.Color(apCol[0] * 0.94, apCol[1] * 0.94, apCol[2] * 0.94), roughness: 0.98, metalness: 0,
+      vertexColors: true, roughness: 0.99, metalness: 0,
       // 注意：这里**不能**用 polygonOffset。R73 第一版给平台加了负偏移把它往镜头方向拉，
       // 结果深度测试里它压过了只高 0.2 m 的道面 —— 跑道整条消失，飞机看着停在草地上。
     }));
