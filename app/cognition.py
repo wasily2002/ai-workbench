@@ -23,6 +23,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -562,21 +563,47 @@ def _sections(txt: str, max_len: int = 240) -> list[str]:
 
     out = []
     for sec in secs:
+        head = ""
+        for line in sec.splitlines():
+            if line.startswith("#"):
+                head = line.lstrip("#").strip()
+                break
         pieces = [p.strip() for p in re.split(r"(?<=[。！？；!?;\n])", sec) if p.strip()]
         buf = ""
         for p in pieces:
             if buf and len(buf) + len(p) > max_len:
-                out.append(buf.strip())
+                out.append(_with_head(buf.strip(), head))
                 buf = p
             else:
                 buf = (buf + p) if buf else p
         if buf.strip():
-            out.append(buf.strip())
+            out.append(_with_head(buf.strip(), head))
     return [s for s in out if len(s) >= 8]
+
+
+def _with_head(chunk: str, head: str) -> str:
+    """给句块补上它所属的标题（R90）。
+
+    实测动因：答案常写在标题里、问句用标题的词、正文只写细节。
+    「## 全局令牌桶」底下的句子不含"令牌桶"三个字，于是「限速用的什么算法」永远召不回它；
+    段内补标题等于把「这段属于哪个话题」这条结构信息还给检索，是标准做法（field weighting），
+    比堆同义词表干净。
+    """
+    if not head or head[:12] in chunk:
+        return chunk
+    return f"{head}｜{chunk}"
 
 
 DOC_MIN = 0.30           # 查询词覆盖率门槛（IDF 加权，未登录词按 idf_hi 计）：高于它直接收，不进模型
 RARE_RATIO = 0.70        # 稀有词守卫：命中二元组的最大 idf 至少要到问句最大 idf 的 70%
+# R90：词级口径的门槛。二元组覆盖率把「一句话的正常问法」当成不合格——
+# 「工作台主色是什么蓝色」切成 8 个二元组，而答案只需要命中「主色」，
+# 覆盖率 1/8=0.125 永远过不了 0.30。词级口径下这句话只有 3 个内容词（工作台/主色/蓝色），
+# 命中 1–2 个就有 0.33–0.67，稀有词守卫仍然负责挡域外问题。
+DOC_MIN_TOK = 0.34
+RARE_RATIO_TOK = 0.70
+RECALL_MODE = "tok"      # tok（R90 默认）| bigram（R89 口径，保留以便对照与回退）
+RANK_MODE = "cover"      # cover（R90 默认）| bm25（实测更差，见 doc_lookup 注释）
 RERANK_MIN = 0.22        # 边界带下沿：低于它连语义精排也不值得
 SEM_MIN = 0.55           # 语义余弦门槛（向量已归一化，取值 0–1）
 RERANK_TOPK = 10         # 每次最多重排多少段（1.5B 编码器在 CPU 上 ~1.5 s/次，必须限量）
@@ -654,6 +681,53 @@ def _semantic(query: str, texts: list[str]) -> list[float] | None:
     return [_cos(qv, cache[t]) if t in cache else 0.0 for t in texts]
 
 
+META_MARKS = ("评测题", "负样本", "域外", "域内", "题面", "hit@", "负例",
+              "claim_rate", "cognition_calib", "cognition_negatives")
+
+
+def _is_meta(sec: str) -> bool:
+    """这段是不是在谈**评测本身**（而不是在工作台本身）。
+
+    R90 踩到的坑：报告和论文会把评测题原样抄进正文，于是「红楼梦后四十回是谁写的」
+    这种域外题在语料里有了覆盖率 0.47–0.63 的"命中段"——那一段讲的是"这条题答错了"，
+    不是答案。引述守卫只能挡住整句原样出现的那一段，挡不住同一个文件里的邻居段。
+    所以按词汇做段级隔离：命中两个以上评测语汇的段落不进检索语料。
+    """
+    if os.getenv("COGNITION_DROP_META", "1") == "0":
+        return False
+    return sum(1 for m in META_MARKS if m in sec) >= 2
+
+
+def _eval_questions() -> set[str]:
+    """评测集里的问句（去空白、小写）。
+
+    R79 已立的规矩是"评测集与知识库互斥"：评测产物不进语料。R90 又踩到它的反面——
+    报告和论文里会**引用**题面（"包括《红楼梦》与咖啡因半衰期"），于是问题本身成了
+    语料里覆盖率很高的"命中段"。位置无关，只要一段里原样出现任何一条评测问句，
+    这段就是在谈评测，不是知识。
+    """
+    import glob
+    out: set[str] = set()
+    base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "eval", "datasets")
+    for p in glob.glob(os.path.join(base, "*.jsonl")):
+        try:
+            for line in open(p, encoding="utf-8"):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    q = json.loads(line).get("query") or ""
+                except ValueError:
+                    continue
+                q = re.sub(r"\s+", "", q.lower())
+                if len(q) >= 6:
+                    out.add(q)
+        except OSError:
+            continue
+    return out
+
+
 def _corpus() -> list[tuple[str, str, set]]:
     """建一次「句块 → 二元组」倒排用的语料，进程内缓存。
 
@@ -665,6 +739,7 @@ def _corpus() -> list[tuple[str, str, set]]:
     if _DOC_INDEX["key"] == roots and _DOC_INDEX["sections"]:
         return _DOC_INDEX["sections"]
     secs: list[tuple[str, str, set]] = []
+    eqs = _eval_questions() if os.getenv("COGNITION_EVAL_ISOLATION", "1") != "0" else set()
     skip_dirs = {"eval", "tests", "node_modules", ".git"}
     for root in roots:
         for dirpath, dirs, files in os.walk(root):
@@ -682,6 +757,12 @@ def _corpus() -> list[tuple[str, str, set]]:
                 except OSError:
                     continue
                 for sec in _sections(txt):
+                    if _is_meta(sec):
+                        continue
+                    if eqs:
+                        flat = re.sub(r"\s+", "", sec.lower())
+                        if any(q in flat for q in eqs):
+                            continue
                     secs.append((p, sec, set(evolve.bigrams(sec))))
     # 文档频率 → idf：「裙边」这种稀有词的证据力要远大于「怎么」「什么」
     df: dict[str, int] = {}
@@ -699,6 +780,76 @@ def _corpus() -> list[tuple[str, str, set]]:
     _DOC_INDEX["key"] = roots
     _DOC_INDEX["sections"] = secs
     return secs
+
+
+def _query_terms(query: str) -> tuple[list[str], list[str]]:
+    """把问句拆成**(已知词, 未知词)**，两类的处理方式完全不同。
+
+    - 已知词（语料里出现过）：按 IDF 加权算覆盖率，负责"这段是不是在讲这件事"。
+    - 未知词（语料里一次都没出现）：**必须在候选段里原样出现**，负责"这段凭什么算懂"。
+      这一条是 R90 标定里逼出来的：只要放过未知词，「唐朝第三个皇帝是谁」就会靠
+      「第三」这种常见词命中 12/13 条域外题（实测）。而反过来，把未知词一律当否决，
+      jieba 的切分噪声（「可见性是怎么判定的」被切成 可见/性/是/判定，其中「性是」
+      语料里没有）会把整条检索毒死。原样出现这条规则两个方向都对：唐朝真没有、
+      「性是」在"可见性是"里本来就有。
+
+    问句模式（是什么/怎么/多少…）先剥掉再切：它们是问法，不是内容。
+    """
+    import re
+    q = (query or "").lower()
+    for pat in ("是怎么", "是什么", "是多少", "是什", "什么", "怎么样", "怎么", "怎样",
+                "如何", "为什么", "多少", "哪些", "哪个", "哪里", "哪儿", "请问", "帮我",
+                "告诉我", "一下", "是谁", "了吗", "吗", "呢"):
+        q = q.replace(pat, " ")
+    toks = []
+    for w in _cut(q):
+        if len(w) >= 2 and not w.isdigit() and w not in _STOP and w not in toks:
+            toks.append(w)
+    known = [t for t in toks if t in _DOC_INDEX.get("tok_idf", {})]
+    unseen = [t for t in toks if t not in _DOC_INDEX.get("tok_idf", {})]
+    return known, unseen
+
+
+def _rank_mode() -> str:
+    """排序口径：`cover`（默认，覆盖率）| `bm25`（R90 实测更差，留作可复现）。"""
+    return (os.getenv("COGNITION_RANK") or RANK_MODE).lower()
+
+
+def _tok_index(secs) -> tuple[list[set], dict, float]:
+    """词级倒排（R90）：每段的**内容词集合** + 词 IDF。
+
+    为什么要再来一套：R77 起用的是二元组覆盖率，那是没有分词器时的替身——
+    「工作台主色是什么蓝色」会切成「工作/作台/台主/主色/是什/什么/么蓝/蓝色」八个二元组，
+    而答案只需要命中「主色」。分母天生被虚词撑大，`DOC_MIN=0.30` 于是只在
+    "问题几乎复述原文"时才过的了。R89 已经为了让词级口径可用引入 jieba 分词，
+    本轮把它接到检索上：**同一把尺，但量的是词**。
+    """
+    import math
+    if _DOC_INDEX.get("tok_n") == len(secs) and _DOC_INDEX.get("tok_sets") is not None:
+        return _DOC_INDEX["tok_sets"], _DOC_INDEX["tok_idf"], _DOC_INDEX["tok_hi"]
+    sets = [set(_content_tokens(t)) for _p, t, _b in secs]
+    # 词频与平均长度：排序要用 BM25（见 doc_lookup），它需要 tf 与 |d|/avgdl
+    counts = []
+    for _p, t, _b in secs:
+        c: dict[str, int] = {}
+        for w in _content_tokens(t):
+            c[w] = c.get(w, 0) + 1
+        counts.append(c)
+    dl = [sum(c.values()) for c in counts]
+    avgdl = (sum(dl) / len(dl)) if dl else 1.0
+    lower = [t.lower() for _p, t, _b in secs]
+    nospace = [re.sub(r"\s+", "", s) for s in lower]
+    df: dict[str, int] = {}
+    for s in sets:
+        for w in s:
+            df[w] = df.get(w, 0) + 1
+    n = max(len(sets), 1)
+    idf = {w: math.log(1 + n / (1 + c)) for w, c in df.items()}
+    hi = max(idf.values()) if idf else math.log(2)
+    _DOC_INDEX.update({"tok_sets": sets, "tok_counts": counts, "tok_dl": dl,
+                       "tok_avgdl": max(avgdl, 1.0), "lower": lower, "nospace": nospace,
+                       "tok_idf": idf, "tok_hi": hi, "tok_n": len(secs)})
+    return sets, idf, hi
 
 
 PERSONAS = ("product", "report", "paper")
@@ -756,6 +907,7 @@ def doc_lookup(query: str, k: int = 3, personas: tuple[str, ...] | None = None) 
     if not qb:
         return []
     secs = _corpus()
+    tok_sets, tok_idf, tok_hi = _tok_index(secs)
     idf = _DOC_INDEX.get("idf", {})
     hi = _DOC_INDEX.get("idf_hi", math.log(2))
     qidf = {b: idf.get(b, hi) for b in qb}
@@ -764,34 +916,109 @@ def doc_lookup(query: str, k: int = 3, personas: tuple[str, ...] | None = None) 
     # （R79：「一共有多少位皇帝」靠「多少」这类通用二元组就能刷到 0.82）
     rare_need = RARE_RATIO * max(qidf.values())
 
+    qtoks = _content_tokens(query)
+    known, unseen = _query_terms(query)
+    # R90 修掉一个会毒死整条检索的真 bug：jieba 偶尔切出语料里根本不存在的伪词
+    # （「可见性是怎么判定的」→ 可见 / **性是** / 判定），而旧守卫要求"最高 idf 的那个
+    # 词必须命中"——伪词的 df=0、idf 顶格，于是**每一段都不合格**，查询直接返回空。
+    # 现在把"语料里没有这个词"单独处理：未知词必须在候选段里**原样出现**才算数。
+    qtidf = {t: tok_idf[t] for t in known}
+    qttotal = sum(qtidf.values()) or 1.0
+    # 门槛与稀有比都读环境变量：R90 的标定（hit@k vs 域外误答）要靠扫这两根轴，
+    # 硬编码就只能改代码才能扫。默认值与常量一致，线上行为不变。
+    doc_min_tok = float(os.getenv("COGNITION_DOC_MIN_TOK", DOC_MIN_TOK))
+    rare_ratio_tok = float(os.getenv("COGNITION_RARE_TOK", RARE_RATIO_TOK))
+    rare_need_tok = rare_ratio_tok * max(qtidf.values()) if qtidf else 0.0
+    mode = (os.getenv("COGNITION_RECALL") or RECALL_MODE).lower()
+    # R90：引述守卫。评测报告里会把题面原样抄进正文（"包括「红楼梦后四十回是谁写的」"），
+    # 于是**问题本身**成了语料里覆盖率 1.0 的一段——它引的是题，不是答。
+    # 判据：整句问题去掉空白后原样出现在这一段里 → 这段是在谈这个问题，不是答案。
+    qkey = re.sub(r"\s+", "", (query or "").lower())
+    quote_guard = os.getenv("COGNITION_QUOTE_GUARD", "1") != "0"
+
+    def _score(i: int, sb: set) -> tuple[float, str]:
+        """一段的分数：(覆盖率, 走的口径)。0 表示这段不该进结论。"""
+        if quote_guard and len(qkey) >= 6 and qkey in _DOC_INDEX["nospace"][i]:
+            return 0.0, ""
+        tok_cov = 0.0
+        if mode != "bigram" and qtidf:
+            # 未知词守卫：问句里语料没见过的词，必须在这一段里原样出现
+            for u in unseen:
+                if u not in _DOC_INDEX["lower"][i]:
+                    return 0.0, ""
+            hit_t = [t for t in qtidf if t in tok_sets[i]]
+            if hit_t and max(qtidf[t] for t in hit_t) >= rare_need_tok:
+                tok_cov = sum(qtidf[t] for t in hit_t) / qttotal
+                if tok_cov < doc_min_tok:
+                    tok_cov = 0.0
+        if mode == "bigram":
+            tok_cov = 0.0
+        bg_cov = 0.0
+        hit = [b for b in qb if b in sb]
+        if hit and max(qidf[b] for b in hit) >= rare_need:
+            bg_cov = sum(qidf[b] for b in hit) / total
+            if bg_cov < DOC_MIN:
+                bg_cov = 0.0
+        if tok_cov >= bg_cov and tok_cov > 0:
+            # via 保持 "lexical" 不变（前端与既有测试认这个值），口径单独用 recall 报告，
+            # 免得"换了个口径"变成"换了个结论来源"。
+            return tok_cov, "lexical"
+        if bg_cov > 0:
+            return bg_cov, "lexical"
+        return 0.0, ""
+
+    def _bm25(i: int) -> float:
+        """R90：入结论之后的**排序**用 BM25，而不是覆盖率。
+
+        覆盖率有个结构性毛病：它奖励"命中更多词"，而一段讲通用架构的长文往往能顺带
+        命中三四个常见词，从而压过真正一句话给出答案的短段。BM25 的两项（idf 权重 +
+        长度归一）正好治这个——稀有词值钱，长文按比例打折。
+        """
+        k1, b = 1.2, 0.75
+        cnt = _DOC_INDEX["tok_counts"][i]
+        dl = _DOC_INDEX["tok_dl"][i]
+        avgdl = _DOC_INDEX["tok_avgdl"]
+        s = 0.0
+        for t, w in qtidf.items():
+            f = cnt.get(t, 0)
+            if not f:
+                continue
+            s += w * (f * (k1 + 1)) / (f + k1 * (1 - b + b * dl / avgdl))
+        return s
+
     def _scan(subset) -> tuple[dict, list]:
         best: dict[str, dict] = {}
         border: list[dict] = []
-        for p, text, sb in subset:
-            hit = [b for b in qb if b in sb]
-            if not hit:
-                continue
-            cov = sum(qidf[b] for b in hit) / total
-            if max(qidf[b] for b in hit) < rare_need:
+        for i, p, text, sb in subset:
+            cov, via = _score(i, sb)
+            if cov <= 0:
+                # 边界带仍然按二元组算（语义路只在"差一点"时才值得花一次编码）
+                hit = [b for b in qb if b in sb]
+                if not hit or max(qidf[b] for b in hit) < rare_need:
+                    continue
+                bcov = sum(qidf[b] for b in hit) / total
+                if bcov >= RERANK_MIN:
+                    border.append({"path": p, "text": text, "score": bcov})
                 continue
             # 产品语料同分时排前面：+0.05 只是打破平局，不足以让弱命中压过强命中
             score = cov + (PERSONA_BONUS if persona_of(p) == "product" else 0.0)
+            # R90 实测：BM25 排序把 hit@3 从 11 拉到 10（`COGNITION_RANK=bm25` 可复现），
+            # 与 R79 否决 BM25 的结论一致。默认仍按覆盖率排，BM25 只留作可复现实验。
+            rank = (_bm25(i) if _rank_mode() == "bm25" else score) + \
+                (PERSONA_BONUS if persona_of(p) == "product" else 0.0)
             cur = best.get(p)
-            if cov >= DOC_MIN:
-                if cur is None or score > cur["score"]:
-                    best[p] = {"path": p, "text": text, "score": score, "via": "lexical"}
-            elif cov >= RERANK_MIN:
-                if cur is not None and cur.get("score", 0) >= DOC_MIN:
-                    continue
-                border.append({"path": p, "text": text, "score": score})
+            if cur is None or rank > cur["rank"]:
+                best[p] = {"path": p, "text": text, "score": score, "rank": rank, "via": via}
         border.sort(key=lambda x: -x["score"])
         return best, border[:RERANK_TOPK]
 
     if personas:
-        subset = [s for s in secs if persona_of(s[0]) in personas]
+        subset = [(i,) + s for i, s in enumerate(secs) if persona_of(s[0]) in personas]
         best_by_file, border = _scan(subset)
     else:
-        prod, arch = _persona_split(secs)
+        prod, arch = [], []
+        for i, s in enumerate(secs):
+            (prod if persona_of(s[0]) == "product" else arch).append((i,) + s)
         best_by_file, border = _scan(prod)
         # 产品语料优先，但**不独占**：产品文档解答不了「系统内部细节」这类问题时，
         # 报告与论文仍然要给得出来，只是排在后面并标注 persona。
@@ -853,10 +1080,11 @@ def doc_lookup(query: str, k: int = 3, personas: tuple[str, ...] | None = None) 
 
     hits = [{"title": _rel(p), "url": "file:///" + p.replace("\\", "/"),
              "snippet": h["text"][:280], "tier": "doc",
-             "score": round(h["score"], 3), "via": h.get("via", "lexical"),
+             "score": round(h["score"], 3), "rank": round(h.get("rank", h["score"]), 3),
+             "via": h.get("via", "lexical"), "recall": mode,
              "persona": persona_of(p), "source": "local-docs"}
             for p, h in best_by_file.items()]
-    hits.sort(key=lambda h: -h["score"])
+    hits.sort(key=lambda h: -h.get("rank", h["score"]))
     return hits[:k]
 
 

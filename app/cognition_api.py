@@ -39,6 +39,48 @@ class EnableIn(BaseModel):
     on: bool
 
 
+@router.get("/recall")
+def recall_status():
+    """R90：检索口径自述 + 最近一次归因实测（`eval/results/r90-recall.json`）。
+
+    为什么要有这个端点：召回好不好以前只写在报告里，用户没法自查。
+    这里把"现在用哪把尺"（口径/排序/三道守卫）和"上次量出来的数"一起给出去，
+    界面直接把两栏并排显示，避免"报告里的 11/24"和线上实际口径不是同一件事。
+    """
+    import json
+    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = {
+        "recall_mode": (os.getenv("COGNITION_RECALL") or cognition.RECALL_MODE).lower(),
+        "rank_mode": (os.getenv("COGNITION_RANK") or cognition.RANK_MODE).lower(),
+        "doc_min_tok": float(os.getenv("COGNITION_DOC_MIN_TOK", cognition.DOC_MIN_TOK)),
+        "rare_ratio_tok": float(os.getenv("COGNITION_RARE_TOK", cognition.RARE_RATIO_TOK)),
+        "doc_min_bigram": cognition.DOC_MIN,
+        "guards": {
+            "unknown_token": True,
+            "quote": os.getenv("COGNITION_QUOTE_GUARD", "1") != "0",
+            "eval_isolation": os.getenv("COGNITION_EVAL_ISOLATION", "1") != "0",
+            "meta_drop": os.getenv("COGNITION_DROP_META", "1") != "0",
+        },
+        "corpus": {},
+        "last_run": None,
+    }
+    try:
+        cognition.doc_lookup("预热一下索引", k=1)
+        out["corpus"] = {"sections": cognition._DOC_INDEX.get("tok_n", 0),
+                         "tokens": len(cognition._DOC_INDEX.get("tok_idf") or {})}
+    except Exception as exc:  # noqa: BLE001  索引坏了要在界面上看得见，而不是 500
+        out["corpus"] = {"error": str(exc)[:200]}
+    p = os.path.join(base, "eval", "results", "r90-recall.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            data = json.load(f)
+        out["last_run"] = {"default": data.get("default"), "runs": data.get("runs"),
+                           "gap": data.get("gap"), "grid": data.get("grid")}
+    except (OSError, ValueError):
+        out["last_run"] = None
+    return out
+
+
 @router.get("/calibration")
 def calibration():
     out = calib.status()

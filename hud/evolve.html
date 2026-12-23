@@ -164,6 +164,24 @@
     </div>
     <pre id="cfOut" class="mono" style="white-space:pre-wrap;margin:8px 0 0;display:none"></pre>
 
+    <h3 style="margin-top:18px">检索口径（R90）：答案在语料里，取不取得回来</h3>
+    <p class="note">
+      R89 把「我说我知道」修到可核对之后，瓶颈暴露得很干脆：24 条域内题<b>答案就写在本系统自己的文档里</b>，
+      本地检索只答得出 8 条。归因把 24 条分成三类——
+      <b>HIT</b>（召回到含答案的段落）、<b>MISS</b>（答案在语料里但没召回）、<b>GAP</b>（答案根本没写进语料）。
+      R90 的结论：瓶颈不是排序，是<b>候选准入</b>——旧的「相邻二字」口径把「主色」这种单点命中压成 1/8，
+      永远过不了门槛；换成<b>词级</b>口径后命中 <b>8 → 11</b>，域外误答保持 <b>0/13</b>。<br>
+      三道守卫是会互相打架的，界面上必须能看见现在是谁在挡：
+      <b>未知词</b>（问句里语料没有的词，必须原样出现在候选段）、
+      <b>引述</b>（整句问题原样出现在某段 → 那段在谈题目，不是答案）、
+      <b>评测隔离</b>（含任一评测问句的段落整段不进语料）。
+    </p>
+    <div id="rc" class="note">读检索口径…</div>
+    <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+      <button class="mini" id="rcRefresh">① 刷新口径与实测</button>
+    </div>
+    <pre id="rcOut" class="mono" style="white-space:pre-wrap;margin:8px 0 0;display:none"></pre>
+
     <h3 style="margin-top:18px">缺口清单（R31）：没听懂的话，就是下一批路由的原料</h3>
     <p class="note">
       副驾一旦规划不出任何技能，就把那句话记进 <span class="mono">evolve_gaps</span>（同一句话重复撞见只累计次数）。
@@ -516,6 +534,38 @@
     } catch (e) { box.textContent = '读不到校准状态：' + e.message; }
   }
 
+  async function recallPanel() {
+    const box = $('rc');
+    if (!box) return;
+    try {
+      const s = await api('/api/cognition/recall');
+      const g = s.guards || {};
+      const guardTxt = ['未知词', '引述', '评测隔离', '评测语汇隔离']
+        .map((n, i) => `${n}<b>${[g.unknown_token, g.quote, g.eval_isolation, g.meta_drop][i] ? '开' : '关'}</b>`)
+        .join(' · ');
+      const c = s.corpus || {};
+      const head = `口径 <b>${s.recall_mode}</b> · 排序 <b>${s.rank_mode}</b> · ` +
+        `门槛 <b>${s.doc_min_tok}</b>（词级）/ ${s.doc_min_bigram}（二元组）· 稀有比 <b>${s.rare_ratio_tok}</b>`;
+      const corp = `语料 <b>${c.sections ?? '—'}</b> 段 · 词表 <b>${c.tokens ?? '—'}</b>` +
+        (c.error ? `　<span class="mono">索引异常：${c.error}</span>` : '');
+      let run = '未找到实测文件（先跑 scripts/r90_recall.py）';
+      const r = s.last_run;
+      if (r && r.runs) {
+        const rows = Object.entries(r.runs).map(([k, v]) =>
+          `${k}：hit@1 ${v['hit@1']} / hit@3 ${v['hit@3']} / hit@8 ${v['hit@8']} · 域外 ${v.neg_hit}/${(r.default || {}).neg || '?'}`
+        ).join('<br>');
+        run = rows + `<br><span class="mono">GAP ${(r.gap || []).join(' ')}</span>`;
+      }
+      box.innerHTML = `${head}<br>守卫：${guardTxt}<br>${corp}<br>${run}`;
+    } catch (e) { box.textContent = '读不到检索口径：' + e.message; }
+  }
+
+  if ($('rcRefresh')) $('rcRefresh').onclick = async () => {
+    $('rcRefresh').disabled = true;
+    await recallPanel();
+    $('rcRefresh').disabled = false;
+  };
+
   function cfPrint(txt) {
     const el = $('cfOut');
     el.style.display = 'block';
@@ -618,7 +668,7 @@
                                triage: () => $('btnTriage').click() },
                       last: () => last };
 
-  (async () => { await stats(); await routes(); await calib(); await conf(); await gaps();
+  (async () => { await stats(); await routes(); await calib(); await conf(); await recallPanel(); await gaps();
                  await triage(); await hints(); })();
 })();
 </script>
