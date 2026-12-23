@@ -22,14 +22,6 @@
    ]
   },
   {
-   "page": "control",
-   "kind": "tap",
-   "viewport": null,
-   "warnings": [
-    "no-effect"
-   ]
-  },
-  {
    "page": "entity",
    "kind": "tap",
    "viewport": null,
@@ -111,7 +103,7 @@
       "right": 1643
      }
     ],
-    "textLen": 3552,
+    "textLen": 3932,
     "head": "AI 工作台 驾驶舱 星图 星图 3D 我的星球 图书馆 副驾 群聊 室内 微观 意识体 文件 进化 更多 ▾ 工作台 — 宇宙 — 世界 AI 群聊 ＋ 新建"
    },
    "issues": [],
@@ -191,7 +183,7 @@
      }
     ],
     "textLen": 2428,
-    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ 节点值班面板 · 自动刷新 15s · 上次更新 04:50:53 暂停自动刷新 刷新 地表 · 开车 WAS"
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ 节点值班面板 · 自动刷新 15s · 上次更新 05:46:51 暂停自动刷新 刷新 地表 · 开车 WAS"
    },
    "issues": [],
    "viewport": "mobile",
@@ -248,8 +240,8 @@
       "right": 617
      }
     ],
-    "textLen": 3449,
-    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 群聊 ＋ 新建群 ⌨ 面对面建群 待办我 R R94 自检群 这个问题没有对应的操作技能，也没有能直接当"
+    "textLen": 3829,
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ AI 群聊 ＋ 新建群 ⌨ 面对面建群 待办我 R R94 自检群 这个问题没有对应的操作技能，但我在工作台自"
    },
    "issues": [],
    "viewport": "mobile",
@@ -366,13 +358,10 @@
    "changed": {
     "text": false,
     "modal": false,
-    "dom": false,
+    "dom": true,
     "state": false,
     "url": false
-   },
-   "warnings": [
-    "no-effect"
-   ]
+   }
   },
   {
    "page": "market",

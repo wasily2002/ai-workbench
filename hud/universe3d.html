@@ -353,6 +353,7 @@
 <div id="toast" class="toast"></div>
 
 <script src="/static/vendor/three.min.js"></script>
+<script src="/hud/pbr.js"></script>
 <script>
 (() => {
   'use strict';
@@ -471,6 +472,18 @@
   if (SOFTWARE_GL) { renderer.antialias = false; renderer.setPixelRatio(1); }
   else renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   renderer.setSize(innerWidth, innerHeight);
+  // R95 渲染管线：这三行决定了「像渲染图」还是「像玩具」
+  //  ① sRGB 输出：不做这一步，贴图全按线性解释，颜色发灰、暗部糊成一片；
+  //  ② ACES 薄膜曲线：真实世界的高光是柔和滚降的，线性输出会把太阳和海面切成纯白块；
+  //  ③ 软阴影：硬边阴影一眼假，PCF 让建筑投影边缘有过渡。
+  try {
+    if ('outputColorSpace' in renderer && THREE.SRGBColorSpace) renderer.outputColorSpace = THREE.SRGBColorSpace;
+    else if (THREE.sRGBEncoding !== undefined) renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = SOFTWARE_GL ? 1.0 : 1.05;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  } catch (_) {}
+  window.__wbRenderer = renderer;
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x02040a, 0.00016);
   const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.5, 12000);
@@ -586,10 +599,16 @@
   // 海岸线是噪声、没有云系、没有城市夜景、没有地形起伏光照。
   // 这里直接用真实卫星影像，按「远景链上快照 → 近景引擎实时」两条路都换成真图。
   const EARTH_TEX = { ready: false, map: null, clouds: null, lights: null, normal: null, rough: null };
+  // R95：地球从 2048 升到 8192。2048 的全球图每像素约 20 km，一旦下到 8 km 高度看地面，
+  // 整片就是糊的色块 —— 这是「像玩具」里最不能忍的一条。8K 全局图每像素 4.9 km，
+  // 配合法线图能把海岸线、山脉阴影、湖面形状显出来。
+  // 素材：Solar System Scope（CC BY 4.0，基于 NASA Blue Marble / VIIRS 夜间灯光）。
+  const MAXTEX_EARTH = (renderer && renderer.capabilities && renderer.capabilities.maxTextureSize) || 2048;
+  const EARTH_HI = MAXTEX_EARTH >= 8192;
   const EARTH_TEX_URLS = {
-    map: '/hud/tex/earth_atmos_2048.jpg',
-    clouds: '/hud/tex/earth_clouds_1024.png',
-    lights: '/hud/tex/earth_lights_2048.png',
+    map: EARTH_HI ? '/hud/tex/earth_day_8k.jpg' : '/hud/tex/earth_atmos_2048.jpg',
+    clouds: EARTH_HI ? '/hud/tex/earth_clouds_4k.png' : '/hud/tex/earth_clouds_1024.png',
+    lights: EARTH_HI ? '/hud/tex/earth_night_4k.jpg' : '/hud/tex/earth_lights_2048.png',
     normal: '/hud/tex/earth_normal_2048.jpg',
     specular: '/hud/tex/earth_specular_2048.jpg',
   };
@@ -622,7 +641,12 @@
   function loadEarthTextures() {
     const L = new THREE.TextureLoader();
     const load = (u, srgb) => new Promise((res, rej) => {
-      L.load(u, (t) => { if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; res(t); }, undefined, rej);
+      L.load(u, (t) => {
+        // 老版 three 只认 encoding；新版认 colorSpace。两个都写，避免"贴图发灰"。
+        if (srgb) { if (THREE.sRGBEncoding !== undefined) t.encoding = THREE.sRGBEncoding; if ('colorSpace' in t && THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; }
+        t.anisotropy = Math.min(8, (renderer.capabilities && renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 4) || 4);
+        res(t);
+      }, undefined, rej);
     });
     return Promise.all([
       load(EARTH_TEX_URLS.map, true),
@@ -2857,7 +2881,9 @@
     const uvs = new Float32Array(verts * 2);
     const idx = [];
     const look = SURFACE_KINDS[kind] || SURFACE_KINDS.earth;
-    const TILE = 64;   // 细节贴图一格 64 m，远距离靠 mipmap 收掉摩尔纹
+    // R95：一格 64 m 太粗 —— 近景草地上 64 m 才有一次草纹，人眼只能读到"纯色塑料绿"。
+    // 改成 8 m 一格：1 m 内就能看到草叶/土块，mipmap 在几百米外自然收成平均草色。
+    const TILE = 8;
     let k = 0;
     const tmp = [0, 0, 0];
     for (let i = 0; i <= radialSteps; i++) {
@@ -2901,9 +2927,17 @@
     geo.computeVertexNormals();
     // 细节贴图只给近/中两层：1000 km 的第三级地形上，64 m 一格的贴图在高空会拍出
     // 一层织物狀摩尔纹，比没有细节更假，所以那一层只用顶点色
-    const gtex = useMap === false ? null : groundTexture(256, 7001);
-    if (gtex) { try { gtex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); } catch (_) {} }
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: gtex || null, roughness: 0.95, metalness: 0.02 });
+    // R95：细节从「256² 噪声灰度」换成真实地面材质（草地/砂砾），并带法线。
+    // UV 已经是「米 / 64」，所以 tileMeters 传 null（repeat 保持 1，即每 64 m 一格）。
+    // 纯噪声只能给 ±7% 的亮度抖动，看不出是草是土；真实贴图在 1 m 内就能看到草叶与土块。
+    const groundName = (kind === 'desert' || kind === 'volcanic' || kind === 'ice') ? 'Concrete034' : 'Grass004';
+    const groundTint = 0xffffff;   // 色调交给顶点色（草/土/沙/冰本来就靠 terrainShade 算）
+    const mat = useMap === false
+      ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.02 })
+      : PBRKit.surface(groundName, {
+          tileMeters: null, rough: 1, metal: 0.02, normalScale: kind === 'ice' ? 0.35 : 0.75,
+          color: groundTint, keepColor: true, extra: { vertexColors: true },
+        });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     return mesh;
@@ -3537,10 +3571,17 @@
     const hMul = th ? clamp(Number(th.bldgH) || 1, 0.4, 2.4) : 1;
     const nB = Math.min(Math.round(tier.buildings * Math.pow(surface.cityScale, 1.3) * dens), 1400);
     const L = half * 2 + 480;
-    const mkRoad = (color, y, count, rough, recvShadow) => {
+    const tintOf = (hex, amount) => {
+      const c = new THREE.Color(hex === undefined || hex === null ? 0xffffff : hex);
+      return c.lerp(new THREE.Color(0xffffff), amount);
+    };
+    const mkRoad = (mat, y, count, recvShadow) => {
       const geo = new THREE.PlaneGeometry(1, 1);
       geo.rotateX(-Math.PI / 2);
-      const mat = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0.03 });
+      // R95：米制 UV。一块 19 m × L m 的面片用同一张「5 m 见方」的贴图铺满，
+      // 于是石子的物理大小在一条 2.4 km 长街和一块短路面之间完全一致 ——
+      // 之前每块面片都只铺一张 0..1 的图，等于把纹理拉成面条，这就是"贴纸感"。
+      PBRKit.metersUV(geo, 19, L);
       const inst = new THREE.InstancedMesh(geo, mat, count);
       inst.frustumCulled = false;
       // 沥青路面不接阴影：24m×2400m 的大平面在掠射角下必然自遮挡，出一整片放射条纹
@@ -3548,9 +3589,18 @@
       group.add(inst);
       return inst;
     };
-    const walk = mkRoad(look.walk != null ? look.walk : 0x555a62, surface.cityY + 0.20, N * 2, 0.95, false);
-    const road = mkRoad(look.road != null ? look.road : 0x272b31, surface.cityY + 0.34, N * 2, 0.88, false);
-    const line = mkRoad(look.line != null ? look.line : 0xbfa05a, surface.cityY + 0.40, N * 2, 0.7, false);
+    const walk = mkRoad(PBRKit.surface('PavingStones070', {
+      tileMeters: 3.2, rough: 1, metal: 0.02, normalScale: 1.15, keepColor: true,
+      color: tintOf(look.walk != null ? look.walk : 0x8d8f92, 0.58),
+    }), surface.cityY + 0.20, N * 2, false);
+    const road = mkRoad(PBRKit.surface('Asphalt012', {
+      tileMeters: 5.5, rough: 1, metal: 0.02, normalScale: 1.0, keepColor: true,
+      color: tintOf(look.road != null ? look.road : 0x4a4f57, 0.62),
+    }), surface.cityY + 0.34, N * 2, false);
+    const line = mkRoad(new THREE.MeshStandardMaterial({
+      color: look.line != null ? look.line : 0xbfa05a, roughness: 0.62, metalness: 0.02,
+      emissive: look.line != null ? look.line : 0xbfa05a, emissiveIntensity: 0.16,
+    }), surface.cityY + 0.40, N * 2, false);
     const mm = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     let ri = 0;
     for (const dir of [0, Math.PI / 2]) {
@@ -3573,14 +3623,27 @@
     road.instanceMatrix.needsUpdate = true;
     line.instanceMatrix.needsUpdate = true;
 
-    const wTex = windowTexture();
+    // R95：建筑立面换成真正按楼层排布的外墙（6 开间 × 4 层一张图），
+    // 用世界 UV 取样 —— 90 m 的写字楼和 9 m 的矮楼窗户物理大小一致，
+    // 之前是「一张 64×128 的窗格图拉满整面墙」，楼越高窗户越大，一眼假。
+    const facadeKind = (surface.planetKind === 'mars' || surface.planetKind === 'volcanic') ? 'stone' : 'glass';
+    const wTex = PBRKit.facade(facadeKind);
     const bodyGeo = new THREE.BoxGeometry(1, 1, 1);
-    const bodyMat = new THREE.MeshStandardMaterial({ map: wTex, emissiveMap: wTex, emissive: 0x1c1810,
-                                                     emissiveIntensity: 0.30, roughness: 0.8, metalness: 0.08 });
+    const bodyMat = new THREE.MeshStandardMaterial({
+      // R95：原来 emissive 0xffd9a0 × 0.22 + 立面贴图本身就是浅灰白，
+      // 白天整栋楼的亮度被抬到 ~0.95，从高空看就是一片白色泡沫积木。
+      // 真实窗玻璃在白天几乎不自发光，暖色只在夜间出现 —— 降到 0x2a1d10 / 0.18，
+      // 基色再用冷灰压到水泥的真实反照率（约 0.45）。
+      color: 0x969ca4,
+      map: wTex, emissiveMap: wTex, emissive: 0x2a1d10, emissiveIntensity: 0.18,
+      roughness: 0.78, metalness: 0.05,
+    });
+    // 6 开间 ≈ 20 m 宽、4 层 ≈ 14.4 m 高，所以 1 UV 单位 = 20 m / 14.4 m
+    PBRKit.worldUV(bodyMat, { horizontal: 1 / 20, vertical: 1 / 14.4, from: 0, emissive: true });
     const inst = new THREE.InstancedMesh(bodyGeo, bodyMat, nB);
     inst.frustumCulled = false;
     // 屋顶薄板：盖住带窗贴图的箱体顶面
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0x3d434c, roughness: 0.92, metalness: 0.05 });
+    const roofMat = PBRKit.surface('Metal032', { tileMeters: 6, rough: 1, metal: 0.22, normalScale: 0.8, color: 0x7d838c, keepColor: true });
     const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), roofMat, nB);
     roofs.frustumCulled = false;
     const m = new THREE.Matrix4();
@@ -3636,8 +3699,10 @@
     // 底层商铺：贴街面的门脸带 + 招牌灯带（近距离街道细节，low 档也保留）
     if (buildings.length) {
       const shopGeo = new THREE.BoxGeometry(1, 1, 1);
-      const shopMat = new THREE.MeshStandardMaterial({ color: 0x333a43, roughness: 0.7, metalness: 0.06,
-                                                       emissive: 0x141b24, emissiveIntensity: 0.7 });
+      // 底层门脸：混凝土 + 窗玻璃的实际材质，靠 emissive 让招牌带发暖光
+      const shopMat = PBRKit.surface('Concrete034', { tileMeters: 3, rough: 1, metal: 0.04, color: 0x9aa0a8, keepColor: true });
+      shopMat.emissive = new THREE.Color(0x141b24);
+      shopMat.emissiveIntensity = 0.55;
       const shops = new THREE.InstancedMesh(shopGeo, shopMat, buildings.length);
       const signs = new THREE.InstancedMesh(shopGeo, new THREE.MeshBasicMaterial({}), buildings.length);
       shops.frustumCulled = false; signs.frustumCulled = false;
@@ -3812,12 +3877,16 @@
       [spots[i], spots[j]] = [spots[j], spots[i]];
     }
     const nB = Math.min(Math.round(tier.buildings * 0.45), spots.length);
-    const wTex = windowTexture();
-    const bodyMat = new THREE.MeshStandardMaterial({ map: wTex, emissiveMap: wTex, emissive: 0x1c1810,
-                                                     emissiveIntensity: 0.30, roughness: 0.8, metalness: 0.08 });
+    // R95：卫星城原来是「整栋楼拉一张 64×128 小窗贴图」，远处 mip 一平均就是一片白，
+    // 从 200 m 高空看就是一堆泡沫积木 —— 这是飞行档"玩具感"的真正来源（不是 buildSprawl）。
+    // 换成和主城同一套程序化立面 + 世界坐标 UV（6 开间 × 4 层 ≈ 20 m × 14.4 m），
+    // 贴图 mip 平均下来是中灰墙面配窗格，远景才有"城市"的密度而不是白块。
+    const bodyMat = PBRKit.facade('glass');
+    if (bodyMat) PBRKit.worldUV(bodyMat, { horizontal: 1 / 20, vertical: 1 / 14.4, from: 0, emissive: false });
+    bodyMat.color.setHex(0x9aa0a8);          // 立面贴图本身偏亮，乘一点冷灰压回真实水泥调
     const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bodyMat, nB);
     const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
-      new THREE.MeshStandardMaterial({ color: 0x3d434c, roughness: 0.92, metalness: 0.05 }), nB);
+      PBRKit.surface('Concrete034', { tileMeters: 6, rough: 1, metal: 0.03, normalScale: 0.5, color: 0x6d737b, keepColor: true }), nB);
     inst.frustumCulled = false; roofs.frustumCulled = false;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion();
     let bi = 0;
@@ -4077,7 +4146,9 @@
   // ---------- 载具 ----------
   function carMesh(colorHex) {
     const g = new THREE.Group();
-    const paint = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.52, metalness: 0.04 });
+    // R95：车身改成「金属漆」——粗糙度低、金属度高，太阳会在车顶压出一条连续高光带。
+    // 原来是 roughness 0.52 + metalness 0.04，看上去就是一块哑光塑料。
+    const paint = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.24, metalness: 0.62 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x8fa9bd, roughness: 0.35, metalness: 0.1,
                                                    emissive: 0x2b3d4c, emissiveIntensity: 0.55 });
     const tyre = new THREE.MeshStandardMaterial({ color: 0x14171b, roughness: 0.95 });
@@ -4280,8 +4351,10 @@
     apron.position.set(RWY.cx, 0, RWY.cz);
     apron.receiveShadow = false;
     g.add(apron);
-    const pave = new THREE.MeshStandardMaterial({ color: 0x3c424b, roughness: 0.96, metalness: 0 });
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(RWY.wid, 0.3, RWY.len), pave);
+    const pave = PBRKit.surface('Asphalt012', { tileMeters: 4.5, rough: 1, metal: 0, normalScale: 0.9, color: 0x9aa0a8 });
+    const slabGeo = new THREE.BoxGeometry(RWY.wid, 0.3, RWY.len);
+    PBRKit.metersUV(slabGeo, RWY.wid, RWY.len);
+    const slab = new THREE.Mesh(slabGeo, pave);
     slab.position.set(RWY.cx, gy + 0.18, RWY.cz);
     g.add(slab);
     const white = new THREE.MeshStandardMaterial({ color: 0xf2f5fa, roughness: 0.75 });
@@ -5253,7 +5326,12 @@
   // （电视塔 468 m、双子塔 220/186 m + 148 m 连廊、环形体育场外径 300 m）
   function buildLandmarks(look, group) {
     const marks = [];
-    const matBody = new THREE.MeshStandardMaterial({ color: 0xd7dee8, roughness: 0.62, metalness: 0.12 });
+    // R95：地标原来是 0xd7dee8（近白），在 200 m 高空就是两根白柱子。
+    // 真实电视塔/双塔是浅灰混凝土 + 玻璃幕墙，反照率 0.45 左右。
+    const matBody = new THREE.MeshStandardMaterial({ color: 0x8d949d, roughness: 0.7, metalness: 0.1,
+                                                     map: PBRKit.tex('Concrete034', 'color', 8),
+                                                     normalMap: PBRKit.tex('Concrete034', 'normal', 8),
+                                                     roughnessMap: PBRKit.tex('Concrete034', 'rough', 8) });
     const matTrim = new THREE.MeshStandardMaterial({ color: 0x2f6bff, roughness: 0.4, metalness: 0.5,
                                                       emissive: 0x0a1a3f, emissiveIntensity: 0.4 });
     const matDark = new THREE.MeshStandardMaterial({ color: 0x5a6472, roughness: 0.8, metalness: 0.1 });
@@ -5532,8 +5610,10 @@
     const n = Math.round((tier.sprawl || 0) * sp);
     if (!n) return;
     const geo = new THREE.BoxGeometry(1, 1, 1);
+    // R95：远景楼群也要有材质。纯色 box 在 200 m 高度看就是一片白积木 ——
+    // 哪怕只有 64 px 高，只要它有粗糙度和一点色差，人眼就不会再读成"玩具"。
     const mesh = new THREE.InstancedMesh(geo,
-      new THREE.MeshStandardMaterial({ color: 0x8b9099, roughness: 0.94, metalness: 0.02 }), n);
+      PBRKit.surface('Concrete034', { tileMeters: 6, rough: 1, metal: 0.02, normalScale: 0.6, color: 0x8b9099, keepColor: true }), n);
     mesh.frustumCulled = false;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), one = new THREE.Vector3();
     const col = new THREE.Color();
@@ -5565,7 +5645,10 @@
         one.set(w, h, d);
         m.compose(v, q, one);
         mesh.setMatrixAt(i, m);
-        const gshade = 0.52 + srnd() * 0.12;
+        // R95：远景楼群压暗。原来 0.52–0.64 的亮度在 ACES 下会被抬成一片纯白，
+        // 从 200 m 高空看下去像一堆泡沫积木；真实城市的屋顶在正午也只是中灰。
+        // 现在还会乘上混凝土贴图（约 0.5 亮度），所以这里回到 0.5 附近才不至于死黑。
+        const gshade = 0.30 + srnd() * 0.12;
         mesh.setColorAt(i, col.setRGB(gshade, gshade * 1.01, gshade * 1.03));
         i++;
       }
@@ -5575,6 +5658,70 @@
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     group.add(mesh);
     surface.sprawl = mesh;
+  }
+
+  // R95：地表场景的"去白"总闸。
+  // 原因是分散的：楼体材质走立面贴图（贴图平均值偏浅，mip 平均后接近纯白）、
+  // 地标是合并好的白 mesh、卫星城又是另一套。逐个改材质既容易漏、又容易回退。
+  // 这里在建完场景后统一扫一遍：凡是「有贴图或纯 PBR、基色亮度 > 0.82」的实体，
+  // 一律压到 0.62 附近并带 ±4% 色差 —— 真实城市从 200 m 看是灰城市，不是白泡沫。
+  // 标线/灯光是 MeshBasic，必须排除，否则路面虚线会被压灰。
+  function toneDownWhites(root, k = 0.46) {
+    if (!root) return 0;
+    const seen = new Set();
+    let n = 0;
+    root.traverse((o) => {
+      if (!(o.isMesh || o.isInstancedMesh)) return;
+      let m = o.material;
+      if (!m || Array.isArray(m) || m.isShaderMaterial) return;
+      // 低档为了省性能，把楼做成「无光照 MeshBasic + 实例色 0.94 白」：
+      // 这是飞行档那片白积木的真凶（不是 buildSprawl，也不是立面贴图）。
+      // 换成 Standard 后才有太阳侧向光、背光面与屋顶色差，130 个实例的开销可以忽略。
+      if (m.isMeshBasicMaterial && !m.transparent && (o.isInstancedMesh || m.map)) {
+        const mv = new THREE.MeshStandardMaterial({
+          color: m.color ? m.color.clone() : new THREE.Color(0xffffff),
+          map: m.map || null, roughness: 0.9, metalness: 0.04, side: m.side,
+        });
+        mv.name = 'r95-basic2std';
+        o.material = m = mv;
+        n++;
+      }
+      // 实例色是逐实例乘上去的，材质 color 再暗也压不住它 —— 必须单独乘一遍。
+      // 只乘一次：本函数对整棵 local 树只调一次，不要对子组重复调用。
+      if (o.isInstancedMesh && o.instanceColor) {
+        const a = o.instanceColor.array;
+        for (let i = 0; i < a.length; i++) a[i] *= k;
+        o.instanceColor.needsUpdate = true;
+      }
+      if (!m.color) return;
+      // 自发光也能把楼"洗白"：老窗贴图那套材质是 emissiveMap + emissive 白，
+      // 白天的立面就被自发光抬到纯白。只压明显发白的那些，夜景窗灯（0x1c1810）保持原样。
+      if (m.emissive) {
+        const e = m.emissive;
+        const el = 0.2126 * e.r + 0.7152 * e.g + 0.0722 * e.b;
+        if (el > 0.3) e.multiplyScalar(0.18);
+      }
+      if (seen.has(m)) return;
+      seen.add(m);
+      const c = m.color;
+      // 底盘判定不能用 position.y：合并后的楼群几何挂在原点、position.y 也是 0，
+      // 会跟草地/海面混为一类（本轮踩过：楼群被当成底盘只压了 0.70，还是白）。
+      // 真正的判据是几何自身的竖直跨度：平面 < 3 m，楼体/地标都远大于它。
+      let isPlate = false;
+      if (!o.isInstancedMesh && o.geometry) {
+        const geo = o.geometry;
+        if (!geo.boundingBox) geo.computeBoundingBox();
+        const bb = geo.boundingBox;
+        isPlate = !!bb && (bb.max.y - bb.min.y) < 3;
+      }
+      const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+      // 有贴图的楼不在后处理里压：真正该改的是材质源头（bodyMat 的基色与 emissive 已在
+      // buildCity/buildLandmarks 里按真实反照率定过），后处理再压一遍会让街道近景的
+      // 立面窗格黑成一片（本轮验证过，街道档整体过暗）。后处理只兜「没贴图的纯色体」。
+      if (!isPlate && lum < 0.82) return;
+      c.multiplyScalar((isPlate ? 0.70 : k) * (0.97 + (m.id % 4) * 0.015));
+    });
+    return n;
   }
 
   function buildSurfaceScene(t, tier) {
@@ -5595,8 +5742,10 @@
     scene2.fog = new THREE.FogExp2(new THREE.Color(look.horizon).getHex(), tier.fog * themeFog());
     const cam2 = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.1, Math.max(8e6, R * 4));
 
-    const sunI = surface.theme ? clamp(Number(surface.theme.sunI) || 1.65, 0.4, 2.4) : 1.65;
-    const hemi = new THREE.HemisphereLight(0xa9c6e8, 0x3a3324, 0.68 * clamp(sunI / 1.65, 0.35, 1.35));
+    // R95：1.65 是"室内三点光"的量级，正午户外平行光在 three 里要 2.3–2.6 才像太阳；
+    // 环境光同步抬一点，否则楼体暗面直接掉成纯黑（街道档验证过）。
+    const sunI = surface.theme ? clamp(Number(surface.theme.sunI) || 2.35, 0.4, 3.2) : 2.35;
+    const hemi = new THREE.HemisphereLight(0xa9c6e8, 0x3a3324, 0.95 * clamp(sunI / 2.35, 0.35, 1.35));
     scene2.add(hemi);
     scene2.hemi = hemi;
     const sun = new THREE.DirectionalLight(look.sun, sunI);
@@ -5621,6 +5770,20 @@
     const sky = buildSky(kind);
     scene2.add(sky);
     surface.sky = sky;
+    // R95：**默认不给场景挂 PMREM 环境**，这是本轮踩到的一个真坑：
+    // 在无 GPU 的软件光栅器（SwiftShader）上，`PMREMGenerator.fromScene` 产出的纹理
+    // 会让所有 MeshStandardMaterial 渲染成纯黑——整屏只剩天空和 HUD，比没有反射糟得多。
+    // 关掉之后同一份场景立刻恢复（贴图、法线、粗糙度全部生效）。
+    // 需要环境反射时显式 `?env=1` 打开（有独显的机器可以试），默认走半球光 + 太阳。
+    if (new URLSearchParams(location.search).get('env') === '1') {
+      try {
+        const envTex = PBRKit.env(renderer, kind);
+        if (envTex) {
+          scene2.environment = envTex;
+          if ('environmentIntensity' in scene2) scene2.environmentIntensity = 0.35;
+        }
+      } catch (_) {}
+    }
 
     // 星球本体（高空段）：真球 + 大气 + 云，贴图复用轨道视图的程序化贴图
     const globeGroup = new THREE.Group();
@@ -5765,6 +5928,10 @@
     }
     scene2.add(local);
     surface.local = local;
+    // R95：去白总闸（见 toneDownWhites 注释）。放在建完场景、算完可见性之前，
+    // 这样首次渲染就是灰城市，不会先白一帧再变暗。
+    try { surface.toneDown = toneDownWhites(local); } catch (_) { surface.toneDown = 0; }
+    window.__toneDown = { n: surface.toneDown, pbr: !!(window.PBRKit && window.PBRKit.facade), tier: tier.key };
 
     surface.scene = scene2;
     surface.camera = cam2;

@@ -1,0 +1,318 @@
+/* pbr.js — 真实材质层（R95）
+ *
+ * 目的：把「纯色 + 塑料感」的表面换成真实世界的贴图表面。
+ * 为什么需要：真实世界的表面在人眼里的识别特征是
+ *   ① 高频细节（颗粒、缝隙、污渍、划痕）——纯色永远给不出；
+ *   ② 法线起伏（光斜射时出现明暗层次）——没有它，平面就是一块板；
+ *   ③ 粗糙度不均（湿处亮、干处哑）——没有它，材质就像打了蜡的玩具；
+ *   ④ 环境反射（天空/建筑映在玻璃和金属上）——没有它，金属只是灰色。
+ * 本文件只负责 ①～③ 的贴图与 ④ 的环境，不碰场景逻辑。
+ *
+ * 素材来源：
+ *   hud/tex/pbr/*.jpg  = ambientCG（CC0 公共领域），1K，含 color/normal/rough
+ *   若某张贴图缺失，自动退化为同色纯材质，不会让页面变白板。
+ */
+(function () {
+  const BASE = '/hud/tex/pbr/';
+  const loader = new THREE.TextureLoader();
+  const cache = new Map();
+  const SRGB = (THREE.sRGBEncoding !== undefined) ? THREE.sRGBEncoding : null;
+
+  // 老版 three 用 encoding，新版用 colorSpace。两代都写上，避免「贴图发灰」。
+  function markSRGB(t) {
+    if (!t) return t;
+    if (SRGB !== null) t.encoding = SRGB;
+    if ('colorSpace' in t && THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }
+
+  function anisotropy() {
+    try {
+      const r = window.__wbRenderer;
+      const max = r && r.capabilities ? (r.capabilities.getMaxAnisotropy ? r.capabilities.getMaxAnisotropy() : r.capabilities.maxAnisotropy) : 1;
+      return Math.min(8, max || 1);
+    } catch (_) { return 1; }
+  }
+
+  // repeat = 1 / tileMeters：贴图对象上不设 repeat，由几何 UV（米制）决定平铺次数。
+  // 这样一块 14 m 宽、2400 m 长的路面和一块 14×14 的路面用的是同一个纹理，
+  // 石子的实际大小恒定 —— 这是「看起来像真的」最关键的一条。
+  function tex(name, kind, tileMeters) {
+    const key = name + ':' + kind;
+    if (cache.has(key)) return cache.get(key);
+    const t = loader.load(BASE + name + '_' + kind + '.jpg', function (tx) {
+      // 加载完成的标记 + 唤醒所有等它的材质。
+      // 没有这一步时，贴图还没到就先挂上去，采样结果是纯黑 —— 首帧整片地面/整栋楼是黑的。
+      t.userData.ready = true;
+      const cbs = t.userData.cbs || [];
+      t.userData.cbs = [];
+      for (const f of cbs) { try { f(t); } catch (_) {} }
+    });
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = anisotropy();
+    if (kind === 'color') markSRGB(t);
+    if (tileMeters) t.repeat.set(1 / tileMeters, 1 / tileMeters);
+    t.userData = { ready: false, cbs: [] };
+    cache.set(key, t);
+    return t;
+  }
+
+  // 米制 UV：把几何 UV（0..1）改写成「以米为单位」的平面坐标。
+  // 只对共享几何的面片（路面、跑道、地砖）有效——它们尺寸一致，改写一次全场正确。
+  function metersUV(geo, wMeters, hMeters, origin) {
+    const uv = geo.attributes.uv;
+    const o = origin || [0, 0];
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, uv.getX(i) * wMeters + o[0], uv.getY(i) * hMeters + o[1]);
+    }
+    uv.needsUpdate = true;
+    return geo;
+  }
+
+  // 共享几何但每实例尺寸不同的物体（楼体箱体）用世界坐标 UV：
+  // 立面按「水平周长投影 + 高度」取样，窗户大小与楼层高度就跟真实尺度一致，
+  // 不会一栋 90 m 的楼和 9 m 的楼用同一张被拉伸的窗户图。
+  function worldUV(mat, opts) {
+    const o = Object.assign({ horizontal: 0.18, vertical: 0.20, from: 0 }, opts || {});
+    mat.userData.worldUV = o;
+    const prev = mat.onBeforeCompile;
+    mat.onBeforeCompile = function (sh) {
+      if (prev) prev.call(this, sh);
+      sh.vertexShader = 'varying vec2 vWbUV;\nvarying float vWbY;\n' + sh.vertexShader;
+      sh.vertexShader = sh.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         {
+           #ifdef USE_INSTANCING
+             vec4 wbWp = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+           #else
+             vec4 wbWp = modelMatrix * vec4(transformed, 1.0);
+           #endif
+           // 立面朝向决定横向坐标：面向 ±Z 的墙面用 x，面向 ±X 的用 z。
+           // 用物体空间法线判断（不经过视图矩阵），转角处不会互换，也不会出现被压扁的窗户。
+           float wbH = abs(normal.x) > abs(normal.z) ? wbWp.z : wbWp.x;
+           vWbUV = vec2(wbH * ${o.horizontal.toFixed(4)}, wbWp.y * ${o.vertical.toFixed(4)});
+           vWbY = wbWp.y;
+         }`
+      );
+      sh.fragmentShader = 'varying vec2 vWbUV;\nvarying float vWbY;\n' + sh.fragmentShader;
+      sh.fragmentShader = sh.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+           diffuseColor *= texture2D(map, vWbUV);
+         #endif`
+      );
+      // 自发光贴图也要跟着世界 UV 走，否则窗户的灯会按 0..1 拉伸成整面暖色板。
+      // 窗户在贴图里比墙面亮，天然就是一张"亮窗掩码"，不用另做一张。
+      if (o.emissive) {
+        sh.fragmentShader = sh.fragmentShader.replace(
+          '#include <emissivemap_fragment>',
+          `#ifdef USE_EMISSIVEMAP
+             totalEmissiveRadiance *= texture2D(emissiveMap, vWbUV).rgb;
+           #endif`
+        );
+      }
+      if (o.from !== undefined && o.from !== null) {
+        // 楼脚 0～8 m 加一点「近地脏」，real world 的墙脚永远比墙面脏
+        sh.fragmentShader = sh.fragmentShader.replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           diffuseColor.rgb *= 1.0 - 0.18 * (1.0 - smoothstep(0.0, 8.0, vWbY - ${Number(o.from).toFixed(2)}));`
+        );
+      }
+    };
+    mat.needsUpdate = true;
+    return mat;
+  }
+
+  // ---------- 程序化建筑立面 ----------
+  // 为什么不用照片：立面要一格格窗户 + 随机亮灯 + 玻璃反射，照片会在平铺时露出重复，
+  // 而且照片里的窗户尺寸和我们的楼层高度对不上。这里按「一张图 = 6 开间 × 4 层」生成。
+  function facade(kind) {
+    const key = 'facade:' + kind;
+    if (cache.has(key)) return cache.get(key);
+    const W = 1024, H = 1024;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const rnd = (function (s) { let x = s | 0; return function () { x = (x * 1103515245 + 12345) & 0x7fffffff; return x / 0x7fffffff; }; })(kind.length * 977 + 13);
+
+    const COLS = 6, ROWS = 4;
+    const cw = W / COLS, ch = H / ROWS;
+    const style = {
+      glass: { wall: '#5a6673', mullion: '#8f9caa', glassTop: '#9fb4c8', glassBot: '#33414f', lit: 0.34 },
+      stone: { wall: '#8d8579', mullion: '#6f6a61', glassTop: '#7d8ea0', glassBot: '#2c3239', lit: 0.22 },
+      brick: { wall: '#7a4a3c', mullion: '#5d372c', glassTop: '#8ea0ae', glassBot: '#2a2f36', lit: 0.18 },
+      metal: { wall: '#7d8590', mullion: '#9aa4b0', glassTop: '#a8bccf', glassBot: '#3a4550', lit: 0.28 },
+    }[kind] || { wall: '#8d8579', mullion: '#6f6a61', glassTop: '#7d8ea0', glassBot: '#2c3239', lit: 0.22 };
+
+    // 墙体底（带极细颗粒，远看是干净墙面，近看有材质）
+    g.fillStyle = style.wall;
+    g.fillRect(0, 0, W, H);
+    const img = g.getImageData(0, 0, W, H);
+    const p = img.data;
+    for (let i = 0; i < p.length; i += 4) {
+      const n = (rnd() - 0.5) * 16;
+      p[i] += n; p[i + 1] += n; p[i + 2] += n;
+    }
+    g.putImageData(img, 0, 0);
+
+    if (kind === 'brick') {
+      // 砖缝：错缝排列，缝比砖暗
+      for (let y = 0, row = 0; y < H; y += 14, row++) {
+        g.fillStyle = 'rgba(0,0,0,0.16)';
+        g.fillRect(0, y, W, 2);
+        const off = (row % 2) * 16;
+        for (let x = -off; x < W; x += 32) {
+          g.fillRect(x, y, 2, 14);
+        }
+      }
+    }
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let cIdx = 0; cIdx < COLS; cIdx++) {
+        const x = cIdx * cw, y = r * ch;
+        // 每层的窗台梁：真实立面横向线条比竖向粗，这是"像写字楼"的关键
+        g.fillStyle = style.mullion;
+        g.fillRect(x, y + ch - 12, cw, 12);
+        g.fillRect(x + cw - 8, y, 8, ch);
+        const inset = 18;
+        const gx = x + inset, gy = y + inset, gw = cw - inset * 2 - 8, gh = ch - inset * 2 - 12;
+        // 玻璃：上亮下暗的渐变，模拟天光反射（不是纯色块）
+        const grad = g.createLinearGradient(gx, gy, gx, gy + gh);
+        grad.addColorStop(0, style.glassTop);
+        grad.addColorStop(0.55, style.glassBot);
+        grad.addColorStop(1, style.glassTop);
+        g.fillStyle = grad;
+        g.fillRect(gx, gy, gw, gh);
+        // 窗中横档 + 竖中梃
+        g.fillStyle = 'rgba(20,24,30,0.55)';
+        g.fillRect(gx, gy + gh * 0.46, gw, 3);
+        g.fillRect(gx + gw * 0.5 - 1.5, gy, 3, gh);
+        // 亮灯：暖/冷两种色温，不代表「所有窗都亮」——真实夜里 1/3 左右
+        if (rnd() < style.lit) {
+          const warm = rnd() < 0.72;
+          g.fillStyle = warm ? `rgba(255,208,140,${0.50 + rnd() * 0.35})` : `rgba(196,224,255,${0.42 + rnd() * 0.3})`;
+          g.fillRect(gx + 2, gy + 2, gw - 4, gh * 0.44);
+          // 室内深浅：亮窗里再压一条，避免整块纯色
+          g.fillStyle = 'rgba(0,0,0,0.12)';
+          g.fillRect(gx + 2, gy + gh * 0.40, gw - 4, 3);
+        }
+        // 窗框阴影
+        g.strokeStyle = 'rgba(0,0,0,0.30)';
+        g.lineWidth = 2;
+        g.strokeRect(gx - 1, gy - 1, gw + 2, gh + 2);
+      }
+    }
+    // 竖向雨痕（真实楼体几十年下来的水渍，集中在下半部）
+    for (let i = 0; i < 90; i++) {
+      const x = rnd() * W;
+      const h = 60 + rnd() * 520;
+      const y0 = rnd() * (H - h);
+      const grad = g.createLinearGradient(x, y0, x, y0 + h);
+      grad.addColorStop(0, 'rgba(0,0,0,0)');
+      grad.addColorStop(0.5, `rgba(0,0,0,${0.03 + rnd() * 0.05})`);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = grad;
+      g.fillRect(x, y0, 1 + rnd() * 3, h);
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = anisotropy();
+    markSRGB(t);
+    cache.set(key, t);
+    return t;
+  }
+
+  // 真实材质工厂：name=ambientCG 资产名，tileMeters=这张贴图在真实世界里覆盖多少米
+  function surface(name, opts) {
+    const o = Object.assign({ tileMeters: 4, rough: 1, metal: 0, normalScale: 1, color: 0xffffff }, opts || {});
+    // 先只给纯色，贴图到位后再挂上去（见 tex 的回调）。
+    // 直接挂一张还没加载完的贴图 = 采样黑，整条街在首帧会是一片黑。
+    const mat = new THREE.MeshStandardMaterial(Object.assign(
+      { color: o.color, roughness: o.rough, metalness: o.metal }, o.extra || {}));
+    const cm = tex(name, 'color', o.tileMeters);
+    const nm = tex(name, 'normal', o.tileMeters);
+    const rm = tex(name, 'rough', o.tileMeters);
+    const apply = () => {
+      let changed = false;
+      if (cm.userData.ready && mat.map !== cm) { mat.map = cm; changed = true; }
+      if (nm.userData.ready && mat.normalMap !== nm) { mat.normalMap = nm; changed = true; }
+      if (rm.userData.ready && mat.roughnessMap !== rm) { mat.roughnessMap = rm; changed = true; }
+      if (changed) {
+        mat.normalScale = new THREE.Vector2(o.normalScale, o.normalScale);
+        // 贴图自带颜色，纯色兜底要退回白，否则会二次染色（沥青被压成纯黑）。
+        // 顶点色材质（地形）不受影响：顶点色是乘在 map 上的。
+        mat.color.set(o.keepColor ? o.color : 0xffffff);
+        mat.needsUpdate = true;
+      }
+    };
+    for (const t of [cm, nm, rm]) {
+      if (t.userData.ready) apply();
+      else t.userData.cbs.push(apply);
+    }
+    mat.userData.pbrName = name;
+    mat.userData.applyPBR = apply;
+    return mat;
+  }
+
+  // ---------- 环境光照（PMREM） ----------
+  // 没有环境反射时，金属和高光材质在渲染器眼里只有"一个点的漫反射"，
+  // 于是整片场景像塑料。这里用一个天空渐变 + 地面 + 一片暖色高光组成微型环境，
+  // 预滤波成辐照度贴图，给所有 MeshStandardMaterial 当 environment。
+  let ENV = null;
+  function env(renderer, kind) {
+    if (ENV) return ENV;
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      pmrem.compileEquirectangularShader();
+      const s = new THREE.Scene();
+      // 天空穹：上冷下暖，与场景雾色一致
+      const skyGeo = new THREE.SphereGeometry(50, 32, 24);
+      const skyMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        uniforms: {
+          top: { value: new THREE.Color(kind === 'mars' ? 0x4a2318 : 0x24364b) },
+          mid: { value: new THREE.Color(kind === 'mars' ? 0x8a5a3c : 0x6f8095) },
+          bot: { value: new THREE.Color(kind === 'mars' ? 0x2a1810 : 0x191c21) },
+        },
+        vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+        fragmentShader: `varying vec3 vP; uniform vec3 top, mid, bot;
+          void main(){
+            float h = clamp(normalize(vP).y * 0.5 + 0.5, 0.0, 1.0);
+            vec3 c = h > 0.5 ? mix(mid, top, (h - 0.5) * 2.0) : mix(bot, mid, h * 2.0);
+            gl_FragColor = vec4(c, 1.0);
+          }`,
+      });
+      s.add(new THREE.Mesh(skyGeo, skyMat));
+      // 太阳片：给玻璃一个明确的高光来源，尺寸按角直径放大，避免噪点
+      const sun = new THREE.Mesh(new THREE.SphereGeometry(4, 16, 12),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff2d8).multiplyScalar(9) }));
+      sun.position.set(-22, 18, -30);
+      s.add(sun);
+      const target = pmrem.fromScene(s, 0.04);
+      ENV = target.texture;
+      pmrem.dispose();
+      skyGeo.dispose();
+    } catch (err) {
+      console.warn('pbr env failed', err);
+      ENV = null;
+    }
+    return ENV;
+  }
+
+  // 画布纹理统一按 sRGB 解释。不开这一步时，渲染器切到 sRGB 输出后
+  // 所有程序化贴图会被当成线性值再转一次，整片场景发白 —— 这是"玩具感"最常见的来源。
+  try {
+    const _CT = THREE.CanvasTexture;
+    const Wrapped = function (canvas, mapping, wrapS, wrapT, magFilter, minFilter, format, type, anisotropy) {
+      const t = new _CT(canvas, mapping, wrapS, wrapT, magFilter, minFilter, format, type, anisotropy);
+      markSRGB(t);
+      return t;
+    };
+    Wrapped.prototype = _CT.prototype;
+    THREE.CanvasTexture = Wrapped;
+  } catch (_) {}
+
+  window.PBRKit = { tex, metersUV, worldUV, facade, surface, env, markSRGB, cache };
+})();
