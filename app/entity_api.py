@@ -310,13 +310,15 @@ def get_foreign_revocations(from_did: str = "", limit: int = 200,
 
 @router.get("/revocations/queue")
 def get_revocation_queue(user: int = Depends(current_user)):
-    """投递队列现状：pending / done / failed 各多少，方便运维看链路是否堵着。"""
+    """投递队列现状：pending / done / failed / dead 各多少，方便运维看链路是否堵着。"""
     from app import revpush
     with get_conn() as conn:
         return {"queue": revpush.pending_count(conn),
+                "dead": revpush.dead_count(conn),
+                "stats": revpush.stats(),
                 "jobs": [dict(r) for r in conn.execute(
-                    "SELECT id, ref, callback, attempts, status, next_at, last_error"
-                    " FROM push_jobs ORDER BY id DESC LIMIT 20").fetchall()]}
+                    "SELECT id, ref, callback, attempts, revive_count, status, next_at,"
+                    " last_error FROM push_jobs ORDER BY id DESC LIMIT 20").fetchall()]}
 
 
 @router.post("/revocations/drain")
@@ -329,15 +331,21 @@ def post_revocation_drain(limit: int = 20, user: int = Depends(current_user)):
 
 @router.post("/revocations/revive")
 def post_revocation_revive(older_than: float | None = None,
+                           max_revives: int | None = None,
+                           ref: str = "",
                            user: int = Depends(current_user)):
-    """死信重投：把冷却够了的 failed 复位成 pending（R86）。
+    """死信重投：把冷却够了的 failed 复位成 pending（R86），带上限与定向（R87）。
 
     发送方不假设"对面永远不回来"——对端维护几分钟、链路抖一段，事件不该就此永久停在
-    failed。后台线程每 60 s 自己会做一次；这个端点用于排障时立刻触发。
+    failed。但"永远回来不了"也要有个尽头：`max_revives` 用尽判 `dead`，不再自动复活。
+    `ref`（`from_did:link_id`）只放出这一条，排障时不用把整张表的死信都吵醒。
+    后台线程每 60 s 自己会做一次；这个端点用于排障时立刻触发。
     """
     from app import revpush
     with get_conn() as conn:
-        return {"revived": revpush.revive_failed(conn, older_than)}
+        revived = revpush.revive_failed(conn, older_than, max_revives, ref or None)
+        return {"revived": revived, "dead": revpush.dead_count(conn),
+                "ref": ref or None}
 
 
 @router.get("/trust")

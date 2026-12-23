@@ -477,7 +477,9 @@
       const qq = qj.queue || {};
       const n = (k) => (qq[k] || 0);
       $('qStat').innerHTML = `队列：<b>${n('pending')}</b> 待投 · ${n('done')} 已投 · `
-        + `<span class="${n('failed') ? 'warn' : ''}">${n('failed')} 失败</span>`;
+        + `<span class="${n('failed') ? 'warn' : ''}">${n('failed')} 失败</span>`
+        + (n('dead') ? ` · <span class="warn">${n('dead')} 判死</span>` : '')
+        + (qj.stats && qj.stats.rate ? ` · 限速 ${qj.stats.rate}/s` : '');
       const f = await j('GET', '/api/entity/foreign-revocations?limit=10');
       const fs = f.revocations || [];
       $('subOut').textContent = '本地已收对端撤回 ' + fs.length + ' 条\n'
@@ -510,7 +512,8 @@
     try {
       const d = await j('POST', '/api/entity/revocations/revive?older_than=0');
       const q = await j('POST', '/api/entity/revocations/drain?limit=50');
-      $('subOut').textContent = `死信复位 ${d.revived} 条 → 投递：成功 ${q.sent} · 失败 ${q.failed}`;
+      $('subOut').textContent = `死信复位 ${d.revived} 条 → 投递：成功 ${q.sent} · 失败 ${q.failed}`
+        + (d.dead ? ` · 判死 ${d.dead} 条（复活次数用尽，需定向复位）` : '');
       await loadSubs();
     } catch (e) { $('subOut').textContent = '重投失败：' + e.message; }
   };

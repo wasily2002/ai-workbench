@@ -15,6 +15,10 @@ A 撤回 B 并不会让 C 知道。
      而不是"一条事件一次握手"。扇出大、事件密时省的是建连与验签次数；
   6. **死信重投**（R86）：断边不自愈是 R85 明知的一处缺口。`failed` 的 job 不再进垃圾堆，
      冷却 `REVIVE_AFTER` 后复位为 pending 再投一轮——发送方自己扛住"对面只是暂时不在"。
+  7. **全局令牌桶**（R87）：并发位管"同时几条边在飞"，管不了"每秒发几次"。`REVPUSH_RATE`
+     给的是速率上限，`REVPUSH_BURST` 给的是允许的瞬时突发；默认 0 = 不限速。
+  8. **死信上限与定向复位**（R87）：`revive_count` 超 `REVPUSH_MAX_REVIVES` 判 `dead`，
+     永久死边不再每冷却窗空转吃预算；`ref=` 定向放出单条。
 
 投递内容永远是**原始签名的信封**：中间节点不重签、不改字段，所以 C 拿到的仍是 A 的签名，
 "谁撤回的"不会被中继改成 B。
@@ -38,9 +42,105 @@ CONCURRENCY = max(1, int(os.getenv("REVPUSH_CONCURRENCY", "8")))
 BATCH = max(1, int(os.getenv("REVPUSH_BATCH", "16")))
 # R86：failed 的 job 冷却多久后复位重投（秒）
 REVIVE_AFTER = float(os.getenv("REVPUSH_REVIVE", "300"))
+# R87：全局令牌桶速率（次/秒）。0 = 不限速，行为与 R86 一致
+RATE = float(os.getenv("REVPUSH_RATE", "0"))
+# R87：令牌桶容量（允许的瞬时突发次数）
+BURST = max(1, int(os.getenv("REVPUSH_BURST", "8")))
+# R87：同一条 job 最多被复活几次，超过判 dead（永久死边不再空转）
+MAX_REVIVES = max(0, int(os.getenv("REVPUSH_MAX_REVIVES", "3")))
 
 _worker_thread: threading.Thread | None = None
 _stop = threading.Event()
+
+
+class _Bucket:
+    """全局令牌桶：所有边共享一个发件速率。
+
+    R86 的 `CONCURRENCY` 管的是"同一瞬间几条边在飞"（保护自己的线程与 fd），
+    管不了"每秒发几次"：8 个并发位配 0.2 s 的回调，一秒照样打 40 个连接，
+    对端和中间代理看到的是突发流量。速率与并发是两件事，这里补上速率那一半。
+
+    `RATE=0`（默认）不限速，行为与 R86 逐字节一致；只有显式配置才生效。
+    """
+
+    def __init__(self, rate: float, burst: int):
+        self.rate = max(0.0, float(rate))
+        self.burst = max(1, int(burst))
+        self._tokens = float(self.burst)
+        self._last = time.monotonic()
+        self._lock = threading.Lock()
+        self.sent = 0
+        self.failed = 0
+        self.waited_ms = 0.0
+        self.inflight = 0
+        self.inflight_peak = 0
+
+    def configure(self, rate: float, burst: int | None = None) -> None:
+        with self._lock:
+            self.rate = max(0.0, float(rate))
+            if burst is not None:
+                self.burst = max(1, int(burst))
+            self._tokens = float(self.burst)
+            self._last = time.monotonic()
+
+    def _refill_locked(self) -> None:
+        now = time.monotonic()
+        if self.rate > 0:
+            self._tokens = min(self.burst, self._tokens + (now - self._last) * self.rate)
+        self._last = now
+
+    def take(self) -> float:
+        """取一个令牌；不够就等。返回等待毫秒数（限速生效时才有非零）。"""
+        if self.rate <= 0:
+            return 0.0
+        t0 = time.monotonic()
+        while True:
+            with self._lock:
+                self._refill_locked()
+                if self._tokens >= 1.0:
+                    self._tokens -= 1.0
+                    waited = (time.monotonic() - t0) * 1000
+                    self.waited_ms += waited
+                    return waited
+                need = (1.0 - self._tokens) / self.rate
+            time.sleep(min(max(need, 0.001), 0.5))
+
+    def enter(self) -> None:
+        with self._lock:
+            self.inflight += 1
+            self.inflight_peak = max(self.inflight_peak, self.inflight)
+
+    def leave(self, good: bool) -> None:
+        with self._lock:
+            self.inflight -= 1
+            if good:
+                self.sent += 1
+            else:
+                self.failed += 1
+
+    def reset(self) -> None:
+        """把统计口径清零（测试与压测用；不碰队列状态、不碰令牌）。"""
+        with self._lock:
+            self.sent = 0
+            self.failed = 0
+            self.waited_ms = 0.0
+            self.inflight_peak = self.inflight
+
+    def stats(self) -> dict:
+        with self._lock:
+            return {"rate": self.rate, "burst": self.burst,
+                    "tokens": round(self._tokens, 3),
+                    "edges_sent": self.sent, "edges_failed": self.failed,
+                    "inflight": self.inflight, "inflight_peak": self.inflight_peak,
+                    "waited_ms": round(self.waited_ms, 1)}
+
+
+_bucket = _Bucket(RATE, BURST)
+
+
+def stats() -> dict:
+    """投递层的实时状态：速率、令牌余量、在飞峰值、累计耗时。排障与压测都用这一个口径。"""
+    return _bucket.stats()
 
 
 def _now_sql() -> str:
@@ -109,6 +209,19 @@ def _post_group(callback: str, rows) -> tuple[bool, str]:
     return _post(callback, body)
 
 
+def _send(callback: str, rows) -> tuple[bool, str]:
+    """发一条边：先过全局令牌桶（限速），再记在飞计数。并发与速率分开管。"""
+    _bucket.take()
+    _bucket.enter()
+    try:
+        good, err = _post_group(callback, rows)
+    except Exception as e:                          # 线程池里任何异常都不能让整轮丢状态
+        good, err = False, type(e).__name__
+    finally:
+        _bucket.leave(good)
+    return good, err
+
+
 def _apply(conn, rows, good: bool, err: str) -> tuple[int, int]:
     """把一次边的结果写回队列。成功整组 done，失败整组退避。返回 (ok, failed) 条数。
 
@@ -162,13 +275,13 @@ def drain(conn, limit: int | None = None) -> dict:
     ok = failed = 0
     if len(tasks) == 1 or CONCURRENCY == 1:
         for cb, items in tasks:
-            good, err = _post_group(cb, items)
+            good, err = _send(cb, items)
             a, b = _apply(conn, items, good, err)
             ok += a
             failed += b
     else:
         with ThreadPoolExecutor(max_workers=min(CONCURRENCY, len(tasks))) as ex:
-            results = list(ex.map(lambda t: (t[0], t[1], *_post_group(t[0], t[1])), tasks))
+            results = list(ex.map(lambda t: (t[0], t[1], *_send(t[0], t[1])), tasks))
         for cb, items, good, err in results:
             a, b = _apply(conn, items, good, err)
             ok += a
@@ -181,20 +294,43 @@ def _mark_sub(conn, callback: str, ok: bool, err: str) -> None:
                  " WHERE callback=?", (_now_sql(), 1 if ok else 0, err, callback))
 
 
-def revive_failed(conn, older_than: float | None = None) -> int:
-    """死信重投：failed 的 job 冷却够了就复位成 pending。
+def revive_failed(conn, older_than: float | None = None, max_revives: int | None = None,
+                  ref: str | None = None) -> int:
+    """死信重投：failed 的 job 冷却够了就复位成 pending。返回复活条数。
 
     R85 明知"断边不自愈"——对端只是维护了几分钟，事件就永久停在 failed。
-    这里把"重试"的时间尺度从 5 次×几秒拉长到"可配的冷却窗"，让发送方自己扛住短暂离线；
-    真正的补洞仍靠 `since_seq` 增量拉，两条路一起才叫自愈。
+    R86 把"重试"的时间尺度从 5 次×几秒拉长到可配的冷却窗。
+
+    R87 补两处 R86 明知的问题：
+      - **无限重生**：一条永久死边（对面域名都没了）会每冷却窗复活一次、失败一次，
+        永久空转还吃掉 FANOUT 预算。现在每条 job 记 `revive_count`，超过
+        `max_revives`（默认 3）直接判 `dead`，不再自动复活；
+      - **只能全量复位**：现在可以给 `ref`（`from_did:link_id`）定向放出某一条，
+        排障时不用把整张表的死信都吵醒。
+
+    判死与复活是同一事务里的两步，先判死再复活，不会同一条既 dead 又 pending。
     """
     older_than = REVIVE_AFTER if older_than is None else float(older_than)
+    cap = MAX_REVIVES if max_revives is None else max(0, int(max_revives))
     cutoff = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - older_than))
-    cur = conn.execute("UPDATE push_jobs SET status='pending', attempts=0, next_at=?,"
-                       " updated_at=? WHERE status='failed' AND updated_at <= ?",
-                       (_now_sql(), _now_sql(), cutoff))
+    where = "status='failed' AND updated_at <= ?"
+    args: list = [cutoff]
+    if ref:
+        where += " AND ref=?"
+        args.append(ref)
+    conn.execute(f"UPDATE push_jobs SET status='dead', updated_at=? WHERE {where}"
+                 f" AND COALESCE(revive_count,0) >= ?", [_now_sql(), *args, cap])
+    cur = conn.execute(f"UPDATE push_jobs SET status='pending', attempts=0,"
+                       f" revive_count=COALESCE(revive_count,0)+1, next_at=?, updated_at=?"
+                       f" WHERE {where}", [_now_sql(), _now_sql(), *args])
     conn.commit()
     return cur.rowcount or 0
+
+
+def dead_count(conn) -> int:
+    """被判死的条数：需要人看一眼（或定向复位）才会再动。"""
+    row = conn.execute("SELECT COUNT(*) AS n FROM push_jobs WHERE status='dead'").fetchone()
+    return int(row["n"] if row else 0)
 
 
 def pending_count(conn) -> dict:

@@ -1,0 +1,68 @@
+{
+ "kind": "r87-cross-machine-result",
+ "verifier_env": {
+  "platform": "Windows-11-10.0.26200-SP0",
+  "machine": "AMD64",
+  "python": "3.12.10",
+  "node": "wasily2005",
+  "cpu_count": 8
+ },
+ "owner_env": {
+  "platform": "Linux-6.6.95.bck.4-rc6-amd64-x86_64-with-glibc2.35",
+  "machine": "x86_64",
+  "python": "3.12.11",
+  "node": "vefaas-fstou32b-kts3ydg42p-dclsqlo24cc2gafcald0-sandbox",
+  "cpu_count": 2
+ },
+ "signer_did": "did:wb:fwlp4v69l9BzB2RjWD-NKx",
+ "entity_did": "did:wb:e:f9fbad1eeb6757ffa2b4fe9a",
+ "link_id": 1,
+ "receipt_age_s": 48,
+ "crypto_only": {
+  "ok": true,
+  "ms": 10.285
+ },
+ "strict_verify": {
+  "ok": true,
+  "reason": "valid",
+  "ms": 0.216
+ },
+ "tampered_verify": {
+  "ok": false,
+  "reason": "digest_mismatch"
+ },
+ "ingest": {
+  "ok": true,
+  "key_source": "self_declared",
+  "signer": "did:wb:fwlp4v69l9BzB2RjWD-NKx",
+  "new": true,
+  "from_did": "did:wb:e:f9fbad1eeb6757ffa2b4fe9a",
+  "link_id": 1
+ },
+ "ingest_ms": 0.919,
+ "revoked_ids": [
+  1
+ ],
+ "after_revocation": {
+  "ok": false,
+  "reason": "revoked"
+ },
+ "owner_timing_ms": {
+  "observe_median": 20.222,
+  "observe_samples": [
+   20.222,
+   19.812,
+   20.555,
+   21.031,
+   20.206
+  ]
+ },
+ "checks": {
+  "signature_portable": true,
+  "tamper_rejected": true,
+  "strict_verify_explained": true,
+  "revocation_ingested": true,
+  "receipt_died_on_foreign_node": true
+ },
+ "pass": true
+}

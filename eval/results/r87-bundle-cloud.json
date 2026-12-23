@@ -1,0 +1,82 @@
+{
+ "kind": "r87-cross-machine-bundle",
+ "env": {
+  "platform": "Linux-6.6.95.bck.4-rc6-amd64-x86_64-with-glibc2.35",
+  "machine": "x86_64",
+  "python": "3.12.11",
+  "node": "vefaas-fstou32b-kts3ydg42p-dclsqlo24cc2gafcald0-sandbox",
+  "cpu_count": 2
+ },
+ "node": {
+  "did": "did:wb:fwlp4v69l9BzB2RjWD-NKx",
+  "jwk": {
+   "crv": "P-256",
+   "kty": "EC",
+   "x": "_MyC34fdQG39_8vrBfNpHyR8vgD-cPjZHGI8EM0GUlE",
+   "y": "akEQObMk7Hl91ahpf95XPpUVeACnFQvT-zJUfDqD90Y"
+  }
+ },
+ "entity_did": "did:wb:e:f9fbad1eeb6757ffa2b4fe9a",
+ "link_id": 1,
+ "observer_did": "did:wb:e:r87-local-observer",
+ "receipt": {
+  "did": "did:wb:e:f9fbad1eeb6757ffa2b4fe9a",
+  "kind": "object",
+  "capabilities": [
+   "describe"
+  ],
+  "state": {},
+  "link_id": 1,
+  "link_seq": 1,
+  "via": "linked",
+  "world_id": "w_r87",
+  "issued_at": 1798032857,
+  "expires_at": 1798032917,
+  "proof": {
+   "alg": "EC-P256-SHA256",
+   "signer": "did:wb:fwlp4v69l9BzB2RjWD-NKx",
+   "message": "314e3ef614c5f7a478518c1e088dbecbff182df8c6307e9d8fd92040b108acb3",
+   "signature": "vsyc29XTHVmpGB9T-xHYpvbjLwHbsZj71Mx4fWzz8bnIi_AqQlVYm5QPH4gOBYDxY7LSJJDT-h5-a8a0a4xcKA",
+   "jwk": {
+    "crv": "P-256",
+    "kty": "EC",
+    "x": "_MyC34fdQG39_8vrBfNpHyR8vgD-cPjZHGI8EM0GUlE",
+    "y": "akEQObMk7Hl91ahpf95XPpUVeACnFQvT-zJUfDqD90Y"
+   }
+  },
+  "observable": true,
+  "engine_url": ""
+ },
+ "revocation": {
+  "type": "revocation",
+  "from_did": "did:wb:e:f9fbad1eeb6757ffa2b4fe9a",
+  "to_did": "did:wb:e:r87-local-observer",
+  "link_id": 1,
+  "world_id": "w_r87",
+  "ledger_seq": 2,
+  "event_hash": "08f99d727acf1a527f7e672dd03243427dfa5faf09404bb29faf5c128356242e",
+  "event_signature": "lQhkTu_8HJ86yBtOSWGeAuBshK7NI9A0YtqvwE5S_sIiWwJm_fDpJ3lVPc2zV7FIJmuG2HV4Ciuka2SWOgZ2-g",
+  "revoked_at": "2026-12-23 13:34:17",
+  "issued_at": 1798032857,
+  "signer": "did:wb:fwlp4v69l9BzB2RjWD-NKx",
+  "jwk": {
+   "crv": "P-256",
+   "kty": "EC",
+   "x": "_MyC34fdQG39_8vrBfNpHyR8vgD-cPjZHGI8EM0GUlE",
+   "y": "akEQObMk7Hl91ahpf95XPpUVeACnFQvT-zJUfDqD90Y"
+  },
+  "message": "03be3cc068b2080ccbf4dbd8002a89afb9f1a2484d4ef1732e677b763b35e191",
+  "signature": "ujpLPNWKesCtpXre6NkcPKHFjZfr2dOJPOzSJUuoGRM_z5ZrFxEGD58HVyejd4MCCiPa_pAbQOyBseAQhz3l4A"
+ },
+ "owner_timing_ms": {
+  "observe_median": 20.222,
+  "observe_samples": [
+   20.222,
+   19.812,
+   20.555,
+   21.031,
+   20.206
+  ]
+ },
+ "created_at": 1798032857
+}
