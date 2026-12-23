@@ -1,0 +1,571 @@
+{
+ "sem_index": {
+  "ready": true,
+  "rows": 2018,
+  "dim": 1536,
+  "model": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+  "built_at": "1798025533",
+  "complete": true,
+  "path": "C:\\Users\\Administrator\\.ai-workbench\\sem\\index.db"
+ },
+ "cases": [
+  {
+   "id": "par-1",
+   "query": "地形高度到底有几个来源",
+   "expect": [
+    "surfaceHeight",
+    "高程"
+   ],
+   "lexical": {
+    "hit": false,
+    "title": ""
+   },
+   "union": {
+    "hit": false,
+    "title": "",
+    "via": ""
+   }
+  },
+  {
+   "id": "par-2",
+   "query": "什么情况下才会跑去外面找资料",
+   "expect": [
+    "惊讶门控"
+   ],
+   "lexical": {
+    "hit": false,
+    "title": ""
+   },
+   "union": {
+    "hit": false,
+    "title": "",
+    "via": ""
+   }
+  },
+  {
+   "id": "par-3",
+   "query": "停机坪那块地的颜色渐变怎么做的",
+   "expect": [
+    "顶点色",
+    "场坪"
+   ],
+   "lexical": {
+    "hit": false,
+    "title": ""
+   },
+   "union": {
+    "hit": false,
+    "title": "",
+    "via": ""
+   }
+  },
+  {
+   "id": "par-4",
+   "query": "两个实体互相看见需要哪张凭证",
+   "expect": [
+    "观测准入",
+    "签名"
+   ],
+   "lexical": {
+    "hit": false,
+    "title": ""
+   },
+   "union": {
+    "hit": false,
+    "title": "",
+    "via": ""
+   }
+  },
+  {
+   "id": "par-5",
+   "query": "模型怎么知道自己不知道",
+   "expect": [
+    "元认知"
+   ],
+   "lexical": {
+    "hit": true,
+    "title": "docs\\R77_REPORT.md"
+   },
+   "union": {
+    "hit": true,
+    "title": "docs\\R77_REPORT.md",
+    "via": "lexical"
+   }
+  },
+  {
+   "id": "par-6",
+   "query": "跑道有多长多宽",
+   "expect": [
+    "900"
+   ],
+   "lexical": {
+    "hit": false,
+    "title": ""
+   },
+   "union": {
+    "hit": false,
+    "title": "",
+    "via": ""
+   }
+  },
+  {
+   "id": "par-7",
+   "query": "线程池开几个线程跑的推理",
+   "expect": [
+    "线程"
+   ],
+   "lexical": {
+    "hit": false,
+    "title": ""
+   },
+   "union": {
+    "hit": false,
+    "title": "",
+    "via": ""
+   }
+  },
+  {
+   "id": "par-8",
+   "query": "集群里任务单怎么防止别人偷算力",
+   "expect": [
+    "抽样"
+   ],
+   "lexical": {
+    "hit": false,
+    "title": ""
+   },
+   "union": {
+    "hit": false,
+    "title": "",
+    "via": ""
+   }
+  },
+  {
+   "id": "rep-1",
+   "query": "报价页默认显示什么",
+   "expect": [
+    "上",
+    "传",
+    "入",
+    "口"
+   ],
+   "lexical": {
+    "hit": false,
+    "title": ""
+   },
+   "union": {
+    "hit": false,
+    "title": "",
+    "via": ""
+   }
+  },
+  {
+   "id": "rep-2",
+   "query": "工作台签到入口在哪",
+   "expect": [
+    "积",
+    "分",
+    "条"
+   ],
+   "lexical": {
+    "hit": true,
+    "title": "docs\\DIGITAL_WORLD_ARCH.md"
+   },
+   "union": {
+    "hit": true,
+    "title": "docs\\DIGITAL_WORLD_ARCH.md",
+    "via": "lexical"
+   }
+  },
+  {
+   "id": "rep-3",
+   "query": "移动端操作区怎么排版",
+   "expect": [
+    "图",
+    "标",
+    "在",
+    "上"
+   ],
+   "lexical": {
+    "hit": false,
+    "title": ""
+   },
+   "union": {
+    "hit": false,
+    "title": "",
+    "via": ""
+   }
+  },
+  {
+   "id": "rep-4",
+   "query": "地面高度有几个真值来源",
+   "expect": [
+    "s",
+    "u",
+    "r",
+    "f",
+    "a",
+    "c",
+    "e",
+    "H",
+    "e",
+    "i",
+    "g",
+    "h",
+    "t"
+   ],
+   "lexical": {
+    "hit": true,
+    "title": "docs\\R75_REPORT.md"
+   },
+   "union": {
+    "hit": true,
+    "title": "docs\\R75_REPORT.md",
+    "via": "lexical"
+   }
+  },
+  {
+   "id": "rep-5",
+   "query": "惊讶门控什么时候触发检索",
+   "expect": [
+    "惊",
+    "讶",
+    "门",
+    "控"
+   ],
+   "lexical": {
+    "hit": true,
+    "title": "docs\\R75_PAPER_silicon-carbon-cognition.md"
+   },
+   "union": {
+    "hit": true,
+    "title": "docs\\R75_PAPER_silicon-carbon-cognition.md",
+    "via": "lexical"
+   }
+  },
+  {
+   "id": "rep-6",
+   "query": "论文里元认知三态是哪三个",
+   "expect": [
+    "元",
+    "认",
+    "知"
+   ],
+   "lexical": {
+    "hit": true,
+    "title": "docs\\R75_REPORT.md"
+   },
+   "union": {
+    "hit": true,
+    "title": "docs\\R75_REPORT.md",
+    "via": "lexical"
+   }
+  },
+  {
+   "id": "rep-7",
+   "query": "场坪的裙边是怎么处理的",
+   "expect": [
+    "场",
+    "坪"
+   ],
+   "lexical": {
+    "hit": false,
+    "title": ""
+   },
+   "union": {
+    "hit": false,
+    "title": "",
+    "via": ""
+   }
+  },
+  {
+   "id": "rep-8",
+   "query": "观测准入公理说的是什么",
+   "expect": [
+    "观",
+    "测",
+    "准",
+    "入"
+   ],
+   "lexical": {
+    "hit": true,
+    "title": "docs\\R75_REPORT.md"
+   },
+   "union": {
+    "hit": true,
+    "title": "docs\\R75_REPORT.md",
+    "via": "lexical"
+   }
+  }
+ ],
+ "negatives": [
+  "唐朝一共有多少位皇帝",
+  "明天上海的天气怎么样",
+  "量子色动力学的渐近自由怎么证明"
+ ],
+ "lexical": {
+  "hit@1": 0.375,
+  "neg_hits": 0,
+  "p50_ms": 7.0,
+  "p95_ms": 616.6
+ },
+ "semantic": {
+  "hit@1": 0.3125,
+  "neg_hits": 3,
+  "recall@1": 0.3125,
+  "recall@3": 0.5625,
+  "recall@8": 0.6875,
+  "p50_ms": 246.8,
+  "p95_ms": 2256.7,
+  "detail": [
+   {
+    "id": "par-1",
+    "query": "地形高度到底有几个来源",
+    "contrast": 0.6928,
+    "cos": 0.8727,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\R75_PAPER_silicon-carbon-cognition.md",
+    "hit": false,
+    "median": 0.5856
+   },
+   {
+    "id": "par-2",
+    "query": "什么情况下才会跑去外面找资料",
+    "contrast": 0.9045,
+    "cos": 0.9434,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\EVOLVE.md",
+    "hit": false,
+    "median": 0.4072
+   },
+   {
+    "id": "par-3",
+    "query": "停机坪那块地的颜色渐变怎么做的",
+    "contrast": 0.8891,
+    "cos": 0.9393,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\R74_REPORT.md",
+    "hit": true,
+    "median": 0.4528
+   },
+   {
+    "id": "par-4",
+    "query": "两个实体互相看见需要哪张凭证",
+    "contrast": 0.8179,
+    "cos": 0.9244,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\DIGITAL_WORLD_ARCH.md",
+    "hit": false,
+    "median": 0.5848
+   },
+   {
+    "id": "par-5",
+    "query": "模型怎么知道自己不知道",
+    "contrast": 0.7706,
+    "cos": 0.9058,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\AI_COPILOT.md",
+    "hit": false,
+    "median": 0.5893
+   },
+   {
+    "id": "par-6",
+    "query": "跑道有多长多宽",
+    "contrast": 0.8226,
+    "cos": 0.8968,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\EVOLVE.md",
+    "hit": false,
+    "median": 0.4182
+   },
+   {
+    "id": "par-7",
+    "query": "线程池开几个线程跑的推理",
+    "contrast": 0.5953,
+    "cos": 0.8795,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\EVOLVE.md",
+    "hit": false,
+    "median": 0.7021
+   },
+   {
+    "id": "par-8",
+    "query": "集群里任务单怎么防止别人偷算力",
+    "contrast": 0.7847,
+    "cos": 0.9232,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\AI_ORGANIZE.md",
+    "hit": false,
+    "median": 0.6435
+   },
+   {
+    "id": "rep-1",
+    "query": "报价页默认显示什么",
+    "contrast": 0.7066,
+    "cos": 0.8883,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\AI_COPILOT.md",
+    "hit": true,
+    "median": 0.6194
+   },
+   {
+    "id": "rep-2",
+    "query": "工作台签到入口在哪",
+    "contrast": 0.851,
+    "cos": 0.9302,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\GROUP_CHAT.md",
+    "hit": false,
+    "median": 0.5314
+   },
+   {
+    "id": "rep-3",
+    "query": "移动端操作区怎么排版",
+    "contrast": 0.8008,
+    "cos": 0.9177,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\HUD_SHELL.md",
+    "hit": false,
+    "median": 0.5868
+   },
+   {
+    "id": "rep-4",
+    "query": "地面高度有几个真值来源",
+    "contrast": 0.6975,
+    "cos": 0.8745,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\R72_REPORT.md",
+    "hit": true,
+    "median": 0.5852
+   },
+   {
+    "id": "rep-5",
+    "query": "惊讶门控什么时候触发检索",
+    "contrast": 0.8025,
+    "cos": 0.911,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\GROUP_CHAT.md",
+    "hit": false,
+    "median": 0.5493
+   },
+   {
+    "id": "rep-6",
+    "query": "论文里元认知三态是哪三个",
+    "contrast": 0.8388,
+    "cos": 0.922,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\R77_REPORT.md",
+    "hit": true,
+    "median": 0.5161
+   },
+   {
+    "id": "rep-7",
+    "query": "场坪的裙边是怎么处理的",
+    "contrast": 0.8919,
+    "cos": 0.9315,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\UNIVERSE_3D.md",
+    "hit": false,
+    "median": 0.367
+   },
+   {
+    "id": "rep-8",
+    "query": "观测准入公理说的是什么",
+    "contrast": 0.78,
+    "cos": 0.9046,
+    "path": "D:\\wasily-work\\ai-workbench\\docs\\R75_PAPER_silicon-carbon-cognition.md",
+    "hit": true,
+    "median": 0.5663
+   }
+  ]
+ },
+ "union": {
+  "hit@1": 0.375,
+  "neg_hits": 0,
+  "p50_ms": 16.0,
+  "p95_ms": 28.0,
+  "via": {
+   "-": 10,
+   "lexical": 6
+  }
+ },
+ "negatives_detail": [
+  {
+   "id": "neg-1",
+   "query": "唐朝一共有多少位皇帝",
+   "contrast": 0.8133,
+   "median": 0.2653
+  },
+  {
+   "id": "neg-2",
+   "query": "明天上海的天气怎么样",
+   "contrast": 0.7957,
+   "median": 0.3739
+  },
+  {
+   "id": "neg-3",
+   "query": "量子色动力学的渐近自由怎么证明",
+   "contrast": 0.7744,
+   "median": 0.4674
+  }
+ ],
+ "calibrate": {
+  "pos": [
+   [
+    0.6928,
+    false
+   ],
+   [
+    0.9045,
+    false
+   ],
+   [
+    0.8891,
+    true
+   ],
+   [
+    0.8179,
+    false
+   ],
+   [
+    0.7706,
+    false
+   ],
+   [
+    0.8226,
+    false
+   ],
+   [
+    0.5953,
+    false
+   ],
+   [
+    0.7847,
+    false
+   ],
+   [
+    0.7066,
+    true
+   ],
+   [
+    0.851,
+    false
+   ],
+   [
+    0.8008,
+    false
+   ],
+   [
+    0.6975,
+    true
+   ],
+   [
+    0.8025,
+    false
+   ],
+   [
+    0.8388,
+    true
+   ],
+   [
+    0.8919,
+    false
+   ],
+   [
+    0.78,
+    true
+   ]
+  ],
+  "neg_contrast": [
+   0.8133,
+   0.7957,
+   0.7744
+  ],
+  "best": null
+ }
+}

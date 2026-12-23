@@ -294,9 +294,17 @@ def stats(limit: int = 200) -> dict:
         if r["outcome"] is not None:
             correct += int(bool(r["outcome"]))
     n = len(rows) or 1
+    try:                                # 语义索引状态给运维看：没就绪就该知道为什么
+        from app import sem_index
+        sst = sem_index.stats()
+        # enabled 报的是「检索链路上真的在用它」，与 index_ready 分开：
+        # 索引建好了但默认关（R80 实测无净增益）时，两个字段必须给出不同答案。
+        sem = {"enabled": _sem_ready(), "index_ready": sst.get("ready"), **sst}
+    except Exception as e:
+        sem = {"enabled": False, "ready": False, "error": f"{type(e).__name__}: {e}"}
     return {"total": total, "window": len(rows), "state": by,
             "trigger_rate": round(trig / n, 3), "tau": round(tau, 3),
-            "memory": mem,
+            "memory": mem, "sem": sem,
             "recent": [{"id": r["id"], "state": r["state"], "score": r["score"],
                         "looked_up": bool(r["looked_up"]), "outcome": r["outcome"],
                         "text": (r["text"] or "")[:40]} for r in rows[:8]]}
@@ -486,8 +494,29 @@ RARE_RATIO = 0.70        # 稀有词守卫：命中二元组的最大 idf 至少
 RERANK_MIN = 0.22        # 边界带下沿：低于它连语义精排也不值得
 SEM_MIN = 0.55           # 语义余弦门槛（向量已归一化，取值 0–1）
 RERANK_TOPK = 10         # 每次最多重排多少段（1.5B 编码器在 CPU 上 ~1.5 s/次，必须限量）
+SEM2_TOPK = 8            # 离线段向量索引每次取前几段
+SEM2_GATE = 0.45         # 词形最高分没到这个数才算「没把握」，才值得花 1 s 编码查询
+SEM2_MIN_CONTRAST = 0.55  # 语义路门槛：用「相对本语料分布的对比度」，不用余弦绝对值（见 sem_index）
 _RERANK_CACHE: dict = {"texts": {}}   # 段落/查询 → 单位向量，跨请求复用
 _DOC_INDEX: dict = {"key": None, "sections": []}   # [(path, text, bigrams)]
+
+
+def _sem_ready() -> bool:
+    """离线段向量索引是否**在线启用**。默认关闭，需显式 `COGNITION_SEM=1`。
+
+    R80 全量索引（2018 段）实测：语义层 r@8 = 11/16（词形 6/16），但 r@1 只有 5/16；
+    用对比度直接下判时域外问题 3/3 全部漏过（对比度 0.774–0.813 与正样本 0.595–0.904
+    完全重叠）；改成「语义出候选 + 词形验候选」后域外回到 0/3，但也没有净增益
+    （合流 hit@1 仍 6/16，与纯词形持平，多付 ~250 ms）。所以：**代码与索引保留、
+    默认关**，换成 bge/gte 级编码器后设 COGNITION_SEM=1 即可启用，无需改代码。
+    """
+    if (os.getenv("COGNITION_SEM") or "").strip().lower() not in ("1", "on", "true", "yes"):
+        return False
+    try:
+        from app import sem_index
+        return sem_index.enabled()
+    except Exception:
+        return False
 
 
 def _rerank_enabled() -> bool:
@@ -589,18 +618,20 @@ def _corpus() -> list[tuple[str, str, set]]:
 def doc_lookup(query: str, k: int = 3) -> list[dict]:
     """二级：本地资料（docs/、hud/ 下的 md 与 html）。不联网也能"查"。
 
-    两段式：
-    1. **词形快路**：IDF 加权查询覆盖率 ≥ DOC_MIN(0.45) 直接收——零模型成本。
-    2. **语义慢路**：覆盖率落在 [RERANK_MIN, DOC_MIN) 的边界候选，交给句向量精排；
-       余弦 ≥ SEM_MIN 才收。只对边界候选做（≤ RERANK_TOPK 段），因为 1.5B 编码器
-       在本机 CPU 上单次约 1.5 s，放进每一次检索的热路径是不负责的。
+    三段式：
+    1. **词形快路**：IDF 加权查询覆盖率 ≥ DOC_MIN(0.30) 直接收——零模型成本。
+    2. **语义慢路（R78，默认关）**：覆盖率落在 [RERANK_MIN, DOC_MIN) 的边界候选，交给
+       句向量精排；逐段现场编码，实测 14.7 s/次，已否决，只留离线开关。
+    3. **离线语义索引（R80，默认关）**：段向量线下算一次落库，在线只编码查询一句 + 一次
+       矩阵乘。分工是「语义出候选、词形验候选」——因为实测这一层 r@8 = 11/16 而 r@1 只有
+       5/16：它擅长把答案捞进候选池，不擅长判断对错。域外拒答仍由词形那把尺负责。
 
     为什么需要第二段：字面覆盖率解决不了同义改写（「手机窄屏上按钮怎么摆」对不上
     「移动端操作区用图标在上、文字在下」），也解决不了反向错误（文档里恰好引用过
     这句话本身时覆盖率为 1.0，但它并不是答案）——这两类都只能靠语义。
     """
     import math
-    from app import evolve
+    from app import evolve, sem_index
     qb = [b for b in dict.fromkeys(evolve.bigrams(query)) if b]
     if not qb:
         return []
@@ -644,6 +675,41 @@ def doc_lookup(query: str, k: int = 3) -> list[dict]:
                 if cur is None or cos > cur["score"]:
                     best_by_file[p] = {"path": p, "text": b["text"],
                                        "score": cos, "via": "semantic"}
+
+    # 第三路：离线段向量索引（R80）。这是 R78 那次否决的正确做法——编码搬到线下，
+    # 在线只编码查询一句、做一次矩阵乘。
+    #
+    # 实测（R80，2018 段全量索引，16 正样本 + 3 域外）否掉了「用对比度直接下判」：
+    # 正样本 top1 对比度 0.595–0.904、域外 0.774–0.813，两者完全重叠——对比度不是
+    # 可迁移的「懂/不懂」信号。但同一批实测给了另一条路：**语义的 r@8 = 11/16，
+    # 而词形层只有 6/16**。也就是说这一层不擅长「判对错」，却很擅长「把答案捞进候选池」。
+    # 于是分工改成：语义出候选，词形验候选（覆盖率与稀有词守卫都是现成的、6 ms 的）。
+    # 语义候选必须过与快路同一把尺（DOC_MIN + RARE_RATIO），才允许进结论。
+    lex_best = max((h.get("score", 0) for h in best_by_file.values()), default=0.0)
+    if _sem_ready() and (not best_by_file or lex_best < SEM2_GATE):
+        try:
+            s = sem_index.search(query, k=SEM2_TOPK)
+        except Exception:                  # 索引损坏/模型卸载：退回词形，不能整条检索失败
+            s = {}
+        for h in s.get("hits") or []:
+            if h["contrast"] < SEM2_MIN_CONTRAST:
+                continue                   # 对比度只当粗筛，不做最终判据
+            text = h.get("text") or ""
+            sb = set(evolve.bigrams(text))
+            hit = [b for b in qb if b in sb]
+            if not hit:
+                continue                   # 候选里一个字都对不上：不认
+            if max(qidf[b] for b in hit) < rare_need:
+                continue
+            cov = sum(qidf[b] for b in hit) / total
+            if cov < DOC_MIN:
+                continue                   # 语义捞上来的候选，也要过词形这把尺
+            p = h["path"]
+            cur = best_by_file.get(p)
+            if cur is not None and cur.get("score", 0) >= DOC_MIN:
+                continue                       # 词形已经很有把握，不拿语义去覆盖它
+            best_by_file[p] = {"path": p, "text": text, "score": cov,
+                               "via": "semantic-verified"}
 
     hits = [{"title": _rel(p), "url": "file:///" + p.replace("\\", "/"),
              "snippet": h["text"][:280], "tier": "doc",
