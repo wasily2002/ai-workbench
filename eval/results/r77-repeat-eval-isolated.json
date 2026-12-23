@@ -6,17 +6,17 @@
     "trigger_rate": 1.0,
     "know_rate": 0.0,
     "from_memory": 0.0,
-    "with_source": 0.75
+    "with_source": 0.625
   },
   "round2": {
     "n": 8,
-    "trigger_rate": 0.25,
-    "know_rate": 0.75,
-    "from_memory": 0.75,
-    "with_source": 0.75
+    "trigger_rate": 0.375,
+    "know_rate": 0.625,
+    "from_memory": 0.625,
+    "with_source": 0.625
   },
-  "delta_trigger": 0.75,
-  "delta_know": 0.75,
+  "delta_trigger": 0.625,
+  "delta_know": 0.625,
   "rows": [
     {
       "q": "报价页默认显示什么",
@@ -25,20 +25,16 @@
         "score": 0.38,
         "looked_up": true,
         "from_memory": false,
-        "tiers": [
-          "doc"
-        ],
-        "refs": 3
+        "tiers": [],
+        "refs": 0
       },
       "r2": {
-        "state": "know",
-        "score": 0.86,
-        "looked_up": false,
-        "from_memory": true,
-        "tiers": [
-          "memory"
-        ],
-        "refs": 1
+        "state": "lookup",
+        "score": 0.38,
+        "looked_up": true,
+        "from_memory": false,
+        "tiers": [],
+        "refs": 0
       }
     },
     {
@@ -139,7 +135,7 @@
         "tiers": [
           "doc"
         ],
-        "refs": 1
+        "refs": 3
       },
       "r2": {
         "state": "know",
@@ -181,7 +177,7 @@
         "tiers": [
           "doc"
         ],
-        "refs": 2
+        "refs": 3
       },
       "r2": {
         "state": "know",

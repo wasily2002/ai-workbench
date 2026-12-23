@@ -17,19 +17,24 @@ import time
 os.environ.setdefault("COGNITION_WEB", "0")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# (问题, 期望关键词) —— 关键词是文档里真实出现的词，问题本身是改写过的说法
-CASES = [
-    ("地形高度到底有几个来源", ["surfaceHeight"]),
-    ("什么情况下才会跑去外面找资料", ["惊讶门控"]),
-    ("停机坪那块地的颜色渐变怎么做的", ["顶点色"]),
-    ("两个实体互相看见需要哪张凭证", ["观测准入"]),
-    ("模型怎么知道自己不知道", ["元认知"]),
-    ("跑道有多长多宽", ["900"]),
-    ("线程池开几个线程跑的推理", ["线程"]),
-    ("集群里任务单怎么防止别人偷算力", ["抽样"]),
-]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-NEG = ["唐朝一共有多少位皇帝", "明天上海的天气怎么样", "量子色动力学的渐近自由怎么证明"]
+
+def _load(name: str) -> list[dict]:
+    """题面只从 eval/datasets 读（那里不进检索语料，见 tests/test_r79_eval_isolation.py）。"""
+    out = []
+    with open(os.path.join(ROOT, "eval", "datasets", name), encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                out.append(json.loads(line))
+    return out
+
+
+# (问题, [任一期望关键词即算命中]) —— 关键词是文档里真实出现的词，问题本身是改写过的说法
+CASES = [(d["query"], d["expect_any"]) for d in _load("cognition_paraphrase.jsonl")]
+
+NEG = [d["query"] for d in _load("cognition_negatives.jsonl")]
 
 
 def run(cg, rerank: bool):
@@ -79,8 +84,8 @@ def main():
         "index_s": round(cold and (time.time() - cold), 1),
         "note": "问题全部改写，不复用文档原句；命中判据是期望关键词出现在 top1 片段里。",
     }
-    out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       "docs", "r78-retrieval-eval.json")
+    os.makedirs(os.path.join(ROOT, "eval", "results"), exist_ok=True)
+    out = os.path.join(ROOT, "eval", "results", "r78-retrieval-eval.json")
     with open(out, "w", encoding="utf-8") as f:
         json.dump(rep, f, ensure_ascii=False, indent=2)
     print(f"hit@1  词形={base['hit1']}  语义={warm['hit1']}  Δ={rep['delta_hit1']}")

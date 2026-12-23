@@ -1,0 +1,3 @@
+{"id": "neg-1", "query": "唐朝一共有多少位皇帝", "expect_hits": 0}
+{"id": "neg-2", "query": "明天上海的天气怎么样", "expect_hits": 0}
+{"id": "neg-3", "query": "量子色动力学的渐近自由怎么证明", "expect_hits": 0}

@@ -7,13 +7,8 @@
       "state": "lookup",
       "score": 0.38,
       "looked_up": true,
-      "tiers": [
-        "doc"
-      ],
-      "refs": [
-        "docs\\R75_PAPER_silicon-carbon-cognition.md",
-        "docs\\R76_REPORT.md"
-      ]
+      "tiers": [],
+      "refs": []
     },
     {
       "q": "明天上海的天气怎么样",

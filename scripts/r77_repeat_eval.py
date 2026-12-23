@@ -17,16 +17,26 @@ import sys
 os.environ.setdefault("COGNITION_WEB", "0")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-QUESTIONS = [
-    "报价页默认显示什么",
-    "工作台签到入口在哪",
-    "移动端操作区怎么排版",
-    "地面高度有几个真值来源",
-    "惊讶门控什么时候触发检索",
-    "论文里元认知三态是哪三个",
-    "场坪的裙边是怎么处理的",
-    "观测准入公理说的是什么",
-]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def load_questions(name: str = "cognition_repeat.jsonl") -> list[str]:
+    """题目只从 eval/datasets 读：那里不在检索语料里，避免「问题自己被当答案」。
+
+    这条约束是 R79 加的：早先把题面写进 docs/ 的报告里，结果域外问题也能被
+    「检索到」——字面重合 1.0，任何字面方法都会命中。见 tests/test_r79_eval_isolation.py。
+    """
+    path = os.path.join(ROOT, "eval", "datasets", name)
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                out.append(json.loads(line)["query"])
+    return out
+
+
+QUESTIONS = load_questions()
 
 
 def run_round(cg, rnd: int):
@@ -68,11 +78,7 @@ def run_isolated(cg, tmpdir: str):
     return rows
 
 
-NEGATIVES = [
-    "唐朝一共有多少位皇帝",
-    "明天上海的天气怎么样",
-    "量子色动力学的渐近自由怎么证明",
-]
+NEGATIVES = load_questions("cognition_negatives.jsonl")
 
 
 def run_negatives(cg, tmpdir: str):
@@ -100,8 +106,8 @@ def main():
         rows = run_negatives(cg, tmpdir)
         rep = {"mode": "negatives", "n": len(NEGATIVES), "rows": rows,
                "note": "本机无互联网、docs/ 里也没有这些内容；允许 lookup 但 refs 必须为空或不相关。"}
-        out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                           "docs", "r77-negative-eval.json")
+        os.makedirs(os.path.join(ROOT, "eval", "results"), exist_ok=True)
+        out = os.path.join(ROOT, "eval", "results", "r77-negative-eval.json")
         with open(out, "w", encoding="utf-8") as f:
             json.dump(rep, f, ensure_ascii=False, indent=2)
         for r in rows:
@@ -121,8 +127,8 @@ def main():
             "rows": rows,
             "note": "每条问题各自一个新库（互不污染）；离线，二级检索为 docs/ 资料。",
         }
-        out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                           "docs", "r77-repeat-eval-isolated.json")
+        os.makedirs(os.path.join(ROOT, "eval", "results"), exist_ok=True)
+        out = os.path.join(ROOT, "eval", "results", "r77-repeat-eval-isolated.json")
         with open(out, "w", encoding="utf-8") as f:
             json.dump(rep, f, ensure_ascii=False, indent=2)
         print(f"n={len(QUESTIONS)} (isolated)")
@@ -145,8 +151,8 @@ def main():
         "rows_round1": r1, "rows_round2": r2,
         "note": "本地离线（无联网），二级检索为 docs/ 资料；第二轮命中来自第一轮写入的签名快记忆。",
     }
-    out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       "docs", "r77-repeat-eval.json")
+    os.makedirs(os.path.join(ROOT, "eval", "results"), exist_ok=True)
+    out = os.path.join(ROOT, "eval", "results", "r77-repeat-eval.json")
     with open(out, "w", encoding="utf-8") as f:
         json.dump(rep, f, ensure_ascii=False, indent=2)
 

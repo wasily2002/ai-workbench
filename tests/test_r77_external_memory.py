@@ -31,7 +31,11 @@ from app import cognition as cg  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _clean_memory():
+def _clean_memory(monkeypatch):
+    # pytest 同进程共享 os.environ：别的测试模块也会改 COGNITION_DOC_ROOTS，逐用例重新钉住
+    monkeypatch.setenv("COGNITION_DOC_ROOTS", str(DOCS))
+    monkeypatch.setenv("COGNITION_WEB", "0")
+    cg._DOC_INDEX.update(key=None, sections=[], idf={}, idf_hi=0.0)
     with cg._db() as c:
         c.execute("DELETE FROM cognition_memory")
         c.execute("DELETE FROM cognition_log")

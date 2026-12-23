@@ -2,9 +2,9 @@
   "n_questions": 8,
   "round1": {
     "n": 8,
-    "trigger_rate": 1.0,
-    "know_rate": 0.0,
-    "from_memory": 0.0,
+    "trigger_rate": 0.875,
+    "know_rate": 0.125,
+    "from_memory": 0.125,
     "with_source": 0.875
   },
   "round2": {
@@ -14,19 +14,19 @@
     "from_memory": 0.875,
     "with_source": 1.0
   },
-  "delta_trigger": 0.875,
-  "delta_know": 0.875,
+  "delta_trigger": 0.75,
+  "delta_know": 0.75,
   "rows_round1": [
     {
       "q": "报价页默认显示什么",
-      "state": "lookup",
-      "score": 0.38,
-      "looked_up": true,
-      "from_memory": false,
+      "state": "know",
+      "score": 0.86,
+      "looked_up": false,
+      "from_memory": true,
       "tiers": [
-        "doc"
+        "memory"
       ],
-      "refs": 3
+      "refs": 1
     },
     {
       "q": "工作台签到入口在哪",
@@ -79,7 +79,7 @@
       "tiers": [
         "doc"
       ],
-      "refs": 1
+      "refs": 3
     },
     {
       "q": "场坪的裙边是怎么处理的",

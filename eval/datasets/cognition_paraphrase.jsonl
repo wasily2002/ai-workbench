@@ -1,0 +1,8 @@
+{"id": "par-1", "query": "地形高度到底有几个来源", "expect_any": ["surfaceHeight", "高程"]}
+{"id": "par-2", "query": "什么情况下才会跑去外面找资料", "expect_any": ["惊讶门控"]}
+{"id": "par-3", "query": "停机坪那块地的颜色渐变怎么做的", "expect_any": ["顶点色", "场坪"]}
+{"id": "par-4", "query": "两个实体互相看见需要哪张凭证", "expect_any": ["观测准入", "签名"]}
+{"id": "par-5", "query": "模型怎么知道自己不知道", "expect_any": ["元认知"]}
+{"id": "par-6", "query": "跑道有多长多宽", "expect_any": ["900"]}
+{"id": "par-7", "query": "线程池开几个线程跑的推理", "expect_any": ["线程"]}
+{"id": "par-8", "query": "集群里任务单怎么防止别人偷算力", "expect_any": ["抽样"]}

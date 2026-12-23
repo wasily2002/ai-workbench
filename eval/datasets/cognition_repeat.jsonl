@@ -1,0 +1,8 @@
+{"id": "rep-1", "query": "报价页默认显示什么", "expect": "上传入口"}
+{"id": "rep-2", "query": "工作台签到入口在哪", "expect": "积分条"}
+{"id": "rep-3", "query": "移动端操作区怎么排版", "expect": "图标在上"}
+{"id": "rep-4", "query": "地面高度有几个真值来源", "expect": "surfaceHeight"}
+{"id": "rep-5", "query": "惊讶门控什么时候触发检索", "expect": "惊讶门控"}
+{"id": "rep-6", "query": "论文里元认知三态是哪三个", "expect": "元认知"}
+{"id": "rep-7", "query": "场坪的裙边是怎么处理的", "expect": "场坪"}
+{"id": "rep-8", "query": "观测准入公理说的是什么", "expect": "观测准入"}

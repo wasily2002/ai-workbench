@@ -1,0 +1,188 @@
+{
+  "n_cases": 8,
+  "n_negatives": 3,
+  "baseline_lexical": {
+    "hit1": 0.125,
+    "ms_median": 6,
+    "via_semantic": 0,
+    "rows": [
+      {
+        "q": "地形高度到底有几个来源",
+        "ok": false,
+        "ms": 6,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "什么情况下才会跑去外面找资料",
+        "ok": false,
+        "ms": 6,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "停机坪那块地的颜色渐变怎么做的",
+        "ok": false,
+        "ms": 7,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "两个实体互相看见需要哪张凭证",
+        "ok": false,
+        "ms": 6,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "模型怎么知道自己不知道",
+        "ok": true,
+        "ms": 6,
+        "top": {
+          "title": "docs\\R77_REPORT.md",
+          "score": 0.595,
+          "via": "lexical",
+          "snippet": "# R77 报告：三级外存（记忆 → 文档 → 互联网）+ 记忆复利实测本轮主题仍是用户反复强调的那条主线：**模型不该每次都训练，脑子学的是「学习的方法」，互联网当外存。**R76 已经把「知道自己不知道」做成可运行的元认知头；R77 补"
+        },
+        "n_hits": 3
+      },
+      {
+        "q": "跑道有多长多宽",
+        "ok": false,
+        "ms": 4,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "线程池开几个线程跑的推理",
+        "ok": false,
+        "ms": 6,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "集群里任务单怎么防止别人偷算力",
+        "ok": false,
+        "ms": 7,
+        "top": null,
+        "n_hits": 0
+      }
+    ],
+    "negatives": [
+      {
+        "q": "唐朝一共有多少位皇帝",
+        "n_hits": 0,
+        "top": null
+      },
+      {
+        "q": "明天上海的天气怎么样",
+        "n_hits": 0,
+        "top": null
+      },
+      {
+        "q": "量子色动力学的渐近自由怎么证明",
+        "n_hits": 0,
+        "top": null
+      }
+    ],
+    "neg_false_positive": 0
+  },
+  "with_rerank": {
+    "hit1": 0.25,
+    "ms_median": 14,
+    "via_semantic": 1,
+    "rows": [
+      {
+        "q": "地形高度到底有几个来源",
+        "ok": true,
+        "ms": 5355,
+        "top": {
+          "title": "docs\\UNIVERSE_3D.md",
+          "score": 0.815,
+          "via": "semantic",
+          "snippet": "### 引擎高程场：地形数据从「前端噪声」换成「服务端瓦片」（2026-12-20 第八轮）前七轮的地形高度都是前端 `terrainBase()` 里的程序噪声，问题是：每台机器各算各的、精度跟算力无关、也没法做「引擎给什么地形就渲染什么"
+        },
+        "n_hits": 1
+      },
+      {
+        "q": "什么情况下才会跑去外面找资料",
+        "ok": false,
+        "ms": 2723,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "停机坪那块地的颜色渐变怎么做的",
+        "ok": false,
+        "ms": 14,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "两个实体互相看见需要哪张凭证",
+        "ok": false,
+        "ms": 14,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "模型怎么知道自己不知道",
+        "ok": true,
+        "ms": 13,
+        "top": {
+          "title": "docs\\R77_REPORT.md",
+          "score": 0.595,
+          "via": "lexical",
+          "snippet": "# R77 报告：三级外存（记忆 → 文档 → 互联网）+ 记忆复利实测本轮主题仍是用户反复强调的那条主线：**模型不该每次都训练，脑子学的是「学习的方法」，互联网当外存。**R76 已经把「知道自己不知道」做成可运行的元认知头；R77 补"
+        },
+        "n_hits": 3
+      },
+      {
+        "q": "跑道有多长多宽",
+        "ok": false,
+        "ms": 8,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "线程池开几个线程跑的推理",
+        "ok": false,
+        "ms": 12,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "集群里任务单怎么防止别人偷算力",
+        "ok": false,
+        "ms": 15,
+        "top": null,
+        "n_hits": 0
+      }
+    ],
+    "negatives": [
+      {
+        "q": "唐朝一共有多少位皇帝",
+        "n_hits": 1,
+        "top": {
+          "title": "docs\\EVOLVE.md",
+          "score": 0.618,
+          "via": "semantic"
+        }
+      },
+      {
+        "q": "明天上海的天气怎么样",
+        "n_hits": 0,
+        "top": null
+      },
+      {
+        "q": "量子色动力学的渐近自由怎么证明",
+        "n_hits": 0,
+        "top": null
+      }
+    ],
+    "neg_false_positive": 1
+  },
+  "delta_hit1": 0.125,
+  "index_s": 11.5,
+  "note": "问题全部改写，不复用文档原句；命中判据是期望关键词出现在 top1 片段里。"
+}

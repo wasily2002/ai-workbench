@@ -251,7 +251,7 @@ def judge(text: str, session_id: int | None = None, save: bool = True,
                 "INSERT INTO cognition_log(ts,text_key,text,score,gap,state,looked_up,tau_after,session_id)"
                 " VALUES(?,?,?,?,?,?,?,?,?)",
                 (_now(), evolve.normalize(text)[:200], text[:400], score, gap, state,
-                 1 if lookup else 0, tau, session_id))
+                 1 if lookup_wanted else 0, tau, session_id))
             c.commit()
             out["id"] = cur.lastrowid
     return out
@@ -481,7 +481,8 @@ def _sections(txt: str, max_len: int = 240) -> list[str]:
     return [s for s in out if len(s) >= 8]
 
 
-DOC_MIN = 0.45           # 查询词覆盖率门槛（IDF 加权）：高于它直接收，不进模型
+DOC_MIN = 0.30           # 查询词覆盖率门槛（IDF 加权，未登录词按 idf_hi 计）：高于它直接收，不进模型
+RARE_RATIO = 0.70        # 稀有词守卫：命中二元组的最大 idf 至少要到问句最大 idf 的 70%
 RERANK_MIN = 0.22        # 边界带下沿：低于它连语义精排也不值得
 SEM_MIN = 0.55           # 语义余弦门槛（向量已归一化，取值 0–1）
 RERANK_TOPK = 10         # 每次最多重排多少段（1.5B 编码器在 CPU 上 ~1.5 s/次，必须限量）
@@ -549,8 +550,10 @@ def _corpus() -> list[tuple[str, str, set]]:
     if _DOC_INDEX["key"] == roots and _DOC_INDEX["sections"]:
         return _DOC_INDEX["sections"]
     secs: list[tuple[str, str, set]] = []
+    skip_dirs = {"eval", "tests", "node_modules", ".git"}
     for root in roots:
-        for dirpath, _dirs, files in os.walk(root):
+        for dirpath, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d.lower() not in skip_dirs]
             for fn in files:
                 if not fn.endswith((".md", ".html", ".txt", ".json")):
                     continue
@@ -573,6 +576,11 @@ def _corpus() -> list[tuple[str, str, set]]:
     n = max(len(secs), 1)
     idf = {b: math.log(1 + n / (1 + c)) for b, c in df.items()}
     _DOC_INDEX["idf"] = idf
+    # 语料里从没出现过的二元组 = 信息量顶格（「唐朝」「皇帝」这类）。老口径给 log2 当默认，
+    # 等于把「完全没见过」当成「到处都有」，于是靠「多少」这种词就能把覆盖率刷到 0.82。
+    # 顶格取「语料内最大 idf」而不是 log(1+n)：小语料（单测夹具）里 log(1+n) 会远超真词 idf，
+    # 让逐字正确的句子也过不了门槛；取最大 idf 则在大语料上与 log(1+n) 同量级，在小语料上自适应。
+    _DOC_INDEX["idf_hi"] = max(idf.values()) if idf else math.log(2)
     _DOC_INDEX["key"] = roots
     _DOC_INDEX["sections"] = secs
     return secs
@@ -598,14 +606,22 @@ def doc_lookup(query: str, k: int = 3) -> list[dict]:
         return []
     secs = _corpus()
     idf = _DOC_INDEX.get("idf", {})
-    total = sum(idf.get(b, math.log(2)) for b in qb) or 1.0
+    hi = _DOC_INDEX.get("idf_hi", math.log(2))
+    qidf = {b: idf.get(b, hi) for b in qb}
+    total = sum(qidf.values()) or 1.0
+    # 稀有词守卫：问句里最有信息量的那个二元组若一个都没命中，覆盖率再高也不算懂
+    # （R79：「一共有多少位皇帝」靠「多少」这类通用二元组就能刷到 0.82）
+    rare_need = RARE_RATIO * max(qidf.values())
     best_by_file: dict[str, dict] = {}
     border: list[dict] = []
     for p, text, sb in secs:
-        num = sum(idf.get(b, math.log(2)) for b in qb if b in sb)
-        if not num:
+        hit = [b for b in qb if b in sb]
+        if not hit:
             continue
+        num = sum(qidf[b] for b in hit)
         cov = num / total
+        if max(qidf[b] for b in hit) < rare_need:
+            continue
         cur = best_by_file.get(p)
         if cov >= DOC_MIN:
             if cur is None or cov > cur["score"]:
