@@ -3690,6 +3690,129 @@
     return g;
   }
 
+  // R97：城市地表分区。R96 收尾时飞行档 220 m 看下去是一座「草坪城市」——
+  // 街区内部全是草。真实城市从空中看大部分是屋顶 + 硬化地面 + 少量绿地，
+  // 沿街还有一圈建筑退线绿带。这里给整片城区铺一张程序化城市肌理
+  // （1024²，一张图覆盖 ±cityR），按 120 m 路网格划 block，每块用确定性
+  // hash 决定「绿地 / 停车场 / 广场 / 后巷」，元素都是现实里能对上的：
+  // 停车位白线、铺装 1.2 m 缝、绿地不规则边缘、沿街 12 m 退线绿带。
+  // 同一套 hash 同时给草场用（草只长在绿地与退线带上），贴图与几何不会打架。
+  function cityBlockSeed(bx, bz) {
+    const h = Math.sin(bx * 127.1 + bz * 311.7) * 43758.5453;
+    return h - Math.floor(h);
+  }
+  function cityBlockType(bx, bz) {
+    const h = cityBlockSeed(bx, bz);
+    // R97：城乡结合带。城市最外圈若保持满铺硬化地块，边缘会是一条硬矩形边界
+    // （220 m 高空看像给地球贴了一张方毯子）。越靠外绿地块比例越高，
+    // 到半径 1.27×cityR 全是绿地，边界就自然融进地形。
+    const r = Math.hypot(bx + 0.5, bz + 0.5) * CITY_ROAD_STEP;
+    const R = (typeof surface !== 'undefined' && surface && surface.cityR) || 600;
+    const fade = clamp((r - R * 0.72) / (R * 0.55), 0, 1);
+    if (h < 0.40 + fade * 0.55) return 0;    // 绿地（外圈几乎全是）
+    if (h < 0.66 + fade * 0.14) return 1;    // 停车场
+    if (h < 0.88) return 2;                  // 铺装广场
+    return 3;                                // 后巷 / 硬化地
+  }
+  // 草能不能长在这里：绿地块内部，或沿街 13–25 m 的退线绿带
+  function grassAllowedAt(x, z) {
+    const bx = Math.floor(x / CITY_ROAD_STEP), bz = Math.floor(z / CITY_ROAD_STEP);
+    const lx = x - bx * CITY_ROAD_STEP, lz = z - bz * CITY_ROAD_STEP;
+    const edge = Math.min(lx, CITY_ROAD_STEP - lx, lz, CITY_ROAD_STEP - lz);
+    if (edge < 13 || edge > 25) return cityBlockType(bx, bz) === 0;
+    return true;
+  }
+
+  // R97：每类街区一张 512² 贴图（120 m → 4.3 px/m，比整城一张 1024 高 6 倍分辨率）。
+  // 关键不在分辨率而在 mip：整城一张图在 220 m 高空被透视压成几十像素，
+  // 最低 mip 就是全图平均色（实测渲染出来是一整片橄榄绿，看不出任何街区）。
+  // 按类型拆成 4 个 InstancedMesh 后，远处每个街区平均成「自己的类型色」，
+  // 于是航拍看到的是灰块 + 绿块相间的城市肌理，而不是一张糊掉的图。
+  function cityBlockTexture(kind, size = 512) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const g = c.getContext('2d');
+    let s = (7919 + kind * 104729) >>> 0;
+    const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const M = (m) => m / CITY_ROAD_STEP * size;
+    // 外圈沿街人行道（13 m 以内由道路 mesh 盖住）
+    g.fillStyle = '#8a8c8f';
+    g.fillRect(0, 0, size, size);
+    // 13–25 m 建筑退线绿带
+    g.fillStyle = '#4b6a30';
+    g.fillRect(M(13), M(13), size - 2 * M(13), size - 2 * M(13));
+    const o = M(25), w = size - 2 * o;
+    if (w > 2) {
+      if (kind === 0) {
+        g.fillStyle = '#47662c';
+        g.fillRect(o, o, w, w);
+        for (let i2 = 0; i2 < 160; i2++) {
+          const px = o + rnd() * w, pz = o + rnd() * w, rr = M(0.8 + rnd() * 4);
+          g.fillStyle = rnd() < 0.5 ? 'rgba(52,78,32,0.55)' : 'rgba(104,132,60,0.42)';
+          g.beginPath(); g.arc(px, pz, rr, 0, Math.PI * 2); g.fill();
+        }
+      } else if (kind === 1) {
+        g.fillStyle = '#5a5c60';
+        g.fillRect(o, o, w, w);
+        g.strokeStyle = 'rgba(228,228,218,0.55)';
+        g.lineWidth = Math.max(1, M(0.16));
+        const bay = M(2.6), dpt = M(5);
+        for (let side = 0; side < 2; side++) {
+          const ya = side === 0 ? o + M(3) : o + w - M(3) - dpt;
+          g.beginPath(); g.moveTo(o + M(2), ya + dpt); g.lineTo(o + w - M(2), ya + dpt); g.stroke();
+          for (let k = 0; k * bay <= w - M(4); k++) {
+            const xl = o + M(2) + k * bay;
+            g.beginPath(); g.moveTo(xl, ya); g.lineTo(xl, ya + dpt); g.stroke();
+          }
+        }
+      } else if (kind === 2) {
+        g.fillStyle = '#8d8f92';
+        g.fillRect(o, o, w, w);
+        g.strokeStyle = 'rgba(108,110,114,0.6)';
+        g.lineWidth = Math.max(1, M(0.09));
+        const step = M(1.2);
+        for (let q = 0; q < w; q += step) {
+          g.beginPath(); g.moveTo(o + q, o); g.lineTo(o + q, o + w); g.stroke();
+          g.beginPath(); g.moveTo(o, o + q); g.lineTo(o + w, o + q); g.stroke();
+        }
+      } else {
+        g.fillStyle = '#63656a';
+        g.fillRect(o, o, w, w);
+        for (let i2 = 0; i2 < 7; i2++) {
+          const bw = M(4 + rnd() * 10), bh = M(4 + rnd() * 9);
+          g.fillStyle = rnd() < 0.5 ? 'rgba(58,60,64,0.85)' : 'rgba(112,114,118,0.75)';
+          g.fillRect(o + rnd() * (w - bw), o + rnd() * (w - bh), bw, bh);
+        }
+      }
+      // 路缘石 / 排水沟：地块一圈 0.4 m 暗线，是"这是铺装而不是水泥板"最便宜的线索
+      g.strokeStyle = 'rgba(56,58,60,0.55)';
+      g.lineWidth = Math.max(1, M(0.4));
+      g.strokeRect(o, o, w, w);
+      if (kind !== 0) {
+        // 使用痕迹：深浅补丁与油渍，硬化地面不可能是一片均匀灰
+        for (let i3 = 0; i3 < 30; i3++) {
+          const pw = M(2 + rnd() * 10), ph = M(2 + rnd() * 8);
+          g.fillStyle = rnd() < 0.55 ? 'rgba(38,40,42,0.16)' : 'rgba(196,198,196,0.09)';
+          g.fillRect(o + rnd() * (w - pw), o + rnd() * (w - ph), pw, ph);
+        }
+      }
+    }
+    // 细砂噪点：纯色块在斜射光下就是一整块塑料
+    const img = g.getImageData(0, 0, size, size), d = img.data;
+    let n = (kind * 7919 + 13) >>> 0;
+    for (let i2 = 0; i2 < d.length; i2 += 4) {
+      n = (n * 1103515245 + 12345) >>> 0;
+      const v = ((n >>> 16) & 13) - 6;
+      d[i2] = d[i2] + v; d[i2 + 1] = d[i2 + 1] + v; d[i2 + 2] = d[i2 + 2] + v;
+    }
+    g.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c);
+    if (PBRKit && PBRKit.markSRGB) PBRKit.markSRGB(t);
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    try { t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); } catch (_) {}
+    return t;
+  }
+
   // R96：草场。一片固定容量、随玩家按 4.4 m 网格重铺的草簇场。
   // 位置由「格子坐标 hash」决定（不是每次随机），所以车往前走时草不会跳变，
   // 只是边缘一批旧簇被新簇替换 —— 这是现代游戏草地流式加载的最小版本。
@@ -3749,8 +3872,13 @@
         // 上一版就把草撒在沥青上了。
         const offX = ((x % road) + road) % road, offZ = ((z % road) + road) % road;
         if (Math.min(Math.min(offX, road - offX), Math.min(offZ, road - offZ)) < 13) continue;
+        // R97：城区内草只长在城市地表的绿地与退线带上（与 cityGroundTexture 同一套
+        // block hash），否则会出现「沥青停车场上长草」——那比没有草更假。
+        const inCity = x * x + z * z < surface.cityR * surface.cityR * 1.1;
+        if (inCity && !grassAllowedAt(x, z)) continue;
         const sc = 0.72 + h4 * 0.75;
-        v.set(x, groundY(x, z) - 0.06, z);
+        // 城市地表平面在 groundY + 0.02，草簇必须压在它之上，否则整片草地被盖住
+        v.set(x, groundY(x, z) + (inCity ? 0.16 : -0.06), z);
         q.setFromAxisAngle(up, h1 * TAU);
         s.set(sc * (0.85 + h2 * 0.5), sc, sc * (0.85 + h3 * 0.4));
         m.compose(v, q, s);
@@ -3929,19 +4057,54 @@
       group.add(shops); group.add(signs);
     }
 
+    // R97：接触阴影。低档 shadow:false 时楼群像"贴"在地面上（R96 报告第 3 条）。
+    // 真阴影在这个档位打不开，用一张径向暗片压在街块地面之上：1 个 InstancedMesh + 64² 贴图。
+    if (!tier.shadow && buildings.length) {
+      const aoC = document.createElement('canvas');
+      aoC.width = aoC.height = 64;
+      const ag = aoC.getContext('2d');
+      const grd = ag.createRadialGradient(32, 32, 2, 32, 32, 31);
+      grd.addColorStop(0, 'rgba(0,0,0,0.60)');
+      grd.addColorStop(0.5, 'rgba(0,0,0,0.32)');
+      grd.addColorStop(1, 'rgba(0,0,0,0)');
+      ag.fillStyle = grd; ag.fillRect(0, 0, 64, 64);
+      const aoTexI = new THREE.CanvasTexture(aoC);
+      const aoGeoI = new THREE.PlaneGeometry(1, 1);
+      aoGeoI.rotateX(-Math.PI / 2);
+      const aoMatI = new THREE.MeshBasicMaterial({
+        map: aoTexI, transparent: true, depthWrite: false, color: 0x000000,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -10,
+      });
+      const aoMesh = new THREE.InstancedMesh(aoGeoI, aoMatI, buildings.length);
+      aoMesh.frustumCulled = false;
+      aoMesh.renderOrder = 1;
+      const am = new THREE.Matrix4();
+      buildings.forEach((b, i) => {
+        am.makeScale((b.hw * 2 + 14) * 1.15, 1, (b.hd * 2 + 14) * 1.15);
+        // 影子往太阳反方向偏（太阳在 -0.38, 0.72, -0.58），偏一点就有方向感
+        am.setPosition(b.x + 2.8, surface.cityY + 0.17, b.z + 4.2);
+        aoMesh.setMatrixAt(i, am);
+      });
+      aoMesh.instanceMatrix.needsUpdate = true;
+      group.add(aoMesh);
+      surface.aoMesh = aoMesh;
+    }
     // 树（只种在街区内部，避开道路与楼体）
     // R96：圆锥树 → 树干 + 两层蓬松树冠。"树是一个绿色圆锥"是现代游戏画质里最刺眼的
     // 玩具特征之一，而换成锥台树干 + 噪声扰动的二十面体树冠后，仍然只是两个 InstancedMesh，
     // 低档开销可以忽略；树冠用 flatShading + 顶点色，远看有体积、近看有棱面。
+    // R97：flatShading 的近景树冠是"折纸球"——把主冠提到 detail 2 并改平滑着色
+    // （detail 1 的 80 面对近景太大块，detail 2 的 320 面 × 130 棵只多 3 万面）。
     if (tier.trees > 0) {
-      const trunkGeo = new THREE.CylinderGeometry(0.13, 0.30, 4.8, 6, 1);
+      // R97：树干 0.13 m 在 20 m 外基本看不见（测过），真实行道树胸径 0.25–0.4 m
+      const trunkGeo = new THREE.CylinderGeometry(0.22, 0.42, 4.8, 6, 1);
       trunkGeo.translate(0, 2.4, 0);
       const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3b2b, roughness: 0.96, metalness: 0.0 });
       const crowns = [];
-      const crownGeoA = foliageGeometry(2.35, 1);
+      const crownGeoA = foliageGeometry(2.35, 2);
       const crownGeoB = foliageGeometry(1.5, 1);
-      const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.0,
-                                                        vertexColors: true, flatShading: true });
+      const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.0,
+                                                        vertexColors: true, flatShading: false });
       const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, tier.trees);
       const crownA = new THREE.InstancedMesh(crownGeoA, crownMat, tier.trees);
       const crownB = new THREE.InstancedMesh(crownGeoB, crownMat, tier.trees);
@@ -3985,6 +4148,41 @@
       group.add(trunks); group.add(crownA); group.add(crownB);
       surface.treeCount = ti;
       q.identity();   // 树用了 q 做朝向，后面草簇与停车继续复用它，必须先复位
+    }
+    // R97：城市地表分区。按 120 m 路网铺 4 类街块（绿地 / 停车场 / 广场 / 后巷），
+    // 四类各一个 InstancedMesh（共 4 个 drawcall），每类 512² 贴图 4.3 px/m。
+    // polygonOffset 负偏移压过近景地形（地形也是负偏移，这里更靠前 1 个单位）。
+    if (look.city) {
+      const nb = Math.ceil(half / CITY_ROAD_STEP);
+      const byKind = [[], [], [], []];
+      for (let bx = -nb; bx < nb; bx++) {
+        for (let bz = -nb; bz < nb; bz++) {
+          byKind[cityBlockType(bx, bz)].push([bx * CITY_ROAD_STEP + CITY_ROAD_STEP / 2,
+                                               bz * CITY_ROAD_STEP + CITY_ROAD_STEP / 2]);
+        }
+      }
+      const bGeo = new THREE.PlaneGeometry(CITY_ROAD_STEP, CITY_ROAD_STEP);
+      bGeo.rotateX(-Math.PI / 2);
+      const bm = new THREE.Matrix4();
+      surface.cityBlocks = [];
+      byKind.forEach((cells, bk) => {
+        if (!cells.length) return;
+        const mat = new THREE.MeshStandardMaterial({
+          map: cityBlockTexture(bk, 1024), roughness: 0.94, metalness: 0.02,
+          polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -8,
+        });
+        mat.envMapIntensity = 0.35;
+        const inst = new THREE.InstancedMesh(bGeo, mat, cells.length);
+        inst.frustumCulled = false;
+        inst.receiveShadow = false;   // 大平面掠射角必自遮挡出条纹，与路面同理
+        cells.forEach((pos, ii) => {
+          bm.makeTranslation(pos[0], surface.cityY + 0.14, pos[1]);
+          inst.setMatrixAt(ii, bm);
+        });
+        inst.instanceMatrix.needsUpdate = true;
+        group.add(inst);
+        surface.cityBlocks.push(inst);
+      });
     }
     // 草簇：现代游戏近景地面靠"玩家周围一圈带 alpha 的草簇 + 风摆"，
     // 只靠地表贴图在掠射角下 mip 一平均就只剩一片均匀绿（上一轮实测的"塑料绿"）。
