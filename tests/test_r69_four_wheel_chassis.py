@@ -111,7 +111,8 @@ def test_hud_shows_axle_load_and_suspension():
 def test_deep_links_land_and_warp_are_deterministic():
     s = _hud()
     assert "const LAND_FAST = !!driveQuery.get('land')" in s
-    assert "if (LAND_FAST) surface.descendSec = 1.0" in s
+    # R70 把它收紧到 0.05 s：近乎瞬时落地，截图/分享链接不再赌下潜动画的时长
+    assert "if (LAND_FAST) surface.descendSec = 0.05" in s
     assert "warpLeft" in s and "driveQuery.get('warp')" in s
     warp = s[s.index("function stepSurface(dt)"):s.index("function updateSurfaceHud()")]
     assert "stepCar(1 / 60)" in warp, "?warp=N 必须固定步长，同一 URL 同一结果"

@@ -269,14 +269,17 @@
 
   <div class="surfhud" id="surfHud">
     <div class="srow"><b id="surfPlanet">—</b><span class="badge on" id="surfTier">地表</span></div>
-    <div class="srow"><span class="k">高度</span><b id="surfAlt">—</b><span class="k">速度</span><b id="surfSpd">—</b></div>
-    <div class="srow"><span class="k">坡度</span><b id="surfSlope">—</b><span class="k">横向</span><b id="surfLatG">—</b></div>
-    <div class="srow"><span class="k">轴荷</span><b id="surfAxle">—</b><span class="k">悬架</span><b id="surfSusp">—</b></div>
+    <div class="srow carrow"><span class="k">高度</span><b id="surfAlt">—</b><span class="k">速度</span><b id="surfSpd">—</b></div>
+    <div class="srow carrow"><span class="k">坡度</span><b id="surfSlope">—</b><span class="k">横向</span><b id="surfLatG">—</b></div>
+    <div class="srow carrow"><span class="k">轴荷</span><b id="surfAxle">—</b><span class="k">悬架</span><b id="surfSusp">—</b></div>
+    <div class="srow airrow" style="display:none"><span class="k">空速</span><b id="airSpd">—</b><span class="k">海拔</span><b id="airAlt">—</b></div>
+    <div class="srow airrow" style="display:none"><span class="k">升降</span><b id="airVs">—</b><span class="k">姿态</span><b id="airAtt">—</b></div>
     <div class="snote" id="surfTierNote">—</div>
     <div class="snote" id="surfPhys">物理内核 · 读取中…</div>
     <div class="snote" id="surfQuest">—</div>
     <div class="sact">
       <button id="actDrive" class="act primary">上车（F）</button>
+      <button id="actFly" class="act">起飞（G）</button>
       <button id="actScene" class="act">场景</button>
       <button id="actGeoL" class="act">坐标定位（L）</button>
       <button id="actCompute" class="act">算力（N）</button>
@@ -2089,6 +2092,7 @@
     KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down',
     KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
     ShiftLeft: 'boost', ShiftRight: 'boost', Space: 'brake',
+    KeyQ: 'yawL', KeyE: 'yawR',   // R70：飞行档方向舵（地面上 E 仍是"进楼/扫街"）
   };
   addEventListener('keydown', e => {
     // 定位面板的输入框里打字时，不要把 WASD/空格 当成移动键
@@ -2104,9 +2108,13 @@
         if (surface.driving) { toggleDrive(false); e.preventDefault(); return; }
         exitSurface(); e.preventDefault(); return;
       }
-      if (e.code === 'KeyF' && surface.mode === 'ground') { toggleDrive(); e.preventDefault(); return; }
-      if (e.code === 'KeyC' && surface.driving) { cycleCamMode(); e.preventDefault(); return; }
-      if (e.code === 'KeyE' && surface.mode === 'ground') {
+      if (e.code === 'KeyF' && surface.mode === 'ground' && !air.on) { toggleDrive(); e.preventDefault(); return; }
+      if (e.code === 'KeyT' && surface.mode === 'ground') {
+        if (air.on) stopAir(true); else startAir();
+        e.preventDefault(); return;
+      }
+      if (e.code === 'KeyC' && (surface.driving || air.on)) { cycleCamMode(); e.preventDefault(); return; }
+      if (e.code === 'KeyE' && surface.mode === 'ground' && !air.on) {
         // R41：准星前 120 m 内有楼就进楼，没有才扫街 —— 一个键，符合「走到楼前推门进去」的直觉
         if (!surface.driving) {
           const hit = pickBuilding();
@@ -3953,6 +3961,171 @@
     return g;
   }
 
+  // R70：飞行档。通航机量级（塞斯纳 172 一档）：翼面积 16.2 m²、质量 1043 kg，
+  // 所有尺寸米制、所有力按 q = ½ρv² 走 —— 与地面档共用同一份物理内核（g / 空气密度）。
+  const AIR_WING_S = 16.2, AIR_MASS = 1043, AIR_TMAX = 3600;
+  const AIR_CL0 = 0.34, AIR_CL_A = 4.9, AIR_A_STALL = 0.26;   // 失速迎角 ≈ 15°
+  const AIR_CD0 = 0.033, AIR_KIND = 0.045;
+  const air = {
+    on: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, gamma: 0,
+    v: 62, vs: 0, thr: 0.72, alpha: 0, stall: 0, mesh: null, crashed: 0,
+  };
+
+  function planeMesh() {
+    const g = new THREE.Group();
+    const paint = new THREE.MeshStandardMaterial({ color: 0xeef2f8, roughness: 0.45, metalness: 0.05 });
+    const accent = new THREE.MeshStandardMaterial({ color: 0x2f6bff, roughness: 0.4, metalness: 0.1 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x22272e, roughness: 0.85 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x8fa9bd, roughness: 0.3, metalness: 0.1,
+                                                   emissive: 0x22303c, emissiveIntensity: 0.5 });
+    // 机身 8.3 m（塞斯纳 172 全长 8.28 m），机头朝 -Z
+    const fus = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.25, 8.3), paint);
+    fus.position.y = 1.05; g.add(fus);
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.9, 1.1), accent);
+    nose.position.set(0, 1.02, -4.5); g.add(nose);
+    // 座舱
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.72, 2.1), glass);
+    cab.position.set(0, 1.85, -1.0); g.add(cab);
+    // 主翼 11 m 展长、弦长 1.6 m（172 翼展 11 m）
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(11, 0.16, 1.6), paint);
+    wing.position.set(0, 1.28, -0.3); g.add(wing);
+    const wingTipL = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.18, 1.5), accent);
+    wingTipL.position.set(-5.2, 1.28, -0.3); g.add(wingTipL);
+    const wingTipR = wingTipL.clone(); wingTipR.position.x = 5.2; g.add(wingTipR);
+    // 平尾 + 垂尾
+    const stab = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.12, 1.0), paint);
+    stab.position.set(0, 1.2, 3.5); g.add(stab);
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.35, 1.05), accent);
+    fin.position.set(0, 1.95, 3.55); g.add(fin);
+    // 螺旋桨盘 + 起落架
+    const prop = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.05, 20), dark);
+    prop.rotation.x = Math.PI / 2; prop.position.set(0, 1.02, -5.05); g.add(prop);
+    g.userData.prop = prop;
+    for (const [wx, wz] of [[-1.5, -0.4], [1.5, -0.4], [0, 3.2]]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.7, 0.1), dark);
+      leg.position.set(wx, 0.55, wz); g.add(leg);
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.14, 10), dark);
+      wheel.rotation.z = Math.PI / 2; wheel.position.set(wx, 0.25, wz); g.add(wheel);
+    }
+    return g;
+  }
+
+  // 起飞：放在城市上空 220 m、机头朝外（-Z），空速 62 m/s（≈223 km/h，巡航量级）
+  function startAir() {
+    if (!surface.active || surface.mode !== 'ground' || !surface.local) return false;
+    if (!air.mesh) {
+      air.mesh = planeMesh();
+      surface.local.add(air.mesh);
+    }
+    const cx = 0, cz = -900;
+    air.x = cx; air.z = cz;
+    air.y = groundY(cx, cz) + 220;   // 200 m 级通航高度：城市天际线一眼就在正前方
+    // 机头朝 +Z（yaw = π）：从城市北侧起飞、正对城区飞 —— 起飞第一眼就该看见城市天际线
+    air.yaw = Math.PI; air.pitch = 0; air.roll = 0; air.gamma = 0;
+    air.v = 62; air.thr = 0.72; air.stall = 0; air.alpha = 0;
+    air.on = true;
+    if (surface.driving) toggleDrive(false);
+    air.mesh.visible = true;
+    keys.clear();
+    syncDriveBtn();
+    setDriveHint();
+    addEvent('飞行', `起飞 · 离地 220 m · 空速 62 m/s`);
+    toast('起飞：W/S 俯仰 · A/D 滚转 · Q/E 偏航 · Shift/空格 油门 · C 视角 · T 落地');
+    return true;
+  }
+
+  function stopAir(landed) {
+    air.on = false;
+    const gy = groundY(air.x, air.z);
+    if (air.mesh) air.mesh.visible = false;
+    if (landed && surface.car) {
+      // 落地即交回地面档：同一世界坐标、同一台车，不下黑屏
+      surface.car.x = air.x; surface.car.z = air.z; surface.car.yaw = air.yaw; surface.car.v = 0;
+      surface.px = air.x; surface.pz = air.z;
+      surface.py = gy + surface.eye;
+      if (surface.carMesh) surface.carMesh.position.set(air.x, gy, air.z);
+      addEvent('飞行', '已着陆 · 交回地面档');
+      toast('已着陆 · 现在是地面档（F 上车）');
+    }
+    keys.clear();
+    syncDriveBtn();
+    setDriveHint();
+  }
+
+  // 飞行动力学（简化但守物理）：升力/阻力都按 ½ρv²S，转弯用协调转弯 ω = g·tanφ/v。
+  // 不用"直接改俯仰角位移"的做法，否则失速、坡度与掉高度之间的关系是假的。
+  function stepAir(dt) {
+    const ph = surface.phys || { g: 9.80665, air: 1.225 };
+    const rho = Math.max(0.004, ph.air);
+    const W = AIR_MASS * ph.g;
+    // 杆量：W/S 俯仰（拉杆抬头）、A/D 滚转（D 右滚）、Q/E 偏航、Shift 加油门、空格 收油门
+    const pitchCmd = clamp(((keys.has('up') ? 1 : 0) - (keys.has('down') ? 1 : 0)) * 0.42, -0.42, 0.42);
+    const rollCmd = clamp(((keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0)) * 1.05, -1.05, 1.05);
+    const yawCmd = (keys.has('yawL') ? 1 : 0) - (keys.has('yawR') ? 1 : 0);
+    if (keys.has('boost')) air.thr = clamp(air.thr + dt * 0.85, 0, 1);
+    if (keys.has('brake')) air.thr = clamp(air.thr - dt * 0.85, 0, 1);
+    // 姿态追随杆量（有人感的一阶延迟，不是瞬变）
+    const kAtt = Math.min(1, dt * 3.4);
+    air.pitch += (pitchCmd - air.pitch) * kAtt;
+    air.roll += (rollCmd - air.roll) * kAtt;
+    if (!rollCmd) air.roll *= Math.max(0, 1 - dt * 0.5);   // 松杆缓慢回平
+
+    // 迎角 = 机身俯仰 - 航迹角；超过 15° 就失速，升力塌 45%
+    const alpha = air.pitch - air.gamma;
+    let stall = 0;
+    let CL = AIR_CL0 + AIR_CL_A * alpha;
+    if (Math.abs(alpha) > AIR_A_STALL) {
+      stall = clamp((Math.abs(alpha) - AIR_A_STALL) / 0.12, 0, 1);
+      CL *= (1 - 0.45 * stall);
+    }
+    CL = clamp(CL, -1.1, 1.7);
+    const q = 0.5 * rho * air.v * air.v;
+    const L = q * AIR_WING_S * CL;
+    const CD = AIR_CD0 + AIR_KIND * CL * CL;
+    const D = q * AIR_WING_S * CD;
+    const T = air.thr * AIR_TMAX * Math.pow(clamp(rho / 1.225, 0.05, 3), 0.7);
+
+    // 航迹角：升力（投影掉坡度）× cosφ 抬航迹，重力法向分量压航迹
+    const dGamma = (L * Math.cos(air.roll) - W * Math.cos(air.gamma)) / (AIR_MASS * Math.max(28, air.v));
+    air.gamma = clamp(air.gamma + dGamma * dt, -1.25, 1.25);
+    // 空速：推力 - 阻力 - 重力沿航迹分量
+    air.v = clamp(air.v + ((T * Math.cos(alpha) - D - W * Math.sin(air.gamma)) / AIR_MASS) * dt, 0, 140);
+    // 协调转弯 + 方向舵；失速时舵效下降
+    const yawRate = (ph.g * Math.tan(air.roll)) / Math.max(30, air.v) * (1 - 0.6 * stall) + yawCmd * 0.32;
+    air.yaw += yawRate * dt;
+    // 位移：水平沿机头，垂直沿航迹角
+    const hv = air.v * Math.cos(air.gamma);
+    air.x += -Math.sin(air.yaw) * hv * dt;
+    air.z += -Math.cos(air.yaw) * hv * dt;
+    air.y += air.v * Math.sin(air.gamma) * dt;
+    air.alpha = alpha; air.stall = stall; air.vs = air.v * Math.sin(air.gamma);
+
+    // 边界：别飞进无限远的地形外圈，越界就自动掉头压回城内
+    const R = Math.hypot(air.x, air.z), lim = (surface.roamR || (surface.cityR + 60)) * 6;
+    if (R > lim) {
+      const k = lim / R;
+      air.x *= k; air.z *= k;
+      air.yaw += 0.9 * dt;
+    }
+    // 触地：下降率小 + 姿态平 → 着陆；否则算坠毁（重置回空中，不做血腥表现）
+    const gy = groundY(air.x, air.z);
+    if (air.y <= gy + 1.6) {
+      const soft = air.vs > -3.6 && Math.abs(air.roll) < 0.22 && Math.abs(air.pitch) < 0.3;
+      air.y = gy + 1.6; air.vs = 0; air.v = Math.max(0, air.v);
+      if (soft) { stopAir(true); return; }
+      air.crashed++;
+      addEvent('飞行', `重落地 #${air.crashed} · 下降率 ${Math.abs(air.vs).toFixed(1)} m/s · 已复位`);
+      toast('重落地：下降率过大或坡度未改平 · 已复位到 220 m');
+      air.y = gy + 220; air.gamma = 0.12; air.roll = 0; air.pitch = 0; air.v = 62;
+    }
+    if (air.mesh) {
+      air.mesh.position.set(air.x, air.y, air.z);
+      air.mesh.rotation.set(air.pitch, air.yaw, -air.roll, 'YXZ');
+      const prop = air.mesh.userData.prop;
+      if (prop) prop.rotation.z += dt * (6 + air.thr * 42);
+    }
+  }
+
   // 车流：沿道路格网循环行驶的实例化车体（只有车身 + 车顶，够看且省算力）
   function buildTraffic(tier, group) {
     // 车流密度跟着城市面积走：4× 街区的城市不能还是 54 辆车
@@ -5049,7 +5222,7 @@
     surface.startAlt = startAlt;
     surface.descendSec = clamp(8.5 + Math.log10(1 + startAlt / 200000) * 2.2, 8.5, 14);
     // ?land=1：跳过下潜动画直接落地。分享链接（"落到这栋楼门口"）不该先看十几秒云层。
-    if (LAND_FAST) surface.descendSec = 1.0;
+    if (LAND_FAST) surface.descendSec = 0.05;   // 近乎瞬时落地：截图与分享链接都不该赌下潜动画的时长
     surface.pitch0 = startAlt > surface.R * 0.6 ? -1.5 : -1.25;
     surface.alt = startAlt;
     surface.yaw = 0; surface.pitch = surface.pitch0;
@@ -5112,9 +5285,13 @@
     syncDriveBtn();
     const hint = $('surfHint');
     if (!hint) return;
+    if (air.on) {
+      hint.textContent = `W/S 俯仰 · A/D 滚转 · Q/E 偏航 · Shift 加油门 · 空格 收油门 · C 视角（${CAM_MODES[surface.camMode]}） · T 落地`;
+      return;
+    }
     hint.textContent = surface.driving
-      ? `WASD 驾驶 · Shift 加速 · 空格/↓ 刹车 · C 视角（${CAM_MODES[surface.camMode]}） · F 下车`
-      : 'WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道';
+      ? `WASD 驾驶 · Shift 加速 · 空格/↓ 刹车 · C 视角（${CAM_MODES[surface.camMode]}） · F 下车 · T 起飞`
+      : 'WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · T 起飞 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道';
   }
 
   function toggleDrive(on) {
@@ -5140,8 +5317,8 @@
     }
     const hint = $('surfHint');
     if (hint) hint.textContent = surface.driving
-      ? 'WASD 驾驶 · Shift 加速 · 空格/↓ 刹车 · C 视角（第三人称追车） · F 下车'
-      : 'WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道';
+      ? 'WASD 驾驶 · Shift 加速 · 空格/↓ 刹车 · C 视角（第三人称追车） · F 下车 · T 起飞'
+      : 'WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · T 起飞 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道';
     syncDriveBtn();
   }
 
@@ -5149,6 +5326,13 @@
   function syncDriveBtn() {
     const b = $('actDrive');
     if (!b) return;
+    const fb = $('actFly');
+    if (fb) {
+      fb.textContent = air.on ? '落地（T）' : '起飞（T）';
+      fb.classList.toggle('driving', !!air.on);
+      fb.title = air.on ? '当前在空中：T 落地（下降率 < 3.6 m/s 且姿态改平才算着陆）'
+                        : 'T 起飞：城市上空 220 m，通航机物理（升力/阻力/失速/协调转弯）';
+    }
     // 还在下潜时整排动作按钮都不该出现（按 F 上车在高空没有意义）
     const row = b.parentElement;
     if (row) row.style.display = (surface.mode === 'ground') ? '' : 'none';
@@ -5168,6 +5352,7 @@
   function bindSurfaceActions() {
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', (ev) => { ev.stopPropagation(); fn(); }); };
     on('actDrive', () => toggleDrive());
+    on('actFly', () => { if (air.on) stopAir(true); else startAir(); });
     on('actGeoL', () => toggleGeoPanel());
     on('actCompute', () => toggleComputePanel());
     on('actOrbit', () => exitSurface());
@@ -5179,6 +5364,7 @@
     surface.mode = 'idle';
     surface.replay = null;
     surface.history = null;
+    air.on = false; air.mesh = null;    // R70：回轨道前必须停飞，否则下一颗星球沿用旧姿态
     setSurfaceMode(false);
     { const gp = $('geoPanel'); if (gp) gp.classList.remove('on'); }
     keys.clear();
@@ -5210,6 +5396,40 @@
     const c = surface.camera;
     if (!c) return;
     if (surface.mode === 'ground') {
+      if (air.on && air.mesh) {
+        // 飞行档相机：追尾（按翼展 11 m 取距）或座舱
+        const yaw = air.yaw + surface.lookYaw;
+        const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+        if (surface.camMode === 1) {
+          air.mesh.visible = false;
+          c.position.set(air.x + fx * 0.2, air.y + 1.95, air.z + fz * 0.2);
+          c.rotation.set(air.pitch * 0.9, yaw, -air.roll * 0.6, 'YXZ');
+          c.fov = 74;
+        } else {
+          air.mesh.visible = true;
+          const back = 26 + Math.min(14, air.v * 0.12);
+          // 相机俯角随离地高度增加：500 m 高空平视时，正下方的城市会整个掉出画面下沿
+          const agl = Math.max(0, air.y - groundY(air.x, air.z));
+          const dip = clamp(agl * 0.02, 0, 16);
+          // 窄屏（手机）详情卡占下半屏：机位压低压近，让飞机落在卡片上沿之上，别被 HUD 挡住
+          const narrow = innerWidth <= 760;
+          const lift = narrow ? 3.6 : 7.5;
+          const backK = narrow ? 0.8 : 1;
+          c.position.set(air.x - fx * back * backK, air.y + lift - air.pitch * 6, air.z - fz * back * backK);
+          c.lookAt(air.x + fx * 40, air.y - dip + air.pitch * 26, air.z + fz * 40);
+          c.fov = 62 + Math.min(10, air.v * 0.08);
+        }
+        c.near = 0.5;
+        c.far = Math.max(60000, surface.tier.draw * 3);
+        c.updateProjectionMatrix();
+        const sunA = surface.sunLight;
+        if (sunA) {
+          sunA.position.copy(c.position).add(SUN_OFFSET);
+          sunA.target.position.copy(c.position);
+          sunA.target.updateMatrixWorld();
+        }
+        return;
+      }
       if (surface.driving && surface.car) {
         const car = surface.car;
         const gy = groundY(car.x, car.z);
@@ -5593,13 +5813,17 @@
       toggleDrive(true);
     }
     if (surface.driving && holdKeys.size) for (const k of holdKeys) keys.add(k);
+    // ?fly=1：落地后直接起飞（与 ?drive=1 同级的生活方式，二者互斥）
+    if (wantFly && !air.on && surface.car) startAir();
+    if (air.on && holdKeys.size) for (const k of holdKeys) keys.add(k);
 
     // ?warp=N：确定性快进 N 个 1/60 s 仿真步（同一 URL 永远同一结果）。
     // 用途：分享链接要"直接看到车在 40 km/h 时的载荷转移"，而不是等用户手按 8 秒；
     // 也是无头截图能拍到动态物理状态的唯一办法（虚拟时间下 rAF 只跑十几帧）。
-    if (warpLeft > 0 && surface.driving) {
+    if (warpLeft > 0 && (surface.driving || air.on)) {
       const n = warpLeft; warpLeft = 0;
-      for (let i = 0; i < n; i++) stepCar(1 / 60);
+      if (air.on) { for (let i = 0; i < n && air.on; i++) stepAir(1 / 60); }
+      else { for (let i = 0; i < n; i++) stepCar(1 / 60); }
       applySurfaceCamera();
     }
 
@@ -5612,8 +5836,18 @@
     try { stepAreaTraffic(dt); stepAreaPeds(dt); }
     catch (e) { if (window.console && !stepAreaTraffic.warned) { stepAreaTraffic.warned = true; console.warn('area step failed', e); } }
 
+    if (air.on) {
+      // ?pause=1：warp 之后定格（演示/截图用，避免"快进完又被真实帧率推着飞走"）
+      if (!holdSim) stepAir(dt);
+      applySurfaceCamera();
+      stepTraffic(dt); stepPeds(dt); updateSignals(performance.now());
+      recordHistory();
+      return;
+    }
+
     if (surface.driving) {
-      stepCar(dt); applySurfaceCamera();
+      if (!holdSim) stepCar(dt);
+      applySurfaceCamera();
       stepTraffic(dt); stepPeds(dt); updateSignals(performance.now());
       recordHistory();
       return;
@@ -5759,7 +5993,9 @@
     if (!surface.active) return;
     const t = surface.planet;
     const ground = surface.mode === 'ground';
-    $('surfPlanet').textContent = ground ? `★ ${t.name} · 地表` : `${t.name} · 下潜中`;
+    $('surfPlanet').textContent = ground
+      ? `★ ${t.name} · ${air.on ? '飞行' : '地表'}`
+      : `${t.name} · 下潜中`;
     $('surfTier').textContent = surface.replay && surface.replay.on
       ? `回放 ${surface.replay.third ? '第三人称' : '第一人称'}`
       : `地表 ${surface.tier.label} 档${surface.autoTier ? ' · 自适应' : ''}${surface.loadLevel ? ` · 降载 L${surface.loadLevel}` : ''}`;
@@ -5790,6 +6026,22 @@
     $('surfSusp').textContent = ground && rig
       ? `${fmtRad(carNow.pitch)} / ${fmtRad(carNow.roll)} rad`
       : '—';
+
+    // R70：飞行档 HUD —— 行级切换只在地面/空中互切时做一次，别每帧改 style
+    const airOn = !!air.on;
+    if (surface.hudAirOn !== airOn) {
+      surface.hudAirOn = airOn;
+      for (const el of document.querySelectorAll('#surfHud .carrow')) el.style.display = airOn ? 'none' : '';
+      for (const el of document.querySelectorAll('#surfHud .airrow')) el.style.display = airOn ? '' : 'none';
+    }
+    if (airOn) {
+      const agl = air.y - groundY(air.x, air.z);
+      $('airSpd').textContent = `${(air.v * 3.6).toFixed(0)} km/h`;
+      $('airAlt').textContent = `${air.y.toFixed(0)} m（离地 ${agl.toFixed(0)} m）`;
+      $('airVs').textContent = `${air.vs >= 0 ? '↑' : '↓'} ${Math.abs(air.vs).toFixed(1)} m/s`;
+      $('airAtt').textContent = `俯仰 ${(air.pitch * 57.2958).toFixed(0)}° / 滚转 ${(air.roll * 57.2958).toFixed(0)}°`
+        + `${air.stall > 0.15 ? ' ⚠失速' : ''} · 油门 ${Math.round(air.thr * 100)}%`;
+    }
     const nowMs = performance.now();
     if (nowMs - (surface.visAt || 0) > 500) { surface.visAt = nowMs; surface.vis = visStats(); }
     const vis = surface.vis;
@@ -5855,11 +6107,14 @@
   // 放在启动阶段解析一次，stepSurface 每帧据此补挂挡、保活按键。
   const driveQuery = new URLSearchParams(location.search);
   const wantDrive = !!driveQuery.get('drive');
+  const wantFly = !!driveQuery.get('fly');      // R70：落地后直接起飞（与 ?drive=1 互斥）
+  const holdSim = !!driveQuery.get('pause');    // ?pause=1：warp 之后定格，演示/截图用
+  { const cq = Number(driveQuery.get('cam')); if (cq === 0 || cq === 1) surface.camMode = cq; }  // ?cam=1 座舱
   const LAND_FAST = !!driveQuery.get('land');   // ?land=1：跳过下潜动画直接落地
   let warpLeft = Math.max(0, Math.min(3600, Number(driveQuery.get('warp')) || 0));  // ?warp=N：快进 N 步
   const holdKeys = new Set();
   {
-    const MAP = { up: 'up', down: 'down', left: 'left', right: 'right', boost: 'boost', jump: 'jump', fire: 'fire' };
+    const MAP = { up: 'up', down: 'down', left: 'left', right: 'right', boost: 'boost', jump: 'jump', fire: 'fire', brake: 'brake', yawl: 'yawL', yawr: 'yawR' };
     for (const p of (driveQuery.get('press') || '').split(',')) {
       const k = MAP[p.trim().toLowerCase()];
       if (k) holdKeys.add(k);
@@ -5883,8 +6138,8 @@
       // 深链回星图：省掉「锁定 + 着陆」两步，直接落到那栋楼所在的地表
       setTimeout(() => enterSurface(byId.get('w:' + defaultWorldId)), 400);
     }
-    // ?drive=1：直接开到车上。地表构建要 8–12 s，所以轮询等地表真的起来再挂挡
-    if (new URLSearchParams(location.search).get('drive')) autoDriveWhenReady();
+    // ?drive=1 / ?fly=1：直接开到车上 / 直接起飞。地表构建要 8–12 s，轮询等地表真起来再动作
+    if (new URLSearchParams(location.search).get('drive') || new URLSearchParams(location.search).get('fly')) autoDriveWhenReady();
     applyViewDeepLink();
   })();
 
@@ -5969,6 +6224,7 @@
       }
       surface.px = surface.car.x; surface.pz = surface.car.z;
       surface.py = groundY(surface.px, surface.pz) + surface.eye;
+      if (new URLSearchParams(location.search).get('fly')) { startAir(); return; }
       toggleDrive(true);
       toast('已上车：WASD 驾驶，Shift 加速，空格/↓ 刹车，C 换视角');
     }, 500);
@@ -5993,6 +6249,8 @@
                    surface.px = x; surface.pz = z; surface.py = groundY(x, z) + surface.eye;
                  },
                  driving: () => surface.driving,
+                 air: () => (air.on ? { on: true, x: +air.x.toFixed(1), y: +air.y.toFixed(1), z: +air.z.toFixed(1), v: +air.v.toFixed(1), vs: +air.vs.toFixed(2), pitch: +air.pitch.toFixed(3), roll: +air.roll.toFixed(3), stall: +air.stall.toFixed(2), thr: +air.thr.toFixed(2) } : { on: false }),
+                 fly: (on) => (on ? startAir() : stopAir(!!on)),
                  camMode: () => surface.camMode,
                  // R50：场景主题（换主题会重建地表场景，位置/朝向/是否在车上都保留）
                  theme: () => (surface.theme ? JSON.parse(JSON.stringify(surface.theme)) : null),
