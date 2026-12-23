@@ -61,7 +61,15 @@ def test_at_all_and_substring_match(client):
     assert [x["name"] for x in r["replies"]] == ["报价助手"]
 
     r2 = client.post(f"/api/group/groups/{gid}/messages", json={"text": "@所有人 报个时间"}).json()
-    assert len(r2["replies"]) == 2, "@所有人 要把全部 AI 成员都叫上"
+    # R94：@所有人 的语义是「把全部 AI 成员都叫上」，这一条在**点名解析**层面断言；
+    # 落库条数不能照旧钉成 2——两个成员都调 time.now 时内容是同一句，R94 起同轮去重，
+    # 后来的那条整条不发（否则群里就是一串一模一样的时间）。
+    ais = group_chat._ai_members(gid)
+    assert len(ais) == 2
+    assert len(group_chat.mentions("@所有人 报个时间", ais)) == 2, "@所有人 要把全部 AI 成员都叫上"
+    contents = [x["content"] for x in r2["replies"]]
+    assert contents, "总得有人回"
+    assert len(contents) == len(set(contents)), "同一轮里不许出现两条一模一样的话"
 
 def test_unknown_mention_stays_silent(client):
     g = client.post("/api/group/groups", json={"name": "陌生人"}).json()

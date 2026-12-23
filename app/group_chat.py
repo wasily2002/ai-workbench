@@ -15,12 +15,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from datetime import datetime, timezone
 
 from app import ai_copilot
 from app.db import get_conn
+
+_log = logging.getLogger(__name__)
 
 MAX_CONTEXT = 12          # 每次给 AI 的群聊上下文条数（够接话，又不至于把 2048 ctx 撑爆）
 HUE_POOL = (210, 265, 150, 20, 320, 95, 185, 40)
@@ -573,16 +576,24 @@ def post_message(gid: int, text: str, as_member: int | None = None,
 
     ctx = _context(gid)
     replies = []
+    said: dict[str, str] = {}          # 与流式路径同一套去重：同一句内容只说一次
     for a in mentions(text, ais):
-        replies.append(_ask(a, text, ctx, gid))
+        r = _ask(a, text, ctx, gid, said=said)
+        if r is not None:
+            replies.append(r)
     _kick_summary(gid)
     return {"message": {"id": mid, "role": "human", "content": text, "member_id": as_member,
                         "kind": kind, "media": media},
             "replies": replies, "members": members(gid)}
 
 
-def _ask(member: dict, text: str, ctx: list[dict], gid: int) -> dict:
-    """让一个 AI 成员回答一句。任何异常都变成群里的一句人话，不让整条消息失败。"""
+def _ask(member: dict, text: str, ctx: list[dict], gid: int,
+         said: dict | None = None) -> dict | None:
+    """让一个 AI 成员回答一句。任何异常都变成群里的一句人话，不让整条消息失败。
+
+    `said`：本轮已说过的内容 → 谁说的。命中同样的内容就**整条不发**并返回 None——
+    被 @所有人 时几个成员拿到同一段兜底模板，一条条贴进群就是刷屏。
+    """
     from app import ai_copilot as cp
     sid = member.get("session_id")
     if not sid:
@@ -590,7 +601,7 @@ def _ask(member: dict, text: str, ctx: list[dict], gid: int) -> dict:
                 "content": "（这个成员背后没有会话，删掉重拉一次）"}
     prompt = _prompt(member, text, ctx, gid)
     try:
-        reply = cp.respond(int(sid), prompt, deep=bool(member.get("model")))
+        reply = cp.respond(int(sid), prompt, deep=bool(member.get("model")), route_text=text)
         content = (reply.get("content") or "").strip()
         meta = reply.get("meta") or {}
     except Exception as e:
@@ -600,6 +611,14 @@ def _ask(member: dict, text: str, ctx: list[dict], gid: int) -> dict:
         content = "（没想出内容）"
     # 副驾会在回答尾部挂「（本机 xxx.gguf，9505 ms）」——那是面板信息，群里刷出来像机器味
     content = re.sub(r"\n*（本机 [^）]*）\s*$", "", content).strip() or content
+    if said is not None:
+        key = re.sub(r"\s+", "", content)
+        if key:
+            who = said.get(key)
+            if who:
+                _log.info("群 %s 本轮去重（非流式）：%s 与 %s 内容相同，已静默", gid, member["name"], who)
+                return None
+            said[key] = member["name"]
     with get_conn() as conn:
         gmid = _insert_msg(conn, gid, member["id"], "ai", content, meta=meta)
     return {"ok": True, "id": gmid, "member_id": member["id"], "name": member["name"],
@@ -814,10 +833,13 @@ def _parallel_events(targets: list[dict], text: str, ctx: list[dict], gid: int,
 
     q: "_q.Queue" = _q.Queue()
     done_token = object()
+    said: dict[str, str] = {}          # 本轮已说过的内容 → 谁说的（跨线程共享，带锁）
+    lock = threading.Lock()
 
     def worker(member: dict) -> None:
         try:
-            for ev in _ask_events(member, text, ctx, gid, confirm=False, task_id=task_id):
+            for ev in _ask_events(member, text, ctx, gid, confirm=False, task_id=task_id,
+                                  said=said, lock=lock):
                 q.put(ev)
         except Exception as e:                     # 兜底：一个成员崩了不许拖死整轮
             q.put({"type": "delta", "member_id": member["id"],
@@ -838,7 +860,7 @@ def _parallel_events(targets: list[dict], text: str, ctx: list[dict], gid: int,
 
 
 def _ask_events(member: dict, text: str, ctx: list[dict], gid: int, confirm: bool = False,
-                task_id: int | None = None):
+                task_id: int | None = None, said: dict | None = None, lock=None):
     """把一个 AI 成员的一轮事件翻译成群聊事件，并在结束时把它落成群消息。"""
     from app import ai_copilot as cp
     sid = member.get("session_id")
@@ -885,6 +907,27 @@ def _ask_events(member: dict, text: str, ctx: list[dict], gid: int, confirm: boo
 
     content = "".join(acc)
     content = re.sub(r"\n*（本机 [^）]*）\s*$", "", content).strip() or "（没想出内容）"
+    # R94：同一轮里多个成员拿到的是同一段话（典型是「没命中技能」时的兜底回答），
+    # 一条条重复贴进群里等于四个人同时答非所问。这里按内容去重：**后来者整条不发**
+    # （不是发一句「同上」占版面），群里看起来就是「只有一个同事接了这个话」。
+    if said is not None:
+        key = re.sub(r"\s+", "", content)
+        if key:
+            try:
+                if lock is not None:
+                    lock.acquire()
+                try:
+                    who = said.get(key)
+                    if who is None:
+                        said[key] = member["name"]
+                finally:
+                    if lock is not None:
+                        lock.release()
+            except Exception:
+                who = None
+            if who:
+                _log.info("群 %s 本轮去重：%s 与 %s 内容相同，已静默", gid, member["name"], who)
+                return
     gmid = _save_group_msg(gid, mid, content, meta)
     if task_id:
         from app import group_task

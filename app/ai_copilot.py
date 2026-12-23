@@ -730,12 +730,118 @@ def run_tools(session_id: int, calls: list[dict]) -> list[dict]:
     return [run_one(session_id, c) for c in calls]
 
 
+CAPABILITY_HINTS = ("能做什么", "会做什么", "会什么", "有哪些功能", "有什么功能",
+                    "你能干", "你能做", "怎么用", "如何使用", "你是谁")
+
+
+def _loose_doc_hits(text: str, k: int = 2, floor: float = 0.15) -> list[dict]:
+    """弱匹配检索：只给兜底回答用，绝不是「一等答案」。
+
+    与 `cognition.doc_lookup` 的区别（也是它存在的理由）：
+      · 不要求「未登录词原样出现」——口语问句里总有 CNN、向量数据库这类语料外的词；
+      · 只取原话里 IDF 最高的 12 个二元组当检索键，分母也只算这 12 个，
+        长句不会再把自己的覆盖率摊薄；
+      · 门槛 0.15（doc_lookup 是 0.30），故结果一律标注「弱匹配」。
+    按文件去重，只留每个文件分数最高的那段。
+    """
+    try:
+        from app import cognition, evolve
+        secs = cognition._corpus()
+        idf = (cognition._DOC_INDEX or {}).get("idf") or {}
+        bg = [b for b in dict.fromkeys(evolve.bigrams(text)) if b]
+        keys = sorted([(b, idf[b]) for b in bg if b in idf],
+                      key=lambda x: -x[1])[:12]
+        if len(keys) < 2:
+            return []
+        total = sum(w for _, w in keys) or 1.0
+        best: dict[str, dict] = {}
+        for s in secs:
+            path, body, sb = s[0], s[1], s[2]
+            hit = sum(w for b, w in keys if b in sb)
+            if hit <= 0:
+                continue
+            cov = hit / total
+            if cov < floor:
+                continue
+            old = best.get(path)
+            if old is None or cov > old["score"]:
+                best[path] = {"path": path, "title": os.path.basename(path),
+                              "snippet": (body or "").strip()[:220], "score": round(cov, 2)}
+        out = sorted(best.values(), key=lambda x: -x["score"])
+        return out[:k]
+    except Exception:
+        return []
+
+
+def _capability_answer() -> str:
+    """「你能干什么」才给能力清单，且清单从 SKILLS 现场生成。
+
+    R94：以前这段是写死的，连例子都是某个具体业务词。于是任何人问任何问题，只要
+    没命中技能，都会收到同一段自我介绍——答非所问，还带着与问题无关的业务例子。
+    """
+    picks = list(SKILLS.values())[:5]
+    lines_ = [f"- **{s['name']}**：{(s.get('desc') or '').strip()[:40]}" for s in picks]
+    return ("我能直接操作这个工作台，例如：\n" + "\n".join(lines_) +
+            "\n\n直接说你要做的事（「找 xxx」「列有哪些世界」「定位 22.54 114.05」），"
+            "我来挑工具；打开「深度思考」我会调本机模型用自己的话总结。")
+
+
+def _no_tool_answer(message: str) -> str:
+    """没命中任何技能时，**必须针对这句话回答**，不许念能力清单。
+
+    三种情况分开：问能力 → 列能力；知识库里有出处 → 给带原文的摘录；
+    都没有 → 直说答不了，并复述「你问的是这个」（让人确认话被听清了）。
+    """
+    text = (message or "").strip()
+    # 兜底剥离：万一调用方把群聊/会话的整段提示当 message 传进来，只留「现在被点名的问题是：」之后那句
+    if "现在被点名的问题是：" in text:
+        text = text.rsplit("现在被点名的问题是：", 1)[1].strip()
+    if not text:
+        return "你还没说具体要做什么。"
+    if any(h in text for h in CAPABILITY_HINTS):
+        return _capability_answer()
+    try:
+        from app import cognition
+        hits = cognition.doc_lookup(text, k=3) or []
+    except Exception:
+        hits = []
+    # R94：原话里夹着英文缩写（CNN）、@名字、口语长句时，`doc_lookup` 的两道门（未知词
+    # 必须原样出现、覆盖率 ≥0.30）会把整句判成"没命中"，于是明明文档里有相关内容也答
+    # "不知道"。这里补一条**弱匹配**兜底：只拿原话里 IDF 最高的 12 个二元组算段覆盖率，
+    # 门槛放到 0.15，并如实标注「弱匹配、不是正面答案」——宁可给出处，也不假装知道。
+    weak = []
+    if not hits:
+        weak = _loose_doc_hits(text, k=2)
+    parts = []
+    for h in hits[:2]:
+        snip = (h.get("snippet") or "").strip().replace("\n", " ")
+        if not snip:
+            continue
+        parts.append(f"> {snip[:180]}\n> —— {h.get('title') or '工作台文档'}")
+    for h in weak:
+        snip = (h.get("snippet") or "").strip().replace("\n", " ")
+        if not snip:
+            continue
+        parts.append(f"> {snip[:180]}\n> —— {h.get('title') or '工作台文档'}（弱匹配 {h.get('score')}）")
+    if parts:
+        lead = "这个问题没有对应的操作技能，但我在工作台自己的文档里找到了相关段落："
+        if not hits:
+            lead = ("这个问题没有对应的操作技能，也没有能直接当答案的段落；"
+                    "文档里最相关的几段摘在下面（弱匹配，只作线索）：")
+        return (lead + "\n\n" + "\n\n".join(parts)
+                + "\n\n以上是原文摘录，不是我的推断。要我解释或换一段再找，直接说。")
+    # 不复述用户原话：复述会把原句逐字抄进助手消息，群聊全文检索（R60）里一条需求
+    # 会命中两遍（人说的 + 我复述的）；而且群里原消息本来就显示在气泡上方，
+    # 再抄一遍只是机器味。诚实靠「明说答不了」，不靠「我把你的问题读一遍」。
+    return ("这个问题我没法直接回答：既没有对应的操作技能，"
+            "工作台自己的文档里也没找到能当答案的段落。\n\n"
+            "可选：① 打开「深度思考」，让本机模型用自己的话讲一遍；"
+            "② 换个更具体的问法（带名词、带数字），我再找一次。")
+
+
 def _template_answer(message: str, tools: list[dict]) -> str:
     if not tools:
-        return ("我可以直接操作这个工作台：查本机文件（「找 报价」）、看家底（「工作台有什么」）、"
-                "列星体（「有哪些世界」）、经纬换算（「定位 22.5431 114.0579」）、"
-                "算力账本（「算力积分」）、发布任务单（「发布一块高程瓦片 0 0」）。"
-                "打开「深度思考」我会调本机 qwen2.5-1.5b 用自己的话总结。")
+        return _no_tool_answer(message)
     parts = [(t.get("text") or "").strip() for t in tools if t.get("text")]
     if len(parts) == 1:
         return parts[0]
@@ -880,7 +986,9 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
             pass
         yield {"type": "tool", **item}
 
-    answer = _template_answer(message, tools)
+    # R94：模板兜底必须用**用户原话**（route_text），不能用带群上下文/系统话术的整段 prompt，
+    # 否则「你问的是…」里复述的是提示词，而且每个成员的提示词都带自己的名字，去重也就失效了。
+    answer = _template_answer(route_text or message, tools)
     llm: dict = {}
     degraded = False
     if deep:
@@ -917,10 +1025,14 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
     yield {"type": "done", "reply": reply}
 
 
-def respond(session_id: int, message: str, deep: bool = False, confirm: bool = False) -> dict:
-    """非流式版本（测试与 /ask 用）：把事件流跑到最后，取 done 里的助手消息。"""
+def respond(session_id: int, message: str, deep: bool = False, confirm: bool = False,
+            route_text: str | None = None) -> dict:
+    """非流式版本（测试与 /ask 用）：把事件流跑到最后，取 done 里的助手消息。
+
+    `route_text`：路由与兜底回答只看这一句（群聊里 message 是带上下文提示的整段）。
+    """
     last = None
-    for ev in respond_events(session_id, message, deep=deep, confirm=confirm):
+    for ev in respond_events(session_id, message, deep=deep, confirm=confirm, route_text=route_text):
         if ev["type"] == "done":
             last = ev["reply"]
     return last or {"role": "assistant", "id": None, "content": "", "meta": {}}

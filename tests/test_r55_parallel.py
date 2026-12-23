@@ -58,11 +58,16 @@ def test_interleaved_events_stay_per_member(client, monkeypatch):
     slow, fast = (a["id"], b["id"]) if a["id"] < b["id"] else (b["id"], a["id"])
 
     def fake(sid, message, **kw):
-        delay = 0.30 if "AI 助手" in message else 0.02
-        for ch in "abc":
+        # R94：两个成员回**同一句**会被同轮去重（群里不需要同一句话贴两遍），
+        # 这条测的是「交错 + 事件归属」，所以让两人各说各的内容。
+        # 判据用提示里的「名字是「X」」——群上下文里也会出现别人的名字，不能用裸子串。
+        first = "名字是「AI 助手」" in message
+        mine = "abc" if first else "xyz"
+        delay = 0.30          # 两人同样慢，才有「事件交错」可看
+        for ch in mine:
             time.sleep(delay / 3)
             yield {"type": "delta", "text": ch}
-        yield {"type": "done", "reply": {"content": "abc", "meta": {}}}
+        yield {"type": "done", "reply": {"content": mine, "meta": {}}}
 
     monkeypatch.setattr(ai_copilot, "respond_events", fake)
     events = list(group_chat.post_stream(gid, f"@{a['name']} @{b['name']} 在吗"))
@@ -76,7 +81,7 @@ def test_interleaved_events_stay_per_member(client, monkeypatch):
 
     msgs = [e for e in events if e["type"] == "msg"]
     assert {m["member_id"] for m in msgs} == {slow, fast}
-    assert all(m["content"] == "abc" for m in msgs)
+    assert sorted(m["content"] for m in msgs) == ["abc", "xyz"]
 
 
 def test_parallel_off_keeps_serial_order(client, monkeypatch):
