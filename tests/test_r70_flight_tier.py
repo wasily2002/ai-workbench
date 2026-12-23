@@ -42,7 +42,7 @@ def test_aircraft_mesh_has_real_dimensions():
 
 def test_lift_drag_stall_are_physical():
     s = _hud()
-    a = _fn(s, "stepAir(dt)", 4200)
+    a = _fn(s, "stepAir(dt)", 16000)   # R74 接地段变长（Vr 缩放），切片要够
     # 动压 → 升力 / 阻力
     assert "0.5 * rho * air.v * air.v" in a
     assert "q * AIR_WING_S * CL" in a and "q * AIR_WING_S * CD" in a
@@ -67,7 +67,7 @@ def test_landing_hands_back_to_ground_tier():
     s = _hud()
     st = _fn(s, "stopAir(landed)", 1600)
     assert "surface.car.x = air.x" in st and "surface.car.z = air.z" in st, "落地交回同一台车、同一坐标"
-    a = _fn(s, "stepAir(dt)", 9000)
+    a = _fn(s, "stepAir(dt)", 16000)
     # R72 把着陆判据做成跑道感知的：跑道上 -4.2 m/s，草地 -3.6 m/s
     assert "const vsLimit = rwy.on ? -4.2 : -3.6" in a and "air.vs > vsLimit" in a, "着陆判据：下降率 + 姿态"
     assert "Math.abs(air.roll) < 0.22" in a

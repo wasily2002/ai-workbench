@@ -121,11 +121,18 @@ def test_stop_air_hides_cockpit_and_gauges():
 
 
 def test_fly_deeplink_no_longer_resets_a_live_flight():
-    """回归：500 ms 轮询无条件 startAir() 会把在飞的飞机每半秒重置一次。"""
+    """回归：500 ms 轮询无条件 startAir() 会把在飞的飞机每半秒重置一次。
+
+    R74 起这条保障升级为"轮询里干脆不再起飞"：起飞由 frame() 的一次性状态机负责，
+    并且 `if (!air.on)` 这一层幂等判断仍在动作执行处。
+    """
     s = _hud()
-    i = s.index("get('fly')) { if (!air.on) startAir(); return; }")
-    assert i > 0
-    assert "surface.car" in s[:i], "上下文仍是 autoDriveWhenReady"
+    i = s.index("surface.entry && surface.mode === 'ground'")
+    assert i > 0, "起飞动作要收口到帧内状态机"
+    seg = s[i:i + 400]
+    assert "if (!air.on) startAir();" in seg, "已经在飞就不许再 startAir（幂等）"
+    a = s[s.index("function autoDriveWhenReady"):s.index("function autoDriveWhenReady") + 900]
+    assert "startAir()" not in a, "轮询只负责落地表，不再抢着起飞"
 
 
 def test_stall_demo_hook_is_demo_only():

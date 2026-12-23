@@ -29,7 +29,7 @@ def test_runway_geometry_is_metric_and_real_size():
     s = _hud()
     assert "const RWY = { cx: 0, cz: -1150, len: 900, wid: 30, hdg: Math.PI }" in s, \
         "900 m × 30 m 是通航机场跑道量级，米制"
-    b = _fn(s, "buildAirfield(group)", 9000)   # R73 加了平台网格/进近灯/PAPI，函数变长
+    b = _fn(s, "buildAirfield(group)", 16000)   # R73/R74 加了平台、灯、塔台、机库，函数变长
     assert "BoxGeometry(RWY.wid, 0.3, RWY.len)" in b, "道面用实体板（不是贴图）"
     assert "0xffd166" in b, "边灯自发光，夜里也认得出跑道"
     assert "surface.airfield = g" in b
@@ -96,7 +96,7 @@ def test_grounded_branch_has_thrust_and_liftoff():
     g = step[step.index("if (air.grounded) {"):step.index("// 杆量：W/S 俯仰")]
     assert "AIR_TMAX / AIR_MASS" in g, "接地段要有推力加速度（否则永远起飞不了）"
     assert "keys.has('brake') ? 7.5 : 0" in g, "刹车才是 7.5 m/s²"
-    assert "air.v > 34 && air.thr > 0.5" in g, "抬轮速度 34 m/s ≈122 km/h 且油门在线"
+    assert "air.v > vr && air.thr > 0.5" in g, "抬轮速度用本星 Vr（R74 起按重力缩放）且油门在线"
     assert "air.takeoffAssist = 4" in g, "离地后 4 s 抬轮引导，否则松杆就拍回跑道"
     assert "air.grounded = false; air.onRwy = false;" in g, "抬轮即转入飞行分支"
 

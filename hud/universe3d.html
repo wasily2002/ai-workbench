@@ -1681,6 +1681,14 @@
     perfPush(rawDt);
     if (surface.active) {
       stepSurface(dt);
+      // R74：深链入口用"帧内一次性状态机"收口，不再依赖 500 ms 轮询。
+      // 轮询在低性能机/无头验收里会漏拍（虚拟时间跑得比真的建场景快），
+      // 表现出来就是 ?takeoff=1 / ?approach=1 停在步行状态、飞机永远不出现。
+      if (surface.entry && surface.mode === 'ground' && surface.local) {
+        const e = surface.entry; surface.entry = null;
+        if (e.air) { if (!air.on) startAir(); }
+        else if (e.drive) { if (!surface.driving) { toggleDrive(true); toast('已上车：WASD 驾驶，Shift 加速，空格/↓ 刹车，C 换视角'); } }
+      }
       renderer.render(surface.scene, surface.camera);
       hudT += dt;
       if (hudT > 0.1) { hudT = 0; updateSurfaceHud(); }
@@ -4067,6 +4075,12 @@
   // 道面顶面高出地形基准的量：平台 +0.02 → 道面板中心 +0.18（厚 0.3）→ 顶面 +0.33，
   // 起飞/落地/滑跑时轮胎就压在这个高度上，物理与渲染才是同一张面。
   const RWY_SURF = 0.38;
+  // R74：抬轮速度随星球重力缩放。升力平衡 L = W ⇒ v² ∝ g，地球 34 m/s 为标定值。
+  // 火星 g=3.721 → 21 m/s；月球 g=1.62 → 14 m/s；气巨 24.79 → 54 m/s。
+  function vrSpeed() {
+    const g = (surface.phys && surface.phys.g) || 9.80665;
+    return Math.max(8, 34 * Math.sqrt(Math.max(0.05, g) / 9.80665));
+  }
   // 风：方向取与跑道 35° 夹角（既有逆风分量、又有侧风），风向用世界坐标单位向量表示
   const WIND_DIR = { x: Math.sin(35 * Math.PI / 180), z: Math.cos(35 * Math.PI / 180) };
   // 把世界坐标投到跑道坐标系：along 沿跑道方向（正 = 朝着陆方向更远），lat 横向（右正）
@@ -4269,6 +4283,79 @@
       num.position.set(RWY.cx, gy + 0.29, rwyEntryZ - 26);
       g.add(num);
     } catch (_) {}
+    // ---------- R74：机场该像机场（塔台 / 机库 / 停机坪 / 滑行道 / 风向袋） ----------
+    // 尺度全部按真机场取：塔台 22 m（小型机场塔台量级）、机库 32×22×11 m、
+    // 停机坪 130×220 m、滑行道宽 15 m（A 型滑行道 15 m 是通行标准）。
+    // 全部落在硬平台（±275 m）以内，所以标高一律 gy，不参与地形混合。
+    const CONC = 0x4a5058, METAL = 0x2b333d, GLASS = 0x8fa9bd, YEL = 0xe8c14a;
+    const matConc = new THREE.MeshStandardMaterial({ color: CONC, roughness: 0.95, metalness: 0 });
+    const matMetal = new THREE.MeshStandardMaterial({ color: METAL, roughness: 0.7, metalness: 0.15 });
+    const matGlass = new THREE.MeshStandardMaterial({ color: GLASS, roughness: 0.28, metalness: 0.1, emissive: 0x1b2733, emissiveIntensity: 0.45 });
+    const matYel = new THREE.MeshStandardMaterial({ color: YEL, roughness: 0.8 });
+    // R74：整组建筑摆在**起飞端**（clZ ≈ 跑道北端内侧 120 m）。
+    // 第一版摆在跑道中点，结果玩家在跑道头看过去，停机坪只是一条贴地平线、1 px 高的红线 ——
+    // 平面在掠射角下必然被压成一条线，这不是 bug，是站位没选对。
+    const clZ = RWY.cz - 330;                    // -1480：起飞滑跑起点就在这附近
+    const rampX = RWY.cx + RWY.wid / 2 + 78;     // 中心线离跑道中线 78 m
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(130, 0.34, 220), matConc);
+    ramp.position.set(rampX, gy + 0.15, clZ);
+    ramp.name = 'ramp';
+    g.add(ramp);
+    // 滑行道：跑道边到停机坪，15 m 宽，黄色中线
+    const twLen = (rampX - 65) - (RWY.cx + RWY.wid / 2);
+    const tw = new THREE.Mesh(new THREE.BoxGeometry(Math.max(1, twLen), 0.30, 15), matConc);
+    tw.position.set(RWY.cx + RWY.wid / 2 + twLen / 2, gy + 0.16, clZ);
+    g.add(tw);
+    const twLine = new THREE.Mesh(new THREE.BoxGeometry(Math.max(1, twLen), 0.04, 0.35), matYel);
+    twLine.position.set(tw.position.x, gy + 0.34, clZ);
+    g.add(twLine);
+    // 塔台：22 m 塔身 + 9×9 m 玻璃指挥室 + 顶灯
+    const twrX = RWY.cx + RWY.wid / 2 + 150, twrZ = clZ + 55;
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(5, 22, 5), matConc);
+    shaft.position.set(twrX, gy + 11, twrZ); shaft.name = 'tower';
+    g.add(shaft);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(9, 3.6, 9), matGlass);
+    cab.position.set(twrX, gy + 23.8, twrZ);
+    g.add(cab);
+    const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.5, 9.8), matMetal);
+    cabRoof.position.set(twrX, gy + 25.8, twrZ);
+    g.add(cabRoof);
+    const twrLight = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.7, 0.7),
+      new THREE.MeshStandardMaterial({ color: 0xff4a4a, emissive: 0xff2b2b, emissiveIntensity: 1.8 }));
+    twrLight.position.set(twrX, gy + 26.4, twrZ);
+    g.add(twrLight);
+    // 两座机库：32×22×11 m，拱顶用薄板近似，门朝停机坪（-X 方向）
+    for (const hz of [clZ + 165, clZ + 255]) {
+      const hx = RWY.cx + RWY.wid / 2 + 150;
+      const box = new THREE.Mesh(new THREE.BoxGeometry(32, 11, 22), matMetal);
+      box.position.set(hx, gy + 5.5, hz);
+      g.add(box);
+      const roof = new THREE.Mesh(new THREE.CylinderGeometry(11.2, 11.2, 32, 12, 1, false, 0, Math.PI), matMetal);
+      roof.rotation.z = Math.PI / 2; roof.rotation.y = Math.PI / 2;
+      roof.scale.set(1, 0.42, 1);
+      roof.position.set(hx, gy + 11, hz);
+      g.add(roof);
+      // 机库门（深色大平板，说明"这里面有东西"）
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.4, 9, 18), new THREE.MeshStandardMaterial({ color: 0x1b222b, roughness: 0.9 }));
+      door.position.set(hx - 16.2, gy + 4.5, hz);
+      g.add(door);
+    }
+    // 风向袋：6 m 杆 + 4 m 锥袋，随风向转向、风速决定下垂角（R72 的风终于有了"看得见"的出口）
+    {
+      const wsX = RWY.cx + RWY.wid / 2 + 40, wsZ = clZ + 20;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 6, 8), matMetal);
+      pole.position.set(wsX, gy + 3, wsZ);
+      g.add(pole);
+      const pivot = new THREE.Group();
+      pivot.position.set(wsX, gy + 6, wsZ);
+      const sock = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 0.45, 4, 10, 1, true),
+        new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.9, side: THREE.DoubleSide }));
+      sock.rotation.z = -Math.PI / 2;          // 锥体默认沿 +Y，转成沿 +X
+      sock.position.x = 2;
+      pivot.add(sock);
+      g.add(pivot);
+      surface.windsock = pivot;
+    }
     g.name = 'airfield';
     surface.airfield = g;
     // 自愈重建用的基准：平台标高或跑道中心标高变了，说明地形/行星数据晚到，必须重铺一遍
@@ -4464,8 +4551,8 @@
     keys.clear();
     syncDriveBtn();
     setDriveHint();
-    addEvent('飞行', TAKEOFF_DEMO ? '起飞滑跑 · 跑道头满油门（Vr 32 m/s 抬轮）' : `起飞 · 离地 220 m · 空速 62 m/s`);
-    toast(TAKEOFF_DEMO ? '滑跑中：满油门（Shift）· Vr 32 m/s 自动抬轮 · S 刹车中止' : '起飞：W/S 俯仰 · A/D 滚转 · Q/E 偏航 · Shift/空格 油门 · C 视角 · T 落地');
+    addEvent('飞行', TAKEOFF_DEMO ? `起飞滑跑 · 跑道头满油门（本星 Vr ${vrSpeed().toFixed(0)} m/s 抬轮）` : `起飞 · 离地 220 m · 空速 62 m/s`);
+    toast(TAKEOFF_DEMO ? `滑跑中：满油门（Shift）· Vr ${vrSpeed().toFixed(0)} m/s 自动抬轮 · S 刹车中止` : '起飞：W/S 俯仰 · A/D 滚转 · Q/E 偏航 · Shift/空格 油门 · C 视角 · T 落地');
     return true;
   }
 
@@ -4523,16 +4610,19 @@
         air.cock.position.set(air.x, air.y, air.z);
         air.cock.rotation.set(0, air.yaw, 0, 'YXZ');
       }
-      // 抬轮：跑到抬轮速度 Vr=34 m/s（≈122 km/h）且油门在线 → 离地。
+      // 抬轮：跑到抬轮速度 Vr 且油门在线 → 离地。
       // 离地不是"瞬移"，后面走的就是同一套升阻/航迹角，所以爬升率由真实升力决定。
       // Vr 不能拍脑袋取 32：这台机 W=10.2 kN、S=16.2 m²，32 m/s 时 CL 需求已到 1.0，
       // 抬轮角度不够就直接又掉回地面（第一版就是这么"起不飞"的）。
-      if (air.onRwy && air.v > 34 && air.thr > 0.5) {
+      // R74：Vr 按星球重力缩放（L=W ⇒ v² ∝ g），火星 21 m/s、月球 14 m/s —— 同一条跑道在不同星球上
+      // 需要的抬轮速度不同，这是"米制真实尺寸 + 真实物理"该有的表现，而不是全宇宙用地球常数。
+      const vr = vrSpeed();
+      if (air.onRwy && air.v > vr && air.thr > 0.5) {
         air.grounded = false; air.onRwy = false;
         air.gamma = 0.06; air.pitch = 0.16;    // 抬轮到 9°（真实起飞姿态），alpha ≈ 6°
         air.takeoffAssist = 4;                 // 4 s 抬轮引导（见 pitchCmd）
-        addEvent('飞行', `离地 · ${Math.round(air.v * 3.6)} km/h · 抬轮 34 m/s`);
-        toast('已离地：W 轻拉保持 8° 爬升，别过 15° 迎角');
+        addEvent('飞行', `离地 · ${Math.round(air.v * 3.6)} km/h · 抬轮 ${vr.toFixed(0)} m/s`);
+        toast(`已离地：W 轻拉保持 8° 爬升，别过 15° 迎角（本星 Vr ${vr.toFixed(0)} m/s）`);
         return;
       }
       if (air.v < 0.8 && air.thr < 0.05) { air.grounded = false; stopAir(true); }
@@ -6662,12 +6752,17 @@
         + `${air.stall > 0.15 ? ' ⚠失速' : ''} · 油门 ${Math.round(air.thr * 100)}%`;
       // R72：跑道引导（ILS 的极简版：横向偏差 + 3° 下滑道的高低）+ 风（含侧风分量）
       const rwy = runwayInfo(air.x, air.z);
+      // R74 修：下滑道必须用"到**进近入口**的距离"，不是"剩余可用跑道长度"。
+      // 之前用 rwy.remaining（到远端入口），进近时等于把跑道长度算进了下滑距离，
+      // 于是 1.09 km 外、明明高于 3° 下滑道，HUD 却报"偏低 33 m"，PAPI 也跟着全红。
+      const gpDist = Math.max(0, air.grounded ? rwy.remaining : rwy.distToThreshold);
+      const gpWant = gpDist * Math.tan(3 * Math.PI / 180) + 15;   // 3° 下滑道在该距离处应有的离地高
       if (air.grounded) {
         $('airRwy').textContent = `滑跑 ${(air.v * 3.6).toFixed(0)} km/h · 剩余 ${Math.max(0, rwy.remaining).toFixed(0)} m`
           + (air.thr > 0.5 ? ' · 推力位' : ' · 慢车');
       } else {
         // 3° 下滑道在该距离处应有的高度；dev>0 = 高于下滑道（要压下去）
-        const want = Math.max(0, rwy.remaining) * Math.tan(3 * Math.PI / 180) + 15;
+        const want = gpWant;
         const dev = agl - want;
         const dirTxt = Math.abs(dev) < 8 ? '下滑道 ✓' : (dev > 0 ? `偏高 ${dev.toFixed(0)} m` : `偏低 ${(-dev).toFixed(0)} m`);
         // 水平投影落在跑道面上 ≠ 已接地：离地还有几十米时要说"跑道上方"，否则读起来像已经落上了
@@ -6694,7 +6789,7 @@
       }
       // PAPI 跟着实时下滑偏差上色（与有无风无关）：全白=太高、全红=太低，2 红 2 白=正好 3°
       if (surface.papiMats) {
-        const wantP = Math.max(0, rwy.remaining) * Math.tan(3 * Math.PI / 180) + 15;
+        const wantP = gpWant;
         const devP = agl - wantP;
         const white = clamp(Math.round(2 - devP / 3), 0, 4);
         for (let i = 0; i < surface.papiMats.length; i++) {
@@ -6706,6 +6801,14 @@
       }
     }
     const nowMs = performance.now();
+    // R74：风向袋 —— 风终于有了"看得见"的出口（朝向 = 风吹去的方向，抬角 = 风速）
+    if (surface.windsock && surface.wind) {
+      const s = surface.wind.speed;
+      // 局部 +X 是袋身方向；绕 Y 转 θ 后 +X → (cosθ, 0, −sinθ)，所以 θ = atan2(−wz, wx)
+      surface.windsock.rotation.y = Math.atan2(-surface.wind.z, surface.wind.x);
+      // 绕 Z 负转即向下垂；静风 70°、≥8 m/s 基本水平（真风向袋同量级）
+      surface.windsock.rotation.z = -(1 - clamp(s / 8, 0, 1)) * 1.22;
+    }
     if (nowMs - (surface.visAt || 0) > 500) { surface.visAt = nowMs; surface.vis = visStats(); }
     const vis = surface.vis;
     const visTxt = vis
@@ -6773,12 +6876,17 @@
   const wantFly = !!driveQuery.get('fly');      // R70：落地后直接起飞（与 ?drive=1 互斥）
   const holdSim = !!driveQuery.get('pause');    // ?pause=1：warp 之后定格，演示/截图用
   { const cq = Number(driveQuery.get('cam')); if (cq === 0 || cq === 1) surface.camMode = cq; }  // ?cam=1 座舱
-  const LAND_FAST = !!driveQuery.get('land');   // ?land=1：跳过下潜动画直接落地
+  // R74：?approach=1 / ?takeoff=1 也必须能自己落下去。
+  // 之前只有 drive/fly 会触发 autoDriveWhenReady，单独打开 approach 会停在星图（R73 就撞到过，
+  // 当时误以为"approach 必须叠加 fly"，其实是缺了这一个入口）。
+  const wantEnter = wantDrive || wantFly || !!driveQuery.get('approach') || !!driveQuery.get('takeoff');
   const STALL_DEMO = !!driveQuery.get('stall'); // ?stall=1：起飞即大迎角低速（失速演示）
   const WIND_OVERRIDE = driveQuery.has('wind') ? Number(driveQuery.get('wind')) : null;  // ?wind=N：覆盖行星风
   const RWY_APPROACH = !!driveQuery.get('approach');  // ?approach=1：直接摆在 3° 下滑道入口
 const TAKEOFF_DEMO = !!driveQuery.get('takeoff');   // ?takeoff=1：跑道头满油门滑跑起飞
 const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机身坐标写进 <title>（无头验收用）
+  // R74：进近/起飞演示一律跳过下潜动画 —— 演示的是跑道，不是下潜过程。
+  const LAND_FAST = !!driveQuery.get('land') || RWY_APPROACH || TAKEOFF_DEMO;
   let warpLeft = Math.max(0, Math.min(3600, Number(driveQuery.get('warp')) || 0));  // ?warp=N：快进 N 步
   const holdKeys = new Set();
   {
@@ -6806,8 +6914,12 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       // 深链回星图：省掉「锁定 + 着陆」两步，直接落到那栋楼所在的地表
       setTimeout(() => enterSurface(byId.get('w:' + defaultWorldId)), 400);
     }
-    // ?drive=1 / ?fly=1：直接开到车上 / 直接起飞。地表构建要 8–12 s，轮询等地表真起来再动作
-    if (new URLSearchParams(location.search).get('drive') || new URLSearchParams(location.search).get('fly')) autoDriveWhenReady();
+    // ?drive=1 / ?fly=1 / ?approach=1 / ?takeoff=1：直接上车 / 直接起飞 / 直接进近 / 直接滑跑。
+    // R74：先登记一个"进地表后要做的一件事"，由 frame() 帧内状态机执行，不再靠轮询抢时机。
+    if (wantEnter) {
+      surface.entry = { air: wantFly || RWY_APPROACH || TAKEOFF_DEMO, drive: wantDrive };
+      autoDriveWhenReady();
+    }
     applyViewDeepLink();
   })();
 
@@ -6878,25 +6990,17 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
 
   // 等进入地表、车已生成，再把人挪到车旁并上车（不用手走到车边）
   // R68：真正的挂挡已经移到 stepSurface（一到地面就补），这里只负责把地表起起来。
+  // R68：真正的挂挡已经移到 stepSurface（一到地面就补），这里只负责把地表起起来。
+  // R74：就绪后的动作（起飞/上车）改由 frame() 里的一次性状态机执行（surface.entry），
+  // 这里只保证"把地表起起来"这一件事，避免两套机制抢着 startAir() 把飞机反复重置。
   function autoDriveWhenReady(tries = 60) {
     setTimeout(() => {
-      if (tries > 0 && !surface.active && !surface.booting) {
+      if (!surface.active && !surface.booting) {
         // 没进地表就先自己落下去：优先默认世界，其次任意一颗可着陆的星体
         const t = (defaultWorldId && byId.get('w:' + defaultWorldId)) || targets.find((x) => x.kind === 'world');
         if (t) enterSurface(t);
       }
       if (!surface.active && tries > 0) return autoDriveWhenReady(tries - 1);
-      if (surface.mode !== 'ground' || !surface.car) {
-        if (tries > 0) return autoDriveWhenReady(tries - 1);
-        return;
-      }
-      surface.px = surface.car.x; surface.pz = surface.car.z;
-      surface.py = groundY(surface.px, surface.pz) + surface.eye;
-      // 只补飞一次：这个 500 ms 轮询是历史上"地表没就绪就重试"的兜底，
-      // 之前无条件 startAir() 会把已经在飞的飞机每 0.5 s 重置回起飞初态（俯仰/油门/位置全丢）。
-      if (new URLSearchParams(location.search).get('fly')) { if (!air.on) startAir(); return; }
-      toggleDrive(true);
-      toast('已上车：WASD 驾驶，Shift 加速，空格/↓ 刹车，C 换视角');
     }, 500);
   }
   // 暴露只读调试句柄，便于自动化验收
