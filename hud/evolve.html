@@ -196,6 +196,23 @@
     </div>
     <pre id="loraOut" class="mono" style="white-space:pre-wrap;margin:6px 0 0"></pre>
 
+    <h3 id="segBlock" style="margin-top:18px">分段训练（R64.1 外部 runner + 断点续训）</h3>
+    <p class="note" id="segNote">
+      这台机器单进程连续烧 CPU 约 60–90 秒就会被回收，所以"一口气训 24 步"永远跑不完。
+      改成<b>每段只跑 1–2 步、存盘、退出</b>：进度记在 <span class="mono">lora_runs</span>，
+      下一段用 <span class="mono">PeftModel.from_pretrained</span> 续上一段权重，被杀多少次都能接着走。
+    </p>
+    <div class="row">
+      <label class="mono">名字 <input id="segName" value="wb-r64" size="9"></label>
+      <label class="mono">总步数 <input id="segTarget" value="12" size="3"></label>
+      <label class="mono">每段 <input id="segSteps" value="1" size="2"></label>
+      <button class="primary" id="segOnce">推一段</button>
+      <button id="segInstall" title="注册 Windows 计划任务，每分钟自动推一段——不依赖这个页面或这个服务">挂计划任务</button>
+      <button id="segUninstall">撤计划任务</button>
+    </div>
+    <div id="segRuns" class="note">读分段训练进度…</div>
+    <pre id="segOut" class="mono" style="white-space:pre-wrap;margin:6px 0 0"></pre>
+
     <h3 style="margin-top:18px">学到的路由</h3>
     <div id="routes" class="note">还没有。先去副驾聊几句，或点「回填历史样本」。</div>
     <h3 style="margin-top:18px">第三路：本机句向量（R29）</h3>
@@ -705,6 +722,79 @@
   };
 
   window.__lora = { load, paint };
+
+  /* ---------- R64.1 分段训练面板 ---------- */
+  async function segLoad() {
+    try {
+      const d = await j('GET', '/api/lora/runs?limit=5');
+      const runs = d.runs || [];
+      const t = await j('GET', '/api/lora/runner/task').catch(() => ({ installed: false }));
+      if (!runs.length) {
+        $('segRuns').innerHTML = '还没有分段训练记录。填个名字点「推一段」，或直接「挂计划任务」让它自己跑。';
+      } else {
+        $('segRuns').innerHTML = runs.map(r => {
+          const pct = r.target_steps ? Math.round((r.done_steps || 0) / r.target_steps * 100) : 0;
+          const st = r.status === 'done' ? '<b style="color:#08a06a">已训完</b>'
+            : r.status === 'paused' ? '已暂停' : '进行中';
+          const segs = r.seg ? ` · 已 ${r.seg} 段` : '';
+          const err = r.err ? ` · <span style="color:#b03030">${r.err}</span>` : '';
+          return `<div class="adrow">
+            <b>${r.name}</b>
+            <em>${r.done_steps || 0}/${r.target_steps} 步（${pct}%）${segs} · loss ${r.last_loss ?? '—'} · ${st}${err}</em>
+            <span class="sp"></span>
+            <button class="mini" data-seg-once="${r.name}">再推一段</button>
+          </div>`;
+        }).join('');
+      }
+      $('segNote').insertAdjacentHTML('beforeend',
+        `<br><span class="mono">计划任务 ${t.installed ? '已注册' : '未注册'}</span>` +
+        (t.raw ? ` · <span class="mono" style="opacity:.6">${(t.raw || '').split('\n').slice(0, 2).join(' / ')}</span>` : ''));
+    } catch (e) {
+      $('segRuns').textContent = '读分段进度失败：' + e.message;
+    }
+  }
+
+  async function segPush(name) {
+    const body = {
+      name, target: Number($('segTarget').value) || 12,
+      steps: Number($('segSteps').value) || 1, budget: 40,
+      base_model: ($('loraBase') && $('loraBase').value) || '',
+    };
+    $('segOut').textContent = `推一段 ${name}（加载基座 ~30 s，本段 ${body.steps} 步）…`;
+    try {
+      const d = await j('POST', `/api/lora/runs/${name}/once`, body);
+      $('segOut').textContent = d.skipped ? `跳过：${d.skipped}`
+        : d.ok === false ? `本段失败（已写库，下段会重试）：${d.error}`
+        : `段 ${d.seg} 完成：+${d.did} 步 → ${d.done_steps}/${d.target}，loss ${d.loss}\n适配器：${d.adapter_dir || '—'}`;
+      await segLoad(); await load();
+    } catch (e) { $('segOut').textContent = '推段失败：' + e.message; }
+  }
+
+  $('segOnce').onclick = () => segPush($('segName').value || 'wb-r64');
+  $('segInstall').onclick = async () => {
+    $('segOut').textContent = '注册计划任务…';
+    try {
+      const d = await j('POST', '/api/lora/runner/install', {
+        name: $('segName').value || 'wb-r64', target: Number($('segTarget').value) || 12,
+        steps: Number($('segSteps').value) || 1, budget: 40,
+        base_model: ($('loraBase') && $('loraBase').value) || '',
+      });
+      $('segOut').textContent = `已注册计划任务 ${d.task}，每分钟推一段。\n${d.cmd}`;
+      await segLoad();
+    } catch (e) { $('segOut').textContent = '注册失败：' + e.message; }
+  };
+  $('segUninstall').onclick = async () => {
+    try {
+      const d = await j('POST', '/api/lora/runner/uninstall');
+      $('segOut').textContent = d.ok ? '已撤销计划任务。' : '没有这个计划任务。';
+      await segLoad();
+    } catch (e) { $('segOut').textContent = '撤销失败：' + e.message; }
+  };
+  document.addEventListener('click', (ev) => {
+    const n = ev.target.dataset && ev.target.dataset.segOnce;
+    if (n) { $('segName').value = n; segPush(n); }
+  });
+  segLoad();
   load();
 })();
 </script>

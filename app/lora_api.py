@@ -201,10 +201,82 @@ def get_evals(name: str, limit: int = 10):
     from app.db import get_conn
     with get_conn() as conn:
         rows = [dict(x) for x in conn.execute(
-            "SELECT id, adapter, total, passed, score, tool_acc, reply_hit, seconds, created_at "
-            "FROM lora_evals WHERE adapter=? ORDER BY id DESC LIMIT ?",
+            "SELECT id, adapter, total, passed, score, tool_acc, alias_tool_acc, reply_hit, seconds,"
+            " created_at FROM lora_evals WHERE adapter=? ORDER BY id DESC LIMIT ?",
             (name.replace("lora:", ""), limit)).fetchall()]
     return {"evals": rows}
+
+
+# ---------------- R64.1 分段训练（外部 runner） ----------------
+
+class RunBody(BaseModel):
+    name: str = "wb-r64"
+    target: int = 12
+    steps: int = 2
+    budget: float = 45.0
+    base_model: str = ""
+    lr: float = 2e-4
+    r: int = 8
+    limit: int = 300
+
+
+@router.get("/runs")
+def get_runs(limit: int = 10):
+    """分段训练进度：哪一段训到第几步、loss 多少、卡在哪。"""
+    from app import lora_runner
+    return {"runs": lora_runner.list_runs(limit)}
+
+
+@router.get("/runner/task")
+def get_runner_task():
+    """计划任务是否已注册（真正的外部调度，跟这个服务在不在没关系）。"""
+    from app import lora_runner
+    return {"task": lora_runner.TASK_NAME, "installed": lora_runner.task_installed(),
+            "raw": lora_runner.task_info()[:600]}
+
+
+@router.post("/runner/install")
+def post_runner_install(b: RunBody):
+    """注册每分钟触发一次的计划任务：每段很短、被杀也无所谓，下一分钟接着续。"""
+    from app import lora_runner
+    try:
+        tr = lora_runner.install_task(b.name, b.target, b.steps, b.budget,
+                                      b.base_model or lora_runner.DEFAULT_BASE)
+    except Exception as e:
+        raise HTTPException(500, f"注册计划任务失败：{e}")
+    return {"ok": True, "task": lora_runner.TASK_NAME, "cmd": tr}
+
+
+@router.post("/runner/uninstall")
+def post_runner_uninstall():
+    from app import lora_runner
+    return {"ok": lora_runner.remove_task()}
+
+
+@router.post("/runs/{name}/once")
+def post_run_once(name: str, b: RunBody | None = None):
+    """手动推一段（页面上点「推一段」）。同样受 45 s 预算保护。"""
+    from app import lora_runner
+    bb = b or RunBody()
+    if not lora_runner.acquire():
+        return {"ok": True, "skipped": "locked"}
+    try:
+        res = lora_runner.run_segment(name, bb.target, bb.steps,
+                                      bb.base_model or lora_runner.DEFAULT_BASE,
+                                      bb.lr, bb.r, bb.limit, bb.budget)
+    finally:
+        lora_runner.release()
+    return res
+
+
+@router.post("/runs/{name}/pause")
+def post_run_pause(name: str):
+    from app import lora_runner
+    cur = lora_runner.get_run(name)
+    if not cur:
+        raise HTTPException(404, "run_not_found")
+    lora_runner._upsert(name, cur["base_model"], cur["target_steps"], status="paused")
+    return {"ok": True, "status": "paused"}
 
 
 @router.post("/adapters/{name}/smoke")

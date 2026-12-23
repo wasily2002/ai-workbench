@@ -293,3 +293,11 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 - `GET /api/lora/adapters` 现在每个适配器附 `evals`（最近 6 次）与 `last_eval`
 - `GET /api/lora/stats` 同上，另含 `evolve_samples` / 数据集行数
 - `POST /api/lora/jobs` 新增 `init_adapter`：从这个适配器继续训（分段训练用）
+
+### R64.1 分段训练（外部 runner + 断点续训）
+- `GET /api/lora/runs?limit=` 分段训练进度（`lora_runs`：done_steps/seg/adapter_dir/last_loss/status/log）
+- `GET /api/lora/runner/task` 计划任务是否已注册（`installed` 布尔 + `raw` 原始查询）
+- `POST /api/lora/runner/install` 注册每分钟触发的 Windows 计划任务（落 `run_once.cmd`，绕开 /TR 261 字符上限）
+- `POST /api/lora/runner/uninstall` 撤销计划任务
+- `POST /api/lora/runs/{name}/once` 手动推一段（body `{target,steps,budget,base_model,lr,r,limit}`；锁被占返回 `skipped:"locked"`）
+- `POST /api/lora/runs/{name}/pause` 暂停该 run（runner 看到 `paused` 即退出）
