@@ -2691,32 +2691,40 @@
   }
   // R72：机场平整带。真实机场是"削山填方"压出来的一块平台，不是直接在坡地上铺一层沥青；
   // 不在地形基准里做这件事，跑道就会一头扎进山坡、另一头悬空，落地/滑跑也没法用。
-  // 权重：跑道面 + 两侧 26 m、两端 60 m 内为 1，外沿线性淡出，避免出现刀切一样的台地边缘。
+  // R73：硬平台半径。机场围界内一律压成同一标高，外面 160 m 线性过渡。
+  // 必须给足余量：地形是极坐标网格，1 km 半径上一个三角面能有 150 m 宽，
+  // 只要硬平台比一个三角面窄，就会"架桥"架到跑道上（R72 的机身消失就是这么来的）。
+  const PAD_HARD_W = 260, PAD_HARD_L = 380, PAD_FADE = 160;
   function runwayPadW(x, z) {
     if (!surface.active) return 0;   // 出厂阶段还没进地表，RWY 也还没被初始化，直接短路
     const i = runwayInfo(x, z);
-    const wL = clamp((RWY.len / 2 + 60 - Math.abs(i.along)) / 60, 0, 1);
-    const wW = clamp((RWY.wid / 2 + 26 - Math.abs(i.lat)) / 26, 0, 1);
-    return Math.min(wL, wW);
+    const over = Math.max(Math.abs(i.lat) - RWY.wid / 2 - PAD_HARD_W, Math.abs(i.along) - RWY.len / 2 - PAD_HARD_L);
+    return over <= 0 ? 1 : clamp(1 - over / PAD_FADE, 0, 1);
   }
   // 平台标高按星球缓存：地形顶点有几万个，每个顶点都跑一次噪声不值当。
   // 必须取「未平整」的原始地形作标高，否则会自引用。
   let rwyPadY = null, rwyPadKey = null;
   function rwyPadElevation() {
-    const key = (surface.planet && (surface.planet.id || surface.planet.name)) || '';
+    // 缓存键必须带上城市基准高度与行星 id：行星数据是异步到的，
+    // 只用 planet.id 做键会在"行星还没到"那一轮把平台标高算在默认地面上，之后永不刷新（R72 的坑）。
+    const key = `${(surface.planet && (surface.planet.id || surface.planet.name)) || ''}|${surface.cityY.toFixed(1)}|${(surface.R || 0).toFixed(0)}`;
     if (rwyPadKey !== key) {
       rwyPadKey = key;
-      // 平台标高 = 机场范围内原始地形的**最高点** + 0.6 m（真机场就是按"挖填平衡"压出一块平台）。
-      // 取中心单点会在坡地上出问题：中心低、两端高 → 跑道一头埋进土里，飞机看着在半空、屏幕上却没机身。
+      // 设计标高 = 硬平台范围内原始地形的**最高点** + 2.4 m。
+      // 为什么不做"平均标高"（挖填平衡）：这里的地形是程序噪声 + 极坐标粗网格，
+      // 一旦平在平均高度，围界外的高顶点就会通过大三角面架到跑道上空（R73 反复验证过）。
+      // 抬到"最高点 + 2.4 m"相当于真机场建在高出四周 2 m 的填方场坪上，几何上不可能被地形盖住；
+      // 平台四周用裙边落到原地形，看上去就是一块夯起来的场坪，而不是凭空浮着的板。
       let hi = -Infinity;
-      for (let i = -6; i <= 6; i++) {
-        const z = RWY.cz + (i / 6) * (RWY.len / 2 + 60);
-        for (const x of [RWY.cx - RWY.wid / 2 - 25, RWY.cx, RWY.cx + RWY.wid / 2 + 25]) {
+      for (let i = -8; i <= 8; i++) {
+        const z = RWY.cz + (i / 8) * (RWY.len / 2 + PAD_HARD_L + 60);
+        for (let k = -6; k <= 6; k++) {
+          const x = RWY.cx + (k / 6) * (RWY.wid / 2 + PAD_HARD_W + 60);
           const y = terrainBaseRaw(x, z) + terrainCurve(x, z);
           if (y > hi) hi = y;
         }
       }
-      rwyPadY = hi + 0.6;
+      rwyPadY = hi + 2.4;
     }
     return rwyPadY;
   }
@@ -2727,7 +2735,13 @@
     return w ? lerp(raw, rwyPadElevation(), w) : raw;
   }
   function groundY(x, z) {
-    return terrainBase(x, z) + terrainCurve(x, z);
+    // R73 修：跑道场坪是**平的**，不能再叠星球曲率。
+    // 之前 groundY = terrainBase + curve，而平台网格用的是 rwyPadElevation() 绝对值，
+    // 两者在本场差了 0.6 m —— 飞机轮子等于陷在道面里半米（R73 最后一处几何不一致）。
+    const w = runwayPadW(x, z);
+    const g = terrainBase(x, z) + terrainCurve(x, z);
+    if (w >= 1) return rwyPadElevation();
+    return w > 0 ? lerp(g, rwyPadElevation(), w) : g;
   }
 
   // 地形顶点着色（极坐标网格和直角网格共用一份，避免两套颜色写歪）
@@ -2791,11 +2805,22 @@
         k++;
       }
     }
+    // R73：机场围界内不再生成地形三角面 —— 直接"开天窗"，由机场平台网格填进去。
+    // 只靠把顶点压平是不够的：极坐标网格在 1 km 半径上一格能有 100–150 m，
+    // 三角面会从围界外的高顶点一路"架"到跑道正上方，把跑道和机身都盖在土里。
+    // 天窗比平台网格小 20 m，保证平台边缘压在地形上，不会露出缝。
+    const inPadHole = (x, z) => {
+      if (!surface.active) return false;
+      const i = runwayInfo(x, z);
+      return Math.abs(i.lat) < RWY.wid / 2 + PAD_HARD_W - 20
+        && Math.abs(i.along) < RWY.len / 2 + PAD_HARD_L - 20;
+    };
     for (let i = 0; i < radialSteps; i++) {
       for (let j = 0; j < ang; j++) {
         const a = i * ang + j, b = i * ang + (j + 1) % ang;
         const c = (i + 1) * ang + j, d = (i + 1) * ang + (j + 1) % ang;
         // 逆时针绕序 → 法线朝上（顺手修正了整片地形背光发黑）
+        if (inPadHole(pos[a * 3], pos[a * 3 + 2]) || inPadHole(pos[c * 3], pos[c * 3 + 2])) continue;
         idx.push(a, b, c, b, d, c);
       }
     }
@@ -4039,6 +4064,9 @@
   // 跑道放在城市北侧（-Z），跑道轴线沿 Z、着陆方向 +Z：从北往南进场，正对城市天际线，
   // 落地点不会扎进楼群。900 m × 30 m 是通航机场的量级（C172 着陆滑跑 ~150 m，留足余量）。
   const RWY = { cx: 0, cz: -1150, len: 900, wid: 30, hdg: Math.PI };
+  // 道面顶面高出地形基准的量：平台 +0.02 → 道面板中心 +0.18（厚 0.3）→ 顶面 +0.33，
+  // 起飞/落地/滑跑时轮胎就压在这个高度上，物理与渲染才是同一张面。
+  const RWY_SURF = 0.38;
   // 风：方向取与跑道 35° 夹角（既有逆风分量、又有侧风），风向用世界坐标单位向量表示
   const WIND_DIR = { x: Math.sin(35 * Math.PI / 180), z: Math.cos(35 * Math.PI / 180) };
   // 把世界坐标投到跑道坐标系：along 沿跑道方向（正 = 朝着陆方向更远），lat 横向（右正）
@@ -4124,23 +4152,67 @@
   // 900 m × 30 m，正好是 C172 这类通航机的跑道量级，也让"3° 下滑道"在几何上说得通。
   function buildAirfield(group) {
     const g = new THREE.Group();
-    const gy = groundY(RWY.cx, RWY.cz);
-    const pave = new THREE.MeshStandardMaterial({ color: 0x2c3138, roughness: 0.95, metalness: 0 });
+    // 平台标高一律取 runwayPadElevation()：地形基准、跑道、飞机都读同一个值，
+    // 否则"飞机浮在半空/被土盖住"这类问题会一再出现。
+    const padY = rwyPadElevation();
+    // R73 修：道面/标线/灯一律以 padY 为基准，不再用 groundY()。
+    // groundY() 是"地形基准 + 曲率"，而平台网格（apron）的顶面在 padY + 0.02；
+    // 两者差几厘米时道面顶面（padY+0.33）就可能被 apron 压住 —— 这正是"跑道整条不见、
+    // 只见中线虚线和边灯"的真正原因（虚线与灯原本就抬得更高，所以只有它们活着）。
+    const gy = padY;
+    // R73：机场平台网格（apron）。极坐标地形在跑道尺度上一格 25–50 m，元素太粗，
+    // 靠它自己压平会出现三角面架过平台的情况；铺一块自带细分的平台网格，标高与物理一致。
+    const AW = RWY.wid + PAD_HARD_W * 2, AL = RWY.len + PAD_HARD_L * 2;
+    const apGeo = new THREE.PlaneGeometry(AW, AL, 12, 30);
+    apGeo.rotateX(-Math.PI / 2);
+    {
+      const pa = apGeo.attributes.position;
+      const halfW = AW / 2, halfL = AL / 2;
+      for (let i = 0; i < pa.count; i++) {
+        const lx = pa.getX(i), lz = pa.getZ(i);
+        const x = lx + RWY.cx, z = lz + RWY.cz;
+        // 边缘 24 m 之内往下压到地形（做裙边），中间一律平台标高 +0.02，保证跑道与机身不被地形切到。
+        const edge = Math.min(halfW - Math.abs(lx), halfL - Math.abs(lz));
+        const k = clamp(edge / 24, 0, 1);
+        const terr = terrainBaseRaw(x, z) + terrainCurve(x, z);
+        // 裙边落到地形下方 1.2 m：场坪是"夯起来的"，边上是斜坡，不是刀切
+        pa.setY(i, lerp(Math.min(terr, padY - 1.2), padY + 0.02, k));
+      }
+      pa.needsUpdate = true;
+      apGeo.computeVertexNormals();
+    }
+    const apCol = terrainShade(RWY.cx, RWY.cz, padY, surface.kind, [0, 0, 0]);
+    const apron = new THREE.Mesh(apGeo, new THREE.MeshStandardMaterial({
+      color: new THREE.Color(apCol[0] * 0.94, apCol[1] * 0.94, apCol[2] * 0.94), roughness: 0.98, metalness: 0,
+      // 注意：这里**不能**用 polygonOffset。R73 第一版给平台加了负偏移把它往镜头方向拉，
+      // 结果深度测试里它压过了只高 0.2 m 的道面 —— 跑道整条消失，飞机看着停在草地上。
+    }));
+    // （apron 颜色跟随地形，不做染色调试）
+    apron.position.set(RWY.cx, 0, RWY.cz);
+    apron.receiveShadow = false;
+    g.add(apron);
+    const pave = new THREE.MeshStandardMaterial({ color: 0x3c424b, roughness: 0.96, metalness: 0 });
     const slab = new THREE.Mesh(new THREE.BoxGeometry(RWY.wid, 0.3, RWY.len), pave);
-    slab.position.set(RWY.cx, gy + 0.1, RWY.cz);
+    slab.position.set(RWY.cx, gy + 0.18, RWY.cz);
     g.add(slab);
     const white = new THREE.MeshStandardMaterial({ color: 0xf2f5fa, roughness: 0.75 });
+    // R73：两侧边线（真实跑道 30 m 宽必有边线），宽 0.9 m，离道面 0.04 m
+    for (const sx of [-1, 1]) {
+      const e = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.04, RWY.len - 8), white);
+      e.position.set(RWY.cx + sx * (RWY.wid / 2 - 0.9), gy + 0.36, RWY.cz);
+      g.add(e);
+    }
     // 中线：24 段 14 m 长虚线，间距 36 m（真实跑道中线虚线段距同量级）
     for (let i = 0; i < 24; i++) {
       const d = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.04, 14), white);
-      d.position.set(RWY.cx, gy + 0.27, RWY.cz - RWY.len / 2 + 30 + i * 36);
+      d.position.set(RWY.cx, gy + 0.36, RWY.cz - RWY.len / 2 + 30 + i * 36);
       g.add(d);
     }
     // 两端入口条：每端 6 条
     for (const end of [-1, 1]) {
       for (let i = 0; i < 6; i++) {
         const b = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.04, 18), white);
-        b.position.set(RWY.cx - 9 + i * 3.6, gy + 0.27, RWY.cz + end * (RWY.len / 2 - 16));
+        b.position.set(RWY.cx - 9 + i * 3.6, gy + 0.36, RWY.cz + end * (RWY.len / 2 - 16));
         g.add(b);
       }
     }
@@ -4154,10 +4226,73 @@
         g.add(lamp);
       }
     }
+    // R73：进近灯列 + PAPI（真实跑道入口前 300 m 的白色灯排，左侧 4 个下滑角指示器）
+    // 进近灯列：从入口往 +Z（进近方向）每 30 m 一组横排 3 灯，共 300 m
+    const appM = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.6 });
+    const rwyEntryZ = RWY.cz + RWY.len / 2;      // 27 号入口（着陆方向 +Z 的入口在 +Z 端）
+    for (let i = 1; i <= 10; i++) {
+      const z = rwyEntryZ + i * 30;
+      for (const sx of [-1, 0, 1]) {
+        const l = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.16, 1.2), appM);
+        l.position.set(RWY.cx + sx * 2.6, gy + 0.5, z);
+        g.add(l);
+      }
+    }
+    // 入口横排灯（门槛灯）：入口线上 10 个，绿/白各半，真跑道入口就是这个样子
+    for (let i = 0; i < 10; i++) {
+      const l = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.16, 1.0),
+        i < 2 ? new THREE.MeshStandardMaterial({ color: 0x35d07f, emissive: 0x35d07f, emissiveIntensity: 1.6 }) : appM);
+      l.position.set(RWY.cx - (RWY.wid / 2 - 2) + i * ((RWY.wid - 4) / 9), gy + 0.5, rwyEntryZ - 1);
+      g.add(l);
+    }
+    // PAPI：入口左侧 30 m、离地 2 m 的 4 灯组，3° 下滑道；高=白、低=红（和真机场一致）
+    const papiM = [];
+    for (let i = 0; i < 4; i++) {
+      papiM.push(new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.2 }));
+      const box = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.9, 0.5), papiM[i]);
+      box.position.set(RWY.cx - (RWY.wid / 2 + 26) + i * 2.4, gy + 1.0, rwyEntryZ + 22);
+      box.userData.papi = i;
+      g.add(box);
+    }
+    surface.papiMats = papiM;
+    // 跑道入口编号「27」：用 4 段白条拼的数字太糊，改成画布贴图贴在道面上（真跑道就是这么标识的）
+    try {
+      const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+      const g2 = c.getContext('2d');
+      g2.fillStyle = '#2c3138'; g2.fillRect(0, 0, 256, 256);
+      g2.fillStyle = '#f2f5fa'; g2.font = 'bold 190px "Noto Sans SC",system-ui,sans-serif';
+      g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText('27', 128, 132);
+      const tex = new THREE.CanvasTexture(c);
+      const num = new THREE.Mesh(new THREE.PlaneGeometry(22, 22),
+        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 }));
+      num.rotation.x = -Math.PI / 2;
+      num.position.set(RWY.cx, gy + 0.29, rwyEntryZ - 26);
+      g.add(num);
+    } catch (_) {}
     g.name = 'airfield';
     surface.airfield = g;
+    // 自愈重建用的基准：平台标高或跑道中心标高变了，说明地形/行星数据晚到，必须重铺一遍
+    surface.airfieldY = gy;
+    surface.airfieldPad = padY;
     if (group) group.add(g);
     return g;
+  }
+
+  // R73：机场自愈。行星高程场 / 主题 / 城市尺度任何一个异步到达，平台标高都会变；
+  // 机场若不跟着重铺，就会出现"跑道埋在土里、飞机停在半空"。每 1 s 校一次，便宜且彻底。
+  let airfieldCheckT = 9;   // 初值置大：进地表第一帧就校一次，别等满 1 s（无头验收只有几百毫秒虚拟时间）
+  function syncAirfield(dt) {
+    airfieldCheckT += dt;
+    if (airfieldCheckT < 0.9) return;
+    airfieldCheckT = 0;
+    if (!surface.active || surface.mode !== 'ground' || !surface.airfield) return;
+    const gy = groundY(RWY.cx, RWY.cz);
+    if (Math.abs(gy - (surface.airfieldY || 0)) < 0.25) return;
+    const host = surface.airfield.parent;
+    if (host) host.remove(surface.airfield);
+    buildAirfield(host);
+    // 飞机若正接地，跟着平台一起抬/落，避免重建后出现"嵌在土里"
+    if (air.on && air.grounded) air.y = groundY(air.x, air.z) + RWY_SURF;
   }
 
   // ---------- R71：六联仪表（2D Canvas，不引贴图资源） ----------
@@ -4318,7 +4453,7 @@
     // ?takeoff=1：从跑道头满油门滑跑起飞（跑道头 = 着陆方向的另一端，顺着同一套方向飞出去）
     if (TAKEOFF_DEMO) {
       air.x = RWY.cx; air.z = RWY.cz - RWY.len / 2 + 25;
-      air.y = groundY(air.x, air.z) + 1.6;
+      air.y = groundY(air.x, air.z) + RWY_SURF;
       air.yaw = Math.PI; air.pitch = 0; air.roll = 0; air.gamma = 0;
       air.v = 0; air.thr = 1;
       air.grounded = true; air.onRwy = true;
@@ -4377,7 +4512,7 @@
       const wnd = surface.wind || { x: 0, z: 0 };
       air.x += wnd.x * 0.15 * dt; air.z += wnd.z * 0.15 * dt;
       air.gs = air.v;
-      air.y = groundY(air.x, air.z) + 1.6;
+      air.y = groundY(air.x, air.z) + RWY_SURF;
       if (air.mesh) {
         air.mesh.position.set(air.x, air.y, air.z);
         air.mesh.rotation.set(0, air.yaw, 0, 'YXZ');
@@ -4466,7 +4601,7 @@
     if (air.y <= gy + 1.6) {
       const vsLimit = rwy.on ? -4.2 : -3.6;   // 跑道比草地宽容 0.6 m/s（真实跑道也是这个道理）
       const soft = air.vs > vsLimit && Math.abs(air.roll) < 0.22 && Math.abs(air.pitch) < 0.3;
-      air.y = gy + 1.6; air.vs = 0;
+      air.y = gy + RWY_SURF; air.vs = 0;
       if (soft) {
         if (rwy.on) {
           // 接地后不再瞬间交回地面档：先按真实滑跑减速，停稳再下车。
@@ -5803,6 +5938,12 @@
   function applySurfaceCamera() {
     const c = surface.camera;
     if (!c) return;
+    // 帧首快照：相机/机身在本帧被改之前的位置。若这里和上一帧写进去的值不一样，
+    // 说明有别的代码在帧间抢着改相机（追尾视角"机位偏远"就是这么被冤枉的）。
+    if (CAMDBG) {
+      window.__camPre = c.position.toArray().map(n => n.toFixed(1)).join(',');
+      window.__meshPre = air.mesh ? air.mesh.position.toArray().map(n => n.toFixed(1)).join(',') : 'x';
+    }
     // 六联仪表只在座舱视角出现：追尾视角下它没意义，还挡住地形
     if (!(air.on && surface.camMode === 1)) {
       const six = $('sixpack'); if (six) six.style.display = 'none';
@@ -5811,6 +5952,29 @@
       if (air.on && air.mesh) {
         // 相机每帧都把机身摆到状态位（`?pause=1` 冻住物理步时也不会出现"相机到了、机身还在原地"）
         air.mesh.position.set(air.x, air.y, air.z);
+        // camdbg 探针：一个 40 m 的纯红球钉在机身位置。球用 MeshBasic、不吃光照，
+        // 只要它也不出现，就说明"这个位置上的任何物体都不被绘制"，问题在场景/渲染层而不是模型。
+        if (CAMDBG) {
+          if (!window.__probe) {
+            window.__probe = new THREE.Mesh(new THREE.SphereGeometry(20, 16, 12),
+              new THREE.MeshBasicMaterial({ color: 0xff2040 }));
+            window.__probe = window.__probe;
+            // 同位置放一份 planeMesh 的克隆（纯色、不吃光照），用来区分"模型实例状态坏了"
+            // 还是"这个位置的渲染有问题"：克隆出现而原件不出现 → 问题在原实例上。
+            const cl = planeMesh();
+            cl.traverse(o => { if (o.isMesh) o.material = new THREE.MeshBasicMaterial({ color: 0xff00ff }); });
+            cl.position.set(air.x + 14, air.y, air.z);
+            cl.name = 'probePlane';
+            surface.local.add(window.__probe);
+            surface.local.add(cl);
+            window.__probe2 = cl;
+          }
+          // 探针摆在机身右上方 14 m，不遮机身
+          window.__probe.position.set(air.x + 14, air.y + 26, air.z);
+          window.__probe.visible = true;
+          window.__probe2.position.set(air.x + 14, air.y, air.z);
+          window.__probe2.visible = true;
+        }
         // 飞行档相机：追尾（按翼展 11 m 取距）或座舱
         const yaw = air.yaw + surface.lookYaw;
         const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
@@ -5832,20 +5996,46 @@
             c.rotation.z += (Math.random() - 0.5) * k * 0.6;
           }
           c.fov = 74;
+          c.updateProjectionMatrix();
         } else {
           air.mesh.visible = true;
           if (air.cock) air.cock.visible = false;
-          const back = 26 + Math.min(14, air.v * 0.12);
+          const back = 20 + Math.min(10, air.v * 0.08);
           // 相机俯角随离地高度增加：500 m 高空平视时，正下方的城市会整个掉出画面下沿
           const agl = Math.max(0, air.y - groundY(air.x, air.z));
           const dip = clamp(agl * 0.02, 0, 16);
-          // 窄屏（手机）详情卡占下半屏：机位压低压近，让飞机落在卡片上沿之上，别被 HUD 挡住
+          // R73：贴地时机位压低压近（真 GTA 视角）——R72 用 7.5 m 机位 + 28 m 距离，
+          // 地面上机身只有几十像素、跑道又看不见，"第三人称开车/滑跑"完全失焦。
           const narrow = innerWidth <= 760;
-          const lift = narrow ? 3.6 : 7.5;
-          const backK = narrow ? 0.8 : 1;
+          const lift = (narrow ? 2.6 : 3.4) + Math.min(6, agl * 0.03);
+          const backK = narrow ? 0.82 : 1;
           c.position.set(air.x - fx * back * backK, air.y + lift - air.pitch * 6, air.z - fz * back * backK);
           c.lookAt(air.x + fx * 40, air.y - dip + air.pitch * 26, air.z + fz * 40);
-          c.fov = 62 + Math.min(10, air.v * 0.08);
+          c.fov = 60 + Math.min(10, air.v * 0.08);
+          c.updateProjectionMatrix();   // 改了 fov 必须重算投影矩阵，否则渲染还在用旧的那个
+          // ?camdbg=1：把机位/机身/翼展像素宽度写进 <title>，无头环境用 --dump-dom 读出来。
+          // 无头 Chrome 不能 eval JS，这是验收相机取景的唯一硬数值来源（R73 靠它定位了取景问题）。
+          if (CAMDBG) {
+            c.updateMatrixWorld();
+            air.mesh.updateMatrixWorld(true);
+            const wp = new THREE.Vector3();
+            air.mesh.getWorldPosition(wp);
+            const lp = new THREE.Vector3(-5.5, 1.28, -0.3).applyMatrix4(air.mesh.matrixWorld).project(c);
+            const rp = new THREE.Vector3(5.5, 1.28, -0.3).applyMatrix4(air.mesh.matrixWorld).project(c);
+            const scr = wp.clone().project(c);
+            const wpx = Math.abs(rp.x - lp.x) * 0.5 * innerWidth;
+            const sx = (scr.x * 0.5 + 0.5) * innerWidth, sy = (0.5 - scr.y * 0.5) * innerHeight;
+            document.title = 'cam(' + c.position.x.toFixed(0) + ',' + c.position.y.toFixed(0) + ',' + c.position.z.toFixed(0) + ')'
+              + ' mesh(' + wp.x.toFixed(0) + ',' + wp.y.toFixed(0) + ',' + wp.z.toFixed(0) + ')'
+              + ' d=' + c.position.distanceTo(wp).toFixed(1) + ' back=' + back.toFixed(1) + ' lift=' + lift.toFixed(1)
+              + ' fov=' + c.fov.toFixed(0) + ' wingPx=' + wpx.toFixed(0)
+              + ' scr=' + sx.toFixed(0) + ',' + sy.toFixed(0)
+              + ' gy=' + groundY(air.x, air.z).toFixed(1) + ' pad=' + rwyPadElevation().toFixed(1)
+              + ' vis=' + air.mesh.visible + ' camMode=' + surface.camMode
+              + ' af=' + (surface.airfield ? surface.airfield.children.length : -1)
+              + ' slabY=' + (surface.airfield && surface.airfield.children[1] ? surface.airfield.children[1].position.y.toFixed(2) : 'x')
+              + ' slabVis=' + (surface.airfield && surface.airfield.children[1] ? (surface.airfield.children[1].visible ? 1 : 0) : -1)
+          }
         }
         c.near = 0.5;
         c.far = Math.max(60000, surface.tier.draw * 3);
@@ -6232,6 +6422,7 @@
       return;
     }
     if (surface.mode !== 'ground') return;
+    syncAirfield(dt);   // R73：机场平台标高变了就重铺（行星数据/主题异步到达时自愈）
 
     // R68/R69：?drive=1 由仿真步兜底补挂挡（不再依赖一次性 setTimeout 轮询，
     // 地表构建 8–12 s 时轮询容易整轮错过）。?press= 解析成 holdKeys，每帧保活。
@@ -6490,9 +6681,28 @@
         const rgtX = -fwdZ, rgtZ = fwdX;
         const cross = wnd.x * rgtX + wnd.z * rgtZ;
         const head = -(wnd.x * fwdX + wnd.z * fwdZ);
-        $('airWind').textContent = `${wnd.speed.toFixed(1)} m/s · 侧风 ${cross.toFixed(1)} · ${head >= 0 ? '逆风' : '顺风'} ${Math.abs(head).toFixed(1)}`;
+        // R73：偏流角 = atan(侧风 / 空速)。真实进近必须把机头偏进风里，
+        // 否则落点会整体吹出跑道中线；这里直接把该偏多少度报出来。
+        // 符号：cross > 0 表示气流朝右舷走 → 飞机会被吹向右侧 → 机头要往右偏（正角=右）。
+        const tas = Math.max(1, air.v || 0);
+        const crab = Math.atan2(cross, tas) * 57.2958;
+        const crabTxt = Math.abs(crab) >= 1
+          ? ` · 偏流 ${Math.abs(crab).toFixed(0)}°${crab > 0 ? '右' : '左'}` : '';
+        $('airWind').textContent = `${wnd.speed.toFixed(1)} m/s · 侧风 ${cross.toFixed(1)} · ${head >= 0 ? '逆风' : '顺风'} ${Math.abs(head).toFixed(1)}${crabTxt}`;
       } else {
         $('airWind').textContent = '无风';
+      }
+      // PAPI 跟着实时下滑偏差上色（与有无风无关）：全白=太高、全红=太低，2 红 2 白=正好 3°
+      if (surface.papiMats) {
+        const wantP = Math.max(0, rwy.remaining) * Math.tan(3 * Math.PI / 180) + 15;
+        const devP = agl - wantP;
+        const white = clamp(Math.round(2 - devP / 3), 0, 4);
+        for (let i = 0; i < surface.papiMats.length; i++) {
+          const m = surface.papiMats[i];
+          const isWhite = i >= 4 - white;
+          const hex = isWhite ? 0xffffff : 0xff2b2b;
+          m.emissive.setHex(hex); m.color.setHex(hex);
+        }
       }
     }
     const nowMs = performance.now();
@@ -6568,6 +6778,7 @@
   const WIND_OVERRIDE = driveQuery.has('wind') ? Number(driveQuery.get('wind')) : null;  // ?wind=N：覆盖行星风
   const RWY_APPROACH = !!driveQuery.get('approach');  // ?approach=1：直接摆在 3° 下滑道入口
 const TAKEOFF_DEMO = !!driveQuery.get('takeoff');   // ?takeoff=1：跑道头满油门滑跑起飞
+const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机身坐标写进 <title>（无头验收用）
   let warpLeft = Math.max(0, Math.min(3600, Number(driveQuery.get('warp')) || 0));  // ?warp=N：快进 N 步
   const holdKeys = new Set();
   {

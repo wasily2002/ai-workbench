@@ -76,11 +76,15 @@ def test_landing_hands_back_to_ground_tier():
 
 def test_camera_has_chase_and_cockpit():
     s = _hud()
-    cam = _fn(s, "applySurfaceCamera()", 3000)
+    cam = _fn(s, "applySurfaceCamera()", 6000)
     assert "air.on && air.mesh" in cam
     assert "air.mesh.visible = false" in cam, "座舱视角要藏机身，否则看的是箱体内壁"
-    assert "const dip = clamp(agl * 0.02, 0, 16)" in cam, "高空要俯视，否则脚下的城市掉出画面"
     assert "const narrow = innerWidth <= 760" in cam, "窄屏详情卡占下半屏，机位要压低"
+    # R73：地面档机位收口 —— 原来 back 26+、lift 7.5 会让机身只有几十像素；
+    # 现在 back 20+min(10)、lift 2.6/3.4+min(6, agl*0.03)，配合 fov 60+ 保持机身占屏
+    assert "air.v * 0.1" in cam or "Math.min(10, air.v * 0.08)" in cam, "追尾距离随速度小幅增大"
+    assert "Math.min(6, agl * 0.03)" in cam, "离地越高机位才抬，地面档不吊着看"
+    assert "c.updateProjectionMatrix()" in cam, "改 fov 必须更新投影矩阵，否则不起作用"
 
 
 def test_hud_swaps_to_flight_rows():

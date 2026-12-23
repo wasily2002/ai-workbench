@@ -29,7 +29,7 @@ def test_runway_geometry_is_metric_and_real_size():
     s = _hud()
     assert "const RWY = { cx: 0, cz: -1150, len: 900, wid: 30, hdg: Math.PI }" in s, \
         "900 m × 30 m 是通航机场跑道量级，米制"
-    b = _fn(s, "buildAirfield(group)", 3000)
+    b = _fn(s, "buildAirfield(group)", 9000)   # R73 加了平台网格/进近灯/PAPI，函数变长
     assert "BoxGeometry(RWY.wid, 0.3, RWY.len)" in b, "道面用实体板（不是贴图）"
     assert "0xffd166" in b, "边灯自发光，夜里也认得出跑道"
     assert "surface.airfield = g" in b
@@ -55,11 +55,16 @@ def test_runway_info_projects_along_and_cross():
 def test_runway_platform_is_graded_into_terrain():
     s = _hud()
     assert "function terrainBaseRaw(x, z)" in s, "原始地貌单独一层，平整带不能自引用"
-    assert "terrainBaseRaw(RWY.cx, RWY.cz)" in s, "平台标高取跑道中心原始地形"
+    pad = _fn(s, "rwyPadElevation()", 1800)
+    # R73：标高改成"平台范围内原始地形最高点 + 2.4 m"（填方场坪），
+    # 因为取平均值时围界外的高顶点会被粗三角面架到跑道上空，把跑道整条盖掉。
+    assert "terrainBaseRaw(x, z) + terrainCurve(x, z)" in pad, "标高必须取未平整的原始地形"
+    assert "hi + 2.4" in pad, "场坪高出原始地形最高点 2.4 m，几何上不可能被地形盖住"
     assert "return w ? lerp(raw, rwyPadElevation(), w) : raw;" in s, \
         "地形基准里混入机场平整带（真实机场是削山填方的平台）"
-    pad = _fn(s, "runwayPadW(x, z)", 700)
-    assert "RWY.len / 2 + 60" in pad and "RWY.wid / 2 + 26" in pad, "两端 60 m、两侧 26 m 淡出带"
+    p = _fn(s, "runwayPadW(x, z)", 700)
+    assert "PAD_HARD_W" in p and "PAD_HARD_L" in p and "PAD_FADE" in p, \
+        "硬平台范围要比一个极坐标三角面宽，否则又会架桥"
 
 
 def test_wind_is_parsed_as_vector_not_scalar():
