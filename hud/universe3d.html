@@ -118,6 +118,15 @@
   .ev-time{color:#475569;font-size:10px}
   .ev-type{color:#93c5fd;font-size:10px;border:1px solid rgba(96,165,250,.25);border-radius:999px;padding:0 5px}
   .radar-wrap{position:absolute;bottom:16px;right:16px;width:186px;padding:8px}
+  /* R68 比例尺：Google Earth 的老习惯，左下一条，长度按相机距离换算成 km。
+     没有它，"1.6 万 km" 只是一串数字，球有多大、飞了多远全靠脑补。 */
+  .scalebar{position:absolute;right:16px;bottom:208px;width:172px;padding:6px 10px 4px;
+    border:1px solid var(--border);border-radius:10px;background:rgba(6,12,24,.72);backdrop-filter:blur(6px)}
+  .scalebar .snum{font-size:11.5px;color:#bfdbfe;font-variant-numeric:tabular-nums}
+  .scalebar .sbar{margin-top:3px;height:5px;border-left:1px solid #7dd3fc;border-right:1px solid #7dd3fc;
+    border-bottom:1px solid #7dd3fc;border-radius:0 0 2px 2px;width:120px}
+  .scalebar .snote2{font-size:10.5px;color:var(--muted);margin-top:2px}
+  body.surface-mode .scalebar{display:none}
   #radar{width:170px;height:170px;display:block}
   .radar-label{font-size:10px;color:var(--muted);text-align:center;letter-spacing:1px}
   .hint{position:absolute;bottom:58px;left:330px;right:220px;padding:6px 12px;font-size:11px;color:var(--muted);pointer-events:none;text-align:center}
@@ -151,7 +160,7 @@
     .top-right{gap:6px;flex-wrap:wrap}
     .top-right .badge{font-size:10.5px;padding:2px 7px}
     .top-right .btn{font-size:11px;padding:2px 7px}
-    .status,.missions,.events,.radar-wrap,.lodtip,.hint{display:none}
+    .status,.missions,.events,.radar-wrap,.lodtip,.hint,.scalebar{display:none}
     .detail{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:40vh;padding:9px 11px}
     .detail .kv{font-size:11.5px}
     .actionbar{bottom:calc(40vh + 16px);left:0;right:0;transform:none;padding:0 8px;gap:6px;
@@ -250,11 +259,18 @@
     引擎离线：始终停留在链上快照
   </div>
   <div class="crosshair"></div>
+  <div class="scalebar" id="scaleBar">
+    <div class="snum" id="scaleTxt">—</div>
+    <div class="sbar" id="scaleBarFill"></div>
+    <div class="snote2" id="scaleNote">—</div>
+  </div>
+
   <div class="surfveil" id="surfVeil"></div>
 
   <div class="surfhud" id="surfHud">
     <div class="srow"><b id="surfPlanet">—</b><span class="badge on" id="surfTier">地表</span></div>
     <div class="srow"><span class="k">高度</span><b id="surfAlt">—</b><span class="k">速度</span><b id="surfSpd">—</b></div>
+    <div class="srow"><span class="k">坡度</span><b id="surfSlope">—</b><span class="k">横向</span><b id="surfLatG">—</b></div>
     <div class="snote" id="surfTierNote">—</div>
     <div class="snote" id="surfPhys">物理内核 · 读取中…</div>
     <div class="snote" id="surfQuest">—</div>
@@ -1651,6 +1667,7 @@
     shipGroup.rotation.y = ship.heading;
     updateCamera(dt);
     updatePlanetLods();
+    updateScaleBar();
     // 星球缓慢自转（真实太空里行星不会呼吸缩放）/ 碎片旋转 / 空间站自转
     for (const tg of targets) {
       if (tg.kind === 'world') {
@@ -5189,6 +5206,13 @@
   function applySurfaceCamera() {    const c = surface.camera;
     if (!c) return;
     if (surface.mode === 'ground') {
+      // R68：?drive=1 之前是由 autoDriveWhenReady 轮询上车的，地表构建一慢就整轮错过，
+      // 深链看起来"时灵时不灵"。改成一到地面就补挂挡，而且按住键（?press=）每帧保活。
+      if (wantDrive && !surface.driving && surface.car) {
+        surface.px = surface.car.x; surface.pz = surface.car.z;
+        toggleDrive(true);
+      }
+      if (surface.driving && holdKeys.size) for (const k of holdKeys) keys.add(k);
       if (surface.driving && surface.car) {
         const car = surface.car;
         const gy = groundY(car.x, car.z);
@@ -5340,13 +5364,34 @@
 
     if (th) car.v += 8 * (0.6 + 0.4 * boost) * grip * dt;
     if (br) car.v -= (car.v > 0.8 ? 14 : 5) * grip * dt;
+    // R68 坡道：沿车头方向取两点高差 = 坡度。上坡吃掉 v·g·sinθ，下坡还给车。
+    // 之前车是"贴地滑行"，爬 30° 坡和跑平路一个加速度，这是最不像真车的部分。
+    const hAhead = 2.5;
+    const hx = car.x - Math.sin(car.yaw) * hAhead, hz = car.z - Math.cos(car.yaw) * hAhead;
+    const slope = clamp(Math.atan2(groundY(hx, hz) - groundY(car.x, car.z), hAhead), -0.62, 0.62);
+    car.v -= ph.g * Math.sin(slope) * dt;
+    car.slope = slope;
     car.v -= car.v * Math.abs(car.v) * 0.0016 * airK * dt;    // 风阻 ∝ 空气密度
-    car.v -= Math.sign(car.v) * 1.2 * gr * dt;                // 滚阻 ∝ 重力
+    car.v -= Math.sign(car.v) * 1.2 * gr * Math.cos(slope) * dt; // 滚阻 ∝ 重力法向分量
     if (!th && !br) car.v *= Math.max(0, 1 - 0.5 * dt);      // 松踏板自然减速
     car.v = clamp(car.v, -9, maxV);
     if (Math.abs(car.v) < 0.05) car.v = 0;
 
-    const yawRate = st * 1.55 * clamp(Math.abs(car.v) / 6, 0, 1) * (car.v < 0 ? -1 : 1);
+    // R68 轮胎摩擦圆：横向加速度 a_lat = v·ω 不能超过 μ·g·cosθ。
+    // 超了就推头（转向被限住）并刮胎掉速 —— 高重心/低重力星球会明显更容易滑，
+    // 这样"同一脚油门在火星和地球不一样"才有物理依据，不只是极速不同。
+    const mu = 0.95;                                   // 干沥青
+    const latMax = Math.max(0.6, mu * ph.g * Math.cos(slope));
+    let yawRate = st * 1.55 * clamp(Math.abs(car.v) / 6, 0, 1) * (car.v < 0 ? -1 : 1);
+    const latNeed = Math.abs(car.v * yawRate);
+    car.slip = 0;
+    if (latNeed > latMax && Math.abs(car.v) > 0.5) {
+      const over = latNeed / latMax;                    // 1 = 刚好在抓地极限
+      yawRate = Math.sign(yawRate) * (latMax / Math.abs(car.v));
+      car.slip = clamp((over - 1) * 2, 0, 1);
+      car.v *= Math.max(0, 1 - car.slip * 1.6 * dt);     // 刮胎损速
+    }
+    car.latG = Math.abs(car.v * yawRate) / ph.g;         // 横向 g（HUD 显示，可标定）
     car.yaw += yawRate * dt;
 
     const nx = car.x + (-Math.sin(car.yaw)) * car.v * dt;
@@ -5376,7 +5421,48 @@
     if (surface.carMesh) {
       surface.carMesh.position.set(car.x, groundY(car.x, car.z), car.z);
       surface.carMesh.rotation.y = car.yaw;
+      // 悬挂姿态：车头随坡度俯仰、车身随横向 g 侧倾，都用一阶低通追，
+      // 不做瞬时对齐 —— 瞬时对齐看起来像"贴纸贴在坡上"，没有悬挂。
+      const k = Math.min(1, dt * 6);
+      car.pitch = (car.pitch || 0) + (-slope * 0.8 - (car.pitch || 0)) * k;
+      car.roll = (car.roll || 0) + (clamp((car.latG || 0) * 0.13, 0, 0.16) * Math.sign(yawRate || 1) - (car.roll || 0)) * k;
+      surface.carMesh.rotation.x = car.pitch;
+      surface.carMesh.rotation.z = car.roll;
     }
+  }
+
+  // R68 比例尺：屏幕横向 px/单世界单位 = (H/2) / (tan(fov/2) · 距离)。
+  // 距离取「相机到当前观察点」（轨道相机看的是锁定星体，否则是飞船），
+  // 取 1/2/5×10^n 里最接近 120 px 的整数刻度，这样数字永远是人读得懂的。
+  const SCALE_NICE = [1, 2, 5];
+  function updateScaleBar() {
+    const el = $('scaleBar');
+    if (!el || document.body.classList.contains('surface-mode')) return;
+    const focus = viewOrbit.target || new THREE.Vector3(ship.x, ship.y, ship.z);
+    const dist = Math.max(1, camera.position.distanceTo(focus));
+    const fov = (camera.fov || 60) * Math.PI / 180;
+    const pxPerU = (innerHeight * 0.5) / (Math.tan(fov / 2) * dist);
+    const pxPerKm = pxPerU / KM_PER_U;
+    if (!isFinite(pxPerKm) || pxPerKm <= 0) return;
+    const want = 120 / pxPerKm;                       // 120 px 对应多少 km
+    const pow = Math.pow(10, Math.floor(Math.log10(Math.max(1e-6, want))));
+    let best = pow, bestErr = Infinity;
+    for (const m of SCALE_NICE) {
+      for (const k of [0.1, 1, 10]) {
+        const v = m * pow * k;
+        const err = Math.abs(v - want);
+        if (err < bestErr) { bestErr = err; best = v; }
+      }
+    }
+    const km = Math.max(0.001, best);
+    const px = Math.max(28, Math.min(190, km * pxPerKm));
+    const fill = $('scaleBarFill');
+    if (fill) fill.style.width = px.toFixed(0) + 'px';
+    const txt = $('scaleTxt');
+    if (txt) txt.textContent = km >= 1000 ? `${Math.round(km).toLocaleString('en-US')} km`
+      : km >= 1 ? `${km.toFixed(km < 10 ? 1 : 0)} km` : `${Math.round(km * 1000)} m`;
+    const note = $('scaleNote');
+    if (note) note.textContent = `视距 ${(dist * KM_PER_U).toLocaleString('en-US', { maximumFractionDigits: 0 })} km`;
   }
 
   function stepSurface(dt) {
@@ -5613,6 +5699,15 @@
         : (keys.has('boost') ? surface.run : surface.walk) * (keys.has('up') ? 1 : 0))
       : 0;
     $('surfSpd').textContent = ground ? `${(spd * 3.6).toFixed(0)} km/h` : `下落 ${(surface.alt / 1000).toFixed(0)} km`;
+    // R68：坡度与横向 g —— 这两个数就是"这辆车吃的是哪套物理"的直接证据
+    const carNow = surface.driving && surface.car ? surface.car : null;
+    const sl = carNow && carNow.slope ? carNow.slope : 0;
+    $('surfSlope').textContent = ground
+      ? `${(Math.tan(sl) * 100).toFixed(0)}% ${sl > 0.02 ? '↗' : sl < -0.02 ? '↘' : '—'}`
+      : '—';
+    $('surfLatG').textContent = ground
+      ? (carNow ? `${(carNow.latG || 0).toFixed(2)} g${carNow.slip > 0.05 ? ' ⚠打滑' : ''}` : '—')
+      : '—';
     const nowMs = performance.now();
     if (nowMs - (surface.visAt || 0) > 500) { surface.visAt = nowMs; surface.vis = visStats(); }
     const vis = surface.vis;
@@ -5673,6 +5768,19 @@
     };
   }
 
+
+  // ?drive=1 与 ?press=up,left：想要的驾驶状态与按住的键。
+  // 放在启动阶段解析一次，stepSurface 每帧据此补挂挡、保活按键。
+  const driveQuery = new URLSearchParams(location.search);
+  const wantDrive = !!driveQuery.get('drive');
+  const holdKeys = new Set();
+  {
+    const MAP = { up: 'up', down: 'down', left: 'left', right: 'right', boost: 'boost', jump: 'jump', fire: 'fire' };
+    for (const p of (driveQuery.get('press') || '').split(',')) {
+      const k = MAP[p.trim().toLowerCase()];
+      if (k) holdKeys.add(k);
+    }
+  }
 
   // ---------- 启动 ----------
   buildStarfield();
@@ -5762,6 +5870,7 @@
   }
 
   // 等进入地表、车已生成，再把人挪到车旁并上车（不用手走到车边）
+  // R68：真正的挂挡已经移到 stepSurface（一到地面就补），这里只负责把地表起起来。
   function autoDriveWhenReady(tries = 60) {
     setTimeout(() => {
       if (tries > 0 && !surface.active && !surface.booting) {
