@@ -1,0 +1,67 @@
+{
+ "queries": 16,
+ "rounds": 4,
+ "visits": 64,
+ "rows": [
+  {
+   "cap": 1,
+   "n": 64,
+   "correct_rate": 0.375,
+   "memory_served": 0.0,
+   "doc_calls": 64,
+   "doc_share": 1.0,
+   "p50_ms": 18.2,
+   "p95_ms": 22.7
+  },
+  {
+   "cap": 2,
+   "n": 64,
+   "correct_rate": 0.375,
+   "memory_served": 0.0156,
+   "doc_calls": 63,
+   "doc_share": 0.9844,
+   "p50_ms": 18.3,
+   "p95_ms": 19.6
+  },
+  {
+   "cap": 4,
+   "n": 64,
+   "correct_rate": 0.375,
+   "memory_served": 0.0156,
+   "doc_calls": 63,
+   "doc_share": 0.9844,
+   "p50_ms": 18.1,
+   "p95_ms": 19.6
+  },
+  {
+   "cap": 8,
+   "n": 64,
+   "correct_rate": 0.375,
+   "memory_served": 0.1719,
+   "doc_calls": 53,
+   "doc_share": 0.8281,
+   "p50_ms": 17.9,
+   "p95_ms": 19.5
+  },
+  {
+   "cap": 16,
+   "n": 64,
+   "correct_rate": 0.375,
+   "memory_served": 0.75,
+   "doc_calls": 16,
+   "doc_share": 0.25,
+   "p50_ms": 0.0,
+   "p95_ms": 19.0
+  },
+  {
+   "cap": null,
+   "n": 64,
+   "correct_rate": 0.375,
+   "memory_served": 0.75,
+   "doc_calls": 16,
+   "doc_share": 0.25,
+   "p50_ms": 0.0,
+   "p95_ms": 19.1
+  }
+ ]
+}

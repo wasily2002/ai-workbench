@@ -170,6 +170,20 @@
     <div id="lkList" class="note">还没有链。选中一个意识体后这里显示它的链。</div>
     <pre id="lkOut">—</pre>
 
+    <h3>撤回广播 / 订阅</h3>
+    <p class="note">
+      撤回不是"下次你来查才生效"。订阅方登记回调后，撤链那一瞬间事件就被推过去；
+      对方验签落本地缓存，此后验凭证不必回源——这就是级联的工程版。
+    </p>
+    <div class="row">
+      <input id="subDid" placeholder="订阅方节点 DID（did:wb:…）" class="wide">
+      <input id="subCb" placeholder="回调地址 http://127.0.0.1:8011/api/entity/revocations/ingest" class="wide">
+      <button id="subAdd">登记订阅</button>
+      <button id="subRefresh">刷新</button>
+    </div>
+    <div id="subList" class="note">还没有订阅者。</div>
+    <pre id="subOut">—</pre>
+
     <h3>物理内核（米制 · 确定性）</h3>
     <p class="note">
       同一个初始态 + 同样的帧数 → 同样的 <span class="mono">state_hash</span>，别人可以复算。
@@ -397,6 +411,11 @@
           + JSON.stringify(d, null, 2);
         await loadLinks(current);
       } catch (e) { $('lkOut').textContent = '撤链失败：' + e.message; }
+    } else if (t.dataset.unsub) {
+      try {
+        await j('DELETE', `/api/entity/revocations/subscriptions/${t.dataset.unsub}`);
+        await loadSubs();
+      } catch (e) { $('subOut').textContent = '移除失败：' + e.message; }
     } else if (t.dataset.revs) {
       // R83：撤回清单是公开的，第三方据此把旧凭证判死；不需要登录
       try {
@@ -434,6 +453,39 @@
         + `state_hash ${d.state_hash}\n`
         + `（同样的输入在别的机器上跑，必须得到同一个 hash）`;
     } catch (e) { $('phOut').textContent = '求解失败：' + e.message; }
+  };
+
+  async function loadSubs() {
+    try {
+      const d = await j('GET', '/api/entity/revocations/subscriptions');
+      const ss = d.subscriptions || [];
+      $('subList').innerHTML = ss.length ? ss.map(s => `<div class="ent">
+        <span class="mono">${s.node_did}</span>
+        <em>${s.callback}</em>
+        <span class="tag ${s.last_push_ok ? 'pub' : 'priv'}">${s.last_push_ok == null ? '未推送过' : (s.last_push_ok ? '推送成功' : '推送失败')}</span>
+        <em>${s.last_push_at || ''}</em>
+        <em>${s.last_error || ''}</em>
+        <span class="sp"></span>
+        <button class="mini" data-unsub="${s.id}">移除</button>
+      </div>`).join('') : '还没有订阅者：撤链时只有本机能感知到。';
+      const f = await j('GET', '/api/entity/foreign-revocations?limit=10');
+      const fs = f.revocations || [];
+      $('subOut').textContent = '本地已收对端撤回 ' + fs.length + ' 条\n'
+        + (fs.length ? fs.map(r => `${r.from_did} #${r.link_id} 账本 #${r.ledger_seq ?? '—'} ← ${r.source || '?'} @ ${r.received_at}`).join('\n') : '（暂无）');
+    } catch (e) { $('subList').textContent = '读订阅失败：' + e.message; }
+  }
+
+  $('subRefresh').onclick = loadSubs;
+
+  $('subAdd').onclick = async () => {
+    const node_did = $('subDid').value.trim(), callback = $('subCb').value.trim();
+    if (!node_did || !callback) return;
+    try {
+      await j('POST', '/api/entity/revocations/subscribe', { node_did, callback });
+      $('subOut').textContent = '已登记：' + node_did + ' → ' + callback
+        + '\n此后本节点每次撤链都会把签名事件推给它。';
+      await loadSubs();
+    } catch (e) { $('subOut').textContent = '登记失败：' + e.message; }
   };
 
   $('lkVerify').onclick = async () => {

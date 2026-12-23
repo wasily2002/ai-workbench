@@ -1,0 +1,57 @@
+{
+ "nodes": {
+  "A": {
+   "base": "http://127.0.0.1:8010",
+   "did": "did:wb:FviI2gJK1MMqJQ64M9P-VY"
+  },
+  "B": {
+   "base": "http://127.0.0.1:8011",
+   "did": "did:wb:mt3bncSSTd-FJCbIsDNo6X"
+  }
+ },
+ "push": {
+  "subscribe": {
+   "ok": true,
+   "node_did": "did:wb:FviI2gJK1MMqJQ64M9P-VY",
+   "callback": "http://127.0.0.1:8010/api/entity/revocations/ingest"
+  },
+  "revoke_pushed": [
+   {
+    "callback": "http://127.0.0.1:8010/api/entity/revocations/ingest",
+    "ok": true,
+    "error": ""
+   }
+  ],
+  "push_roundtrip_ms": 145.1,
+  "foreign_rows_at_A": 1,
+  "foreign_row": {
+   "from_did": "did:wb:e:bf54975cfe40f438031b35a9",
+   "link_id": 7,
+   "world_id": "w_nodeB",
+   "ledger_seq": 7,
+   "event_hash": "8ceadf4283afd3436c8b689293c9083e98e595a8eb3d7335a1a723a70c9ee677",
+   "revoked_at": "2026-12-23 12:11:30",
+   "received_at": "2026-12-23 12:11:30",
+   "source": "did:wb:mt3bncSSTd-FJCbIsDNo6X"
+  },
+  "live_before": {
+   "ok": true,
+   "reason": "valid"
+  },
+  "live_after_push": {
+   "ok": false,
+   "reason": "revoked"
+  }
+ },
+ "pull_fallback": {
+  "live_without_push": {
+   "ok": true,
+   "reason": "valid"
+  },
+  "incremental_count": 1,
+  "after_pull": {
+   "ok": false,
+   "reason": "origin:revoked"
+  }
+ }
+}

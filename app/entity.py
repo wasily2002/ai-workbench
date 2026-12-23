@@ -224,11 +224,13 @@ def is_live(conn, link_id, expect_did: str | None = None) -> dict:
             "revoked_at": r["revoked_at"]}
 
 
-def revocations(conn, from_did: str | None = None, limit: int = 200) -> list[dict]:
+def revocations(conn, from_did: str | None = None, limit: int = 200,
+                since_seq: int = 0) -> list[dict]:
     """可公开的撤回清单：谁撤了哪条链、什么时候、对应账本事件。
 
     第三方拿不到我的数据库也能核：清单条目带 `ledger_seq/hash/signature`，
     与账本对得上就说明"这条链确实被撤了"，而不是某个节点口头说说。
+    `since_seq`（R84）支持增量拉取：推送没到达时，订阅方可以按账本序号补齐。
     """
     sql = ("SELECT l.id AS link_id, l.from_did, l.to_did, l.revoked_at, l.ledger_seq,"
            " e.hash AS event_hash, e.signature AS event_signature, e.did AS event_signer"
@@ -240,6 +242,9 @@ def revocations(conn, from_did: str | None = None, limit: int = 200) -> list[dic
     if from_did:
         sql += " AND l.from_did=?"
         args.append(from_did)
+    if since_seq:
+        sql += " AND COALESCE(l.ledger_seq,0) > ?"
+        args.append(int(since_seq))
     sql += " ORDER BY l.revoked_at DESC LIMIT ?"
     args.append(int(limit))
     return [dict(r) for r in conn.execute(sql, args).fetchall()]
@@ -572,6 +577,164 @@ def trust_remove(conn, did: str) -> dict:
     conn.execute("DELETE FROM node_trust WHERE did=?", (did,))
     conn.commit()
     return {"ok": True, "removed": did}
+
+
+# ---------------- R84：撤回推送（一条链死了，别人家的缓存要跟着死） ----------------
+# R83 的撤回是"被验证方主动拉清单"：拉之前那段时间，旧凭证在别人手里照样能用。
+# 真正的级联要求**事件主动传播**——撤链方在账本落事件后广播，订阅方收到即本地标记失效。
+
+def revoked_ids(conn, from_did: str | None) -> set[int]:
+    """这个意识体名下已被撤回的 link_id：本机库 ∪ 收到的对端撤回事件。
+
+    跨节点的"同号"问题在这里用命名空间解决：外端事件按 `from_did` 存，
+    本机只查这个 from_did 自己的号，不会被别家的 `#1` 带偏。
+    """
+    out: set[int] = set()
+    if not from_did:
+        return out
+    for r in conn.execute("SELECT id FROM entity_links WHERE from_did=? AND status='revoked'",
+                          (from_did,)).fetchall():
+        out.add(int(r["id"]))
+    for r in conn.execute("SELECT link_id FROM foreign_revocations WHERE from_did=?",
+                          (from_did,)).fetchall():
+        out.add(int(r["link_id"]))
+    return out
+
+
+def _revocation_row(conn, link_id: int) -> dict | None:
+    r = conn.execute(
+        "SELECT l.id AS link_id, l.from_did, l.to_did, l.revoked_at, l.ledger_seq,"
+        " (SELECT world_id FROM entities WHERE did=l.from_did) AS world_id,"
+        " e.hash AS event_hash, e.signature AS event_signature"
+        " FROM entity_links l LEFT JOIN world_events e"
+        "   ON e.world_id = (SELECT world_id FROM entities WHERE did=l.from_did)"
+        "  AND e.seq = l.ledger_seq WHERE l.id=? AND l.status='revoked'", (link_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def revocation_payload(conn, link_id: int) -> dict:
+    """把一条撤链事件包成可广播、可离线验的信封（与凭证同一套 EC-P256 签名域）。"""
+    from app import node_identity
+    row = _revocation_row(conn, link_id)
+    if not row:
+        raise EntityError("not_revoked", 409)
+    core = {"type": "revocation", "from_did": row["from_did"], "to_did": row["to_did"],
+            "link_id": row["link_id"], "world_id": row["world_id"] or "",
+            "ledger_seq": int(row["ledger_seq"] or 0), "event_hash": row["event_hash"],
+            "event_signature": row["event_signature"], "revoked_at": row["revoked_at"],
+            "issued_at": int(time.time())}
+    digest = _digest(core)
+    sig = node_identity.sign_event(core["world_id"], core["ledger_seq"], digest)
+    if not sig:
+        raise EntityError("sign_unavailable", 503)
+    return {**core, "signer": node_identity.node_did(), "jwk": node_identity.public_jwk(),
+            "message": digest, "signature": sig}
+
+
+def ingest_revocation(conn, payload: dict, trust: dict | None = None) -> dict:
+    """收到一条对端撤回事件：验签 → 落本地 → 之后验这份凭证不必再回源。
+
+    `trust` 给了就进严格模式（只认表里的公钥）；不给就采信信封自带公钥，
+    但结果里如实标 `key_source`，与凭证那套口径一致。
+    """
+    from app import node_identity
+    if not isinstance(payload, dict) or payload.get("type") != "revocation":
+        raise EntityError("bad_revocation", 400)
+    core = {k: payload[k] for k in ("type", "from_did", "to_did", "link_id", "world_id",
+                                    "ledger_seq", "event_hash", "event_signature",
+                                    "revoked_at", "issued_at") if k in payload}
+    if _digest(core) != payload.get("message"):
+        raise EntityError("digest_mismatch", 400)
+    signer = payload.get("signer") or ""
+    key, source = payload.get("jwk"), "self_declared"
+    if trust is not None:
+        key, source = trust.get(signer), "explicit"
+        if not isinstance(key, dict):
+            raise EntityError("untrusted_signer", 403)
+    if not isinstance(key, dict):
+        raise EntityError("no_key", 400)
+    try:
+        ok = node_identity.verify_event(key, core.get("world_id", ""),
+                                        int(core.get("ledger_seq") or 0),
+                                        payload["message"], payload["signature"])
+    except Exception:
+        raise EntityError("verify_error", 400)
+    if not ok:
+        raise EntityError("bad_signature", 400)
+    conn.execute(
+        "INSERT INTO foreign_revocations(from_did, link_id, world_id, ledger_seq, event_hash,"
+        " event_signature, revoked_at, source) VALUES (?,?,?,?,?,?,?,?)"
+        " ON CONFLICT(from_did, link_id) DO UPDATE SET received_at=datetime('now')",
+        (core["from_did"], int(core["link_id"]), core.get("world_id", ""),
+         int(core.get("ledger_seq") or 0), core.get("event_hash"), core.get("event_signature"),
+         core.get("revoked_at"), signer))
+    conn.commit()
+    return {"ok": True, "key_source": source, "signer": signer,
+            "from_did": core["from_did"], "link_id": int(core["link_id"])}
+
+
+def sub_add(conn, node_did: str, callback: str, since_seq: int = 0) -> dict:
+    if not node_did or not str(callback).startswith(("http://", "https://")):
+        raise EntityError("bad_subscription", 400)
+    conn.execute("INSERT INTO node_subs(node_did, callback, since_seq) VALUES (?,?,?)"
+                 " ON CONFLICT(node_did, callback) DO UPDATE SET since_seq=excluded.since_seq",
+                 (node_did, callback, int(since_seq or 0)))
+    conn.commit()
+    return {"ok": True, "node_did": node_did, "callback": callback}
+
+
+def sub_list(conn) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT id, node_did, callback, since_seq, created_at, last_push_at, last_push_ok,"
+        " last_error FROM node_subs ORDER BY id").fetchall()]
+
+
+def sub_remove(conn, sub_id: int) -> dict:
+    conn.execute("DELETE FROM node_subs WHERE id=?", (int(sub_id),))
+    conn.commit()
+    return {"ok": True, "removed": int(sub_id)}
+
+
+def push_revocation(conn, link_id: int, timeout: float = 1.5) -> list[dict]:
+    """把一条撤回事件推给所有订阅者。推送失败不影响撤回本身（撤是已落账的事实），
+    但失败要记账：`last_push_ok/last_error` 留着，运维一眼能看出谁的链路断了。"""
+    import json as _json_mod
+    import urllib.request
+    try:
+        payload = revocation_payload(conn, link_id)
+    except EntityError as e:
+        return [{"ok": False, "reason": e.code}]
+    # 线上格式统一包一层信封：`{"event": …}`，接收端因此可以只看 event 字段做分发
+    body = _json_mod.dumps({"event": payload}, ensure_ascii=False).encode()
+    results = []
+    for s in sub_list(conn):
+        ok, err = False, ""
+        try:
+            req = urllib.request.Request(s["callback"], data=body, method="POST",
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                ok = 200 <= resp.status < 300
+                if not ok:
+                    err = f"http_{resp.status}"
+        except Exception as e:                       # 对方不在线是常态，不算致命
+            err = f"{type(e).__name__}"
+        conn.execute("UPDATE node_subs SET last_push_at=datetime('now'), last_push_ok=?,"
+                     " last_error=? WHERE id=?", (1 if ok else 0, err, s["id"]))
+        results.append({"callback": s["callback"], "ok": ok, "error": err})
+    conn.commit()
+    return results
+
+
+def foreign_revocations(conn, from_did: str | None = None, limit: int = 200) -> list[dict]:
+    sql = ("SELECT from_did, link_id, world_id, ledger_seq, event_hash, revoked_at,"
+           " received_at, source FROM foreign_revocations")
+    args: list = []
+    if from_did:
+        sql += " WHERE from_did=?"
+        args.append(from_did)
+    sql += " ORDER BY received_at DESC LIMIT ?"
+    args.append(int(limit))
+    return [dict(r) for r in conn.execute(sql, args).fetchall()]
 
 
 def _log_obs(conn, did: str, observer_did: str, link_id, ok: bool, reason: str) -> None:

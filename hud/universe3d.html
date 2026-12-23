@@ -1705,19 +1705,21 @@
       });
     }
     const out = VIS.cull(cam, states, []);
-    let seen = 0; const reasons = {};
+    let seen = 0; const reasons = {}; const vis = new Set();
     for (const o of out) {
       const k = o.visible ? 'in_view' : o.reason;
       reasons[k] = (reasons[k] || 0) + 1;
-      if (o.visible) seen++;
+      if (o.visible) { seen++; vis.add(o.id); }
     }
     presence.inView = seen;
     presence.total = out.length;
     presence.reasons = reasons;
+    presence.visible = vis;      // R84：这一帧"该被描述"的集合，下面的标签/请求都以它为准
     presence.ms = Math.round((performance.now() - t0) * 1000) / 1000;
     presence.t++;
     const el = document.getElementById('hudPresence');
-    if (el) el.textContent = `${seen} / ${out.length} 目标 · 剔除 ${presence.ms.toFixed(2)} ms`;
+    if (el) el.textContent = `${seen} / ${out.length} 目标 · 剔除 ${presence.ms.toFixed(2)} ms`
+      + ` · 标签更新 ${seen}/${out.length}`;
     if (window.__uni3d) window.__uni3d.presence = presence;
   }
 
@@ -1770,7 +1772,11 @@
       } else if (tg.kind === 'node') {
         tg.mesh.rotation.y += dt * 1.2;
       }
-      if (tg.label) sizeLabel(tg.label, camera.position.distanceTo(tg.label.position));
+      // R84：盘点结果从"统计"变成"决定"——视锥外/被遮挡的目标不再更新标签细节。
+      // 之前每帧对全部目标算一次标签尺度，纯白干活；现在只对"这一帧看得见的"做。
+      if (tg.label && (!presence.visible || presence.visible.has(tg.id))) {
+        sizeLabel(tg.label, camera.position.distanceTo(tg.label.position));
+      }
     }
     for (const [, o] of otherShips) sizeLabel(o.label, camera.position.distanceTo(o.label.position));
     // fork 星轨流动点

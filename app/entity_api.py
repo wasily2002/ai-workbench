@@ -90,6 +90,19 @@ class TrustBody(BaseModel):
     label: str = ""
 
 
+class SubBody(BaseModel):
+    """R84：登记一个订阅者（对方自己的 did + 回调地址），撤链时把事件推过去。"""
+    node_did: str
+    callback: str
+    since_seq: int = 0
+
+
+class RevocationEventBody(BaseModel):
+    """R84：收到对端推送的撤回事件。`strict` 时只认本机信任表里的公钥。"""
+    event: dict
+    strict: bool = False
+
+
 def _map(e: entity.EntityError) -> HTTPException:
     return HTTPException(e.status, e.code)
 
@@ -194,7 +207,9 @@ def post_verify_live(body: LiveBody):
             core_link = body.receipt.get("link_id")
             if core_link:
                 link_status = entity.is_live(conn, core_link, expect_did=body.receipt.get("did"))
-                if link_status["status"] == "revoked":
+                # R84：不只看本机库，还看"收到的对端撤回事件"——推送到达即作废
+                dead = entity.revoked_ids(conn, body.receipt.get("did"))
+                if core_link in dead or link_status["status"] == "revoked":
                     revoked = [core_link]
             else:
                 # public 观察不依赖链，本来就没有 link_id；不能因为"查不到链"就把它判死
@@ -205,10 +220,61 @@ def post_verify_live(body: LiveBody):
 
 
 @router.get("/{did}/revocations")
-def get_revocations(did: str, limit: int = 200):
-    """公开的撤回清单（无需登录）：第三方据此把一个已撤链上的旧凭证判死。"""
+def get_revocations(did: str, limit: int = 200, since_seq: int = 0):
+    """公开的撤回清单（无需登录）：第三方据此把一个已撤链上的旧凭证判死。
+
+    `since_seq` 给增量：推送失败时按账本序号补齐，不需要全量重拉。
+    """
     with get_conn() as conn:
-        return {"did": did, "revocations": entity.revocations(conn, did, limit)}
+        return {"did": did, "since_seq": since_seq,
+                "revocations": entity.revocations(conn, did, limit, since_seq)}
+
+
+@router.post("/revocations/subscribe")
+def post_subscribe(body: SubBody, user: int = Depends(current_user)):
+    """别的节点订阅我的撤回事件（只存 did 与回调地址，不含任何密钥）。"""
+    with get_conn() as conn:
+        try:
+            return entity.sub_add(conn, body.node_did, body.callback, body.since_seq)
+        except entity.EntityError as e:
+            raise _map(e)
+
+
+@router.get("/revocations/subscriptions")
+def get_subscriptions(user: int = Depends(current_user)):
+    with get_conn() as conn:
+        return {"subscriptions": entity.sub_list(conn)}
+
+
+@router.delete("/revocations/subscriptions/{sub_id}")
+def delete_subscription(sub_id: int, user: int = Depends(current_user)):
+    with get_conn() as conn:
+        return entity.sub_remove(conn, sub_id)
+
+
+@router.post("/revocations/ingest")
+def post_revocation_event(body: RevocationEventBody):
+    """接收对端推送的撤回事件并落本地（无需登录，但要过签名）。
+
+    为什么要落本地：撤回的语义是"从这一刻起作废"，不是"下次你去查的时候作废"。
+    """
+    trust = None
+    if body.strict:
+        with get_conn() as conn:
+            trust = entity.trust_map(conn)
+    with get_conn() as conn:
+        try:
+            return entity.ingest_revocation(conn, body.event, trust=trust)
+        except entity.EntityError as e:
+            raise _map(e)
+
+
+@router.get("/foreign-revocations")
+def get_foreign_revocations(from_did: str = "", limit: int = 200,
+                            user: int = Depends(current_user)):
+    """我收到的、别人家的撤回事件（本地缓存）。"""
+    with get_conn() as conn:
+        return {"revocations": entity.foreign_revocations(conn, from_did or None, limit)}
 
 
 @router.get("/trust")
@@ -255,11 +321,14 @@ def post_link(did: str, body: LinkBody, user: int = Depends(current_user)):
 
 @router.post("/links/{link_id}/revoke")
 def post_revoke(link_id: int, user: int = Depends(current_user)):
+    """撤链 + **主动广播**（R84）：撤回不该等别人下次来查才生效。"""
     with get_conn() as conn:
         try:
-            return entity.revoke(conn, link_id, _actor(conn, user))
+            out = entity.revoke(conn, link_id, _actor(conn, user))
         except entity.EntityError as e:
             raise _map(e)
+        out["pushed"] = entity.push_revocation(conn, int(link_id))
+        return out
 
 
 @router.get("/{did}/links")
