@@ -22,14 +22,6 @@
    ]
   },
   {
-   "page": "control",
-   "kind": "tap",
-   "viewport": null,
-   "warnings": [
-    "no-effect"
-   ]
-  },
-  {
    "page": "entity",
    "kind": "tap",
    "viewport": null,
@@ -191,7 +183,7 @@
      }
     ],
     "textLen": 2427,
-    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ 节点值班面板 · 自动刷新 15s · 上次更新 07:15:15 暂停自动刷新 刷新 地表 · 开车 WAS"
+    "head": "AI 工作台 驾驶舱 星图 星图 3D 更多 ▾ 节点值班面板 · 自动刷新 15s · 上次更新 07:39:46 暂停自动刷新 刷新 地表 · 开车 WAS"
    },
    "issues": [],
    "viewport": "mobile",
@@ -341,7 +333,7 @@
    "issues": [],
    "url_after": "/hud/evolve.html|",
    "changed": {
-    "text": false,
+    "text": true,
     "modal": false,
     "dom": true,
     "state": false,
@@ -366,13 +358,10 @@
    "changed": {
     "text": false,
     "modal": false,
-    "dom": false,
+    "dom": true,
     "state": false,
     "url": false
-   },
-   "warnings": [
-    "no-effect"
-   ]
+   }
   },
   {
    "page": "market",

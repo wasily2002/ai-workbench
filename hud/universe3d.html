@@ -2429,13 +2429,13 @@
   // 单位：米。地面用极坐标地形（内圈 0.5–300m 细分、外圈 300–24km 等比），
   // 顶点按曲率 d²/2R 下压，所以地平线与远处沉降是真实星球几何，而不是贴图假象。
   const SURFACE_TIERS = {
-    low:  { key: 'low',  label: '低', ang: 96,  radial: 28, ring: 56, tex: 256,  buildings: 130, trees: 260,
+    low:  { key: 'low',  label: '低', ang: 96,  radial: 28, ring: 56, tex: 256,  buildings: 900, trees: 260,
             outerRoads: false, sprawl: 0,
             clouds: 1, water: false, shadow: false, draw: 9000,  fog: 1 / 5200, desc: '低配：省电/集显，仅近景与少量建筑' },
-    mid:  { key: 'mid',  label: '中', ang: 128, radial: 36, ring: 72, tex: 512,  buildings: 280, trees: 560,
+    mid:  { key: 'mid',  label: '中', ang: 128, radial: 36, ring: 72, tex: 512,  buildings: 1400, trees: 560,
             outerRoads: true, sprawl: 240,
             clouds: 2, water: true,  shadow: false, draw: 16000, fog: 1 / 7600, desc: '中配：地形起伏 + 水面 + 街区' },
-    high: { key: 'high', label: '高', ang: 160, radial: 44, ring: 92, tex: 1024, buildings: 480, trees: 1100,
+    high: { key: 'high', label: '高', ang: 160, radial: 44, ring: 92, tex: 1024, buildings: 2000, trees: 1100,
             outerRoads: true, sprawl: 420,
             clouds: 3, water: true,  shadow: true,  draw: 24000, fog: 1 / 9800, desc: '高配：全街区 + 树 + 阴影 + 远山' },
   };
@@ -4008,8 +4008,8 @@
       // 白天整栋楼的亮度被抬到 ~0.95，从高空看就是一片白色泡沫积木。
       // 真实窗玻璃在白天几乎不自发光，暖色只在夜间出现 —— 降到 0x2a1d10 / 0.18，
       // 基色再用冷灰压到水泥的真实反照率（约 0.45）。
-      color: 0x969ca4,
-      map: wTex, emissiveMap: wTex, emissive: 0x2a1d10, emissiveIntensity: 0.18,
+      color: 0xb0b6be,
+      map: wTex, emissiveMap: wTex, emissive: 0x2a1d10, emissiveIntensity: 0.07,
       roughness: 0.78, metalness: 0.05,
     });
     // 6 开间 ≈ 20 m 宽、4 层 ≈ 14.4 m 高，所以 1 UV 单位 = 20 m / 14.4 m
@@ -4032,29 +4032,46 @@
       cells.push([cx, cz]);
     }
     let bi = 0;
-    // 每个街区切成 3×3 的地块，每块最多一栋楼：楼与楼不重叠，也不会压到 60 m 网格上的道路
+    // R99：沿街连续排布（街墙）。原来每街区 3×3 = 9 个均匀撒点，130 栋摊在 144 个街区里，
+    // 航拍看到的是「停车场城市」。真实城市的楼是**贴着街区边缘连成街墙**、内部留院子的形状：
+    // 所以改成「沿四边各 5 个点（长边沿街）+ 内部 4 个点（内院）」，先建沿街点、先建近市中心，
+    // 同一条街上相邻楼中心距 18 m、楼宽 16–18 m，自然连成连续立面。
     const spots = [];
     for (const [cx, cz] of cells) {
-      for (const ox of [-18, 0, 18]) for (const oz of [-18, 0, 18]) {
-        spots.push([cx + ox, cz + oz]);
+      const bt = cityBlockType(Math.floor((cx - 0.5) / CITY_ROAD_STEP), Math.floor((cz - 0.5) / CITY_ROAD_STEP));
+      for (let k = -2; k <= 2; k++) {
+        spots.push([cx - 34, cz + k * 18, 1]);   // 西边，长边沿 z
+        spots.push([cx + 34, cz + k * 18, 1]);   // 东边
+        spots.push([cx + k * 18, cz - 34, 0]);   // 北边，长边沿 x
+        spots.push([cx + k * 18, cz + 34, 0]);   // 南边
+      }
+      // 内院只在非「停车场 / 后巷」街区建几栋，停车场街区要保持空才有停车场的意义
+      if (bt === 0 || bt === 2) {
+        for (const ox of [-13, 13]) for (const oz of [-13, 13]) spots.push([cx + ox, cz + oz, -1]);
       }
     }
-    for (let i = spots.length - 1; i > 0; i--) {
-      const j = Math.floor(srnd() * (i + 1));
-      [spots[i], spots[j]] = [spots[j], spots[i]];
+    // 排序：沿街优先（内院 +500），靠市中心优先，再叠一点确定性抖动避免成一圈同心圆
+    for (const sp of spots) {
+      const hh = Math.abs(Math.sin(sp[0] * 0.0113 + sp[1] * 0.0179) * 43758.5453) % 1;
+      sp[3] = (Math.hypot(sp[0], sp[1]) / Math.max(1, surface.cityR)) * 0.55 + hh * 0.45 + (sp[2] < 0 ? 0.4 : 0);
     }
-    for (const [sx0, sz0] of spots) {
+    spots.sort((a, b) => a[3] - b[3]);
+    for (const [sx0, sz0, dir] of spots) {
       if (bi >= nB) break;
-      const hw = 4.5 + srnd() * 3.5, hd = 4.5 + srnd() * 3.5;
+      // 沿街楼：长边顺街（街墙），内院楼：小体量
+      const long = dir < 0 ? 0 : (8.2 + srnd() * 1.6);
+      const short = dir < 0 ? (4.6 + srnd() * 2.2) : (5.4 + srnd() * 1.4);
+      const hw = dir === 0 ? short : (dir < 0 ? short : long);
+      const hd = dir === 0 ? long : (dir < 0 ? short : long);
       // 中心区更高（CBD），外圈矮一些
       const dense = clamp(1 - Math.hypot(sx0, sz0) / surface.cityR, 0, 1);
-      const h = (9 + Math.pow(srnd(), 1.5) * (26 + dense * 62)) * hMul;
-      const x = sx0 + (srnd() - 0.5) * 3;
-      const z = sz0 + (srnd() - 0.5) * 3;
+      const h = (dir < 0 ? 9 : 11) + Math.pow(srnd(), 1.5) * (24 + dense * 64) * hMul;
+      const x = sx0 + (srnd() - 0.5) * 2;
+      const z = sz0 + (srnd() - 0.5) * 2;
       // 出生点附近留空（0, 96 周围 46m）
       if (Math.hypot(x, z - 96) < 46) continue;
       const base = terrainBase(x, z);
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), srnd() > 0.86 ? Math.PI / 2 : 0);
+      q.identity();
       m.compose(new THREE.Vector3(x, base + h / 2, z), q, new THREE.Vector3(hw * 2, h, hd * 2));
       inst.setMatrixAt(bi, m);
       m.compose(new THREE.Vector3(x, base + h + 0.15, z), q, new THREE.Vector3(hw * 2 + 0.8, 0.4, hd * 2 + 0.8));
@@ -4064,11 +4081,48 @@
     }
     inst.count = bi;
     roofs.count = bi;
+    // R99：逐栋细微色差。真实航拍里没有两栋楼是同一个白；全城同色 + 低档无阴影时，
+    // 画面就是一套塑料白模。按确定性 hash 给每栋乘 0.80–1.02 灰阶 + 微弱冷暖偏移。
+    if (bi) {
+      const col = new THREE.Color();
+      for (let i = 0; i < bi; i++) {
+        const t1 = (Math.abs(Math.sin((i + 1) * 12.9898) * 43758.5453)) % 1;
+        const t2 = (Math.abs(Math.sin((i + 1) * 78.233) * 43758.5453)) % 1;
+        const g = 0.98 + t1 * 0.14;
+        col.setRGB(g * (0.960 + t2 * 0.060), g * (0.975 + t2 * 0.040), g * (0.995 + t2 * 0.030));
+        inst.setColorAt(i, col);
+      }
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    }
     if (tier.shadow) { inst.castShadow = true; inst.receiveShadow = true; roofs.castShadow = true; }
     inst.instanceMatrix.needsUpdate = true;
     roofs.instanceMatrix.needsUpdate = true;
     group.add(inst);
     group.add(roofs);
+
+    // R99：屋顶设备（水箱 / 机房 / 空调机组）。航拍里「纯白长方体」是最刺眼的玩具特征 ——
+    // 真实城市屋顶永远有 2–4 件凸起物。每栋楼放 2 件，一个 InstancedMesh 全包。
+    if (buildings.length) {
+      const eqMat = PBRKit.surface('Concrete034', { tileMeters: 4, rough: 1, metal: 0.06, color: 0x8b9098, keepColor: true });
+      const eq = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), eqMat, buildings.length * 2);
+      eq.frustumCulled = false;
+      let ei = 0;
+      for (const b of buildings) {
+        for (let k = 0; k < 2; k++) {
+          const w = 1.6 + srnd() * 2.6, d = 1.4 + srnd() * 2.2, hh = 1.1 + srnd() * 2.6;
+          const ox = (srnd() - 0.5) * Math.max(0, b.hw * 2 - w - 1.8);
+          const oz = (srnd() - 0.5) * Math.max(0, b.hd * 2 - d - 1.8);
+          q.identity();
+          m.compose(new THREE.Vector3(b.x + ox, b.base + b.h + 0.35 + hh / 2, b.z + oz), q,
+                    new THREE.Vector3(w, hh, d));
+          eq.setMatrixAt(ei++, m);
+        }
+      }
+      eq.count = ei;
+      eq.instanceMatrix.needsUpdate = true;
+      group.add(eq);
+      surface.roofEq = eq;
+    }
 
     // 底层商铺：贴街面的门脸带 + 招牌灯带（近距离街道细节，low 档也保留）
     if (buildings.length) {
@@ -6248,7 +6302,7 @@
     // R95：1.65 是"室内三点光"的量级，正午户外平行光在 three 里要 2.3–2.6 才像太阳；
     // 环境光同步抬一点，否则楼体暗面直接掉成纯黑（街道档验证过）。
     const sunI = surface.theme ? clamp(Number(surface.theme.sunI) || 2.05, 0.4, 3.2) : 2.05;
-    const hemi = new THREE.HemisphereLight(0xa9c6e8, 0x3a3324, 0.78 * clamp(sunI / 2.05, 0.35, 1.35));
+    const hemi = new THREE.HemisphereLight(0xb6cdea, 0x50472f, 1.16 * clamp(sunI / 2.05, 0.35, 1.35));
     scene2.add(hemi);
     scene2.hemi = hemi;
     const sun = new THREE.DirectionalLight(look.sun, sunI);
