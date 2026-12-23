@@ -1,0 +1,34 @@
+{"id": "cal-1", "query": "工作台主色是什么蓝色", "expect": ["2f6bff"], "label": 1}
+{"id": "cal-2", "query": "界面统一用什么中文字体", "expect": ["Noto Sans SC"], "label": 1}
+{"id": "cal-3", "query": "地面高度有几个真值来源", "expect": ["surfaceHeight"], "label": 1}
+{"id": "cal-4", "query": "惊讶门控什么时候才会去检索", "expect": ["惊讶门控", "惊讶"], "label": 1}
+{"id": "cal-5", "query": "元认知三态是哪三个", "expect": ["元认知"], "label": 1}
+{"id": "cal-6", "query": "观测准入公理说的是什么", "expect": ["观测准入"], "label": 1}
+{"id": "cal-7", "query": "撤回事件是怎么推到别的节点的", "expect": ["撤回"], "label": 1}
+{"id": "cal-8", "query": "节点身份用什么标识", "expect": ["did:wb"], "label": 1}
+{"id": "cal-9", "query": "进近灯 PAPI 是什么颜色", "expect": ["PAPI"], "label": 1}
+{"id": "cal-10", "query": "跑道可见性是怎么判定的", "expect": ["跑道"], "label": 1}
+{"id": "cal-11", "query": "报价页默认显示什么", "expect": ["上传入口"], "label": 1}
+{"id": "cal-12", "query": "工作台签到入口在哪", "expect": ["积分条"], "label": 1}
+{"id": "cal-13", "query": "移动端操作区怎么排版", "expect": ["图标在上"], "label": 1}
+{"id": "cal-14", "query": "沙特市场玩具要做什么认证", "expect": ["SABER"], "label": 1}
+{"id": "cal-15", "query": "网站上传后权限怎么设置", "expect": ["chown"], "label": 1}
+{"id": "cal-16", "query": "真机调试怎么连设备", "expect": ["ADB"], "label": 1}
+{"id": "cal-17", "query": "华为手机装包怎么绕过备案校验", "expect": ["appmarket"], "label": 1}
+{"id": "cal-18", "query": "群聊里怎么让 AI 干活", "expect": ["群聊"], "label": 1}
+{"id": "cal-19", "query": "室内导航用什么算法", "expect": ["A*"], "label": 1}
+{"id": "cal-20", "query": "火星上的重力是多少", "expect": ["火星"], "label": 1}
+{"id": "cal-21", "query": "星图远档怎么加载星球贴图", "expect": ["星球"], "label": 1}
+{"id": "cal-22", "query": "死信是怎么重投的", "expect": ["死信"], "label": 1}
+{"id": "cal-23", "query": "数据库写入被锁是什么原因", "expect": ["WAL"], "label": 1}
+{"id": "cal-24", "query": "限速用的什么算法", "expect": ["令牌桶"], "label": 1}
+{"id": "cal-25", "query": "唐朝一共有多少位皇帝", "expect": [], "label": 0}
+{"id": "cal-26", "query": "明天上海的天气怎么样", "expect": [], "label": 0}
+{"id": "cal-27", "query": "量子色动力学的渐近自由怎么证明", "expect": [], "label": 0}
+{"id": "cal-28", "query": "宋代官窑和汝窑有什么区别", "expect": [], "label": 0}
+{"id": "cal-29", "query": "NBA 今年季后赛谁夺冠", "expect": [], "label": 0}
+{"id": "cal-30", "query": "咖啡因在人体内的半衰期是多少", "expect": [], "label": 0}
+{"id": "cal-31", "query": "法语动词第二组变位规则是什么", "expect": [], "label": 0}
+{"id": "cal-32", "query": "贝尔不等式实验说明了什么", "expect": [], "label": 0}
+{"id": "cal-33", "query": "如何治疗猫的肾衰竭", "expect": [], "label": 0}
+{"id": "cal-34", "query": "红楼梦后四十回是谁写的", "expect": [], "label": 0}

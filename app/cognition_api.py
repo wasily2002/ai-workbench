@@ -1,10 +1,12 @@
 """R76 认知层 HTTP 接口（自动被 app.main 的 *_api 自动挂载）。"""
 from __future__ import annotations
 
+import os
+
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from app import cognition
+from app import calib, cognition
 
 router = APIRouter(prefix="/api/cognition", tags=["cognition"])
 
@@ -25,6 +27,71 @@ class MemoryIn(BaseModel):
     value: str
     source_uri: str = ""
     ttl: int = 0
+
+
+class FitIn(BaseModel):
+    pairs: list[list[float]] | None = None      # 显式样本 [[score, 0/1], …]（评测用）
+    enable: bool | None = None                  # 拟合后是否启用；不给就保持原状
+    min_samples: int | None = None
+
+
+class EnableIn(BaseModel):
+    on: bool
+
+
+@router.get("/calibration")
+def calibration():
+    out = calib.status()
+    # 口径是当前进程的实际生效值：界面上必须能看见"现在用的是哪把尺"
+    out["score_mode"] = (os.getenv("COGNITION_SCORE") or "router").lower()
+    return out
+
+
+@router.post("/calibration/fit")
+def calibration_fit(body: FitIn | None = None):
+    """拟合校准表。给了 `pairs` 就用它们，否则用本地真实结果（`cognition_log` 的 outcome）。
+
+    这是"同一信号两种用途"的落点：outcome 既喂 τ，也喂校准。
+    """
+    body = body or FitIn()
+    if body.min_samples:
+        calib.MIN_SAMPLES = max(4, int(body.min_samples))
+    if body.pairs:
+        pairs = [(float(p[0]), int(p[1])) for p in body.pairs if len(p) >= 2]
+        res = calib.fit(pairs)
+    else:
+        res = calib.fit_from_log()
+    if not res.get("ok"):
+        return {"ok": False, "reason": res.get("reason"), "n": res.get("n"),
+                "status": calib.status()}
+    saved = calib.save_fit(res, enable=body.enable)
+    return {"ok": True, "fit": {k: res[k] for k in ("n", "levels", "ece_raw", "ece_cal")
+                                if k in res},
+            "buckets": res.get("buckets"), "status": saved.get("status")}
+
+
+@router.post("/calibration/enable")
+def calibration_enable(body: EnableIn):
+    out = calib.set_enabled(body.on)
+    if not out.get("ok"):
+        raise HTTPException(409, out.get("reason") or "not_fitted")
+    return out
+
+
+@router.post("/calibration/evaluate")
+def calibration_evaluate(body: FitIn | None = None):
+    """在给定样本上算 ECE 与风险—覆盖曲线；给了 `pairs` 就现算，否则用日志里的样本。"""
+    body = body or FitIn()
+    if body.pairs:
+        pairs = [(float(p[0]), int(p[1])) for p in body.pairs if len(p) >= 2]
+    else:
+        from app import cognition as _cog
+        with _cog._db() as c:
+            rows = c.execute("SELECT score, outcome FROM cognition_log"
+                             " WHERE outcome IS NOT NULL AND score IS NOT NULL").fetchall()
+        pairs = [(float(r["score"]), int(r["outcome"])) for r in rows]
+    st = calib.status()
+    return calib.evaluate(pairs, st.get("table") or None)
 
 
 @router.post("/judge")
@@ -62,3 +129,4 @@ def recall(q: str = Query(..., min_length=1), k: int = Query(5, ge=1, le=50)):
 @router.delete("/memory/{mid}")
 def forget(mid: int):
     return cognition.forget(mid)
+

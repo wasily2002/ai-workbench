@@ -1,0 +1,1246 @@
+{
+  "round": "R89",
+  "n_total": 34,
+  "compare": {
+    "ece_raw_router": 0.11,
+    "ece_raw_support": 0.06,
+    "risk70_router": 0.333,
+    "risk70_support": 0.25,
+    "claim_rate_router": 0.235,
+    "claim_rate_support": 0.294,
+    "accuracy_router": 0.75,
+    "accuracy_support": 0.8
+  },
+  "router": {
+    "mode": "router",
+    "n_dev": 17,
+    "n_test": 17,
+    "dev_pairs": 6,
+    "fit": {
+      "ok": false,
+      "reason": "too_few",
+      "n": 6,
+      "levels": null,
+      "ece_raw": null,
+      "ece_cal": null
+    },
+    "table": null,
+    "before": {
+      "n": 17,
+      "n_claimed": 4,
+      "claim_rate": 0.235,
+      "hit_rate_on_positives": 0.333,
+      "false_claim_on_negatives": 0,
+      "accuracy_of_claims": 0.75,
+      "ece_raw": 0.11,
+      "ece_cal": 0.11,
+      "curve_raw": [
+        {
+          "coverage": 0.1,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.2,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.3,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.5,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.7,
+          "risk": 0.333
+        },
+        {
+          "coverage": 0.9,
+          "risk": 0.25
+        },
+        {
+          "coverage": 1.0,
+          "risk": 0.25
+        }
+      ],
+      "curve_cal": null,
+      "buckets": [
+        {
+          "score": 0.86,
+          "acc": 0.75,
+          "n": 4
+        }
+      ]
+    },
+    "after_same_scores": {
+      "n": 17,
+      "n_claimed": 4,
+      "claim_rate": 0.235,
+      "hit_rate_on_positives": 0.333,
+      "false_claim_on_negatives": 0,
+      "accuracy_of_claims": 0.75,
+      "ece_raw": 0.11,
+      "ece_cal": 0.11,
+      "curve_raw": [
+        {
+          "coverage": 0.1,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.2,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.3,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.5,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.7,
+          "risk": 0.333
+        },
+        {
+          "coverage": 0.9,
+          "risk": 0.25
+        },
+        {
+          "coverage": 1.0,
+          "risk": 0.25
+        }
+      ],
+      "curve_cal": null,
+      "buckets": [
+        {
+          "score": 0.86,
+          "acc": 0.75,
+          "n": 4
+        }
+      ]
+    },
+    "after_live": {
+      "n": 17,
+      "n_claimed": 4,
+      "claim_rate": 0.235,
+      "hit_rate_on_positives": 0.333,
+      "false_claim_on_negatives": 0,
+      "accuracy_of_claims": 0.75,
+      "ece_raw": 0.11,
+      "ece_cal": 0.11,
+      "curve_raw": [
+        {
+          "coverage": 0.1,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.2,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.3,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.5,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.7,
+          "risk": 0.333
+        },
+        {
+          "coverage": 0.9,
+          "risk": 0.25
+        },
+        {
+          "coverage": 1.0,
+          "risk": 0.25
+        }
+      ],
+      "curve_cal": null,
+      "buckets": [
+        {
+          "score": 0.86,
+          "acc": 0.75,
+          "n": 4
+        }
+      ]
+    },
+    "risk70_before": 0.333,
+    "risk70_after": 0.333,
+    "checks": {
+      "C1_ece_drop_30pct": false,
+      "C2_risk70_not_worse": true,
+      "C3_not_more_claims": true,
+      "C4_monotone": true
+    },
+    "observations": {
+      "dev": [
+        {
+          "id": "cal-1",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 2,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-3",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-5",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-7",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-9",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-11",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-13",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-15",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-17",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-19",
+          "label": 1,
+          "state": "know",
+          "score": 0.8,
+          "score_raw": 0.8,
+          "claimed": true,
+          "hit": false,
+          "ok": 0,
+          "unsupported": true,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-21",
+          "label": 1,
+          "state": "know",
+          "score": 0.8,
+          "score_raw": 0.8,
+          "claimed": true,
+          "hit": false,
+          "ok": 0,
+          "unsupported": true,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-23",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-25",
+          "label": 0,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-27",
+          "label": 0,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-29",
+          "label": 0,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-31",
+          "label": 0,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-33",
+          "label": 0,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        }
+      ],
+      "test": [
+        {
+          "id": "cal-2",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-4",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-6",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-8",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-10",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-12",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-14",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-16",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-18",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-20",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-22",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-24",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-26",
+          "label": 0,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-28",
+          "label": 0,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-30",
+          "label": 0,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-32",
+          "label": 0,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-34",
+          "label": 0,
+          "state": "lookup",
+          "score": 0.38,
+          "score_raw": 0.38,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        }
+      ]
+    },
+    "recommend_enable": false
+  },
+  "support": {
+    "mode": "support",
+    "n_dev": 17,
+    "n_test": 17,
+    "dev_pairs": 4,
+    "fit": {
+      "ok": false,
+      "reason": "too_few",
+      "n": 4,
+      "levels": null,
+      "ece_raw": null,
+      "ece_cal": null
+    },
+    "table": null,
+    "before": {
+      "n": 17,
+      "n_claimed": 5,
+      "claim_rate": 0.294,
+      "hit_rate_on_positives": 0.333,
+      "false_claim_on_negatives": 0,
+      "accuracy_of_claims": 0.8,
+      "ece_raw": 0.06,
+      "ece_cal": 0.06,
+      "curve_raw": [
+        {
+          "coverage": 0.1,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.2,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.3,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.5,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.7,
+          "risk": 0.25
+        },
+        {
+          "coverage": 0.9,
+          "risk": 0.25
+        },
+        {
+          "coverage": 1.0,
+          "risk": 0.2
+        }
+      ],
+      "curve_cal": null,
+      "buckets": [
+        {
+          "score": 0.86,
+          "acc": 0.8,
+          "n": 5
+        }
+      ]
+    },
+    "after_same_scores": {
+      "n": 17,
+      "n_claimed": 5,
+      "claim_rate": 0.294,
+      "hit_rate_on_positives": 0.333,
+      "false_claim_on_negatives": 0,
+      "accuracy_of_claims": 0.8,
+      "ece_raw": 0.06,
+      "ece_cal": 0.06,
+      "curve_raw": [
+        {
+          "coverage": 0.1,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.2,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.3,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.5,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.7,
+          "risk": 0.25
+        },
+        {
+          "coverage": 0.9,
+          "risk": 0.25
+        },
+        {
+          "coverage": 1.0,
+          "risk": 0.2
+        }
+      ],
+      "curve_cal": null,
+      "buckets": [
+        {
+          "score": 0.86,
+          "acc": 0.8,
+          "n": 5
+        }
+      ]
+    },
+    "after_live": {
+      "n": 17,
+      "n_claimed": 5,
+      "claim_rate": 0.294,
+      "hit_rate_on_positives": 0.333,
+      "false_claim_on_negatives": 0,
+      "accuracy_of_claims": 0.8,
+      "ece_raw": 0.06,
+      "ece_cal": 0.06,
+      "curve_raw": [
+        {
+          "coverage": 0.1,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.2,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.3,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.5,
+          "risk": 0.0
+        },
+        {
+          "coverage": 0.7,
+          "risk": 0.25
+        },
+        {
+          "coverage": 0.9,
+          "risk": 0.25
+        },
+        {
+          "coverage": 1.0,
+          "risk": 0.2
+        }
+      ],
+      "curve_cal": null,
+      "buckets": [
+        {
+          "score": 0.86,
+          "acc": 0.8,
+          "n": 5
+        }
+      ]
+    },
+    "risk70_before": 0.25,
+    "risk70_after": 0.25,
+    "checks": {
+      "C1_ece_drop_30pct": false,
+      "C2_risk70_not_worse": true,
+      "C3_not_more_claims": true,
+      "C4_monotone": true
+    },
+    "observations": {
+      "dev": [
+        {
+          "id": "cal-1",
+          "label": 1,
+          "state": "lookup",
+          "score": 0.429,
+          "score_raw": 0.429,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 2,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-3",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-5",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-7",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-9",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-11",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-13",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-15",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-17",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-19",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-21",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-23",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-25",
+          "label": 0,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-27",
+          "label": 0,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-29",
+          "label": 0,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-31",
+          "label": 0,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-33",
+          "label": 0,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        }
+      ],
+      "test": [
+        {
+          "id": "cal-2",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-4",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-6",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-8",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-10",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-12",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-14",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-16",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-18",
+          "label": 1,
+          "state": "know",
+          "score": 0.86,
+          "score_raw": 0.86,
+          "claimed": true,
+          "hit": true,
+          "ok": 1,
+          "unsupported": false,
+          "n_refs": 1,
+          "n_refs_hit": 1
+        },
+        {
+          "id": "cal-20",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-22",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-24",
+          "label": 1,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-26",
+          "label": 0,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-28",
+          "label": 0,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-30",
+          "label": 0,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-32",
+          "label": 0,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        },
+        {
+          "id": "cal-34",
+          "label": 0,
+          "state": "unknown",
+          "score": 0.0,
+          "score_raw": 0.0,
+          "claimed": false,
+          "hit": false,
+          "ok": 0,
+          "unsupported": false,
+          "n_refs": 0,
+          "n_refs_hit": 0
+        }
+      ]
+    },
+    "recommend_enable": false
+  }
+}

@@ -144,6 +144,26 @@
     <div id="calib" class="note">还没标定。</div>
     <p class="note" id="negNote" style="margin-top:6px">负样本降权：—</p>
 
+    <h3 style="margin-top:18px">置信度校准（R89）：把「路由有多像」换成「我多半对」</h3>
+    <p class="note">
+      原来的分数是 5 个离散档（0.92/0.80/0.60/0.38/0.15），衡量的是<b>路由有多像</b>，不是<b>答对的概率</b>；
+      界面把它当可信度展示，用户自然读成 92%。这里做三件事，全部可当场复核：<br>
+      ① <b>口径</b>：<span class="mono">router</span> 看路由一致度，<span class="mono">support</span> 看
+      「问题里的内容词有多少真的出现在拿到的证据里」；<br>
+      ② <b>校准</b>：保序回归（PAVA）拟合一条<b>单调不降</b>的映射——只改「这个数该有多可信」，
+      不改「谁比谁更可信」；<br>
+      ③ <b>风险—覆盖</b>：少答一部分，错误率能压到多少。这是商用上唯一有意义的问法。<br>
+      纪律与 R78/R80 一致：<b>默认关闭</b>，样本不足（&lt;12）或只有单一标签时<b>拒绝拟合</b>，绝不凭空造曲线。
+    </p>
+    <div id="conf" class="note">读校准状态…</div>
+    <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+      <button class="mini" id="cfFit" title="用 cognition_log 里带 outcome 的真实结果拟合">① 用真实结果拟合</button>
+      <button class="mini" id="cfOn">启用</button>
+      <button class="mini" id="cfOff">停用</button>
+      <button class="mini" id="cfEval">③ 看风险—覆盖曲线</button>
+    </div>
+    <pre id="cfOut" class="mono" style="white-space:pre-wrap;margin:8px 0 0;display:none"></pre>
+
     <h3 style="margin-top:18px">缺口清单（R31）：没听懂的话，就是下一批路由的原料</h3>
     <p class="note">
       副驾一旦规划不出任何技能，就把那句话记进 <span class="mono">evolve_gaps</span>（同一句话重复撞见只累计次数）。
@@ -426,12 +446,81 @@
     catch (e) { $('verdict').textContent = '学词表失败：' + e.message; }
     $('btnLearn').disabled = false;
   };
+  // R89：置信度校准面板。按钮只做四件事，全部幂等、失败原样报错。
+  if ($('cfFit')) $('cfFit').onclick = async () => {
+    $('cfFit').disabled = true;
+    try {
+      const r = await api('/api/cognition/calibration/fit', {});
+      cfPrint(r.ok
+        ? `拟合成功：n=${r.fit.n}，档位 ${r.fit.levels}，ECE ${(r.fit.ece_raw ?? 0).toFixed(3)} → ${(r.fit.ece_cal ?? 0).toFixed(3)}\n` +
+          `表：` + ((r.status && r.status.table) || []).map(x => `${x[0]}→${x[1]}`).join('  ')
+        : `拒绝拟合（${r.reason}）：样本不足或只有单一标签时，宁可不校准，也不凭空造一条曲线。\nn=${r.n ?? 0}`);
+      await conf();
+    } catch (e) { cfPrint('拟合失败：' + e.message); }
+    $('cfFit').disabled = false;
+  };
+
+  if ($('cfOn')) $('cfOn').onclick = async () => {
+    try { await api('/api/cognition/calibration/enable', { on: true }); await conf(); cfPrint('已启用校准：分数按表改写，三态判定随之变化。'); }
+    catch (e) { cfPrint('启用失败：' + e.message); }
+  };
+
+  if ($('cfOff')) $('cfOff').onclick = async () => {
+    try { await api('/api/cognition/calibration/enable', { on: false }); await conf(); cfPrint('已停用校准：分数回到原始值（identity）。'); }
+    catch (e) { cfPrint('停用失败：' + e.message); }
+  };
+
+  if ($('cfEval')) $('cfEval').onclick = async () => {
+    $('cfEval').disabled = true;
+    try {
+      const r = await api('/api/cognition/calibration/evaluate', {});
+      if (!r.n) { cfPrint('还没有带结果的历史判定（cognition_log.outcome 为空）：先让人对几次回答，再回来看曲线。'); }
+      else {
+        const line = (c) => c ? c.map(x => `${Math.round(x.coverage * 100)}%:${(x.risk * 100).toFixed(0)}%`).join(' ') : '—';
+        cfPrint(`n=${r.n}  ECE ${(r.ece_raw ?? 0).toFixed(3)}${r.ece_cal != null ? ' → ' + r.ece_cal.toFixed(3) : ''}\n` +
+                `风险@覆盖70%：原始 ${r['risk@0.7_raw'] == null ? '—' : (r['risk@0.7_raw'] * 100).toFixed(0) + '%'}\n` +
+                `风险—覆盖（错答率）：${line(r.curve_raw)}`);
+      }
+    } catch (e) { cfPrint('评估失败：' + e.message); }
+    $('cfEval').disabled = false;
+  };
+
   $('btnTriage').onclick = async () => {
     $('btnTriage').disabled = true;
     try { await triage(); $('verdict').textContent = '分级口径已重测（同一批 20 例，dev/test 分开）。'; }
     catch (e) { $('verdict').textContent = '重测失败：' + e.message; }
     $('btnTriage').disabled = false;
   };
+
+  async function conf() {
+    const box = $('conf');
+    if (!box) return;
+    try {
+      const s = await api('/api/cognition/calibration');
+      const mode = s.score_mode || 'router';
+      const head = `口径 <b>${mode}</b> · 校准 <b>${s.enabled ? '已启用' : '未启用'}</b> · ` +
+        `${s.fitted ? `已拟合（n=${s.n}，${s.fit_at ? s.fit_at.slice(0, 16).replace('T', ' ') : '—'}）`
+                   : '未拟合'}`;
+      const ece = s.fitted
+        ? `ECE <b>${(s.ece_raw ?? 0).toFixed(3)}</b> → <b>${(s.ece_cal ?? 0).toFixed(3)}</b>` +
+          `<span class="mono">（in-sample：拟合用的就是这批样本，"归零"是数学必然，不是成绩——` +
+          `真正的证据在 dev/test 留出实验里，见 docs/R89_REPORT.md §3）</span>`
+        : 'ECE 未测（样本不足时不拟合，这是纪律不是故障）';
+      const tbl = (s.table || []).length
+        ? `<div class="mono" style="margin-top:6px">校准表：` +
+          s.table.map(r => `${r[0]}→${r[1]}`).join('　') + '</div>'
+        : '';
+      box.innerHTML = `${head}<br>${ece}${tbl}`;
+      $('cfOn').disabled = !s.fitted;
+      $('cfOn').title = s.fitted ? '打开后 judge() 的分数会按表改写' : '先拟合才能启用';
+    } catch (e) { box.textContent = '读不到校准状态：' + e.message; }
+  }
+
+  function cfPrint(txt) {
+    const el = $('cfOut');
+    el.style.display = 'block';
+    el.textContent = txt;
+  }
 
   async function stats() {
     try {
@@ -529,7 +618,7 @@
                                triage: () => $('btnTriage').click() },
                       last: () => last };
 
-  (async () => { await stats(); await routes(); await calib(); await gaps();
+  (async () => { await stats(); await routes(); await calib(); await conf(); await gaps();
                  await triage(); await hints(); })();
 })();
 </script>
@@ -801,3 +890,4 @@
 </script>
 </body>
 </html>
+

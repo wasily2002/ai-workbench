@@ -210,38 +210,120 @@ def evidence(text: str) -> tuple[float, float, str | None]:
     return s, gap, (rtool or vtool)
 
 
+def _cut(text: str) -> list[str]:
+    """jieba 切词（失败则退回按标点切）。全流程共用，保证"内容词"只有一种切法。"""
+    text = (text or "").strip().lower()
+    if not text:
+        return []
+    try:
+        import jieba
+    except Exception:
+        import re
+        return [w for w in re.split(r"[\s，。、；：？！（）()\[\]{}<>\"'`~!@#$%^&*+=|\\/,.?:;\-—…·]+", text) if w]
+    return [w.strip() for w in jieba.cut(text) if w.strip()]
+
+
+def _content_tokens(text: str) -> list[str]:
+    """把一句话切成"内容词"：去停用词、去单字、去纯数字，长度 ≥2 才算。
+
+    刻意不用 IDF/词表：证据支持度要能被用户当场复核——"这几个词在证据里出现了没有"。
+    R89：原来按标点切，一句中文只会切出**一个整句 token**，于是"问题内容词有没有被
+    证据覆盖"退化成"整句是否原样出现"，恒为 0。改成 jieba 分词。
+    """
+    toks = []
+    for w in _cut(text):
+        if len(w) >= 2 and not w.isdigit() and w not in _STOP and w not in toks:
+            toks.append(w)
+    return toks
+
+
+def support_score(query: str, refs: list[dict]) -> float:
+    """证据支持度 = 查询内容词在证据文本里被覆盖的**长度占比**（0–1）。
+
+    这是 R89 的核心改动：置信度不该是"路由有多像这句话"，而该是"我拿到的证据里
+    到底有没有问的东西"。前者是模型内部量，后者是用户能当场核对的事实。
+    """
+    toks = _content_tokens(query)
+    if not toks or not refs:
+        return 0.0
+    blob = " ".join(((r.get("title") or "") + " " + (r.get("snippet") or ""))
+                    for r in refs).lower()
+    total = sum(len(t) for t in toks)
+    hit = sum(len(t) for t in toks if t in blob)
+    return round(hit / total, 4) if total else 0.0
+
+
 def judge(text: str, session_id: int | None = None, save: bool = True,
-          allow_web: bool = True) -> dict:
-    """一次认知判定：先看快记忆有没有据可查，再看慢速层自不自信，最后才决定去查。"""
+          allow_web: bool = True, score_mode: str | None = None) -> dict:
+    """一次认知判定：先看快记忆有没有据可查，再看慢速层自不自信，最后才决定去查。
+
+    `score_mode`：`router`（默认，R76–R88 的口径：路由一致度）或 `support`
+    （R89 新增：证据支持度）。两种口径同时存在，是为了让"换口径到底有没有用"可测，
+    而不是凭感觉换掉旧口径。
+    """
     from app import evolve
+    mode = (score_mode or os.getenv("COGNITION_SCORE") or "router").lower()
     with _db() as c:
         tau = float(_state_get(c, "tau", TAU_DEFAULT))
         tau_lookup = float(_state_get(c, "tau_lookup", TAU_LOOKUP_DEFAULT))
     mem_score = memory_confidence(text)
+    refs, tiers, web_error = [], [], ""
     if mem_score:
         score, gap, tool = mem_score, 0.0, None
+    elif mode == "support":
+        # 先取本地证据，再按"证据里有没有被问的东西"给分
+        got = lookup(text, budget=2, allow_web=False)
+        tiers = ["local"] if got["hits"] else []
+        refs = [{"tier": h["tier"], "title": h["title"], "url": h["url"],
+                 "snippet": (h.get("snippet") or "")[:160]} for h in got["hits"]]
+        _s, gap, tool = evidence(text)
+        score = support_score(text, refs)
     else:
         score, gap, tool = evidence(text)
+    # R89：校准只改"这个分数该有多可信"，不改"谁比谁更可信"（表是单调的）。
+    # 默认关闭时是恒等映射——行为与 R88 逐字节一致。
+    score_raw = score
+    try:
+        from app import calib
+        score = calib.calibrate(score)
+    except Exception:
+        pass
     state = classify(score, tau, tau_lookup)
     r = surprise(score)
     lookup_wanted = needs_lookup(state, r, tau) and not mem_score
-    refs, tiers, web_error = [], [], ""
-    if mem_score:
-        # 记忆直达也要把来源亮出来：没有来源的"知道"和幻觉无法区分
-        m = recall(text, k=1)
-        if m:
-            refs = [{"tier": "memory", "title": m[0]["key"], "url": m[0]["source_uri"],
-                     "snippet": (m[0]["value"] or "")[:160]}]
-        tiers = ["memory"]
-    if lookup_wanted:
-        got = lookup(text, budget=3, allow_web=allow_web)
-        tiers, web_error = got["tiers"], got["web_error"]
-        refs = [{"tier": h["tier"], "title": h["title"], "url": h["url"],
-                 "snippet": (h.get("snippet") or "")[:160]} for h in got["hits"]]
+    # support 模式已经拿过本地证据（refs/tiers 就位），不要再查一遍
+    if mode == "support" and not mem_score:
+        refs, tiers = refs, tiers
+    else:
+        refs, tiers = [], []
+        if mem_score:
+            # 记忆直达也要把来源亮出来：没有来源的"知道"和幻觉无法区分
+            m = recall(text, k=1)
+            if m:
+                refs = [{"tier": "memory", "title": m[0]["key"], "url": m[0]["source_uri"],
+                         "snippet": (m[0]["value"] or "")[:160]}]
+            tiers = ["memory"]
+        if lookup_wanted:
+            got = lookup(text, budget=3, allow_web=allow_web)
+            tiers, web_error = got["tiers"], got["web_error"]
+            refs = [{"tier": h["tier"], "title": h["title"], "url": h["url"],
+                     "snippet": (h.get("snippet") or "")[:160]} for h in got["hits"]]
+        elif state == KNOW and not mem_score:
+            # R89：「知道」也必须亮来源，否则它和幻觉在界面上无法区分（§4.4 的同一条要求）。
+            # 这一步只查**本地**索引（不联网、不算一次外存检索），`looked_up` 仍为 False。
+            got = lookup(text, budget=2, allow_web=False)
+            if got["hits"]:
+                tiers = ["local"]
+                refs = [{"tier": h["tier"], "title": h["title"], "url": h["url"],
+                         "snippet": (h.get("snippet") or "")[:160]} for h in got["hits"]]
     out = {
-        "state": state, "score": round(score, 3), "gap": round(gap, 3), "surprise": round(r, 3),
+        "state": state, "score": round(score, 3), "score_raw": round(score_raw, 3),
+        "calibrated": round(score_raw, 3) != round(score, 3), "score_mode": mode,
+        "gap": round(gap, 3), "surprise": round(r, 3),
         "tau": round(tau, 3), "looked_up": bool(lookup_wanted), "tool": tool,
         "from_memory": bool(mem_score), "tiers": tiers, "web_error": web_error,
+        # 声称知道却拿不出任何来源 —— 这是商用上最该被计数的一件事
+        "unsupported": bool(state == KNOW and not refs),
         "refs": refs,
         "text": text[:200],
     }
@@ -357,15 +439,19 @@ def recall(query: str, k: int = 5) -> list[dict]:
             continue
         # 分别算 key 与 value 的相似度再取大：拼在一起算会被长正文稀释，
         # 同一句话再问也拿不到满分（R77 实测踩过：R2 仍判 lookup）。
-        s = max(evolve._dice(qb, evolve.bigrams(r["key"])),
-                evolve._dice(qb, evolve.bigrams(r["value"] or "")))
+        # R89：两个分数都留下来。`score` 仍是"相关度"（给界面看），`key_score` 才是
+        # "问的是不是同一件事"（给准入口径用）——value 那一半永远不能当准入依据。
+        ks = evolve._dice(qb, evolve.bigrams(r["key"]))
+        vs = evolve._dice(qb, evolve.bigrams(r["value"] or ""))
+        s = max(ks, vs)
         if s > 0:
-            scored.append((s, r))
+            scored.append((s, ks, r))
     scored.sort(key=lambda x: -x[0])
     out = []
-    for s, r in scored[:k]:
+    for s, ks, r in scored[:k]:
         out.append({"id": r["id"], "key": r["key"], "value": r["value"][:600],
-                    "source_uri": r["source_uri"], "score": round(s, 3), "verified": True})
+                    "source_uri": r["source_uri"], "score": round(s, 3),
+                    "key_score": round(ks, 3), "verified": True})
     return out
 
 
@@ -791,10 +877,14 @@ def lookup(query: str, budget: int = 3, allow_web: bool = True) -> dict:
     tiers: list[str] = []
     hits: list[dict] = []
 
-    mem = recall(query, k=budget)
+    mem = recall(query, k=max(budget * 2, 4))
+    # R89：只有"问的是同一件事"的记忆才配占预算。原来只要 value 里有点词汇重合就
+    # 被排在文档之前，于是几段无关旧记忆长期把真正能回答的文档挤出去（实测 12 条
+    # 正例里 10 条拿回的是同一段 R88 报告）。
+    mem = [m for m in mem if m.get("key_score", 0.0) >= float(os.getenv("COGNITION_MEM_KEY_MIN", "0.5"))]
     if mem:
         tiers.append("memory")
-        for h in mem:
+        for h in mem[:budget]:
             hits.append({"title": h["key"], "url": h["source_uri"], "snippet": h["value"],
                          "tier": "memory", "score": h["score"], "source": "signed-memory"})
 
@@ -824,27 +914,89 @@ def lookup(query: str, budget: int = 3, allow_web: bool = True) -> dict:
 
     # 查得即落库（带签名与来源）：下一次同类问题就不必再查——这就是"学会了"
     # key 用「提问原句」而不是标题：同一句话再问，dice=1.0，必然命中。
-    stored = []
+    # R89 加了**观测准入**：证据和问题几乎不相干时不许落库。否则"NBA 谁夺冠"
+    # 也会把随手抓到的一段工作台文档存成"答案"，第二次问就变成"我知道"——这正是
+    # 之前 34 条评测题（含 10 条域外）全被判 0.86 的第二个来源。
+    store_min = float(os.getenv("COGNITION_STORE_MIN", "0.5"))
+    stored, skipped = [], 0
     for h in hits:
         if h["tier"] == "web" and not h.get("snippet"):
             continue
         body = (h.get("snippet") or h.get("title") or "").strip()
         if not body:
             continue
+        if support_score(query, [{"snippet": body, "title": h.get("title") or ""}]) < store_min:
+            skipped += 1
+            continue
         value = (f"【{h.get('title') or '来源'}】" + body)[:1500]
         rec = remember(query[:200], value, h.get("url") or "", ttl=int(h.get("ttl") or 7 * 86400))
         stored.append({"id": rec["id"], "source_uri": rec["source_uri"]})
-    return {"hits": hits[:budget], "tiers": tiers, "web_error": web_error, "stored": stored}
+    return {"hits": hits[:budget], "tiers": tiers, "web_error": web_error,
+            "stored": stored, "skipped_irrelevant": skipped}
+
+
+def prune_mislearned(min_support: float = 0.5) -> dict:
+    """清掉历史上"准入没做"时存进来的错记忆（key 与 value 内容词对不上）。
+
+    可撤回原则的运维面：错的东西能被删干净，而且删的是哪几条要能说清。
+    """
+    with _db() as c:
+        rows = c.execute("SELECT id, key, value FROM cognition_memory").fetchall()
+        bad = [r["id"] for r in rows
+               if support_score(r["key"] or "", [{"snippet": r["value"] or ""}]) < min_support]
+        for mid in bad:
+            c.execute("DELETE FROM cognition_memory WHERE id=?", (mid,))
+        c.commit()
+    return {"before": len(rows), "deleted": len(bad), "ids": bad[:50]}
 
 
 def memory_confidence(query: str, floor: float = 0.62) -> float:
     """快记忆里已经有带签名的答案 → 这件事算「知道」。
 
     这是双速记忆之间唯一的在线通道：查过的东西不必再查。
+
+    R89 修掉一个真 bug：这里原本看的是 `recall()` 的分数，而 `recall()` 的分数是
+    `max(dice(key), dice(value))`。value 是 1500 字的正文，**"的/是/什么/怎么" 这类
+    高频二元组会把它顶到 0.62 以上**，于是一句完全无关的话也能拿到 0.86——快记忆
+    变成了"永远知道"。实测：34 条评测题（含 10 条域外）**每一条**都被判 0.86。
+    现在改成只看**问题原句之间**的内容词重合（jieba 分词、去停用词、Jaccard），
+    同一句话再问仍然是 1.0（R77 那条守卫照样过），而"问的是别的事"拿不到分。
     """
-    hits = recall(query, k=1)
-    if not hits:
+    sim = key_similarity(query)
+    return 0.86 if sim >= floor else 0.0
+
+
+_STOP = set("""的 了 是 在 有 和 与 就 都 也 很 又 再 还 这 那 一个 一些 什么 怎么 怎样 如何
+多少 哪里 哪个 哪些 我们 你们 他们 它们 自己 一下 可以 需要 现在 时候 为什么 因为 所以
+但是 如果 以及 或者 然后 这样 那样 这些 那些 里面 上面 下面 之后 之前 到底 究竟 关于
+请问 帮我 告诉 一下 什么样 是不是 有没有""".split())
+
+
+def _tokens(text: str) -> set[str]:
+    """内容词集合。只用于"两句话是不是在问同一件事"。"""
+    return set(_content_tokens(text))
+
+
+def key_similarity(query: str, limit: int = 2000) -> float:
+    """与快记忆里**问题原句**的最大内容词 Jaccard。签名不符、已过期的不参与。"""
+    q = _tokens(query)
+    if not q:
         return 0.0
-    return 0.86 if hits[0]["score"] >= floor else 0.0
+    with _db() as c:
+        rows = c.execute("SELECT * FROM cognition_memory ORDER BY id DESC LIMIT ?",
+                         (int(limit),)).fetchall()
+    best = 0.0
+    for r in rows:
+        if _expired(r) or not verify(r):
+            continue
+        k = _tokens(r["key"] or "")
+        if not k:
+            continue
+        j = len(q & k) / len(q | k)
+        if j > best:
+            best = j
+            if best >= 1.0:
+                break
+    return round(best, 4)
 
 
