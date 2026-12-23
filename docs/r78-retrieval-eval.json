@@ -1,0 +1,243 @@
+{
+  "n_cases": 8,
+  "n_negatives": 3,
+  "baseline_lexical": {
+    "hit1": 0.125,
+    "ms_median": 6,
+    "via_semantic": 0,
+    "rows": [
+      {
+        "q": "地形高度到底有几个来源",
+        "ok": false,
+        "ms": 6,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "什么情况下才会跑去外面找资料",
+        "ok": false,
+        "ms": 5,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "停机坪那块地的颜色渐变怎么做的",
+        "ok": false,
+        "ms": 7,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "两个实体互相看见需要哪张凭证",
+        "ok": false,
+        "ms": 6,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "模型怎么知道自己不知道",
+        "ok": true,
+        "ms": 5,
+        "top": {
+          "title": "docs\\R77_REPORT.md",
+          "score": 0.699,
+          "via": "lexical",
+          "snippet": "# R77 报告：三级外存（记忆 → 文档 → 互联网）+ 记忆复利实测本轮主题仍是用户反复强调的那条主线：**模型不该每次都训练，脑子学的是「学习的方法」，互联网当外存。**R76 已经把「知道自己不知道」做成可运行的元认知头；R77 补"
+        },
+        "n_hits": 2
+      },
+      {
+        "q": "跑道有多长多宽",
+        "ok": false,
+        "ms": 4,
+        "top": {
+          "title": "docs\\EVOLVE.md",
+          "score": 0.452,
+          "via": "lexical",
+          "snippet": "### 13.2 词表偏置：救回被\"有多少\"抢走的话纯字面分的死穴实测得很清楚：`这栋楼有多少层` 会被出厂短语 `我手上现在有多少文件多少世界` 抢到 workspace.overview（0.316 vs 0.123）。所以补了一张 `"
+        },
+        "n_hits": 3
+      },
+      {
+        "q": "线程池开几个线程跑的推理",
+        "ok": false,
+        "ms": 5,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "集群里任务单怎么防止别人偷算力",
+        "ok": false,
+        "ms": 7,
+        "top": {
+          "title": "docs\\GROUP_CHAT.md",
+          "score": 0.464,
+          "via": "lexical",
+          "snippet": "## 1. 为什么不是再造一个聊天框工作台已经有副驾（单人对一个 AI）。群里要的是另一件事：**一条线上有多个 AI 员工，各管一摊**，而且它们必须真的能动手——查文件、读扫描件、列世界、走室内路线、发算力任务单。所以每个 AI 成员背"
+        },
+        "n_hits": 1
+      }
+    ],
+    "negatives": [
+      {
+        "q": "唐朝一共有多少位皇帝",
+        "n_hits": 3,
+        "top": {
+          "title": "docs\\R75_PAPER_silicon-carbon-cognition.md",
+          "score": 1.0,
+          "via": "lexical"
+        }
+      },
+      {
+        "q": "明天上海的天气怎么样",
+        "n_hits": 2,
+        "top": {
+          "title": "docs\\R75_PAPER_silicon-carbon-cognition.md",
+          "score": 1.0,
+          "via": "lexical"
+        }
+      },
+      {
+        "q": "量子色动力学的渐近自由怎么证明",
+        "n_hits": 2,
+        "top": {
+          "title": "docs\\R75_PAPER_silicon-carbon-cognition.md",
+          "score": 1.0,
+          "via": "lexical"
+        }
+      }
+    ],
+    "neg_false_positive": 3
+  },
+  "with_rerank": {
+    "hit1": 0.25,
+    "ms_median": 14777,
+    "via_semantic": 7,
+    "rows": [
+      {
+        "q": "地形高度到底有几个来源",
+        "ok": false,
+        "ms": 14777,
+        "top": {
+          "title": "docs\\SCENE_THEME.md",
+          "score": 0.844,
+          "via": "semantic",
+          "snippet": "## 7. 已知短板- 只换「观感」（色/雾/光/楼密），不换几何：贴一张「海边的城」，不会真的出现海（海要水体边界与地形高程，属于数据层）。- 图生主题不区分图里「天 / 地」是否真的天地（一张纯人像也会被强行分成三段色），只会得到一套「"
+        },
+        "n_hits": 3
+      },
+      {
+        "q": "什么情况下才会跑去外面找资料",
+        "ok": false,
+        "ms": 4785,
+        "top": null,
+        "n_hits": 0
+      },
+      {
+        "q": "停机坪那块地的颜色渐变怎么做的",
+        "ok": false,
+        "ms": 1855,
+        "top": {
+          "title": "docs\\R73_REPORT.md",
+          "score": 0.92,
+          "via": "semantic",
+          "snippet": "## 四、刻意没做的- 不引入贴图/纹理做道面（滑行道、停机坪标线、轮胎痕）——先把几何与标高这条生命线做对，贴图属于\"像不像\"，在几何不对时做贴图等于在错误的平面上刷漆。- 不做自研共识、不做从零写渲染引擎（用户已明确否决）。"
+        },
+        "n_hits": 1
+      },
+      {
+        "q": "两个实体互相看见需要哪张凭证",
+        "ok": false,
+        "ms": 2832,
+        "top": {
+          "title": "docs\\DIGITAL_WORLD_ARCH.md",
+          "score": 0.837,
+          "via": "semantic",
+          "snippet": "- 要让外界（链上服务商 / 其他工作台）访问，缺的是：**调用方身份**（签名而非 token）、**配额与限流**（按瓦片/帧计次）、**结果可验证**（3 节里的哈希）。这三样齐了，「服务商提供算力带宽」才不是一句愿景。- 「每个数据"
+        },
+        "n_hits": 1
+      },
+      {
+        "q": "模型怎么知道自己不知道",
+        "ok": false,
+        "ms": 21275,
+        "top": {
+          "title": "docs\\R75_PAPER_silicon-carbon-cognition.md",
+          "score": 0.884,
+          "via": "semantic",
+          "snippet": "现有本地部署方案（向量库 + 小参数网络）恰恰是「什么都不忘、也什么都不学」：向量库忠实保存一切片段却不会归纳，小模型学会了归纳却一更新就遗忘旧知识。两者之间缺少一个**仲裁者**：什么时候该记住、什么时候该去查、什么时候该承认不知道。"
+        },
+        "n_hits": 3
+      },
+      {
+        "q": "跑道有多长多宽",
+        "ok": false,
+        "ms": 21699,
+        "top": {
+          "title": "docs\\R72_REPORT.md",
+          "score": 0.861,
+          "via": "semantic",
+          "snippet": "# R72 报告：跑道 + 风场（把「能飞」补到「能起飞、能进近、能滑跑」）> 目标：R71 之后飞行档已经有一台像样的座舱和六联表，但**没有跑道**、**没有风**。> 「能飞」和「能起降」是两件事：没有跑道就没有进近、没有滑跑、没有侧"
+        },
+        "n_hits": 3
+      },
+      {
+        "q": "线程池开几个线程跑的推理",
+        "ok": true,
+        "ms": 2002,
+        "top": {
+          "title": "docs\\GROUP_CHAT.md",
+          "score": 0.855,
+          "via": "semantic",
+          "snippet": "## R55：@ 多个 AI 就并行跑以前是队列：第一个成员吐完字，第二个才开始——挂着 3B 权重的成员慢慢说，另一个本来一句话就答完的也得干等。- `post_stream(..., parallel=True)`：被 @ 到的成员各占"
+        },
+        "n_hits": 1
+      },
+      {
+        "q": "集群里任务单怎么防止别人偷算力",
+        "ok": true,
+        "ms": 20482,
+        "top": {
+          "title": "docs\\UNIVERSE_3D.md",
+          "score": 0.871,
+          "via": "semantic",
+          "snippet": "## 第二十二轮：算力面板接上「外包账本」（2026-12-21）这一轮的实体工作在服务端（见 `docs/COMPUTE_OUTSOURCE.md`：任务单 → 签名 → 抽样重算 → 积分），页面这边只加了一件必要的事：**让这套账本在"
+        },
+        "n_hits": 3
+      }
+    ],
+    "negatives": [
+      {
+        "q": "唐朝一共有多少位皇帝",
+        "n_hits": 3,
+        "top": {
+          "title": "docs\\R75_PAPER_silicon-carbon-cognition.md",
+          "score": 1.0,
+          "via": "lexical"
+        }
+      },
+      {
+        "q": "明天上海的天气怎么样",
+        "n_hits": 2,
+        "top": {
+          "title": "docs\\R75_PAPER_silicon-carbon-cognition.md",
+          "score": 1.0,
+          "via": "lexical"
+        }
+      },
+      {
+        "q": "量子色动力学的渐近自由怎么证明",
+        "n_hits": 2,
+        "top": {
+          "title": "docs\\R75_PAPER_silicon-carbon-cognition.md",
+          "score": 1.0,
+          "via": "lexical"
+        }
+      }
+    ],
+    "neg_false_positive": 3
+  },
+  "delta_hit1": 0.125,
+  "index_s": 95.2,
+  "note": "问题全部改写，不复用文档原句；命中判据是期望关键词出现在 top1 片段里。"
+}

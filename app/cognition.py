@@ -413,7 +413,24 @@ class NullProvider:
 def _provider() -> WebProvider | NullProvider:
     if os.getenv("COGNITION_WEB", "1") in ("0", "false", "False", ""):
         return NullProvider()
+    if _web_down_left() > 0:
+        # 熔断期内直接不发请求：一次断网不该让后面每一问都白等 6 s
+        return NullProvider()
     return WebProvider()
+
+
+_WEB_DOWN: dict = {"until": 0.0, "secs": 300}   # 断网熔断：命中一次失败，5 分钟内不再试
+
+
+def _web_down_left() -> int:
+    import time
+    left = _WEB_DOWN["until"] - time.time()
+    return max(0, int(left))
+
+
+def _web_mark_down(secs: int | None = None) -> None:
+    import time
+    _WEB_DOWN["until"] = time.time() + (secs if secs is not None else _WEB_DOWN["secs"])
 
 
 def _doc_roots() -> list[str]:
@@ -464,8 +481,61 @@ def _sections(txt: str, max_len: int = 240) -> list[str]:
     return [s for s in out if len(s) >= 8]
 
 
-DOC_MIN = 0.45           # 查询词覆盖率门槛（IDF 加权）：低于它就当没查到，绝不硬凑一段
+DOC_MIN = 0.45           # 查询词覆盖率门槛（IDF 加权）：高于它直接收，不进模型
+RERANK_MIN = 0.22        # 边界带下沿：低于它连语义精排也不值得
+SEM_MIN = 0.55           # 语义余弦门槛（向量已归一化，取值 0–1）
+RERANK_TOPK = 10         # 每次最多重排多少段（1.5B 编码器在 CPU 上 ~1.5 s/次，必须限量）
+_RERANK_CACHE: dict = {"texts": {}}   # 段落/查询 → 单位向量，跨请求复用
 _DOC_INDEX: dict = {"key": None, "sections": []}   # [(path, text, bigrams)]
+
+
+def _rerank_enabled() -> bool:
+    """语义精排默认**关闭**。原因是被实测否决，不是没写完：
+
+    R78 实验（`scripts/r78_retrieval_eval.py`，结果 `docs/r78-retrieval-eval.json`）
+    在本机 4 线程 CPU 上用 1.5B 模型给 10 段边界候选打分，单次 doc_lookup 中位
+    **14.7 s**（对照纯词形 6 ms），hit@1 只从 0.125 抬到 0.25——延迟涨 2400 倍换 +
+    0.125 命中率，在任何交互式场景里都不成立。这条路径保留给离线批处理与后续换成
+    小编码器（见论文 §6.4），在线默认走词形快路。
+    """
+    return os.getenv("COGNITION_RERANK", "0") in ("1", "true", "True")
+
+
+def _unit(v: list[float]) -> list[float]:
+    import math
+    n = math.sqrt(sum(x * x for x in v)) or 1.0
+    return [x / n for x in v]
+
+
+def _cos(a: list[float], b: list[float]) -> float:
+    return sum(x * y for x, y in zip(a, b))
+
+
+def _semantic(query: str, texts: list[str]) -> list[float] | None:
+    """查询与候选段的余弦。嵌不可用就返回 None（上层退回纯字面，不降级成瞎猜）。"""
+    from app import ai_local
+    if not ai_local.embed_available():
+        return None
+    cache = _RERANK_CACHE["texts"]
+    need_q = query not in cache
+    need = [t for t in texts if t not in cache]
+    payload = ([query] if need_q else []) + need
+    if payload:
+        try:
+            vecs = ai_local.embed(payload)
+        except Exception:
+            return None
+        if len(vecs) != len(payload):
+            return None
+        for t, v in zip(payload, vecs):
+            if v:
+                cache[t] = _unit(v)
+        if len(cache) > 4000:
+            cache.clear()
+    qv = cache.get(query)
+    if not qv:
+        return None
+    return [_cos(qv, cache[t]) if t in cache else 0.0 for t in texts]
 
 
 def _corpus() -> list[tuple[str, str, set]]:
@@ -511,9 +581,15 @@ def _corpus() -> list[tuple[str, str, set]]:
 def doc_lookup(query: str, k: int = 3) -> list[dict]:
     """二级：本地资料（docs/、hud/ 下的 md 与 html）。不联网也能"查"。
 
-    打分口径 = 查询词的 IDF 加权覆盖率：
-    「这句话里的稀有词，有多少在这段里出现过」。比 dice 稳得多——
-    dice 会被段落长度和「怎么/什么」这类高频词吃掉，稀有词命中反而被稀释（R77 实测）。
+    两段式：
+    1. **词形快路**：IDF 加权查询覆盖率 ≥ DOC_MIN(0.45) 直接收——零模型成本。
+    2. **语义慢路**：覆盖率落在 [RERANK_MIN, DOC_MIN) 的边界候选，交给句向量精排；
+       余弦 ≥ SEM_MIN 才收。只对边界候选做（≤ RERANK_TOPK 段），因为 1.5B 编码器
+       在本机 CPU 上单次约 1.5 s，放进每一次检索的热路径是不负责的。
+
+    为什么需要第二段：字面覆盖率解决不了同义改写（「手机窄屏上按钮怎么摆」对不上
+    「移动端操作区用图标在上、文字在下」），也解决不了反向错误（文档里恰好引用过
+    这句话本身时覆盖率为 1.0，但它并不是答案）——这两类都只能靠语义。
     """
     import math
     from app import evolve
@@ -524,19 +600,39 @@ def doc_lookup(query: str, k: int = 3) -> list[dict]:
     idf = _DOC_INDEX.get("idf", {})
     total = sum(idf.get(b, math.log(2)) for b in qb) or 1.0
     best_by_file: dict[str, dict] = {}
+    border: list[dict] = []
     for p, text, sb in secs:
         num = sum(idf.get(b, math.log(2)) for b in qb if b in sb)
         if not num:
             continue
-        score = num / total
-        if score < DOC_MIN:
-            continue
+        cov = num / total
         cur = best_by_file.get(p)
-        if cur is None or score > cur["score"]:
-            best_by_file[p] = {"path": p, "text": text, "score": score}
+        if cov >= DOC_MIN:
+            if cur is None or cov > cur["score"]:
+                best_by_file[p] = {"path": p, "text": text, "score": cov, "via": "lexical"}
+        elif cov >= RERANK_MIN:
+            if cur is not None and cur.get("score", 0) >= DOC_MIN:
+                continue
+            border.append({"path": p, "text": text, "score": cov})
+    border.sort(key=lambda x: -x["score"])
+    border = border[:RERANK_TOPK]
+
+    if border and _rerank_enabled():
+        sims = _semantic(query, [b["text"] for b in border])
+        if sims:
+            for b, cos in zip(border, sims):
+                if cos < SEM_MIN:
+                    continue
+                p = b["path"]
+                cur = best_by_file.get(p)
+                if cur is None or cos > cur["score"]:
+                    best_by_file[p] = {"path": p, "text": b["text"],
+                                       "score": cos, "via": "semantic"}
+
     hits = [{"title": _rel(p), "url": "file:///" + p.replace("\\", "/"),
              "snippet": h["text"][:280], "tier": "doc",
-             "score": round(h["score"], 3), "source": "local-docs"}
+             "score": round(h["score"], 3), "via": h.get("via", "lexical"),
+             "source": "local-docs"}
             for p, h in best_by_file.items()]
     hits.sort(key=lambda h: -h["score"])
     return hits[:k]
@@ -574,17 +670,21 @@ def lookup(query: str, budget: int = 3, allow_web: bool = True) -> dict:
 
     web_error = ""
     if len(hits) < budget and allow_web:
-        prov = _provider()
-        try:
-            w = prov.search(query, k=budget - len(hits))
-            if w:
-                tiers.append("web")
-                hits.extend(w)
-            else:
-                tiers.append("web:" + prov.name)
-        except Exception as e:                      # 网络不可达：记下来，不编答案
-            web_error = f"{type(e).__name__}: {str(e)[:80]}"
-            tiers.append("web:error")
+        if _web_down_left() > 0:
+            tiers.append("web:cooling")             # 熔断中：显式标"没查"，不是"查了没有"
+        else:
+            prov = _provider()
+            try:
+                w = prov.search(query, k=budget - len(hits))
+                if w:
+                    tiers.append("web")
+                    hits.extend(w)
+                else:
+                    tiers.append("web:" + prov.name)
+            except Exception as e:                  # 网络不可达：记下来，不编答案
+                web_error = f"{type(e).__name__}: {str(e)[:80]}"
+                tiers.append("web:error")
+                _web_mark_down()                    # 熔断：接下来 5 分钟不再白等这 6 s
 
     # 查得即落库（带签名与来源）：下一次同类问题就不必再查——这就是"学会了"
     # key 用「提问原句」而不是标题：同一句话再问，dice=1.0，必然命中。
