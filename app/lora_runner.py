@@ -276,6 +276,12 @@ def _finish(name: str, target: int) -> None:
             conn.commit()
         _upsert(name, cur.get("base_model", DEFAULT_BASE), target, status="done")
         _append_log(name, f"完成：{target} 步，适配器 lora:{name}")
+        # 训完就撤掉每分钟触发的计划任务：不要留一个永远每分钟醒一次的僵尸调度
+        try:
+            if task_installed() and remove_task():
+                _append_log(name, "已自动撤销计划任务 AIWorkbenchLoraRunner")
+        except Exception:
+            pass
     except Exception as e:
         _append_log(name, f"登记适配器失败：{e}")
 

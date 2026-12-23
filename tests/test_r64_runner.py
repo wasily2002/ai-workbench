@@ -107,6 +107,24 @@ def test_lock_excludes_second_runner_then_releases():
     assert not lora_runner.LOCK.exists()
 
 
+def test_finish_registers_adapter_and_marks_done():
+    """训满后必须落到 lora_adapters（页面/推理靠 name 选它），并标 done。"""
+    from app import lora_train
+    name = "wb-test-finish"
+    _wipe(name)
+    try:
+        lora_runner._upsert(name, lora_runner.DEFAULT_BASE, 2, status="running",
+                            done_steps=2, seg=2, last_loss=0.42,
+                            adapter_dir=str(lora_runner.RUN_DIR / "fake-seg02"))
+        lora_runner._finish(name, 2)
+        row = lora_runner.get_run(name)
+        assert row["status"] == "done"
+        ad = lora_train.get_adapter(name)
+        assert ad is not None and ad["steps"] == 2
+    finally:
+        _wipe(name)
+
+
 def test_once_endpoint_rejects_unknown_when_locked(client):
     """锁被占时 /once 不能去抢训练，只能老实回 skipped。"""
     import json
