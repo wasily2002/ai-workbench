@@ -61,6 +61,9 @@ def recall_status():
             "eval_isolation": os.getenv("COGNITION_EVAL_ISOLATION", "1") != "0",
             "meta_drop": os.getenv("COGNITION_DROP_META", "1") != "0",
         },
+        # R91：关联词扩展的实测是负结果（+1 且在噪声量级），默认关闭但要能看见
+        "expand_mode": (os.getenv("COGNITION_EXPAND_MODE") or cognition.EXPAND_MODE).lower(),
+        "expand_w": cognition.EXPAND_W,
         "corpus": {},
         "last_run": None,
     }

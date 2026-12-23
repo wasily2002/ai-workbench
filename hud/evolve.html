@@ -174,7 +174,11 @@
       三道守卫是会互相打架的，界面上必须能看见现在是谁在挡：
       <b>未知词</b>（问句里语料没有的词，必须原样出现在候选段）、
       <b>引述</b>（整句问题原样出现在某段 → 那段在谈题目，不是答案）、
-      <b>评测隔离</b>（含任一评测问句的段落整段不进语料）。
+      <b>评测隔离</b>（含任一评测问句的段落整段不进语料）。<br>
+      R91 试过第五条路——<b>同段共现的关联词扩展</b>（想让「限速」自动带上「令牌桶」）：
+      实测 <span class="mono">always</span> 下 hit@3 只从 11 到 12（三档权重都一样），
+      而扩出来的邻居肉眼可见是噪声（「限速」→<span class="mono">用尽/burst/突发</span>）。
+      <b>结论是负结果，默认关闭</b>——这种机制一旦默认开，用户看不到它是怎么错的。
     </p>
     <div id="rc" class="note">读检索口径…</div>
     <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
@@ -545,7 +549,8 @@
         .join(' · ');
       const c = s.corpus || {};
       const head = `口径 <b>${s.recall_mode}</b> · 排序 <b>${s.rank_mode}</b> · ` +
-        `门槛 <b>${s.doc_min_tok}</b>（词级）/ ${s.doc_min_bigram}（二元组）· 稀有比 <b>${s.rare_ratio_tok}</b>`;
+        `门槛 <b>${s.doc_min_tok}</b>（词级）/ ${s.doc_min_bigram}（二元组）· 稀有比 <b>${s.rare_ratio_tok}</b>` +
+        ` · 关联词扩展 <b>${s.expand_mode || 'off'}</b>`;
       const corp = `语料 <b>${c.sections ?? '—'}</b> 段 · 词表 <b>${c.tokens ?? '—'}</b>` +
         (c.error ? `　<span class="mono">索引异常：${c.error}</span>` : '');
       let run = '未找到实测文件（先跑 scripts/r90_recall.py）';

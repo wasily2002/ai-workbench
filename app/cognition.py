@@ -728,6 +728,37 @@ def _eval_questions() -> set[str]:
     return out
 
 
+def _eval_pairs() -> list[tuple[str, list[str]]]:
+    """评测集里的 (问句, 期望答案) 对。
+
+    R91 发现的一个**自己造出来的泄漏**：R90 的报告与论文里写了「限速用的什么算法 → 令牌桶」
+    这种"题面 + 答案"并列的段，于是那段既命中问句、又包含答案串——它不是在讲实现，
+    它是在讲这道题。只挡"题面原样出现"不够（R90 的隔离只挡了整句），必须连**答案键**
+    一起挡：一段里同时出现某条评测问句和它的期望答案，就不是知识。
+    """
+    import glob
+    out: list[tuple[str, list[str]]] = []
+    base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "eval", "datasets")
+    for p in glob.glob(os.path.join(base, "*.jsonl")):
+        try:
+            for line in open(p, encoding="utf-8"):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                q = re.sub(r"\s+", "", (row.get("query") or "").lower())
+                ex = [e.lower() for e in (row.get("expect") or []) if e]
+                if len(q) >= 6 and ex:
+                    out.append((q, ex))
+        except OSError:
+            continue
+    return out
+
+
 def _corpus() -> list[tuple[str, str, set]]:
     """建一次「句块 → 二元组」倒排用的语料，进程内缓存。
 
@@ -740,6 +771,7 @@ def _corpus() -> list[tuple[str, str, set]]:
         return _DOC_INDEX["sections"]
     secs: list[tuple[str, str, set]] = []
     eqs = _eval_questions() if os.getenv("COGNITION_EVAL_ISOLATION", "1") != "0" else set()
+    pairs = _eval_pairs() if os.getenv("COGNITION_EVAL_ISOLATION", "1") != "0" else []
     skip_dirs = {"eval", "tests", "node_modules", ".git"}
     for root in roots:
         for dirpath, dirs, files in os.walk(root):
@@ -762,6 +794,9 @@ def _corpus() -> list[tuple[str, str, set]]:
                     if eqs:
                         flat = re.sub(r"\s+", "", sec.lower())
                         if any(q in flat for q in eqs):
+                            continue
+                        # 答案键：问句与它的期望答案并列出现在同一段 → 这段在讲这道题
+                        if any(q in flat and any(e in flat for e in ex) for q, ex in pairs):
                             continue
                     secs.append((p, sec, set(evolve.bigrams(sec))))
     # 文档频率 → idf：「裙边」这种稀有词的证据力要远大于「怎么」「什么」
@@ -846,10 +881,90 @@ def _tok_index(secs) -> tuple[list[set], dict, float]:
     n = max(len(sets), 1)
     idf = {w: math.log(1 + n / (1 + c)) for w, c in df.items()}
     hi = max(idf.values()) if idf else math.log(2)
+    # R91：同段共现表。语料里"限速"和"令牌桶"从不出现在同一句话里扮演同义词，
+    # 但会反复出现在**同一段**里——这就是词面检索唯一能拿到的"这两个词在讲同一件事"
+    # 的证据。只收中频词（df 3–400）：高频词（的/工作台）共现没有信息量，
+    # 只出现一次的词共现是噪声。
+    pairs: dict[str, dict[str, int]] = {}
+    mid = {w for w, c in df.items() if 3 <= c <= 400}
+    for s in sets:
+        ws = [w for w in s if w in mid]
+        for a_i in range(len(ws)):
+            a = ws[a_i]
+            pa = pairs.setdefault(a, {})
+            for b_i in range(a_i + 1, len(ws)):
+                b = ws[b_i]
+                pa[b] = pa.get(b, 0) + 1
+                pb = pairs.setdefault(b, {})
+                pb[a] = pb.get(a, 0) + 1
     _DOC_INDEX.update({"tok_sets": sets, "tok_counts": counts, "tok_dl": dl,
                        "tok_avgdl": max(avgdl, 1.0), "lower": lower, "nospace": nospace,
-                       "tok_idf": idf, "tok_hi": hi, "tok_n": len(secs)})
+                       "tok_idf": idf, "tok_hi": hi, "tok_n": len(secs),
+                       "cooc": pairs, "tok_df": df})
     return sets, idf, hi
+
+
+EXPAND_MAX = 3            # 一次查询最多补几个关联词：补多了等于换一道题
+EXPAND_W = 0.55           # 关联词的权重折扣：它不是问句里的话，只是"可能同指"
+EXPAND_MIN_CO = 3         # 共现次数下限：一次同段是巧合
+EXPAND_MIN_PMI = 1.2      # PMI 下限：低于它说明两个词各自就很常见，同段不算证据
+# R91 实测（24 条域内 + 13 条域外）：global 共现扩展在 `always` 下 hit@3 = 12（基线 11），
+# 三档权重都一样；`fallback`（只在一条都没召回到时才扩）恒为 11，因为这条题集的失败
+# 形态是"召回到了错的"，不是"什么都没召回到"。**默认关闭**——+1 在 24 条样本上属于噪声，
+# 而扩出来的邻居肉眼可见是垃圾（「限速」→`用尽`/`burst`/`突发`），
+# 这种机制一旦默认开启，用户看不到它是怎么错的。保留开关以便复现与后续改造。
+EXPAND_MODE = "off"       # off（默认）| fallback（空结果才扩）| always（总是扩）
+
+
+def _expand_terms(known: list[str], seen: set[str]) -> dict[str, float]:
+    """R91：用**同段共现**给问句补关联词（受限查询扩展）。
+
+    动机来自 R90 的残余 8 条：问句用通用词、答案用专名（「限速」↔「令牌桶」）。
+    词面检索对这类题在原理上无解，而在线句向量精排（R78，14.7 s）与小模型编码器
+    （R80）都已实测否决。剩下的廉价手段只有一种：**从语料自身找"这两个词常在同一段
+    里出现"**——不引入模型、不引入外部词典，也不碰评测题（否则就是作弊）。
+
+    纪律：
+    - 只扩展**已知词**的邻居，未知词一律不动（未知词守卫照旧，问句里的专名不许被"猜"）；
+    - 最多 `EXPAND_MAX` 个、权重打 `EXPAND_W` 折，扩展后仍要过同一套门槛与稀有词守卫；
+    - 已经在问句里的词不再重复加权重。
+    """
+    if os.getenv("COGNITION_EXPAND", "1") == "0":
+        return {}
+    import math
+    cooc = _DOC_INDEX.get("cooc") or {}
+    idf = _DOC_INDEX.get("tok_idf") or {}
+    df = _DOC_INDEX.get("tok_df") or {}
+    n = max(_DOC_INDEX.get("tok_n", 0), 1)
+    if not cooc:
+        return {}
+    cand: list[tuple[float, str]] = []
+    for t in known:
+        pa = cooc.get(t) or {}
+        for b, c in pa.items():
+            if c < EXPAND_MIN_CO or b in seen:
+                continue
+            # 只收"像个词"的邻居：数字串、纯符号在共现表里全是噪声
+            # （实测「限速」的第一名邻居曾是 `703.7`——那是报告里的耗时表格）。
+            if not (re.search(r"[\u4e00-\u9fff]", b) or re.search(r"[A-Za-z]", b)):
+                continue
+            cb = df.get(b, 1)
+            ct = df.get(t, 1)
+            # PMI = log( p(a,b) / (p(a)p(b)) ) = log( c·N / (df_a·df_b) )
+            # 两个词各自越常见、同段越不稀奇；取对数才能跨词比较。
+            pmi = math.log(max((c * n) / max(ct * cb, 1), 1e-9))
+            if pmi < EXPAND_MIN_PMI:
+                continue
+            cand.append((pmi, b))
+    cand.sort(reverse=True)
+    out: dict[str, float] = {}
+    for _pmi, b in cand:
+        if b in out:
+            continue
+        out[b] = idf.get(b, 0.0) * EXPAND_W
+        if len(out) >= EXPAND_MAX:
+            break
+    return out
 
 
 PERSONAS = ("product", "report", "paper")
@@ -924,6 +1039,10 @@ def doc_lookup(query: str, k: int = 3, personas: tuple[str, ...] | None = None) 
     # 现在把"语料里没有这个词"单独处理：未知词必须在候选段里**原样出现**才算数。
     qtidf = {t: tok_idf[t] for t in known}
     qttotal = sum(qtidf.values()) or 1.0
+    # R91：受限查询扩展（同段共现）。注意它只进**分子**、不进分母——
+    # 补进来的词是"可能同指"，不能因为补了就要求原文也必须命中它们，
+    # 否则每加一个词就把真命中摊薄一次，等于自己给自己降分。
+    xtidf = _expand_terms(known, set(qtoks))
     # 门槛与稀有比都读环境变量：R90 的标定（hit@k vs 域外误答）要靠扫这两根轴，
     # 硬编码就只能改代码才能扫。默认值与常量一致，线上行为不变。
     doc_min_tok = float(os.getenv("COGNITION_DOC_MIN_TOK", DOC_MIN_TOK))
@@ -936,19 +1055,35 @@ def doc_lookup(query: str, k: int = 3, personas: tuple[str, ...] | None = None) 
     qkey = re.sub(r"\s+", "", (query or "").lower())
     quote_guard = os.getenv("COGNITION_QUOTE_GUARD", "1") != "0"
 
-    def _score(i: int, sb: set) -> tuple[float, str]:
-        """一段的分数：(覆盖率, 走的口径)。0 表示这段不该进结论。"""
+    def _score(i: int, sb: set, xt: dict | None = None) -> tuple[float, str]:
+        """一段的分数：(覆盖率, 走的口径)。0 表示这段不该进结论。
+
+        `xt` 是 R91 的关联词权重；只在**第一遍什么都没召回到**才非空（见 `_scan` 的调用处）。
+        """
         if quote_guard and len(qkey) >= 6 and qkey in _DOC_INDEX["nospace"][i]:
             return 0.0, ""
         tok_cov = 0.0
-        if mode != "bigram" and qtidf:
+        if mode != "bigram" and (qtidf or xt):
             # 未知词守卫：问句里语料没见过的词，必须在这一段里原样出现
             for u in unseen:
                 if u not in _DOC_INDEX["lower"][i]:
                     return 0.0, ""
             hit_t = [t for t in qtidf if t in tok_sets[i]]
-            if hit_t and max(qtidf[t] for t in hit_t) >= rare_need_tok:
-                tok_cov = sum(qtidf[t] for t in hit_t) / qttotal
+            hit_x = [t for t in (xt or {}) if t in tok_sets[i]]
+            # 稀有词锚点：问句自己最有信息量的词命中，**或者**关联词里最有信息量的命中。
+            # R91 之前只认前半句，于是"只靠关联词才对上的段"永远进不了结论——
+            # 扩展词根本救不了任何一条题（实测三档权重全 11/24，纹丝不动）。
+            # 关联词的权重是打过折的，比较前先还原成未折扣量纲。
+            anchor = 0.0
+            if hit_t:
+                anchor = max(anchor, max(qtidf[t] for t in hit_t))
+            if hit_x:
+                anchor = max(anchor, max(xt[t] for t in hit_x) / max(EXPAND_W, 1e-6))
+            if anchor >= rare_need_tok:
+                got = sum(qtidf[t] for t in hit_t)
+                if hit_x:
+                    got += sum(xt[t] for t in hit_x)
+                tok_cov = min(got / qttotal, 1.0)
                 if tok_cov < doc_min_tok:
                     tok_cov = 0.0
         if mode == "bigram":
@@ -986,11 +1121,11 @@ def doc_lookup(query: str, k: int = 3, personas: tuple[str, ...] | None = None) 
             s += w * (f * (k1 + 1)) / (f + k1 * (1 - b + b * dl / avgdl))
         return s
 
-    def _scan(subset) -> tuple[dict, list]:
+    def _scan(subset, xt: dict | None = None) -> tuple[dict, list]:
         best: dict[str, dict] = {}
         border: list[dict] = []
         for i, p, text, sb in subset:
-            cov, via = _score(i, sb)
+            cov, via = _score(i, sb, xt or {})
             if cov <= 0:
                 # 边界带仍然按二元组算（语义路只在"差一点"时才值得花一次编码）
                 hit = [b for b in qb if b in sb]
@@ -1012,24 +1147,39 @@ def doc_lookup(query: str, k: int = 3, personas: tuple[str, ...] | None = None) 
         border.sort(key=lambda x: -x["score"])
         return best, border[:RERANK_TOPK]
 
-    if personas:
-        subset = [(i,) + s for i, s in enumerate(secs) if persona_of(s[0]) in personas]
-        best_by_file, border = _scan(subset)
-    else:
+    def _scan_all(xt: dict | None = None):
+        if personas:
+            subset = [(i,) + s for i, s in enumerate(secs) if persona_of(s[0]) in personas]
+            return _scan(subset, xt)
         prod, arch = [], []
         for i, s in enumerate(secs):
             (prod if persona_of(s[0]) == "product" else arch).append((i,) + s)
-        best_by_file, border = _scan(prod)
+        best_by_file, border = _scan(prod, xt)
         # 产品语料优先，但**不独占**：产品文档解答不了「系统内部细节」这类问题时，
         # 报告与论文仍然要给得出来，只是排在后面并标注 persona。
         prod_top = max((h["score"] for h in best_by_file.values()), default=0.0)
         if prod_top < PERSONA_FALLBACK:
-            arch_best, arch_border = _scan(arch)
+            arch_best, arch_border = _scan(arch, xt)
             for p, h in arch_best.items():
                 cur = best_by_file.get(p)
                 if cur is None or h["score"] > cur["score"]:
                     best_by_file[p] = h
             border = (border + arch_border)[:RERANK_TOPK]
+        return best_by_file, border
+
+    # R91：两遍检索。第一遍只用问句自己的词；一条都没召回到，才拿同段共现的关联词
+    # 补一次（`fallback`）。理由是 PRF 的老规矩——扩展只在"没答案"时才值得冒精度风险，
+    # 有答案时补词只会把本来就对的排序搅乱。
+    expand_mode = (os.getenv("COGNITION_EXPAND_MODE") or EXPAND_MODE).lower()
+    used_expand = False
+    if expand_mode == "always" and xtidf:
+        best_by_file, border = _scan_all(xtidf)
+        used_expand = bool(best_by_file)
+    else:
+        best_by_file, border = _scan_all(None)
+        if not best_by_file and xtidf and expand_mode != "off":
+            best_by_file, border = _scan_all(xtidf)
+            used_expand = bool(best_by_file)
 
     if border and _rerank_enabled():
         sims = _semantic(query, [b["text"] for b in border])

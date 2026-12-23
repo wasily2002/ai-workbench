@@ -1,0 +1,95 @@
+{
+  "corpus": {
+    "sections": 5459,
+    "cooc_terms": 7157
+  },
+  "samples": {
+    "pos": 24,
+    "neg": 13
+  },
+  "grid": [
+    {
+      "mode": "off",
+      "expand_w": 0.35,
+      "hit@3": 11,
+      "neg_hit": 0
+    },
+    {
+      "mode": "off",
+      "expand_w": 0.55,
+      "hit@3": 11,
+      "neg_hit": 0
+    },
+    {
+      "mode": "off",
+      "expand_w": 0.8,
+      "hit@3": 11,
+      "neg_hit": 0
+    },
+    {
+      "mode": "fallback",
+      "expand_w": 0.35,
+      "hit@3": 11,
+      "neg_hit": 0
+    },
+    {
+      "mode": "fallback",
+      "expand_w": 0.55,
+      "hit@3": 11,
+      "neg_hit": 0
+    },
+    {
+      "mode": "fallback",
+      "expand_w": 0.8,
+      "hit@3": 11,
+      "neg_hit": 0
+    },
+    {
+      "mode": "always",
+      "expand_w": 0.35,
+      "hit@3": 13,
+      "neg_hit": 0
+    },
+    {
+      "mode": "always",
+      "expand_w": 0.55,
+      "hit@3": 13,
+      "neg_hit": 0
+    },
+    {
+      "mode": "always",
+      "expand_w": 0.8,
+      "hit@3": 13,
+      "neg_hit": 0
+    }
+  ],
+  "neighbours": {
+    "限速用的什么算法": [
+      "burst",
+      "用尽",
+      "突发"
+    ],
+    "数据库写入被锁是什么原因": [
+      "各有",
+      "接入",
+      "落盘"
+    ],
+    "真机调试怎么连设备": [
+      "wbworld",
+      "代表",
+      "句柄"
+    ],
+    "工作台主色是什么蓝色": [
+      "060b14",
+      "几块",
+      "补丁"
+    ]
+  },
+  "default": {
+    "mode": "off",
+    "expand_w": 0.55,
+    "max": 3,
+    "min_co": 3,
+    "min_pmi": 1.2
+  }
+}
