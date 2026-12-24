@@ -1775,6 +1775,10 @@
       if (air.on && surface.camMode === 1) drawSixPack();
       // R96：草簇风摆。着色器里只做一次 sin，成本可忽略；没有这一步草是"贴纸"。
       if (surface.grassShader) surface.grassShader.uniforms.uTime.value = t * 0.001;
+      if (surface.sky && surface.sky.material && surface.sky.material.uniforms
+          && surface.sky.material.uniforms.uTime) {
+        surface.sky.material.uniforms.uTime.value = t * 0.001;
+      }
       saveTimer += dt;
       if (saveTimer > 6 && dirty) { saveTimer = 0; saveState(); }
       requestAnimationFrame(frame);
@@ -3167,11 +3171,12 @@
         uCov: { value: 0.44 },
         uAmt: { value: 0.9 },
         uCloudOn: { value: cloudOn },
+        uTime: { value: 0 },
       },
       vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: [
         'uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunCol;',
-        'uniform float uCov; uniform float uAmt; uniform float uCloudOn;',
+        'uniform float uCov; uniform float uAmt; uniform float uCloudOn; uniform float uTime;',
         'varying vec3 vDir;',
         'float hash21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }',
         'float vnoise(vec2 p){',
@@ -3196,6 +3201,9 @@
         '  col += sunCol * pow(d, 24.0) * 0.10;',
         '  if (uCloudOn > 0.001 && h > 0.004) {',
         '    vec2 cp = dir.xz / max(h, 0.004);',
+        // R110：云层随风平移。系数是按「云高约 2 km、风速 12 m/s」折算到方向空间的：
+        // 每秒钟约 0.006 个单位，人眼在 10 秒内能看出移动，一分钟内不会跑出画面。
+        '    cp += vec2(uTime * 0.0060, uTime * 0.0024);',
         '    float c1 = fbm(cp * 0.85);',
         '    float c2 = fbm(cp * 2.55 + 31.7);',
         '    float dens = c1 * 0.68 + c2 * 0.32;',
@@ -3972,11 +3980,11 @@
   // 最低 mip 就是全图平均色（实测渲染出来是一整片橄榄绿，看不出任何街区）。
   // 按类型拆成 4 个 InstancedMesh 后，远处每个街区平均成「自己的类型色」，
   // 于是航拍看到的是灰块 + 绿块相间的城市肌理，而不是一张糊掉的图。
-  function cityBlockTexture(kind, size = 512) {
+  function cityBlockTexture(kind, size = 512, variant = 0) {
     const c = document.createElement('canvas');
     c.width = c.height = size;
     const g = c.getContext('2d');
-    let s = (7919 + kind * 104729) >>> 0;
+    let s = (7919 + kind * 104729 + variant * 2654435761) >>> 0;
     const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
     const M = (m) => m / CITY_ROAD_STEP * size;
     // 外圈沿街人行道（13 m 以内由道路 mesh 盖住）
@@ -3998,12 +4006,18 @@
           g.fillStyle = rnd() < 0.5 ? 'rgba(96,98,102,0.45)' : 'rgba(126,128,130,0.35)';
           g.beginPath(); g.arc(px, pz, rr, 0, Math.PI * 2); g.fill();
         }
-        // 中央树池 / 小绿地：边长占街区内部 34%
-        const gw = w * 0.34, gx0 = o + (w - gw) / 2, gz0 = o + (w - gw) / 2;
+        // R110：树池位置/形状按 variant 变化（3 种），避免整城等距方格棋盘
+        const PIT = [
+          { fx: 0.33, fy: 0.33, fw: 0.34, fh: 0.34 },   // 中央方池
+          { fx: 0.05, fy: 0.09, fw: 0.47, fh: 0.26 },   // 偏左上的横带
+          { fx: 0.50, fy: 0.42, fw: 0.42, fh: 0.44 },   // 偏右下的大池
+        ][variant % 3];
+        const gw = w * PIT.fw, gh2 = w * PIT.fh;
+        const gx0 = o + w * PIT.fx, gz0 = o + w * PIT.fy;
         g.fillStyle = '#4d5839';
-        g.fillRect(gx0, gz0, gw, gw);
+        g.fillRect(gx0, gz0, gw, gh2);
         for (let i2 = 0; i2 < 60; i2++) {
-          const px = gx0 + rnd() * gw, pz = gz0 + rnd() * gw, rr = M(0.6 + rnd() * 2.4);
+          const px = gx0 + rnd() * gw, pz = gz0 + rnd() * gh2, rr = M(0.6 + rnd() * 2.4);
           g.fillStyle = rnd() < 0.5 ? 'rgba(52,78,32,0.55)' : 'rgba(104,132,60,0.40)';
           g.beginPath(); g.arc(px, pz, rr, 0, Math.PI * 2); g.fill();
         }
@@ -4441,8 +4455,18 @@
           else col.setRGB(0.78, 0.86, 0.95);
           col.multiplyScalar(0.93 + t1 * 0.14);
         } else {
-          const g = 0.98 + t1 * 0.14;
-          col.setRGB(g * (0.960 + t2 * 0.060), g * (0.975 + t2 * 0.040), g * (0.995 + t2 * 0.030));
+          // R110：原来全部楼的色相差异只有 ±3%（0.96/0.975/0.995），航拍就是一片灰。
+          // 真实城市的一个街块里就有混凝土灰、米色石材、红砖、冷灰蓝玻璃、深色涂料，
+          // 明度差 ±7%、色相差到 ±20% —— 这是「城市」与「水泥模型」的分界。
+          const g = 0.94 + t1 * 0.16;
+          const TONE = [
+            [0.97, 1.00, 1.03],   // 混凝土灰
+            [1.14, 1.08, 0.94],   // 米色石材
+            [1.16, 0.94, 0.86],   // 红砖
+            [0.90, 0.96, 1.06],   // 冷灰蓝
+            [0.80, 0.82, 0.85],   // 深色涂料
+          ][Math.floor(t2 * 5) % 5];
+          col.setRGB(g * TONE[0], g * TONE[1], g * TONE[2]);
         }
         inst.setColorAt(i, col);
       }
@@ -4837,8 +4861,10 @@
       const byKind = [[], [], [], []];
       for (let bx = -nb; bx < nb; bx++) {
         for (let bz = -nb; bz < nb; bz++) {
+          const hsh = Math.imul(bx * 73856093 ^ bz * 19349663, 1) >>> 0;
           byKind[cityBlockType(bx, bz)].push([bx * CITY_ROAD_STEP + CITY_ROAD_STEP / 2,
-                                               bz * CITY_ROAD_STEP + CITY_ROAD_STEP / 2]);
+                                               bz * CITY_ROAD_STEP + CITY_ROAD_STEP / 2,
+                                               hsh % 3]);
         }
       }
       const bGeo = new THREE.PlaneGeometry(CITY_ROAD_STEP, CITY_ROAD_STEP);
@@ -4847,21 +4873,27 @@
       surface.cityBlocks = [];
       byKind.forEach((cells, bk) => {
         if (!cells.length) return;
-        const mat = new THREE.MeshStandardMaterial({
-          map: cityBlockTexture(bk, 1024), roughness: 0.94, metalness: 0.02,
-          polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -8,
+        // R110：按 variant 分组，每类拆成最多 3 个 InstancedMesh（drawcall 4 → ≤12）
+        const byVar = [[], [], []];
+        cells.forEach((c) => byVar[c[2] % 3].push(c));
+        byVar.forEach((vc, vv) => {
+          if (!vc.length) return;
+          const mat = new THREE.MeshStandardMaterial({
+            map: cityBlockTexture(bk, 1024, vv), roughness: 0.94, metalness: 0.02,
+            polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -8,
+          });
+          mat.envMapIntensity = 0.35;
+          const inst = new THREE.InstancedMesh(bGeo, mat, vc.length);
+          inst.frustumCulled = false;
+          inst.receiveShadow = true;    // R108：与 R107 路面同一个病 —— 不接阴影的平面永远读作贴纸
+          vc.forEach((pos, ii) => {
+            bm.makeTranslation(pos[0], surface.cityY + 0.14, pos[1]);
+            inst.setMatrixAt(ii, bm);
+          });
+          inst.instanceMatrix.needsUpdate = true;
+          group.add(inst);
+          surface.cityBlocks.push(inst);
         });
-        mat.envMapIntensity = 0.35;
-        const inst = new THREE.InstancedMesh(bGeo, mat, cells.length);
-        inst.frustumCulled = false;
-        inst.receiveShadow = true;    // R108：与 R107 路面同一个病 —— 不接阴影的平面永远读作贴纸
-        cells.forEach((pos, ii) => {
-          bm.makeTranslation(pos[0], surface.cityY + 0.14, pos[1]);
-          inst.setMatrixAt(ii, bm);
-        });
-        inst.instanceMatrix.needsUpdate = true;
-        group.add(inst);
-        surface.cityBlocks.push(inst);
       });
     }
     // 草簇：现代游戏近景地面靠"玩家周围一圈带 alpha 的草簇 + 风摆"，

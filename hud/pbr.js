@@ -277,6 +277,46 @@
         g.strokeRect(gx - 1, gy - 1, gw + 2, gh + 2);
         g.fillStyle = 'rgba(0,0,0,0.16)';
         g.fillRect(x + 4, y, cw - 8, 3);
+
+        // R110：时间痕迹。这是「照片感」与「CG 感」的分界：干净均匀的墙只可能
+        // 存在于渲染图里，真实楼体每一跨都挂着外机、每一个窗台口都往下淌水。
+        // 三样东西按窗格给概率，全部画进贴图（不增加任何面数）。
+        if (rnd() < 0.13) {
+          // 空调外机：窗下墙面挂一个外凸盒子。底边一条暗、内部几条横栅，
+          // 平面贴图里这样读起来才有厚度。
+          const aw = gw * 0.70, ah = Math.min(gh * 0.34, 46);
+          const ax0 = gx + gw * 0.15, ay0 = gy + gh + 3;
+          if (ay0 + ah < y + ch - 2) {
+            g.fillStyle = 'rgba(188,190,188,0.88)';
+            g.fillRect(ax0, ay0, aw, ah);
+            g.fillStyle = 'rgba(255,255,255,0.30)';
+            g.fillRect(ax0, ay0, aw, 2);
+            g.fillStyle = 'rgba(0,0,0,0.26)';
+            g.fillRect(ax0, ay0 + ah - 3, aw, 3);
+            g.fillStyle = 'rgba(0,0,0,0.13)';
+            for (let sy = 4; sy < ah - 4; sy += 5) g.fillRect(ax0 + 3, ay0 + sy, aw - 6, 1);
+            // 支架：两根细竖线拖到窗台下沿，否则外机像贴在墙上的白纸
+            g.fillStyle = 'rgba(0,0,0,0.20)';
+            g.fillRect(ax0 + 4, ay0 + ah, 2, 8);
+            g.fillRect(ax0 + aw - 6, ay0 + ah, 2, 8);
+          }
+        }
+        if (rnd() < 0.38) {
+          // 窗台口往下的雨渍：水从窗台冒出来，越往下越淡、越窄
+          const sx = gx + 4 + rnd() * (gw - 8);
+          const sh = gh * (0.45 + rnd() * 1.7);
+          const sg = g.createLinearGradient(0, gy + gh, 0, gy + gh + sh);
+          sg.addColorStop(0, `rgba(58,54,46,${(0.09 + rnd() * 0.09).toFixed(3)})`);
+          sg.addColorStop(0.55, `rgba(58,54,46,${(0.03 + rnd() * 0.04).toFixed(3)})`);
+          sg.addColorStop(1, 'rgba(58,54,46,0)');
+          g.fillStyle = sg;
+          g.fillRect(sx, gy + gh, 1 + rnd() * 2.5, sh);
+        }
+        if (rnd() < 0.22) {
+          // 窗框积灰：玻璃贴着窗框的一圈比中间脏，下沿尤其明显
+          g.fillStyle = 'rgba(70,64,54,0.10)';
+          g.fillRect(gx, gy + gh - Math.max(3, gh * 0.10), gw, Math.max(3, gh * 0.10));
+        }
       }
     }
     // R106：低频带。这是 R97/R105 一直没解决的那件事的正面解法。
