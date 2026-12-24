@@ -263,6 +263,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
 .plan td:first-child{min-width:0}
 .plan th:nth-child(2),.plan td:nth-child(2){white-space:nowrap;width:62px}
 .plan th:nth-child(3),.plan td:nth-child(3){white-space:nowrap}
+/* R123：来路是一列固定短词（自己做/系统默认/别人送/买来的），必须一行放下。
+   上一版没有约束，表格四列挤在一行里 "自己做" 被折成两行，行高翻倍把
+   「就这么做」按钮顶出了折叠面板的可视区。 */
+.plan th:nth-child(4),.plan td:nth-child(4){white-space:nowrap;width:64px;color:#8fa6c4}
 .plan td b{color:#9ad8ff;font-weight:500}
 .plan .shot{padding:8px 10px}
 .plan .shot img{width:100%;max-width:100%;margin:0 auto;border-radius:5px;border:1px solid rgba(96,165,250,.22);display:block}
@@ -10646,7 +10650,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     spAttach(m);
     SP.cars.push({ mesh: m, spec: spec });
     SP.delta.cars = SP.cars.map(c => c.spec);
-    SP.log.push({ t: Date.now(), kind: 'car', value: spec.color, label: '新增载具', by: by || '面板' });
+    SP.log.push({ t: Date.now(), kind: 'car', value: spec.color, label: '新增载具·' + (SRC_CN[spec.from] || '自己做'), by: by || '面板' });
     spSave(); spRenderCars(); spRenderLog();
     return { x: x, z: z };
   }
@@ -10676,7 +10680,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     SP.items.push({ mesh: m, spec: spec });
     SP.delta.items = SP.items.map(o => o.spec);
     SP.log.push({ t: Date.now(), kind: 'item', value: spec.size, label: '新增物品·' +
-      ({ box: '箱体', cyl: '柱体', sphere: '球体' }[spec.shape] || '箱体') + ' ' + spec.size + ' m', by: by || '面板' });
+      ({ box: '箱体', cyl: '柱体', sphere: '球体' }[spec.shape] || '箱体') + ' ' + spec.size + ' m·' + (SRC_CN[spec.from] || '自己做'), by: by || '面板' });
     spSave(); spRenderItems(); spRenderLog();
     return { x: x, z: z, y: m.position.y };
   }
@@ -10784,7 +10788,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     SP.blds.push({ mesh: m, cap: cap, grp: grp, bEntry: bEntry, x: pos.x, z: pos.z, w: w, h: h, spec: spec });
     SP.delta.blds = SP.blds.map(o => o.spec);
     if (!SP.silent) SP.log.push({ t: Date.now(), kind: 'bld', value: h,
-      label: '新建建筑 ' + h + ' m / 占地 ' + w + ' m', by: by || '面板' });
+      label: '新建建筑 ' + h + ' m / 占地 ' + w + ' m·' + (SRC_CN[spec.from] || '自己做'), by: by || '面板' });
     spSave(); spRenderLog(); spRenderBlds();
     return { x: pos.x, z: pos.z, y: gy + h };
   }
@@ -10973,7 +10977,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       if (!document.getElementById('spiritFeed').dataset.hello) {
         document.getElementById('spiritFeed').dataset.hello = '1';
         spSay('我是这个世界里的精灵。你可以直接说想改什么，我先告诉你打算怎么做，等你点头我再动手。', 'sp');
-        spSay('能改的：太阳高度与方位、能见度、云量、行道树与行人的密度；也能往世界里放一辆车、一件物品（箱体/柱体/球体，按米给尺寸），或者盖一栋楼（按米给高度和占地）。每样都能选来源：自己做 / 系统默认 / 别人送，来源会记进世界数据集。', 'sp');
+        spSay('能改的：太阳高度与方位、能见度、云量、行道树与行人的密度；也能往世界里放一辆车、一件物品（箱体/柱体/球体，按米给尺寸），或者盖一栋楼（按米给高度和占地）。每样都能选来路：自己做 / 系统默认 / 别人送 / 买来的，来路会跟着记录一起写进世界数据集。', 'sp');
       }
       const i = document.getElementById('spiritIn'); if (i) setTimeout(() => i.focus(), 50);
     }
@@ -10992,6 +10996,12 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
 
   // 意图解析：只认能真落地的动作；认不出就说认不出，不假装理解
   const CM2_DEF = '#c8ccd2';
+  // R123：来源统一四档（用户原话：「车可以自己做，也可以是系统默认，也可以是别人送」）。
+  // 原来只认 gift/default，且三个分支各抄一遍同一条正则 —— 加一档要改三处，必然漏。
+  const SRC_CN = { self: '自己做', default: '系统默认', gift: '别人送', buy: '买来的' };
+  const srcOf = (s) => (/别人送|别人给|送的|赠|礼物/.test(s) ? 'gift'
+                      : (/买|购买|花钱|淘|下单/.test(s) ? 'buy'
+                      : (/默认|系统自带|现成/.test(s) ? 'default' : 'self')));
   function spParse(text) {
     const t = (text || '').trim();
     if (!t) return [];
@@ -11085,6 +11095,17 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     // 逗号不切：属性（高 60 米 / 蓝色 / 自己做）就挂在同一个逗号串后面。
     const SEG = t.split(/[。；;]|然后|并且|同时|另外|再给我|再送我|再帮我|再要|还有/).filter(s => s.trim());
     const segOf = (re) => (SEG.find(s => re.test(s)) || t);
+    // R123：来路按「逗号分句」定位，不能按整句判。实测「别人送我一辆蓝色的车，自己做一栋 40 米高的楼」
+    // 用整句判会把楼也标成别人送 —— 两件事各自的来路必须各看自己那一段。
+    // 注意只有来路按逗号切；颜色/尺寸仍按整句找（属性常挂在后一个逗号后面）。
+    const srcFor = (re) => {
+      const parts = String(t).split(/[，,]/);
+      const hit = parts.find(s => re.test(s));
+      const s0 = srcOf(hit || '');
+      if (s0 !== 'self') return s0;
+      const kinds = [/箱|柜|柱|球|物品/, /楼|塔|建筑/, /车|载具/].filter(r => r.test(t)).length;
+      return kinds <= 1 ? srcOf(t) : 'self';
+    };
     if (/箱|柜|柱|球|物品/.test(t)) {
       const ct = segOf(/箱|柜|柱|球|物品/);
       const cmap2 = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530',
@@ -11094,10 +11115,10 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const shape = /柱/.test(ct) ? 'cyl' : (/球/.test(ct) ? 'sphere' : 'box');
       const sm = ct.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)/);
       const size = sm ? Math.max(0.3, Math.min(3, parseFloat(sm[1]))) : 1;
-      const from = /别人送|送的|赠/.test(ct) ? 'gift' : (/默认|系统/.test(ct) ? 'default' : 'self');
+      const from = srcFor(/物品|箱|柜|柱|球/);
       const sn = { box: '箱体', cyl: '柱体', sphere: '球体' }[shape];
-      items.push({ kind: 'item', value: { shape: shape, size: size, color: color, from: from },
-                   label: '新增物品（' + sn + ' ' + size + ' m / ' + cn + ' / ' + ({ self: '自己做', default: '系统默认', gift: '别人送' }[from]) + '）',
+      items.push({ kind: 'item', value: { shape: shape, size: size, color: color, cn: cn, from: from },
+                   label: '新增物品（' + sn + ' ' + size + ' m / ' + cn + ' / ' + (SRC_CN[from]) + '）',
                    unit: '', from: null });
     }
     if (/楼|塔|建筑|盖|建一栋|建房/.test(t)) {
@@ -11110,10 +11131,10 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const h = hm ? Math.max(6, Math.min(160, parseInt(hm[1], 10))) : 36;
       const wm = ct.match(/(?:占地|宽|底边)?\s*([0-9]+)\s*(?:米宽|米×|米x)/);
       const w = wm ? Math.max(6, Math.min(48, parseInt(wm[1], 10))) : 16;
-      const from = /别人送|送的|赠/.test(ct) ? 'gift' : (/默认|系统/.test(ct) ? 'default' : 'self');
+      const from = srcFor(/楼|塔|建筑/);
       items.push({ kind: 'bld', value: { h: h, w: w, color: color, from: from },
                    label: '新建建筑（' + h + ' m 高 / 占地 ' + w + ' m / ' + cn + ' / ' +
-                          ({ self: '自己做', default: '系统默认', gift: '别人送' }[from]) + '）',
+                          (SRC_CN[from]) + '）',
                    unit: '', from: null });
     }
     if (/车|跑车|轿车|越野|载具/.test(t)) {
@@ -11121,8 +11142,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const cmap = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530', 银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f' };
       let color = '#c0392b', cn = '红';
       for (const k in cmap) { if (ct.indexOf(k) >= 0) { color = cmap[k]; cn = k; break; } }
-      const from = /别人送|送的|赠/.test(ct) ? 'gift' : (/默认|系统/.test(ct) ? 'default' : 'self');
-      items.push({ kind: 'car', value: { color: color, from: from }, label: '新增载具（' + cn + ' / ' + ({ self: '自己做', default: '系统默认', gift: '别人送' }[from]) + '）', unit: '', from: null });
+      const from = srcFor(/车|载具/);
+      items.push({ kind: 'car', value: { color: color, cn: cn, from: from }, label: '新增载具（' + cn + ' / ' + (SRC_CN[from]) + '）', unit: '', from: null });
     }
     return items;
   }
@@ -11199,18 +11220,24 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     head.innerHTML = '<span>' + items.length + ' 步</span><span>确认后按顺序执行，每步都会读一次生效值</span>';
     card.appendChild(head);
     const tb = document.createElement('table');
-    tb.innerHTML = '<tr><th>改什么</th><th>现在</th><th>改完</th></tr>';
+    tb.innerHTML = '<tr><th>改什么</th><th>现在</th><th>改完</th><th>来路</th></tr>';
     for (const it of items) {
       const tr = document.createElement('tr');
       const addRow = (it.kind === 'car' || it.kind === 'item' || it.kind === 'bld');
       const now = addRow ? '—' : (it.kind === 'edit' ? '已有那一件' : (it.kind === 'del' ? '世界里那一件' : (it.from + it.unit)));
-      const to = it.kind === 'car' ? ('新增 ' + it.value.color)
-               : it.kind === 'item' ? ('新增 ' + it.value.size + ' m / ' + it.value.color)
+      // R123：计划卡上写给人看的字，不写 #2f6bff。色名随 spec.cn 一路带下来，
+      // 缺 cn 时（老数据/回放）退回色值，仍然可用。
+      const cnOf = (v) => (v && v.cn) ? v.cn : (v && v.color) || '';
+      const to = it.kind === 'car' ? ('新增 ' + cnOf(it.value))
+               : it.kind === 'item' ? ('新增 ' + it.value.size + ' m / ' + cnOf(it.value))
                : it.kind === 'bld' ? ('新建 ' + it.value.h + ' m / 占地 ' + it.value.w + ' m')
                : it.kind === 'del' ? '<i style="color:#f08c7a">移除（可重做）</i>'
                : it.kind === 'edit' ? (it.target === 'bld' ? ('改高到 ' + it.value.h + ' m') : ('改色 ' + it.value.cn))
                : (it.value + it.unit);
-      tr.innerHTML = '<td>' + it.label + '</td><td>' + now + '</td><td><b>' + to + '</b></td>';
+      // R123：来路单独一列。用户反复说的是「车可以自己做 / 系统默认 / 别人送」，
+      // 这是世界数据集的语义字段，不是备注 —— 必须在上卡之前就让用户看见，落库时也照样带。
+      const src = addRow ? (SRC_CN[(it.value || {}).from] || '自己做') : '—';
+      tr.innerHTML = '<td>' + it.label + '</td><td>' + now + '</td><td><b>' + to + '</b></td><td>' + src + '</td>';
       tb.appendChild(tr);
     }
     const shot = spShot(300);
@@ -11336,19 +11363,19 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         const p = spAddItem(it.value, '精灵');
         lastPos = { x: p.x, y: p.y, z: p.z, d: Math.max(11, it.value.size * 6.5), top: p.y + it.value.size * 0.5 };
         pts.push(lastPos);
-        addLine('第 ' + i + ' 步：物品已放进世界，落在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
+        addLine('第 ' + i + ' 步：物品已放进世界（' + (SRC_CN[it.value.from] || '自己做') + '），落在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
       } else if (it.kind === 'bld') {
         const p = spAddBuilding(it.value, '精灵');
         lastPos = { x: p.x, y: (p.y + (p.y - it.value.h)) / 2, z: p.z, top: p.y,
                     d: Math.max(70, it.value.h * 2.2, it.value.w * 4) };
         pts.push(lastPos);
-        addLine('第 ' + i + ' 步：建筑已立起来，' + it.value.h + ' m 高，落在 x=' + p.x.toFixed(1) +
+        addLine('第 ' + i + ' 步：建筑已立起来（' + (SRC_CN[it.value.from] || '自己做') + '），' + it.value.h + ' m 高，落在 x=' + p.x.toFixed(1) +
                 ' m、z=' + p.z.toFixed(1) + ' m，外墙按真实开间铺了立面。');
       } else if (it.kind === 'car') {
         const p = spAddCar(it.value, '精灵');
         lastPos = { x: p.x, y: groundY(p.x, p.z) + 1.0, z: p.z, d: 15, top: groundY(p.x, p.z) + 1.7 };
         pts.push(lastPos);
-        addLine('第 ' + i + ' 步：载具已放进世界，停在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
+        addLine('第 ' + i + ' 步：载具已放进世界（' + (SRC_CN[it.value.from] || '自己做') + '），停在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
       } else if (it.kind === 'del') {
         const r = spDel(it.target);
         if (!r.ok) addLine('第 ' + i + ' 步：' + r.msg);
@@ -11555,13 +11582,22 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       // R118：导出必须是"能交给别人 / 能回放"的自描述文件。
       // 只有 delta 的话，拿到 JSON 的人不知道是什么版本、什么时候、占地多少、
       // 更不能判断这份数据是否还适用于当前引擎。加 schema/时间戳/计数三类元信息。
+      // R123：版本 1.3 —— 每条记录带 `from`（self/default/gift/buy），
+      // 导出时把来路分布一起写进 counts，拿到文件的人不用自己数就能知道
+      // 「这套世界里哪些是我做的、哪些是系统默认、哪些是别人送的」。
+      const bySrc = { self: 0, default: 0, gift: 0, buy: 0 };
+      const bump = (o) => { const k = (o && o.from) || 'self'; bySrc[k] = (bySrc[k] || 0) + 1; };
+      SP.cars.forEach(c => bump(c.spec));
+      SP.items.forEach(o => bump(o.spec));
+      SP.blds.forEach(o => bump(o.spec));
       const payload = {
         schema: 'wb.world-delta',
-        version: '1.2',
+        version: '1.3',
         exportedAt: new Date().toISOString(),
         engine: (document.body.getAttribute('data-tier') || 'unknown'),
         counts: { cars: SP.cars.length, items: SP.items.length, blds: SP.blds.length,
-                  changes: Object.keys(SP.delta).filter(k => k !== 'log').length },
+                  changes: Object.keys(SP.delta).filter(k => k !== 'log').length,
+                  bySource: bySrc },
         delta: SP.delta,
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
