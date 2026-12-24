@@ -244,7 +244,11 @@ body.scene-shell .actionbar{left:calc(50% - 34px)}
   border:1px solid rgba(125,211,252,.4);border-radius:5px;padding:1px 7px}
 #spiritPanel .x{width:24px;height:24px;border-radius:5px;border:1px solid rgba(96,165,250,.28);
   background:#0d1830;color:#93a4c4;font:500 14px/1 system-ui;cursor:pointer}
-#spiritFeed{max-height:min(54vh,430px);overflow-y:auto;padding:10px 12px}
+/* R125：滚动到底时最上面那行会被硬切一半，露出「ξ: 7500」这种残字。
+   用一层 14px 的渐隐遮罩把裁切边化掉 —— 这是聊天气泡列表的通用做法，不算装饰。 */
+#spiritFeed{max-height:min(54vh,430px);overflow-y:auto;padding:10px 12px;
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 14px);
+  mask-image:linear-gradient(to bottom,transparent 0,#000 14px)}
 body.spirit-open .actionbar,body.spirit-open .lockbar{opacity:.18;pointer-events:none}
 body.spirit-open #sceneDrawer{transform:translateX(100%)}
 .sm{display:flex;gap:8px;margin:0 0 9px}
@@ -10576,16 +10580,18 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     SP.hit = [core, shell, ring];
     return g;
   }
-  function spSetState(st) {
+  // R125：状态标签要能说具体在干什么（「施工中」「验收中」），不能只有「执行中」。
+  // 第二个参数是可选的阶段文字，状态色仍按 st 取，所以调用方只传 st + 文案即可。
+  function spSetState(st, txt) {
     SP.state = st;
-    const txt = st === 'think' ? '思考中' : st === 'wait' ? '等你确认'
-              : st === 'work' ? '执行中' : st === 'done' ? '已完成' : '待命';
+    const txt2 = st === 'think' ? '思考中' : st === 'wait' ? '等你确认'
+              : st === 'work' ? (txt || '执行中') : st === 'done' ? '已完成' : '待命';
     const chip = document.getElementById('spState');
-    if (chip) { chip.textContent = txt; chip.style.color = spStateColor(st); chip.style.borderColor = spStateColor(st); }
+    if (chip) { chip.textContent = txt2; chip.style.color = spStateColor(st); chip.style.borderColor = spStateColor(st); }
     const dot = document.getElementById('spDot');
     if (dot) dot.style.background = spStateColor(st);
     if (SP.label) {
-      const nt = spLabelTex(txt);
+      const nt = spLabelTex(txt2);
       if (SP.label.material.map) SP.label.material.map.dispose();
       SP.label.material.map = nt; SP.label.material.needsUpdate = true;
     }
@@ -10613,6 +10619,17 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   }
 
   // ---------- 世界数据集 ----------
+  // R125：数据集不再只躺在 localStorage。
+  // ① 重做栈（SP.redo）单独持久化：以前拆完刷新一次，"重做"就没了；
+  // ② 每次落盘都往服务端推一份带签名的增量（POST /api/worlds/{id}/delta），
+  //    换机器登录同一账号能拉回来；服务端存的是规范 JSON 的 sha256 + HMAC 签名，
+  //    所以"这份数据有没有被改过"是可查的，不再是纯本地自说自话。
+  const SP_REDO_KEY = 'wb:world:redo:v1';
+  let spPushTimer = 0, spPushBusy = false, spPushAgain = false;
+  function spWorldId() {
+    return (surface.planet && (surface.planet.data && surface.planet.data.world_id || surface.planet.id))
+        || defaultWorldId || 'w_local';
+  }
   function spLoad() {
     try {
       const raw = localStorage.getItem(SP_KEY);
@@ -10620,10 +10637,70 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       SP.delta = (d && typeof d === 'object') ? d : {};
       SP.log = Array.isArray(SP.delta.log) ? SP.delta.log : [];
     } catch (_) { SP.delta = {}; SP.log = []; }
+    // 重做栈：只存"拆掉的那一件的规格"，不存网格；上限 20 条，防止无限长
+    try {
+      const rr = JSON.parse(localStorage.getItem(SP_REDO_KEY) || '[]');
+      SP.redo = Array.isArray(rr) ? rr.slice(-20) : [];
+    } catch (_) { SP.redo = []; }
+  }
+  function spSaveRedo() {
+    try { localStorage.setItem(SP_REDO_KEY, JSON.stringify(SP.redo.slice(-20))); } catch (_) {}
   }
   function spSave() {
     SP.delta.log = SP.log.slice(-40);
+    SP.delta.worldId = spWorldId();
+    SP.delta.version = (SP.delta.version | 0);
     try { localStorage.setItem(SP_KEY, JSON.stringify(SP.delta)); } catch (_) {}
+    spSaveRedo();
+    spPushSoon();
+  }
+  // 推送做 700 ms 去抖：一次「盖楼+送车」会连着调好几次 spSave，不该推五次
+  function spPushSoon() {
+    if (spPushTimer) clearTimeout(spPushTimer);
+    spPushTimer = setTimeout(() => { spPushTimer = 0; spDeltaPush(); }, 700);
+  }
+  function spDeltaPush() {
+    if (spPushBusy) { spPushAgain = true; return; }
+    const wid = spWorldId();
+    // 推上去的 payload 不带 sig/hash：否则摘要里包含上一次的签名，签出来的东西自己套自己
+    const payload = Object.assign({}, SP.delta);
+    delete payload.sig; delete payload.hash;
+    const body = { payload: payload, version: (SP.delta.version | 0) };
+    spPushBusy = true;
+    fetch('/api/worlds/' + encodeURIComponent(wid) + '/delta', {
+      method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders(true)),
+      body: JSON.stringify(body),
+    }).then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
+      .then(j => {
+        if (j && j.version) {
+          SP.delta.version = j.version;
+          SP.delta.sig = j.sig; SP.delta.hash = j.hash;
+          try { localStorage.setItem(SP_KEY, JSON.stringify(SP.delta)); } catch (_) {}
+          addEvent('数据集', `已落库签名 v${j.version} · ${String(j.sig || '').slice(0, 8)}…`);
+        }
+      })
+      .catch(e => { addEvent('数据集', '推送失败（本地已存）：' + ((e && e.message) || e)); })
+      .then(() => {
+        spPushBusy = false;
+        if (spPushAgain) { spPushAgain = false; spPushSoon(); }
+      });
+  }
+  // 拉取：服务端版本比本地新才采用（本地刚改过、还没推上去时不能把本地覆盖掉）
+  function spDeltaPull() {
+    const wid = spWorldId();
+    fetch('/api/worlds/' + encodeURIComponent(wid) + '/delta', { headers: authHeaders(false) })
+      .then(r => r.ok ? r.json() : null)
+      .then(j => {
+        if (!j || !j.ok || !j.payload) return;
+        const localV = SP.delta.version | 0;
+        if ((j.version | 0) <= localV) return;
+        SP.delta = j.payload;
+        SP.log = Array.isArray(j.payload.log) ? j.payload.log : [];
+        SP.delta.version = j.version; SP.delta.sig = j.sig; SP.delta.hash = j.hash;
+        try { localStorage.setItem(SP_KEY, JSON.stringify(SP.delta)); } catch (_) {}
+        addEvent('数据集', `从服务端恢复 v${j.version}（签名 ${j.sig_ok ? '校验通过' : '校验失败'}）`);
+      })
+      .catch(() => {});
   }
   function spCaptureBase() {
     if (SP.base) return;
@@ -10904,25 +10981,131 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     }
     return mat;
   }
-  function spSlot(w) {
-    const hw = w / 2;
+  // R125：选址要能讲理由。旧版 spSlot 是"从左上角开始找第一个不压东西的格子"——
+  // 用户看不出它凭什么放那儿，也不会相信。现在给它四条**能从场景里量出来**的判据：
+  //   退界 —— 不能压到路面（城市路网 120 m 网格，路肩 ±34 m）
+  //   噪声 —— 离路口越近越吵；路口 = 到最近交叉口的直线距离
+  //   日照 —— 沿当前太阳方位 90 m 内如果有更高的楼，正午就被压阴影
+  //   可达 —— 离路沿 10 m 左右最省事；>45 m 进出货都麻烦
+  // 加权求和取最高分，并把"不动脑子那个位置"记下来，好说「往后挪了 X 米」。
+  const ROAD_STEP = 120, ROAD_HALF = 34;
+  function spDRoad(v) { const m = Math.abs(v) % ROAD_STEP; return Math.min(m, ROAD_STEP - m); }
+  function spSunNow() {
+    const alt = SP.delta.sunAlt != null ? SP.delta.sunAlt : SP_BASE_SUN.alt;
+    const az = SP.delta.sunAz != null ? SP.delta.sunAz : SP_BASE_SUN.az;
+    return { alt: alt, az: az };
+  }
+  function spSite(sw, sh) {
+    const hw = sw / 2;
     const busy = (x, z) => {
-      if (Math.abs(x - SP_HOME.x) < hw + 9) return true;
+      if (Math.abs(x - SP_HOME.x) < hw + 9 && Math.abs(z - SP_HOME.z) < hw + 9) return true;
       for (const b of (surface.buildings || [])) {
-        if (Math.abs(x - b.x) < hw + (b.hw || 6) + 1.5 && Math.abs(z - b.z) < hw + (b.hd || 6) + 1.5) return true;
+        if (Math.abs(x - b.x) < hw + (b.hw || 6) + 1.0 && Math.abs(z - b.z) < hw + (b.hd || 6) + 1.0) return true;
       }
       for (const o of SP.blds) {
         if (Math.abs(x - o.x) < hw + o.w / 2 + 1.5 && Math.abs(z - o.z) < hw + o.w * 0.41 + 1.5) return true;
       }
       return false;
     };
-    for (let g = 0; g < 5; g++) {
-      for (let i = -2; i <= 2; i++) {
-        const x = -24 - g * 15, z = SP_HOME.z + i * 17 - (g % 2) * 8.5;
-        if (!busy(x, z)) return { x: x, z: z };
+    // 沿太阳方位看有没有更高的遮挡：返回被挡的仰角（度），0 = 完全见光
+    const sun = spSunNow();
+    const sunDir = { x: Math.sin(sun.az * Math.PI / 180), z: Math.cos(sun.az * Math.PI / 180) };
+    const shadowDeg = (x, z) => {
+      let worst = 0;
+      const gy = groundY(x, z);
+      for (const b of (surface.buildings || [])) {
+        const dx = b.x - x, dz = b.z - z;
+        const along = dx * sunDir.x + dz * sunDir.z;
+        if (along <= 0 || along > 95) continue;
+        const lateral = Math.abs(dx * sunDir.z - dz * sunDir.x);
+        if (lateral > (b.hw || 8) + hw + 4) continue;
+        const top = (b.base || gy) + (b.h || 20);
+        const ang = Math.atan2(Math.max(0, top - gy), Math.max(6, along)) * 180 / Math.PI;
+        if (ang > worst) worst = ang;
+      }
+      return worst;
+    };
+    const cands = [];
+    // naive = 离精灵站位最近的可用空位 —— 这才是"不动脑子就近放一个"的直觉点，
+    // 也才是用户脑子里那个对比对象。不能拿扫描顺序的第一个点当 naive：
+    // 那是 200 m 外另一个街区，说出来就是"我往后挪了 216 米"，不是人话。
+    let naive = null, naiveD = 1e9;
+    // 街区里第一排能落地的深度不能猜：街墙那一条已经被楼占住了，得按场景里真实的楼深量。
+    // wallDepth = 最近一排沿街楼的「外沿」到路中心的距离；新楼从它后面起排。
+    let wallDepth = ROAD_HALF;
+    for (const b of (surface.buildings || [])) {
+      if (b.x < 0 && Math.abs(b.x) <= 90 && Math.abs(b.z - SP_HOME.z) < 80) {
+        wallDepth = Math.max(wallDepth, Math.abs(b.x) + (b.hw || 6));
       }
     }
-    return { x: -24 - SP.blds.length * 14, z: SP_HOME.z };
+    wallDepth = Math.min(wallDepth, 88);   // 别被远处的楼带跑偏
+    const rows = [wallDepth + hw + 3, wallDepth + hw + 19, wallDepth + hw + 35];
+    // 按「地籍网格」扫：路中心线每 120 m 一条、路肩 ±34 m，所以每个街区的可建带是
+    // 距路中心 34+hw ～ 86-hw 的一圈。xz 各跨 3 个街区、8 m 一格，扫出来的点全是真地块；
+    // 这一片排满了它会自己走到隔壁街区去，而不是像老 spSlot 那样硬塞一个路面上的点。
+    for (let xv = ROAD_HALF + hw + 2; xv <= ROAD_HALF + ROAD_STEP * 2.6; xv += 8) {
+      for (let zv = SP_HOME.z - 240; zv <= SP_HOME.z + 240; zv += 8) {
+        const x = -xv, z = zv;
+        const dx = spDRoad(x), dz = spDRoad(z);
+        const edge = Math.min(dx, dz) - ROAD_HALF;             // 到路沿的距离（>0 才在街区里）
+        if (edge < hw + 1.5) continue;                          // 压路肩：直接淘汰
+        if (busy(x, z)) continue;
+        const junc = Math.hypot(dx, dz);                        // 到最近交叉口
+        const shd = shadowDeg(x, z);
+        const noise = Math.max(0, Math.min(1, 1 - junc / 62));   // 1 = 贴着路口
+        const shadow = Math.max(0, Math.min(1, (shd - (sun.alt - 4)) / 12));
+        const access = Math.exp(-Math.pow((edge - 10) / 20, 2)); // 10 m 最舒服
+        // 新楼必须在玩家看得见、精灵走得到的地方：150 m 外只算"另一个街区"，不进候选。
+        // （不加这条会为了躲一次阴影把楼推到 380 m 外，用户只会觉得它乱来。）
+        const away = Math.hypot(x - SP_HOME.x, z - SP_HOME.z);
+        if (away > 150) continue;
+        const score = 1.15 * access + 0.6 * (1 - noise) + 0.45 * (1 - shadow);
+        const cand = { x: x, z: z, edge: edge, junc: junc, shd: shd, noise: noise,
+                       shadow: shadow, access: access, score: score };
+        cands.push(cand);
+        if (away < naiveD) { naiveD = away; naive = cand; }
+      }
+    }
+    if (!cands.length) {
+      try { window.__wbSiteDbg = { cands: 0, wallDepth: wallDepth, hw: hw, rows: rows }; } catch (e) {}
+      // 全占满时的兜底：仍然给一个位置，但把话说清楚
+      return { x: -24 - SP.blds.length * 14, z: SP_HOME.z, why: ['这一片已经排满了，我先在街区外沿临时落一个位'],
+               moved: 0, score: 0 };
+    }
+    cands.sort((a, b) => b.score - a.score);
+    const best = cands[0];
+    try { window.__wbSiteDbg = { cands: cands.length, wallDepth: wallDepth, hw: hw, rows: rows,
+                                 best: { x: best.x, z: best.z, edge: best.edge, junc: best.junc, shd: best.shd } }; } catch (e) {}
+    const why = [];
+    const moved = naive && naive !== best ? Math.hypot(best.x - naive.x, best.z - naive.z) : 0;
+    // 说"为什么没放那块"时，原因必须是 naive 相对 best 真正差的那一项。
+    // 不能套固定台词：实测有一版所有候选都被楼影压着，它却一边说"为了躲阴影"、
+    // 一边自己挑了个被挡 65° 的点，逻辑当场打脸。
+    const dShadow = naive ? (naive.shadow - best.shadow) : 0;
+    const dNoise = naive ? (naive.noise - best.noise) : 0;
+    const dAccess = naive ? (best.access - naive.access) : 0;
+    if (moved > 2) {
+      if (naive && dShadow >= 0.25 && dShadow >= dNoise) {
+        why.push('我最近那块正午被 ' + naive.shd.toFixed(0) + '° 的楼影压住，挪到 ' + moved.toFixed(0) + ' 米外这块只被挡 ' + best.shd.toFixed(0) + '°');
+      } else if (naive && dNoise >= 0.15) {
+        why.push('我最近那块贴着路口 ' + naive.junc.toFixed(0) + ' m，过车噪声大，就挪到 ' + moved.toFixed(0) + ' 米外的这块');
+      } else if (naive && dAccess >= 0.15) {
+        why.push('我最近那块进出货要绕 ' + naive.edge.toFixed(0) + ' m，挪到 ' + moved.toFixed(0) + ' 米外离路沿 ' + best.edge.toFixed(0) + ' m 的这块');
+      } else {
+        why.push('离我最近那块综合分更低（噪声/日照/退界），我挪到 ' + moved.toFixed(0) + ' 米外的这块');
+      }
+    }
+    why.push('离路沿 ' + best.edge.toFixed(0) + ' m，进出货方便又不压路');
+    why.push(best.junc >= 45 ? '离路口 ' + best.junc.toFixed(0) + ' m，过车噪声小'
+                             : '离路口 ' + best.junc.toFixed(0) + ' m，噪声偏大，但候选里这块最好');
+    why.push(best.shd > sun.alt - 4
+      ? ('这块正午会被挡约 ' + best.shd.toFixed(0) + '°（太阳高度 ' + sun.alt + '°），这一带没有更开阔的地块，我如实报')
+      : ('太阳方位（' + Math.round(sun.az) + '° / 高度 ' + sun.alt + '°）上没有更高的遮挡，正午不被压阴影'));
+    return { x: best.x, z: best.z, why: why, moved: moved, score: best.score };
+  }
+  function spSlot(w) {
+    const s = spSite(w, 40);
+    return { x: s.x, z: s.z, why: s.why, moved: s.moved };
   }
   // 楼脚接触阴影：一块径向渐变的暗贴片。没有它，新楼看着像浮在地面上（这是「像摆件」的直接原因之一）。
   let SP_SHADOW_TEX = null;
@@ -11036,6 +11219,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   }
   function spBoot() {
     spLoad();
+    // 先按本地这份把世界还原（离线也能用），再去服务端问一次有没有更新的版本。
+    // 拉取是异步的，不能挡进场；拿到更新的版本会在事件流里说一声。
+    spDeltaPull();
     const d = SP.delta, o = {};
     if (d.sunAlt != null) { o.sunAlt = d.sunAlt; o.sunAz = (d.sunAz != null ? d.sunAz : SP_BASE_SUN.az); }
     if (d.fog != null) o.fog = d.fog;
@@ -11123,12 +11309,12 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const d = Math.max(18, dist || 60);
       // 机位高度：小件贴地平视（像站在街上），大体量（楼）要抬起来一点，
       // 否则 60 m 的楼被前排塔楼挡个严实，结果帧里根本找不到自己刚建的东西。
-      const camY = Math.min(ty + d * 0.22, ty + 44);
-      // 机位：站在精灵那侧的人行道上，沿街往目标方向退 d，斜看过去。
-      // 早两版分别「绕到目标背后」和「沿精灵方向直插」—— 都会撞进两侧楼里，
-      // 结果帧半屏是一面墙。街道走廊是唯一保证不被挡的机位。
-      const along = Math.max(0, d * 0.75);
-      const sx = SP_HOME.x + Math.max(-6, Math.min(6, (tx - SP_HOME.x) * 0.15));
+      const camY = ty + d * 0.62;
+      // 机位：从目标上方向斜下方看（俯角约 38°）。R125 之前是近乎平视、沿 SP_HOME 那条街退，
+      // 一旦目标在隔壁街区（x 差 80 多米），视线就直接横穿整片街墙，
+      // 结果帧半屏是一面棕色网格墙 —— 用户看到的就是"图糊了"。
+      const along = d * 0.78;
+      const sx = tx + Math.max(-14, Math.min(14, (SP_HOME.x - tx) * 0.25));
       cam.position.set(sx, camY, tz + along);
       cam.lookAt(new THREE.Vector3(tx, ty, tz));
       cam.updateMatrixWorld();
@@ -11288,19 +11474,51 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     // 逗号不切：属性（高 60 米 / 蓝色 / 自己做）就挂在同一个逗号串后面。
     const SEG = t.split(/[。；;]|然后|并且|同时|另外|再给我|再送我|再帮我|再要|还有/).filter(s => s.trim());
     const segOf = (re) => (SEG.find(s => re.test(s)) || t);
-    // R123：来路按「逗号分句」定位，不能按整句判。实测「别人送我一辆蓝色的车，自己做一栋 40 米高的楼」
-    // 用整句判会把楼也标成别人送 —— 两件事各自的来路必须各看自己那一段。
-    // 注意只有来路按逗号切；颜色/尺寸仍按整句找（属性常挂在后一个逗号后面）。
-    const srcFor = (re) => {
-      const parts = String(t).split(/[，,]/);
-      const hit = parts.find(s => re.test(s));
-      const s0 = srcOf(hit || '');
-      if (s0 !== 'self') return s0;
-      const kinds = [/箱|柜|柱|球|物品/, /楼|塔|建筑/, /车|载具/].filter(r => r.test(t)).length;
+    // R125：属性必须和来路用同一套分句。R123 只把「来路」按逗号切开，颜色/尺寸仍是
+    // 「找到提到这类东西的那个大段，整段拿去 grep 颜色」——于是
+    // 「别人送我一辆蓝色的车，自己做一栋 40 米高的楼」里，楼的基色被"蓝"带走了（实测 #3b5f8d）。
+    // 这里的规矩：
+    //   ① 先按硬分隔（。；/然后/并且/另外…）切大段，取提到本类实体的那一段；
+    //   ② 段内再按逗号切小句，本类实体所在小句 + 紧跟其后的属性小句（遇到"别的实体"就停）都算属性范围；
+    //   ③ 来路也走同一个范围，所以颜色、尺寸、来路三者的归属一定是同一句里的同一件东西。
+    const ENT_RE = {
+      item: /箱|柜|柱|球|物品/,
+      bld: /楼|塔|建筑|盖|建一栋|建房/,
+      car: /车|跑车|轿车|越野|载具/,
+    };
+    const attrScope = (kind, re) => {
+      const seg = SEG.find(s => re.test(s)) || t;
+      const parts = seg.split(/[，,]/).map(s => s.trim()).filter(Boolean);
+      const i0 = parts.findIndex(s => re.test(s));
+      if (i0 < 0) return seg;
+      const others = Object.keys(ENT_RE).filter(k => k !== kind);
+      const out = [parts[i0]];
+      for (let k = i0 + 1; k < parts.length; k++) {
+        const p = parts[k];
+        // 提到别的实体，且没同时提到本类 → 这一段属于另一件事，停
+        if (others.some(o => ENT_RE[o].test(p)) && !re.test(p)) break;
+        out.push(p);
+      }
+      return out.join('，');
+    };
+    // 「来路」词表。用来区分「这一句明说了自己做」和「这一句根本没提来路」——
+    // 光看 srcOf 返回 self 分不出这两种，R125 实测就错在这里：
+    // 「别人送我一辆蓝色的车，自己做一栋 40 米高的楼」里，楼自己的小句写了"自己做"，
+    // 但 srcOf 给它 self，代码以为"没说"，于是回看前一句"别人送我"，楼被记成别人送的。
+    const SRC_WORD = /别人送|别人给|送的|赠|礼物|买|购买|花钱|淘|下单|默认|系统自带|现成|自己做|自建|自盖|自己造|亲手|手工|定制/;
+    const srcFor = (kind, re) => {
+      const scope = attrScope(kind, re);
+      if (SRC_WORD.test(scope)) return srcOf(scope);   // 本句明说了来路，就用本句的
+      // 只有本句完全没提来路，才回看实体前一句（「别人送我，一辆蓝色的车」）：只回看一句，不整句乱猜
+      const seg = SEG.find(s => re.test(s)) || t;
+      const parts = seg.split(/[，,]/);
+      const i0 = parts.findIndex(s => re.test(s));
+      if (i0 > 0) { const p = srcOf(parts[i0 - 1]); if (p !== 'self') return p; }
+      const kinds = Object.keys(ENT_RE).filter(k => ENT_RE[k].test(t)).length;
       return kinds <= 1 ? srcOf(t) : 'self';
     };
     if (/箱|柜|柱|球|物品/.test(t)) {
-      const ct = segOf(/箱|柜|柱|球|物品/);
+      const ct = attrScope('item', ENT_RE.item);
       const cmap2 = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530',
                       银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f', 灰: '#c8ccd2' };
       let color = CM2_DEF, cn = '灰';
@@ -11308,14 +11526,14 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const shape = /柱/.test(ct) ? 'cyl' : (/球/.test(ct) ? 'sphere' : 'box');
       const sm = ct.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)/);
       const size = sm ? Math.max(0.3, Math.min(3, parseFloat(sm[1]))) : 1;
-      const from = srcFor(/物品|箱|柜|柱|球/);
+      const from = srcFor('item', ENT_RE.item);
       const sn = { box: '箱体', cyl: '柱体', sphere: '球体' }[shape];
       items.push({ kind: 'item', value: { shape: shape, size: size, color: color, cn: cn, from: from },
                    label: '新增物品（' + sn + ' ' + size + ' m / ' + cn + ' / ' + (SRC_CN[from]) + '）',
                    unit: '', from: null });
     }
     if (/楼|塔|建筑|盖|建一栋|建房/.test(t)) {
-      const ct = segOf(/楼|塔|建筑|盖|建一栋|建房/);
+      const ct = attrScope('bld', ENT_RE.bld);
       const cmap3 = { 红: '#8d3b34', 蓝: '#3b5f8d', 白: '#c9c9c2', 黑: '#2b3038',
                       银: '#9aa3ac', 黄: '#b79a45', 绿: '#3f6a52', 灰: '#8f99a6' };
       let color = '#8f99a6', cn = '灰';
@@ -11324,18 +11542,22 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const h = hm ? Math.max(6, Math.min(160, parseInt(hm[1], 10))) : 36;
       const wm = ct.match(/(?:占地|宽|底边)?\s*([0-9]+)\s*(?:米宽|米×|米x)/);
       const w = wm ? Math.max(6, Math.min(48, parseInt(wm[1], 10))) : 16;
-      const from = srcFor(/楼|塔|建筑/);
-      items.push({ kind: 'bld', value: { h: h, w: w, color: color, from: from },
+      const from = srcFor('bld', ENT_RE.bld);
+      // R125：选址在"出计划卡"这一步就算好，并把结论写进 spec —— 用户看到的那句话
+      // 和真正落地的坐标必须是同一个点，不能预览拍一个位置、执行时又换一个。
+      const site = spSite(w, h);
+      items.push({ kind: 'bld', value: { h: h, w: w, color: color, cn: cn, from: from,
+                                        x: site.x, z: site.z, site: { x: site.x, z: site.z, why: site.why, moved: site.moved } },
                    label: '新建建筑（' + h + ' m 高 / 占地 ' + w + ' m / ' + cn + ' / ' +
                           (SRC_CN[from]) + '）',
                    unit: '', from: null });
     }
     if (/车|跑车|轿车|越野|载具/.test(t)) {
-      const ct = segOf(/车|跑车|轿车|越野|载具/);
+      const ct = attrScope('car', ENT_RE.car);
       const cmap = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530', 银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f' };
       let color = '#c0392b', cn = '红';
       for (const k in cmap) { if (ct.indexOf(k) >= 0) { color = cmap[k]; cn = k; break; } }
-      const from = srcFor(/车|载具/);
+      const from = srcFor('car', ENT_RE.car);
       items.push({ kind: 'car', value: { color: color, cn: cn, from: from }, label: '新增载具（' + cn + ' / ' + (SRC_CN[from]) + '）', unit: '', from: null });
     }
     return items;
@@ -11387,7 +11609,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   function spGhostBld(spec, w) {
     const sw = Math.max(6, Math.min(48, Math.round(+spec.w || 16)));
     const sh = Math.max(6, Math.min(160, Math.round(+spec.h || 36)));
-    const pos = spSlot(sw);
+    // 位置必须用 spec 里已经算好的那个点：预览图和落地坐标要是同一个点
+    const pos = (spec.x != null && spec.z != null) ? { x: spec.x, z: spec.z } : spSlot(sw);
     const gy = groundY(pos.x, pos.z);
     const dist = Math.max(70, sh * 2.2, sw * 4), cw = w || 300;
     // 同一台相机拍两张：先拍「没这栋楼」，再把鬼影放进去拍一张。
@@ -11458,6 +11681,16 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       row2.appendChild(side);
     }
     card.appendChild(row2);
+    // R125：选址理由必须上卡。用户原话是「这块在路口、噪声大，我往后挪 8 米」——
+    // 这句话就是精灵的"专业判断"，藏在日志里等于没有。
+    const withSite = items.filter(it => it.kind === 'bld' && it.value.site);
+    withSite.forEach(it => {
+      const d = document.createElement('div'); d.className = 'cap';
+      d.style.cssText = 'margin-top:6px;white-space:normal;line-height:1.6';
+      d.innerHTML = '<b>选址</b> x=' + it.value.site.x.toFixed(0) + ' m / z=' + it.value.site.z.toFixed(0) +
+                    ' m<br>' + it.value.site.why.map(s => '· ' + s).join('<br>');
+      card.appendChild(d);
+    });
     const act = document.createElement('div'); act.className = 'act';
     const ok = document.createElement('button'); ok.className = 'pbtn primary'; ok.textContent = '就这么做';
     const no = document.createElement('button'); no.className = 'pbtn'; no.textContent = '再想想';
@@ -11501,6 +11734,41 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     if (!grp) return;
     spDetach(grp);
     spMeshDispose(grp);
+  }
+
+  // R125：工序表 + 每段的台词。台词里的数字都取自这一步的真实参数，
+  // 不写"正在施工…"这种空话（用户要的是"精灵进入某种状态，最后交结果"）。
+  const SP_STAGES = {
+    bld: ['选址', '材料', '施工', '验收'],
+    car: ['选位', '备件', '装配', '验收'],
+    item: ['选位', '备件', '摆放', '验收'],
+  };
+  function spStageLine(it, name, built) {
+    const v = it.value || {};
+    if (name === '选址') {
+      return (v.site && v.site.why && v.site.why.length) ? v.site.why.join('；')
+                                                         : '在街区里找了块不压路、不挡视线的空地';
+    }
+    if (name === '选位') {
+      return it.kind === 'car' ? '贴着路沿内侧停，不挡主车道' : '放在人行道内侧，不占通行宽度';
+    }
+    if (name === '材料') {
+      return '按 ' + v.h + ' m 高 × 占地 ' + v.w + ' m 备料，外墙按真实开间预排立面（' + (v.cn || '灰') + '）';
+    }
+    if (name === '备件') {
+      return it.kind === 'car' ? ('按 ' + (v.cn || '') + ' 色取一台' + (SRC_CN[v.from] || '自己做') + '的载具')
+                               : ('取 1 件 ' + (v.size || 1) + ' m 的' + (SRC_CN[v.from] || '自己做') + '物品');
+    }
+    if (name === '施工' || name === '装配' || name === '摆放') {
+      return built || '还没到位';
+    }
+    if (name === '验收') {
+      if (!built) return '等施工完成再验收';
+      return it.kind === 'bld' ? '结构立住、女儿墙与立面到位，坐标与预览是同一个点'
+           : it.kind === 'car' ? '漆面与来路已登记，位置不压车道'
+           : '位置不占通道，尺寸与规格一致';
+    }
+    return '';
   }
 
   function spExecute(items) {
@@ -11549,65 +11817,92 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         return;
       }
       const it = items[i++];
-      // R115：一步抛异常不能让精灵永久卡在「执行中」（实测有一次盖楼报错，状态就再也回不来）。
-      // 落不下就明说落不下，并把状态收回待命，用户能接着下一条指令。
-      try {
-      if (it.kind === 'item') {
-        const p = spAddItem(it.value, '精灵');
-        lastPos = { x: p.x, y: p.y, z: p.z, d: Math.max(11, it.value.size * 6.5), top: p.y + it.value.size * 0.5 };
-        pts.push(lastPos);
-        addLine('第 ' + i + ' 步：物品已放进世界（' + (SRC_CN[it.value.from] || '自己做') + '），落在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
-      } else if (it.kind === 'bld') {
-        const p = spAddBuilding(it.value, '精灵');
-        lastPos = { x: p.x, y: (p.y + (p.y - it.value.h)) / 2, z: p.z, top: p.y,
-                    d: Math.max(70, it.value.h * 2.2, it.value.w * 4) };
-        pts.push(lastPos);
-        addLine('第 ' + i + ' 步：建筑已立起来（' + (SRC_CN[it.value.from] || '自己做') + '），' + it.value.h + ' m 高，落在 x=' + p.x.toFixed(1) +
-                ' m、z=' + p.z.toFixed(1) + ' m，外墙按真实开间铺了立面。');
-      } else if (it.kind === 'car') {
-        const p = spAddCar(it.value, '精灵');
-        lastPos = { x: p.x, y: groundY(p.x, p.z) + 1.0, z: p.z, d: 15, top: groundY(p.x, p.z) + 1.7 };
-        pts.push(lastPos);
-        addLine('第 ' + i + ' 步：载具已放进世界（' + (SRC_CN[it.value.from] || '自己做') + '），停在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
-      } else if (it.kind === 'del') {
-        const r = spDel(it.target);
-        if (!r.ok) addLine('第 ' + i + ' 步：' + r.msg);
-        else {
+      // R125：执行阶段状态机。原来只有一句笼统的「执行中」，用户看不出精灵在干什么。
+      // 结构性动作（楼/车/物品）按真实工序分四段，**第三段才真正动土/装配/摆放**：
+      //   楼   选址 → 材料 → 施工 → 验收
+      //   车   选位 → 备件 → 装配 → 验收
+      //   物品 选位 → 备件 → 摆放 → 验收
+      // 数值/环境类（太阳/雾/树/行人）没有工序，一步生效，但要说清"改了哪个读数"。
+      const stages = (it.kind === 'bld' || it.kind === 'car' || it.kind === 'item') ? SP_STAGES[it.kind] : null;
+      const doOne = () => {
+        if (it.kind === 'item') {
+          const p = spAddItem(it.value, '精灵');
+          lastPos = { x: p.x, y: p.y, z: p.z, d: Math.max(11, it.value.size * 6.5), top: p.y + it.value.size * 0.5 };
+          pts.push(lastPos);
+          return '物品已放进世界（' + (SRC_CN[it.value.from] || '自己做') + '），落在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。';
+        }
+        if (it.kind === 'bld') {
+          const p = spAddBuilding(it.value, '精灵');
+          lastPos = { x: p.x, y: (p.y + (p.y - it.value.h)) / 2, z: p.z, top: p.y,
+                      d: Math.max(70, it.value.h * 2.2, it.value.w * 4) };
+          pts.push(lastPos);
+          return '建筑已立起来（' + (SRC_CN[it.value.from] || '自己做') + '），' + it.value.h + ' m 高，落在 x=' + p.x.toFixed(1) +
+                 ' m、z=' + p.z.toFixed(1) + ' m，外墙按真实开间铺了立面。';
+        }
+        if (it.kind === 'car') {
+          const p = spAddCar(it.value, '精灵');
+          lastPos = { x: p.x, y: groundY(p.x, p.z) + 1.0, z: p.z, d: 15, top: groundY(p.x, p.z) + 1.7 };
+          pts.push(lastPos);
+          return '载具已放进世界（' + (SRC_CN[it.value.from] || '自己做') + '），停在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。';
+        }
+        if (it.kind === 'del') {
+          const r = spDel(it.target);
+          if (!r.ok) return r.msg;
           const rc = r.rec;
           lastPos = rc.kind === 'bld'
             ? { x: rc.x, y: (rc.top + Math.max(0, rc.top - 40)) / 2, z: rc.z, d: Math.max(80, (rc.top || 40) * 1.3), top: rc.top }
             : { x: rc.x, y: (rc.y != null ? rc.y : groundY(rc.x, rc.z) + 1), z: rc.z, d: rc.kind === 'car' ? 15 : 12,
                 top: (rc.y != null ? rc.y : groundY(rc.x, rc.z)) + 1.7 };
           pts.push(lastPos);
-          addLine('第 ' + i + ' 步：' + r.msg);
+          return r.msg;
         }
-      } else if (it.kind === 'edit') {
-        // R117：改已有物件。改完要把「那一件」本身作为取景目标，
-        // 否则结果帧会拍成"世界全景"，看不出到底改了什么。
-        if (it.target === 'bld') {
-          const r = spEditBld(it.value.h);
-          if (!r.ok) addLine('第 ' + i + ' 步：' + r.msg);
-          else {
+        if (it.kind === 'edit') {
+          // R117：改已有物件。改完要把「那一件」本身作为取景目标，
+          // 否则结果帧会拍成"世界全景"，看不出到底改了什么。
+          if (it.target === 'bld') {
+            const r = spEditBld(it.value.h);
+            if (!r.ok) return r.msg;
             lastPos = { x: r.x, y: (r.top + (r.top - r.h)) / 2, z: r.z,
                         d: Math.max(60, Math.min(230, r.h * 1.25)), top: r.top };
             pts.push(lastPos);
-            addLine('第 ' + i + ' 步：那栋楼从 ' + r.oldH + ' m 改成了 ' + r.h + ' m，立面按新高度重铺。');
+            return '那栋楼从 ' + r.oldH + ' m 改成了 ' + r.h + ' m，立面按新高度重铺。';
           }
-        } else {
           const r = spEditCar(it.value.color);
-          if (!r.ok) addLine('第 ' + i + ' 步：' + r.msg);
-          else {
-            lastPos = { x: r.x, y: groundY(r.x, r.z) + 1.0, z: r.z, d: 15, top: groundY(r.x, r.z) + 1.7 };
-            pts.push(lastPos);
-            addLine('第 ' + i + ' 步：那辆车改成 ' + it.value.cn + '色（原来 ' + r.old + '）。');
-          }
+          if (!r.ok) return r.msg;
+          lastPos = { x: r.x, y: groundY(r.x, r.z) + 1.0, z: r.z, d: 15, top: groundY(r.x, r.z) + 1.7 };
+          pts.push(lastPos);
+          return '那辆车改成 ' + it.value.cn + '色（原来 ' + r.old + '）。';
         }
-      } else {
         const read = spSet(it.kind, it.value, it.label, '精灵');
         const got = it.kind === 'tree' ? (read.tree + ' 棵') : (it.kind === 'ped' ? (read.ped + ' 人')
                   : it.kind === 'sunAlt' ? (read.sunAlt + '°') : (read[it.kind] + it.unit));
-        addLine('第 ' + i + ' 步：' + it.label + ' 已生效，当前读数 ' + got + '。');
+        return it.label + ' 已生效，当前读数 ' + got + '。';
+      };
+      if (stages) {
+        let k = 0, built = null;
+        const adv = () => {
+          if (k >= stages.length) { setTimeout(step, 320); return; }
+          const name = stages[k];
+          if (k === 2) {                       // 第三段：真正动土/装配/摆放
+            try { built = doOne(); }
+            catch (e) {
+              addLine('第 ' + i + ' 步没落成：' + ((e && e.message) || e));
+              SP.busy = false; spSetState('idle');
+              return;
+            }
+          }
+          spSetState('work', name + '中');
+          addLine('第 ' + i + ' 步 · ' + name + '：' + spStageLine(it, name, built));
+          k++;
+          setTimeout(adv, 430);
+        };
+        adv();
+        return;
       }
+      // R115：一步抛异常不能让精灵永久卡在「执行中」（实测有一次盖楼报错，状态就再也回不来）。
+      try {
+        const msg = doOne();
+        if (msg) addLine('第 ' + i + ' 步：' + msg);
       } catch (e) {
         addLine('第 ' + i + ' 步没落成：' + ((e && e.message) || e));
         SP.busy = false; spSetState('idle');

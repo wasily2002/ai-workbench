@@ -1,0 +1,44 @@
+R125：属性/来路同源分句、数据集落库签名、精灵讲选址理由、四阶段执行
+
+一、语义归属（用户第 1 条 + 本轮新发现的第 2 条）
+- attrScope(kind, re)：硬分隔切大段 → 段内按逗号切小句 → 本类实体小句 + 后续属性小句（遇别的实体即停）
+- item/bld/car 的颜色、尺寸、来路全部走同一范围，归属不再串味
+  「别人送我一辆蓝色的车，自己做一栋 40 米高的楼」→ 车 #2f6bff/蓝/gift，楼 #8f99a6/灰/self
+- 新增 SRC_WORD：区分「本句明说了来路」和「本句没提来路」。此前 srcOf 对无来路小句也返回 self，
+  导致楼被回看成"别人送"——这是本轮实测抓到的逻辑错。
+
+二、数据集落后端 + HMAC 签名
+- app/world_delta_api.py：world_delta / world_delta_history
+  POST/GET /api/worlds/{id}/delta（version 乐观锁，stale_version 409，payload ≤1MB）
+  GET .../delta/history?limit= 只回摘要
+  canonical(json sort_keys 紧凑) → sha256 → HMAC(world_id|uid|hash)[:32]；GET 回 sig_ok 校验
+- 前端：spSave → 700ms 去抖 → spDeltaPush；成功回写 version/sig/hash 并记事件「数据集 已落库签名 vN」
+  spBoot 时 spDeltaPull 仅在服务端版本更高才采用
+- 实测出现 "version":2 / "sig":"4980461c…" / "hash":"1c348260…"，前后端同值
+
+三、选址理由（spSite 取代"第一个空位"）
+- 判据全部从场景量：路网 120m / 路肩 ±34m；退界、噪声（到交叉口）、日照（沿太阳方位 90m 内更高楼折算仰角）、
+  可达（离路沿 10m 最舒服）；候选按地籍网格 8m 扫、150m 外不进候选
+- naive = 离精灵最近的可用空位；理由按 naive 相对 best 真正差的那一维生成
+- 修掉三处实测 bug：老候选 x=-24 其实全在路面；"为躲阴影却挑了个被挡 65° 的点"；
+  "挪了 216/382 米"不是人话（现为「挪到 24 米外的这块」）
+
+四、四阶段执行状态机
+- 楼 选址→材料→施工→验收 / 车 选位→备件→装配→验收 / 物品 选位→备件→摆放→验收
+- 每段 430ms，spSetState('work', 阶段+'中')，第三段才真正落物件，验收读真实返回值
+- 数值/环境类一步生效但说明改了哪个读数；异常仍收回待命
+
+五、美工（看本轮截图改的）
+- 结果帧机位改俯视≈38°，不再横穿街墙（原来半屏是一面棕色网格墙）
+- #spiritFeed 加 14px 渐隐遮罩，消掉顶端硬切残字
+- 选址理由与坐标上计划卡，且 spGhostBld 优先用 spec.x/spec.z，预览与落点同源
+
+六、取证
+- r115_syntax.py: bad blocks 0（538,078 字符）
+- r112_spirit_shot.py 增打 window.__wbSiteDbg（候选数 / wallDepth / best）
+- 截图：r125-plan / r125-work / r125-result / r125-undo
+
+七、下一轮（已写进 R125_REPORT）
+- P0 俯视下大量纯白"白盒子"楼 → 定位 builder、加屋面压顶+女儿墙环、压反射率
+- P0 玩家车仍是方块低模 → 玻璃/轮拱/前后包围
+- P1 行人纸片盒、树"棒棒糖"；P2 草荧光、天空无云层

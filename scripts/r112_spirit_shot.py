@@ -136,6 +136,9 @@ async def main():
                 "returnByValue": True})
             print("data:", r.get("result", {}).get("result", {}).get("value"))
             r = await c.send("Runtime.evaluate", {
+                "expression": "JSON.stringify(window.__wbSiteDbg || null)", "returnByValue": True})
+            print("site:", r.get("result", {}).get("result", {}).get("value"))
+            r = await c.send("Runtime.evaluate", {
                 "expression": "(document.getElementById('spiritFeed')||{}).innerText || ''",
                 "returnByValue": True})
             print("feed:", (r.get("result", {}).get("result", {}).get("value") or "")[-500:])
