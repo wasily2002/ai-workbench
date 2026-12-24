@@ -4125,7 +4125,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   }
 
   // 3 个互相交叉的单位面片（宽 1、高 1、底边在 y=0），用 scale 控制实际尺寸
-  function leafCardGeometry(n = 3) {
+  function leafCardGeometry(n = 3, tilt = -1.01) {
     const pos = [], nor = [], uv = [];
     const add = (p) => {
       pos.push(...p.attributes.position.array);
@@ -4138,7 +4138,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 水平投影 = cos58° ≈ 0.53，任何水平视角都吃得到面积。
     for (let i = 0; i < n; i++) {
       const p = new THREE.PlaneGeometry(1, 1, 1, 1).toNonIndexed();
-      p.rotateX(-1.01);
+      p.rotateX(tilt);
       p.rotateY((i * Math.PI * 2) / n);
       add(p);
     }
@@ -4576,23 +4576,38 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // R95：建筑立面换成真正按楼层排布的外墙（6 开间 × 4 层一张图），
     // 用世界 UV 取样 —— 90 m 的写字楼和 9 m 的矮楼窗户物理大小一致，
     // 之前是「一张 64×128 的窗格图拉满整面墙」，楼越高窗户越大，一眼假。
-    const facadeKind = (surface.planetKind === 'mars' || surface.planetKind === 'volcanic') ? 'stone' : 'glass';
-    const wTex = PBRKit.facade(facadeKind);
+    // R116：全城立面此前共用**一套** 1024²「玻璃窗」图 —— 一条街上十栋楼窗户排布完全相同，
+    // 这是「一眼程序生成」的第二大来源（第一是屋顶）。改成四套立面按建筑坐标 hash 分配：
+    // 玻璃幕墙 / 石材 / 红砖 / 金属板；同一栋楼每次重放仍是同一套（hash 不含随机流）。
+    // 四套共用同一 worldUV 米制比例（一张图 = 6 开间 20 m × 8 层 28.8 m），窗户物理尺寸一致。
+    const alienFac = (surface.planetKind === 'mars' || surface.planetKind === 'volcanic');
+    const FAC_KINDS = alienFac ? ['stone', 'brick', 'metal'] : ['glass', 'stone', 'brick', 'metal'];
+    const FAC_BASE = {
+      glass: { color: 0xb0b6be, rough: 0.78, metal: 0.05, emis: 0x2a1d10, ei: 0.07 },
+      stone: { color: 0xc2bcaf, rough: 0.93, metal: 0.02, emis: 0x241d16, ei: 0.05 },
+      brick: { color: 0xb09b90, rough: 0.95, metal: 0.01, emis: 0x1d1512, ei: 0.04 },
+      metal: { color: 0xa9b1bb, rough: 0.54, metal: 0.22, emis: 0x201a14, ei: 0.06 },
+    };
     const bodyGeo = new THREE.BoxGeometry(1, 1, 1);
-    const bodyMat = new THREE.MeshStandardMaterial({
-      // R95：原来 emissive 0xffd9a0 × 0.22 + 立面贴图本身就是浅灰白，
-      // 白天整栋楼的亮度被抬到 ~0.95，从高空看就是一片白色泡沫积木。
-      // 真实窗玻璃在白天几乎不自发光，暖色只在夜间出现 —— 降到 0x2a1d10 / 0.18，
-      // 基色再用冷灰压到水泥的真实反照率（约 0.45）。
-      color: 0xb0b6be,
-      map: wTex, emissiveMap: wTex, emissive: 0x2a1d10, emissiveIntensity: 0.07,
-      roughness: 0.78, metalness: 0.05,
+    const facMat = {}, facBucket = {}, facOf = [];
+    FAC_KINDS.forEach(k => {
+      const b = FAC_BASE[k], tex = PBRKit.facade(k);
+      const mt = new THREE.MeshStandardMaterial({
+        // R95 的亮度结论照旧：白天窗玻璃几乎不自发光，emissive 只留一点暖底，
+        // 基色压在混凝土真实反照率（0.45 上下），否则整城是被打亮的白泡沫。
+        color: b.color, map: tex, emissiveMap: tex, emissive: b.emis, emissiveIntensity: b.ei,
+        roughness: b.rough, metalness: b.metal,
+      });
+      PBRKit.worldUV(mt, { horizontal: 1 / 20, vertical: 1 / 28.8, from: 0, emissive: true });
+      facMat[k] = mt; facBucket[k] = [];
     });
-    // 6 开间 ≈ 20 m 宽、4 层 ≈ 14.4 m 高，所以 1 UV 单位 = 20 m / 14.4 m
-    // R101：一张立面图 = 6 开间 20 m × 8 层 28.8 m（原来是 4 层 14.4 m，重复率翻倍）
-    PBRKit.worldUV(bodyMat, { horizontal: 1 / 20, vertical: 1 / 28.8, from: 0, emissive: true });
-    const inst = new THREE.InstancedMesh(bodyGeo, bodyMat, nB);
-    inst.frustumCulled = false;
+    // 权重：玻璃 46% / 石材 24% / 砖 16% / 金属 14%。真实建成区里玻璃盒子其实不到一半，
+    // 石材与砖才是底色；全是玻璃幕墙反而更像渲染图。
+    const facPick = (x, z, h) => {
+      const u = (Math.abs(Math.sin(x * 0.0731 + z * 0.0517 + h * 0.0037) * 43758.5453)) % 1;
+      if (alienFac) return u < 0.55 ? 'stone' : (u < 0.82 ? 'brick' : 'metal');
+      return u < 0.46 ? 'glass' : (u < 0.70 ? 'stone' : (u < 0.86 ? 'brick' : 'metal'));
+    };
     // 屋顶薄板：盖住带窗贴图的箱体顶面
     // R106：Metal032（金属屋面，贴图平均色偏亮）-> Concrete034（混凝土/防水卷材屋面）。
     // 只压 color 不管用：底图亮 + 太阳 2.05 + ACES，反射率 0.19 的中灰在屏幕上就是 0.7 的浅灰白。
@@ -4699,7 +4714,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       const wTop = isTower ? (1 + Math.min(0.22, (h - 115) / 900))
                 : (h > 110 ? (1 + Math.min(0.45, (h - 110) / 320)) : 1);
       m.compose(new THREE.Vector3(x, base + h / 2, z), q, new THREE.Vector3(hw * 2 * wTop, h, hd * 2 * wTop));
-      inst.setMatrixAt(bi, m);
+      // 塔楼只有幕墙或金属板两种（真实超高层没有砖楼/石材砌块塔）
+      const fk = isTower
+        ? ((Math.abs(Math.sin(x * 0.041 + z * 0.029) * 43758.5453) % 1) < 0.62
+            ? (alienFac ? 'stone' : 'glass') : 'metal')
+        : facPick(x, z, h);
+      facOf[bi] = [fk, facBucket[fk].length];
+      facBucket[fk].push(m.clone());
       m.compose(new THREE.Vector3(x, base + h + 0.15, z), q,
                 new THREE.Vector3(hw * 2 * wTop + 0.8, 0.4, hd * 2 * wTop + 0.8));
       roofs.setMatrixAt(bi, m);
@@ -4713,15 +4734,29 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       buildings.push({ x, z, hw, hd, h, base, area: 'main', key: 'main:' + bi, tower: isTower, twrKind });
       bi++;
     }
-    inst.count = bi;
     roofs.count = bi;
     ants.count = ai2;
     ants.instanceMatrix.needsUpdate = true;
     if (tier.shadow) ants.castShadow = true;
     group.add(ants);
     surface.antennaCount = ai2;
-    // R99：逐栋细微色差。真实航拍里没有两栋楼是同一个白；全城同色 + 低档无阴影时，
-    // 画面就是一套塑料白模。按确定性 hash 给每栋乘 0.80–1.02 灰阶 + 微弱冷暖偏移。
+    // R116：四套立面的实例网格在这里落地。每套的实例数 = 分到该套的楼数，
+    // 绘制调用 +3，换来的是一条街上不再出现两栋"窗户排布完全一样"的楼。
+    const bodyMeshes = [];
+    FAC_KINDS.forEach(k => {
+      const arr = facBucket[k];
+      const mesh = new THREE.InstancedMesh(bodyGeo, facMat[k], Math.max(1, arr.length));
+      mesh.frustumCulled = false;
+      for (let i = 0; i < arr.length; i++) mesh.setMatrixAt(i, arr[i]);
+      mesh.count = arr.length;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (tier.shadow) { mesh.castShadow = true; mesh.receiveShadow = true; }
+      group.add(mesh);
+      bodyMeshes.push(mesh);
+    });
+    surface.bodyMeshes = bodyMeshes;
+    surface.bodyKinds = FAC_KINDS.slice();
+    surface.facadeHist = FAC_KINDS.map(k => facBucket[k].length);
     if (bi) {
       const col = new THREE.Color();
       for (let i = 0; i < bi; i++) {
@@ -4744,20 +4779,19 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
           const TONE = [
             [0.97, 1.00, 1.03],   // 混凝土灰
             [1.14, 1.08, 0.94],   // 米色石材
-            [1.16, 0.94, 0.86],   // 红砖
+            [1.09, 0.99, 0.95],   // 红砖（R116b：原来 1.16/0.94/0.86 上到航拍就是一片橙红）
             [0.90, 0.96, 1.06],   // 冷灰蓝
             [0.80, 0.82, 0.85],   // 深色涂料
           ][Math.floor(t2 * 5) % 5];
           col.setRGB(g * TONE[0], g * TONE[1], g * TONE[2]);
         }
-        inst.setColorAt(i, col);
+        const slot = facOf[i];
+        if (slot) bodyMeshes[FAC_KINDS.indexOf(slot[0])].setColorAt(slot[1], col);
       }
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      bodyMeshes.forEach(mm => { if (mm.instanceColor) mm.instanceColor.needsUpdate = true; });
     }
-    if (tier.shadow) { inst.castShadow = true; inst.receiveShadow = true; roofs.castShadow = true; }
-    inst.instanceMatrix.needsUpdate = true;
+    if (tier.shadow) { roofs.castShadow = true; }
     roofs.instanceMatrix.needsUpdate = true;
-    group.add(inst);
     group.add(roofs);
 
     // R99：屋顶设备（水箱 / 机房 / 空调机组）。航拍里「纯白长方体」是最刺眼的玩具特征 ——
@@ -4874,8 +4908,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       if (pod.length) {
         // 混凝土裸板在 30 m 内就是一面没有信息的灰墙（R102 截图里最刺眼的一块）。
         // 裙房是商业体，立面必须有分格：用与塔楼同一套幕墙贴图，1 UV = 20 m × 28.8 m。
+        // R116：原来这里直接复用主楼的 wTex（R116 起主楼有四套立面，不再有单张 wTex）。
+        // 裙房是商业体，用幕墙这套最稳（玻璃/石材裙房都在真实街区里常见）。
         const podMat = new THREE.MeshStandardMaterial({
-          color: 0x9aa1a8, map: wTex, roughness: 0.76, metalness: 0.08,
+          color: 0x9aa1a8, map: PBRKit.facade(alienFac ? 'stone' : 'glass'), roughness: 0.76, metalness: 0.08,
         });
         // 裙房只有 8–16 m 高，用塔楼的 1/28.8（8 层一张）只会显示半层窗格，整片是贴图里的
         // 浅灰墙面 —— 远看就是一道白墙。改成 1/14.4（4 层一张），裙房能看到 1–2 层完整窗格。
@@ -5089,8 +5125,14 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       const crowns = [];
       // R102：树冠换成交叉叶卡（见 leafCardTexture 注释）。alphaTest 不是 blend，
       // 排序/透明队列的坑全避开；side 双面因为从任何方向看都要有叶。
-      const crownGeoA = leafCardGeometry(3);
-      const crownGeoB = leafCardGeometry(3);
+      // R116：两张叶卡之前是**同一个几何**（crownGeoA/B 都调 leafCardGeometry(3)），
+      // 只是缩放置不同 —— 看上去就是一团亮绿卡片。改法：
+      // ① A 用 4 瓣伞骨（外轮廓更碎），B 用 3 瓣更直立的副冠（倾角 -0.62），两层形状不同；
+      // ② 再加一层**不透明实体核**（低面数二十面体，flatShading）给树冠体积与自阴影，
+      //    这是"绿团块 → 有厚度的树"的关键：叶卡只负责碎边，核负责挡住背后的楼；
+      // ③ 逐棵给三份冠 + 实体核上色差（0.86–1.10，偏黄绿 / 偏蓝绿两族），同排树不再一个色。
+      const crownGeoA = leafCardGeometry(4, -1.01);
+      const crownGeoB = leafCardGeometry(3, -0.62);
       const crownTex = new THREE.CanvasTexture(leafCardTexture(512));
       crownTex.wrapS = crownTex.wrapT = THREE.ClampToEdgeWrapping;
       crownTex.anisotropy = 4;
@@ -5099,14 +5141,26 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         map: crownTex, alphaTest: 0.42, side: THREE.DoubleSide,
         // R104：原来是 0xdfe8d6（近白）。近白的材质色会把叶片贴图整体提亮成荧光绿，
         // 而日照下真实树冠的反射率只有 0.1–0.2 —— 屏幕上应该是「深绿里带亮边」，不是一片亮绿。
+        // R116b：叶卡是双面片，背光的那一半法线朝外、直接算成近黑 —— 近景冠沿一圈黑麻点。
+        // 真树叶是半透的，背光叶仍然透出黄绿。用一点 emissive 假透射把这圈黑补掉。
         roughness: 0.92, metalness: 0.0, color: 0xb0bd9e,
+        emissive: 0x22300f, emissiveIntensity: 0.42,
+      });
+      const massGeo = new THREE.IcosahedronGeometry(1, 1);
+      const massMat = new THREE.MeshStandardMaterial({
+        // 冠内暗部：反射率 0.06–0.09，比叶卡深两个档，靠形体吃光而不是靠贴图。
+        // R116b：第一版用了 flatShading + 2.5 m 半径，近景是一颗「低模石头」——
+        // 改为平滑着色 + 收到 1.9 m，只当叶卡后面的暗芯，不自己出面。
+        color: 0x455434, roughness: 0.98, metalness: 0.0,
       });
       const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, tier.trees);
       const crownA = new THREE.InstancedMesh(crownGeoA, crownMat, tier.trees);
       const crownB = new THREE.InstancedMesh(crownGeoB, crownMat, tier.trees);
-      trunks.frustumCulled = crownA.frustumCulled = crownB.frustumCulled = false;
+      const crownM = new THREE.InstancedMesh(massGeo, massMat, tier.trees);
+      trunks.frustumCulled = crownA.frustumCulled = crownB.frustumCulled = crownM.frustumCulled = false;
       let ti = 0;
       const cap = tier.trees;
+      const tCol = new THREE.Color();
       // R98：行道树。街景里最显眼的一层是「沿人行道等距成排」，原来树只在街区内随机撒，
       // 结果两侧基本看不见树。现在先按路网把行道树种满（离路缘 15.5 m、间距 16 m、
       // 路口 26 m 内跳过 —— 要留转弯视距），剩余预算再给街区内部与城外。
@@ -5121,11 +5175,26 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         m.compose(new THREE.Vector3(x, gy - 0.2, z), q, new THREE.Vector3(sc, sc, sc));
         trunks.setMatrixAt(ti, m);
         // 底边在树干顶 60%（真实行道树的枝下高约 2.2–2.8 m），冠高 3.0–3.6 m
-        m.compose(new THREE.Vector3(x, gy + 5.0 * sc, z), q, new THREE.Vector3(6.2 * sc, 5.6 * sc, 6.2 * sc));
+        m.compose(new THREE.Vector3(x, gy + 5.0 * sc, z), q, new THREE.Vector3(7.2 * sc, 6.2 * sc, 7.2 * sc));
         crownA.setMatrixAt(ti, m);
         m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 1.1 * sc, gy + 6.6 * sc, z + (srnd() - 0.5) * 1.1 * sc),
-                  q, new THREE.Vector3(4.6 * sc, 4.2 * sc, 4.6 * sc));
+                  q, new THREE.Vector3(5.4 * sc, 4.8 * sc, 5.4 * sc));
         crownB.setMatrixAt(ti, m);
+        // 实体核：只到叶卡外轮廓的 0.55（原来 0.62 且半径 2.5 m，把叶卡整个顶掉了），
+        // 作用变成"挡住背后的楼 + 给冠内部一层暗部"，不是"当树冠本体"。
+        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 0.5 * sc, gy + 5.6 * sc, z + (srnd() - 0.5) * 0.5 * sc),
+                  q, new THREE.Vector3(1.9 * sc, 1.65 * sc, 1.85 * sc));
+        crownM.setMatrixAt(ti, m);
+        // 逐棵色差：常绿偏蓝绿 / 受光偏黄绿两族 + 明度 ±6%。
+        // 第一版 warm 系数给到 1.06/0.90，整排树成了橄榄军绿 —— 收窄到 ±3%。
+        const tv = (Math.abs(Math.sin(x * 2.17 + z * 3.31) * 43758.5453)) % 1;
+        const warmLeaf = tv < 0.45;
+        const gl = 0.94 + tv * 0.13;
+        tCol.setRGB(gl * (warmLeaf ? 1.03 : 0.95), gl * 1.0, gl * (warmLeaf ? 0.95 : 1.04));
+        crownA.setColorAt(ti, tCol);
+        crownB.setColorAt(ti, tCol);
+        tCol.multiplyScalar(0.40);            // 核要更深，靠形体吃光
+        crownM.setColorAt(ti, tCol);
         ti++;
         return true;
       };
@@ -5168,11 +5237,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         if (Math.hypot(x - 0, z - 96) < 26) continue;
         put(x, z, 0.8 + srnd() * 0.75, srnd() * TAU);
       }
-      trunks.count = crownA.count = crownB.count = ti;
-      trunks.instanceMatrix.needsUpdate = crownA.instanceMatrix.needsUpdate = crownB.instanceMatrix.needsUpdate = true;
-      // R112：留句柄。树密度 = 三份实例同索引等距抽稀，三条必须一起改，否则干与冠会错位
-      surface.treeMeshes = [trunks, crownA, crownB];
-      group.add(trunks); group.add(crownA); group.add(crownB);
+      trunks.count = crownA.count = crownB.count = crownM.count = ti;
+      trunks.instanceMatrix.needsUpdate = crownA.instanceMatrix.needsUpdate =
+        crownB.instanceMatrix.needsUpdate = crownM.instanceMatrix.needsUpdate = true;
+      [crownA, crownB, crownM].forEach(mm => { if (mm.instanceColor) mm.instanceColor.needsUpdate = true; });
+      // R112：留句柄。树密度 = 四份实例同索引等距抽稀，四条必须一起改，否则干与冠会错位
+      surface.treeMeshes = [trunks, crownA, crownB, crownM];
+      group.add(trunks); group.add(crownA); group.add(crownB); group.add(crownM);
       surface.treeCount = ti;
       q.identity();   // 树用了 q 做朝向，后面草簇与停车继续复用它，必须先复位
     }
