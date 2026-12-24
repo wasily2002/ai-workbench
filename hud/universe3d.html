@@ -480,7 +480,10 @@
     if ('outputColorSpace' in renderer && THREE.SRGBColorSpace) renderer.outputColorSpace = THREE.SRGBColorSpace;
     else if (THREE.sRGBEncoding !== undefined) renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = SOFTWARE_GL ? 1.0 : 1.05;
+    // R106：1.0/1.05 -> 0.86/0.9。曝光是「相机」这一层的旋钮 ——
+    // R105 试过直接压材质色去救过曝，结果把近景的窗格对比一起压没了；
+    // 曝光只缩放最终线性值，材质的相对明暗关系全部保留，才是过曝该动的地方。
+    renderer.toneMappingExposure = SOFTWARE_GL ? 0.86 : 0.9;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   } catch (_) {}
   window.__wbRenderer = renderer;
@@ -1764,6 +1767,7 @@
         if (e.air) { if (!air.on) startAir(); }
         else if (e.drive) { if (!surface.driving) { toggleDrive(true); toast('已上车：WASD 驾驶，Shift 加速，空格/↓ 刹车，C 换视角'); } }
       }
+      if (window.__wbShadowSpan) window.__wbShadowSpan(surface.alt || 0);
       renderer.render(surface.scene, surface.camera);
       hudT += dt;
       if (hudT > 0.1) { hudT = 0; updateSurfaceHud(); }
@@ -4236,10 +4240,10 @@
     const inst = new THREE.InstancedMesh(bodyGeo, bodyMat, nB);
     inst.frustumCulled = false;
     // 屋顶薄板：盖住带窗贴图的箱体顶面
-    // R105：0x7d838c -> 0x5a6068。航拍城市的大半屏幕是**屋顶**，
-    // 屋顶如果是亮灰金属，220 m 高空 mip 平均后整片城市就成一块白泡沫。
-    // 真实城市屋顶是深沥青/防水卷材 + 设备，比立面暗一档。
-    const roofMat = PBRKit.surface('Metal032', { tileMeters: 6, rough: 1, metal: 0.18, normalScale: 0.8, color: 0x5a6068, keepColor: true });
+    // R106：Metal032（金属屋面，贴图平均色偏亮）-> Concrete034（混凝土/防水卷材屋面）。
+    // 只压 color 不管用：底图亮 + 太阳 2.05 + ACES，反射率 0.19 的中灰在屏幕上就是 0.7 的浅灰白。
+    // 真实航拍城市的大半屏是屋顶，屋顶反射率只有 0.08-0.15（沥青/卷材），这是城市能不能沉下来的唯一来源。
+    const roofMat = PBRKit.surface('Concrete034', { tileMeters: 5, rough: 1, metal: 0.02, normalScale: 0.7, color: 0x4f545b, keepColor: true });
     const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), roofMat, nB);
     roofs.frustumCulled = false;
     const m = new THREE.Matrix4();
@@ -6695,9 +6699,18 @@
     // ---- 2) 连廊双塔：220 m / 186 m，148 m 高空连廊 ----
     {
       const x = 430 * K, z = -430 * K, y0 = baseY(430 * K, -430 * K);
-      const t1 = new THREE.Mesh(new THREE.BoxGeometry(30, 220, 30), matBody);
+      // R106：双塔原来整面是纯混凝土贴图 —— 30 m × 220 m 一整片均匀浅灰，
+      // 飞行档里是画面中最大的两块白板。挂上 facade 贴图（1.5 列 × 7.6 层），
+      // 远看是楼、近看有窗。BoxGeometry 的 UV 按面 0-1，repeat 直接给到贴图副本上。
+      const txTw = PBRKit.facade('glass').clone();
+      txTw.needsUpdate = true;
+      txTw.wrapS = txTw.wrapT = THREE.RepeatWrapping;
+      txTw.repeat.set(1.5, 7.6);
+      const matTw = new THREE.MeshStandardMaterial({ color: 0xa2aab4, roughness: 0.62, metalness: 0.06,
+                                                    map: txTw });
+      const t1 = new THREE.Mesh(new THREE.BoxGeometry(30, 220, 30), matTw);
       t1.position.set(x - 25, y0 + 110, z); t1.castShadow = true; group.add(t1);
-      const t2 = new THREE.Mesh(new THREE.BoxGeometry(26, 186, 26), matBody);
+      const t2 = new THREE.Mesh(new THREE.BoxGeometry(26, 186, 26), matTw);
       t2.position.set(x + 27, y0 + 93, z); group.add(t2);
       // 连廊：两塔之间 148 m 高处
       const bridge = new THREE.Mesh(new THREE.BoxGeometry(46, 7, 9), matTrim);
@@ -7068,7 +7081,7 @@
 
     // R95：1.65 是"室内三点光"的量级，正午户外平行光在 three 里要 2.3–2.6 才像太阳；
     // 环境光同步抬一点，否则楼体暗面直接掉成纯黑（街道档验证过）。
-    const sunI = surface.theme ? clamp(Number(surface.theme.sunI) || 2.05, 0.4, 3.2) : 2.05;
+    const sunI = surface.theme ? clamp(Number(surface.theme.sunI) || 1.78, 0.4, 3.2) : 1.78;
     // R105：1.16 -> 0.52。半球光原来把背光面填到和受光面一个亮度，
     // 于是阴影贴图明明在工作、画面里却没有影子 —— 影子被环境光抹平了。
     const hemi = new THREE.HemisphereLight(0xb6cdea, 0x50472f, 0.78 * clamp(sunI / 2.05, 0.35, 1.35));
@@ -7101,6 +7114,18 @@
       const SH = 420;
       sc.left = -SH; sc.right = SH; sc.top = SH; sc.bottom = -SH; sc.near = 10; sc.far = 4000;
       sc.updateProjectionMatrix();
+      // R106：阴影范围原来固定 ±420 m（840 m 见方），而飞行档看的是 1.4 km 的城 ——
+      // 绝大多数楼不在阴影相机里，楼与楼之间没有交叠阴影，整片楼群读作「塑料白模堆」。
+      // 这里做简化版级联阴影：按相机离地高度把范围放大到最多 ±1400 m（texel 从 0.82 m 变 2.7 m，
+      // 但远景本来不需要精细阴影，需要的是「有阴影」）。变化超过 60 m 才重建，避免每帧抖。
+      const shadowSpan = { cur: SH };
+      window.__wbShadowSpan = function (alt) {
+        const want = Math.round(Math.max(420, Math.min(1400, (alt || 0) * 6)));
+        if (Math.abs(want - shadowSpan.cur) < 60) return;
+        shadowSpan.cur = want;
+        sc.left = -want; sc.right = want; sc.top = want; sc.bottom = -want;
+        sc.updateProjectionMatrix();
+      };
     } else {
       renderer.shadowMap.enabled = false;
     }
