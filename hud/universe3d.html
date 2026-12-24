@@ -4040,7 +4040,8 @@
       roughness: 0.78, metalness: 0.05,
     });
     // 6 开间 ≈ 20 m 宽、4 层 ≈ 14.4 m 高，所以 1 UV 单位 = 20 m / 14.4 m
-    PBRKit.worldUV(bodyMat, { horizontal: 1 / 20, vertical: 1 / 14.4, from: 0, emissive: true });
+    // R101：一张立面图 = 6 开间 20 m × 8 层 28.8 m（原来是 4 层 14.4 m，重复率翻倍）
+    PBRKit.worldUV(bodyMat, { horizontal: 1 / 20, vertical: 1 / 28.8, from: 0, emissive: true });
     const inst = new THREE.InstancedMesh(bodyGeo, bodyMat, nB);
     inst.frustumCulled = false;
     // 屋顶薄板：盖住带窗贴图的箱体顶面
@@ -4296,6 +4297,51 @@
       if (tier.shadow) { poles.castShadow = true; }
       group.add(poles); group.add(arms); group.add(heads);
       surface.lampCount = n;
+    }
+
+    // R101：把所有路口的斑马线铺出来。原来只有「中心路口」那一张地面贴图里画了斑马线，
+    // 全城其他路口一条都没有 —— 街景里"路口没有过街线"是很强的假信号（也是 R99 报告里
+    // 点名的遗留项）。一个 InstancedMesh，每路口四边各 6 条白条，停在路口外 8.6 m。
+    {
+      const S = 6;
+      const half = Math.ceil(surface.cityR / CITY_ROAD_STEP) * CITY_ROAD_STEP;
+      const nodes = [];
+      for (let ix = -half; ix <= half; ix += CITY_ROAD_STEP) {
+        for (let iz = -half; iz <= half; iz += CITY_ROAD_STEP) {
+          if (Math.hypot(ix, iz) < surface.cityR + 40) nodes.push([ix, iz]);
+        }
+      }
+      const MAXZ = nodes.length * 4 * S;
+      const zg = new THREE.PlaneGeometry(1, 1);
+      zg.rotateX(-Math.PI / 2);
+      const zMat = new THREE.MeshStandardMaterial({ color: 0xe6e4dd, roughness: 0.92, metalness: 0.0,
+        polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 });
+      const zebra = new THREE.InstancedMesh(zg, zMat, MAXZ);
+      zebra.frustumCulled = false;
+      const zm = new THREE.Matrix4(), zq = new THREE.Quaternion(), ze = new THREE.Euler();
+      const vv = new THREE.Vector3(), zs = new THREE.Vector3();
+      const y0 = (surface.cityY || 0) + 0.44;
+      let zi = 0;
+      for (const [nx, nz] of nodes) {
+        for (let side = 0; side < 4; side++) {
+          const alongX = side < 2;                  // true：横跨南北向道路（条沿 x 排）
+          const sgn = side % 2 === 0 ? 1 : -1;
+          const off = sgn * 8.6;
+          ze.set(0, alongX ? 0 : Math.PI / 2, 0);
+          zq.setFromEuler(ze);
+          for (let k = 0; k < S; k++) {
+            const u = (k - (S - 1) / 2) * 1.15;
+            const px = alongX ? nx + u : nx + off;
+            const pz = alongX ? nz + off : nz + u;
+            zm.compose(vv.set(px, y0, pz), zq, zs.set(0.55, 1, 3.2));
+            zebra.setMatrixAt(zi++, zm);
+          }
+        }
+      }
+      zebra.count = zi;
+      zebra.instanceMatrix.needsUpdate = true;
+      group.add(zebra);
+      surface.zebraCount = zi;
     }
     // 树（只种在街区内部，避开道路与楼体）
     // R96：圆锥树 → 树干 + 两层蓬松树冠。"树是一个绿色圆锥"是现代游戏画质里最刺眼的
@@ -5549,7 +5595,9 @@
   // 车流：沿道路格网循环行驶的实例化车体（只有车身 + 车顶，够看且省算力）
   function buildTraffic(tier, group) {
     // 车流密度跟着城市面积走：4× 街区的城市不能还是 54 辆车
-    const n = Math.round(({ low: 14, mid: 32, high: 54 }[tier.key] || 14) * Math.pow(surface.cityScale, 1.5));
+    // R101：原来 14/32/54 辆摊在 13×13 个路口的路网上，等于空街。真实城区干道每 100 m
+    // 至少 3–4 辆。车是纯实例化的（2 个 InstancedMesh），加数量几乎不增 draw call。
+    const n = Math.round(({ low: 72, mid: 120, high: 170 }[tier.key] || 72) * Math.pow(surface.cityScale, 1.5));
     const bodyGeo = new THREE.BoxGeometry(1.9, 0.8, 4.4);
     const topGeo = new THREE.BoxGeometry(1.6, 0.55, 2.1);
     const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.4 });

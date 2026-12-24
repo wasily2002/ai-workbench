@@ -137,7 +137,9 @@
     const g = c.getContext('2d');
     const rnd = (function (s) { let x = s | 0; return function () { x = (x * 1103515245 + 12345) & 0x7fffffff; return x / 0x7fffffff; }; })(kind.length * 977 + 13);
 
-    const COLS = 6, ROWS = 4;
+    // R101：ROWS 4 → 8。一张图 6 开间 × 8 层 = 20 m × 28.8 m，100 m 高的楼只重复 3.5 次
+    // （原来 4 层一张、重复 7 次，「同一张窗户阵列」是最容易被一眼认出 CG 的地方）。
+    const COLS = 6, ROWS = 8;
     const cw = W / COLS, ch = H / ROWS;
     const style = {
       glass: { wall: '#5a6673', mullion: '#8f9caa', glassTop: '#9fb4c8', glassBot: '#33414f', lit: 0.34 },
@@ -169,15 +171,23 @@
       }
     }
 
+    // R101：不规则化。真实立面不会每格都一样 —— 10% 的窗做成跨两层的落地窗，
+    // 6% 的窗加百叶（横向细条），并把"被落地窗占掉的下一层格子"记下来跳过。
+    const skip = new Set();
     for (let r = 0; r < ROWS; r++) {
       for (let cIdx = 0; cIdx < COLS; cIdx++) {
+        if (skip.has(r * COLS + cIdx)) continue;
         const x = cIdx * cw, y = r * ch;
         // 每层的窗台梁：真实立面横向线条比竖向粗，这是"像写字楼"的关键
         g.fillStyle = style.mullion;
         g.fillRect(x, y + ch - 12, cw, 12);
         g.fillRect(x + cw - 8, y, 8, ch);
         const inset = 18;
-        const gx = x + inset, gy = y + inset, gw = cw - inset * 2 - 8, gh = ch - inset * 2 - 12;
+        const tall = r < ROWS - 1 && rnd() < 0.10;
+        if (tall) skip.add((r + 1) * COLS + cIdx);
+        const gx = x + inset, gy = y + inset, gw = cw - inset * 2 - 8;
+        const gh = tall ? (ch * 2 - inset * 2 - 12) : (ch - inset * 2 - 12);
+        const louvre = !tall && rnd() < 0.06;
         // 玻璃：上亮下暗的渐变，模拟天光反射（不是纯色块）
         const grad = g.createLinearGradient(gx, gy, gx, gy + gh);
         grad.addColorStop(0, style.glassTop);
@@ -198,10 +208,17 @@
           g.fillStyle = 'rgba(0,0,0,0.12)';
           g.fillRect(gx + 2, gy + gh * 0.40, gw - 4, 3);
         }
-        // 窗框阴影
+        if (louvre) {
+          // 百叶：横向细条压在玻璃上，边缘留 3 px 玻璃
+          g.fillStyle = 'rgba(214,218,222,0.62)';
+          for (let yy = gy + 4; yy < gy + gh - 3; yy += 7) g.fillRect(gx + 3, yy, gw - 6, 3);
+        }
+        // 窗框阴影 + 窗台上沿的深色滴水线（真实立面每层都有一条）
         g.strokeStyle = 'rgba(0,0,0,0.30)';
         g.lineWidth = 2;
         g.strokeRect(gx - 1, gy - 1, gw + 2, gh + 2);
+        g.fillStyle = 'rgba(0,0,0,0.16)';
+        g.fillRect(x + 4, y, cw - 8, 3);
       }
     }
     // 竖向雨痕（真实楼体几十年下来的水渍，集中在下半部）
