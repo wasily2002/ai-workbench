@@ -2431,10 +2431,10 @@
   const SURFACE_TIERS = {
     low:  { key: 'low',  label: '低', ang: 96,  radial: 28, ring: 56, tex: 256,  buildings: 900, trees: 260,
             outerRoads: false, sprawl: 0,
-            clouds: 1, water: false, shadow: false, draw: 9000,  fog: 1 / 5200, desc: '低配：省电/集显，仅近景与少量建筑' },
+            clouds: 1, water: false, shadow: true,  draw: 9000,  fog: 1 / 5200, desc: '低配：省电/集显，仅近景与少量建筑' },
     mid:  { key: 'mid',  label: '中', ang: 128, radial: 36, ring: 72, tex: 512,  buildings: 1400, trees: 560,
             outerRoads: true, sprawl: 240,
-            clouds: 2, water: true,  shadow: false, draw: 16000, fog: 1 / 7600, desc: '中配：地形起伏 + 水面 + 街区' },
+            clouds: 2, water: true,  shadow: true,  draw: 16000, fog: 1 / 7600, desc: '中配：地形起伏 + 水面 + 街区' },
     high: { key: 'high', label: '高', ang: 160, radial: 44, ring: 92, tex: 1024, buildings: 2000, trees: 1100,
             outerRoads: true, sprawl: 420,
             clouds: 3, water: true,  shadow: true,  draw: 24000, fog: 1 / 9800, desc: '高配：全街区 + 树 + 阴影 + 远山' },
@@ -2456,7 +2456,11 @@
   };
   const surface = {
     active: false, booting: false, mode: 'idle', tier: null, tierOverride: null, planet: null,
-    autoTier: true, loadLevel: 0, govT: 0, govUp: 0,
+    // R100：`?noauto=1` 锁定画质。自动降载按「最贵先关」的顺序，第一个关的就是阴影 ——
+    // 在有独显的机器上也可能因为一次建城长帧就被判掉帧，把最值钱的开关永久关掉。
+    // 用户手动选档时要能锁住（截图验收也用它保证跨轮可比）。
+    autoTier: new URLSearchParams(location.search).get('noauto') !== '1',
+    loadLevel: 0, govT: 0, govUp: 0,
     scene: null, camera: null, R: 2100000, t: 0, alt: 0, yaw: 0, pitch: 0,
     px: 0, pz: 0, py: 1.7, vy: 0, grounded: true, jump: false,
     buildings: [], globe: null, globeAtmo: null, globeClouds: null, local: null,
@@ -3784,12 +3788,35 @@
     const o = M(25), w = size - 2 * o;
     if (w > 2) {
       if (kind === 0) {
-        g.fillStyle = '#47662c';
+        // R100：R97 把这里画成整块绿地 —— 结果航拍是「草地上摆一排白模」，绿色占画面
+        // 一大半，这跟任何真实城市航拍都不像。真实街区内部以硬化铺装为主（混凝土 + 停车位），
+        // 绿地只占中央一小块（树池 / 小游园）。
+        g.fillStyle = '#797b7e';
         g.fillRect(o, o, w, w);
-        for (let i2 = 0; i2 < 160; i2++) {
-          const px = o + rnd() * w, pz = o + rnd() * w, rr = M(0.8 + rnd() * 4);
-          g.fillStyle = rnd() < 0.5 ? 'rgba(52,78,32,0.55)' : 'rgba(104,132,60,0.42)';
+        for (let i2 = 0; i2 < 26; i2++) {
+          const px = o + rnd() * w, pz = o + rnd() * w, rr = M(1.5 + rnd() * 6);
+          g.fillStyle = rnd() < 0.5 ? 'rgba(96,98,102,0.45)' : 'rgba(126,128,130,0.35)';
           g.beginPath(); g.arc(px, pz, rr, 0, Math.PI * 2); g.fill();
+        }
+        // 中央树池 / 小绿地：边长占街区内部 34%
+        const gw = w * 0.34, gx0 = o + (w - gw) / 2, gz0 = o + (w - gw) / 2;
+        g.fillStyle = '#4a6a2e';
+        g.fillRect(gx0, gz0, gw, gw);
+        for (let i2 = 0; i2 < 60; i2++) {
+          const px = gx0 + rnd() * gw, pz = gz0 + rnd() * gw, rr = M(0.6 + rnd() * 2.4);
+          g.fillStyle = rnd() < 0.5 ? 'rgba(52,78,32,0.55)' : 'rgba(104,132,60,0.40)';
+          g.beginPath(); g.arc(px, pz, rr, 0, Math.PI * 2); g.fill();
+        }
+        // 停车位：沿内院上下两侧各一排，白线 —— 有车位的铺装才像城市内部而不是广场
+        g.strokeStyle = 'rgba(226,226,216,0.45)';
+        g.lineWidth = Math.max(1, M(0.14));
+        const bay = M(2.7), dpt = M(5);
+        for (const ya of [o + M(1.6), o + w - M(1.6) - dpt]) {
+          g.beginPath(); g.moveTo(o + M(1), ya + dpt); g.lineTo(o + w - M(1), ya + dpt); g.stroke();
+          for (let k2 = 0; k2 * bay <= w - M(2); k2++) {
+            const xl = o + M(1) + k2 * bay;
+            g.beginPath(); g.moveTo(xl, ya); g.lineTo(xl, ya + dpt); g.stroke();
+          }
         }
       } else if (kind === 1) {
         g.fillStyle = '#5a5c60';
@@ -3943,7 +3970,7 @@
     const th = surface.theme;
     const dens = th ? clamp(Number(th.bldgN) || 1, 0.2, 1.6) : 1;
     const hMul = th ? clamp(Number(th.bldgH) || 1, 0.4, 2.4) : 1;
-    const nB = Math.min(Math.round(tier.buildings * Math.pow(surface.cityScale, 1.3) * dens), 1400);
+    const nB = Math.min(Math.round(tier.buildings * Math.pow(surface.cityScale, 1.3) * dens), 2200);
     const L = half * 2 + 480;
     const tintOf = (hex, amount) => {
       const c = new THREE.Color(hex === undefined || hex === null ? 0xffffff : hex);
@@ -4124,6 +4151,46 @@
       surface.roofEq = eq;
     }
 
+    // R100：街区内院附属楼（裙房 / 库房 / 变电站 / 低矮办公）。R99 把街墙连起来了，但街块中间
+    // 只剩 4 栋内院小楼，220 m 高空看还是「一圈楼 + 一个空院子」。真实街区的内部是被低矮体量
+    // 铺满的：高度 6–16 m、footprint 6–14 m，贴着街墙内侧排。停车场街区（bt===1）保持空。
+    if (cells.length) {
+      const annexMat = PBRKit.surface('Concrete034', { tileMeters: 6, rough: 1, metal: 0.05, color: 0x7f858d, keepColor: true });
+      const MAXA = cells.length * 4;
+      const annex = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), annexMat, MAXA);
+      annex.frustumCulled = false;
+      let ai = 0;
+      const aCol = new THREE.Color();
+      for (const [cx, cz] of cells) {
+        const bt = cityBlockType(Math.floor((cx - 0.5) / CITY_ROAD_STEP), Math.floor((cz - 0.5) / CITY_ROAD_STEP));
+        if (bt === 1) continue;                       // 停车场街区必须真的空着
+        const n = 2 + Math.floor(srnd() * 3);         // 每街区 2–4 栋
+        for (let k = 0; k < n; k++) {
+          // 内院可用范围 ±24 m（街墙楼内边缘在 ±25 m 附近），中心 ±13 m 那四栋已有内院楼，避开它们
+          let ox = (srnd() - 0.5) * 44, oz = (srnd() - 0.5) * 44;
+          if (Math.abs(ox) < 9 && Math.abs(oz) < 9) ox += ox >= 0 ? 10 : -10;
+          const w = 6 + srnd() * 8, d = 6 + srnd() * 8, hh = 6 + srnd() * 10;
+          if (Math.abs(ox) + w / 2 > 23 || Math.abs(oz) + d / 2 > 23) continue;
+          const ax = cx + ox, az = cz + oz;
+          if (Math.hypot(ax, az - 96) < 46) continue;  // 出生点附近留空
+          const base = terrainBase(ax, az);
+          q.identity();
+          m.compose(new THREE.Vector3(ax, base + hh / 2, az), q, new THREE.Vector3(w, hh, d));
+          annex.setMatrixAt(ai, m);
+          const g2 = 0.86 + srnd() * 0.20;
+          aCol.setRGB(g2 * 0.99, g2, g2 * 1.02);
+          annex.setColorAt(ai, aCol);
+          ai++;
+        }
+      }
+      annex.count = ai;
+      annex.instanceMatrix.needsUpdate = true;
+      if (annex.instanceColor) annex.instanceColor.needsUpdate = true;
+      if (tier.shadow) { annex.castShadow = true; annex.receiveShadow = true; }
+      group.add(annex);
+      surface.annexCount = ai;
+    }
+
     // 底层商铺：贴街面的门脸带 + 招牌灯带（近距离街道细节，low 档也保留）
     if (buildings.length) {
       const shopGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -4182,6 +4249,53 @@
       aoMesh.instanceMatrix.needsUpdate = true;
       group.add(aoMesh);
       surface.aoMesh = aoMesh;
+    }
+
+    // R100：路灯杆。街景里「沿街一根街道设施都没有」是很强的假信号 —— 真实街道每 30–50 m
+    // 一根灯杆，在透视里形成节奏，也给近景一个可参照的垂直尺标（8.2 m 杆高）。
+    // 杆 / 灯臂 / 灯头各一个 InstancedMesh（3 个 draw call），臂朝路面。
+    if (tier.trees > 0) {
+      const LAMP_STEP = 48, SKIP = 26, MAXL = 2200;
+      const poleGeo = new THREE.CylinderGeometry(0.09, 0.14, 8.2, 6, 1);
+      poleGeo.translate(0, 4.1, 0);
+      const armGeo = new THREE.BoxGeometry(0.11, 0.11, 1.65);
+      armGeo.translate(0, 8.12, 0.82);
+      const headGeo = new THREE.BoxGeometry(0.46, 0.15, 0.86);
+      headGeo.translate(0, 8.04, 1.62);
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0x39404a, roughness: 0.68, metalness: 0.55 });
+      const headMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.5, metalness: 0.3,
+                                                       emissive: 0x2a2110, emissiveIntensity: 0.35 });
+      const poles = new THREE.InstancedMesh(poleGeo, poleMat, MAXL);
+      const arms = new THREE.InstancedMesh(armGeo, poleMat, MAXL);
+      const heads = new THREE.InstancedMesh(headGeo, headMat, MAXL);
+      for (const o of [poles, arms, heads]) o.frustumCulled = false;
+      const lm = new THREE.Matrix4(), lq = new THREE.Quaternion(), le = new THREE.Euler();
+      const one = new THREE.Vector3(1, 1, 1), v3 = new THREE.Vector3();
+      const R = surface.cityR, Lx = Math.ceil(R / CITY_ROAD_STEP) * CITY_ROAD_STEP;
+      const yl = (surface.cityY || 0) + 0.2;
+      let n = 0;
+      const put = (x, z, rotY) => {
+        if (n >= MAXL) return;
+        le.set(0, rotY, 0); lq.setFromEuler(le);
+        lm.compose(v3.set(x, yl, z), lq, one);
+        poles.setMatrixAt(n, lm); arms.setMatrixAt(n, lm); heads.setMatrixAt(n, lm);
+        n++;
+      };
+      for (let rr = -Lx; rr <= Lx; rr += CITY_ROAD_STEP) {
+        for (let t = -Lx; t <= Lx; t += LAMP_STEP) {
+          if (Math.abs(rr) > R || Math.abs(t) > R) continue;
+          const og = ((t % CITY_ROAD_STEP) + CITY_ROAD_STEP) % CITY_ROAD_STEP;
+          if (Math.min(og, CITY_ROAD_STEP - og) < SKIP) continue;   // 路口留视距
+          // 东西向路：z = rr，灯在两侧，臂朝路
+          for (const sd of [-1, 1]) put(t + 18, rr + sd * 15.4, sd > 0 ? Math.PI : 0);
+          // 南北向路：x = rr，臂朝路
+          for (const sd of [-1, 1]) put(rr + sd * 15.4, t + 18, sd > 0 ? -Math.PI / 2 : Math.PI / 2);
+        }
+      }
+      for (const o of [poles, arms, heads]) { o.count = n; o.instanceMatrix.needsUpdate = true; }
+      if (tier.shadow) { poles.castShadow = true; }
+      group.add(poles); group.add(arms); group.add(heads);
+      surface.lampCount = n;
     }
     // 树（只种在街区内部，避开道路与楼体）
     // R96：圆锥树 → 树干 + 两层蓬松树冠。"树是一个绿色圆锥"是现代游戏画质里最刺眼的
@@ -6319,10 +6433,18 @@
       sun.castShadow = true;
       sun.shadow.mapSize.set(1024, 1024);
       // 路面是超大平面，掠射角下阴影自遮挡会出放射状条纹，所以 bias 要比常规值大
-      sun.shadow.bias = -0.0018;
-      sun.shadow.normalBias = 2.6;
+      // R100：原来 bias -0.0018 / normalBias 2.6 是为「24 m × 2.4 km 的掠射路面」压自遮挡调的。
+      // 阴影相机放大到 ±420 m 后 texel 世界尺寸 0.82 m，2.6 m 的法线偏移相当于把整栋楼的
+      // 影子沿法线推出轮廓外 —— 阴影贴图生成了、但画面上一片都看不到。收到 0.8 / 0.0006，
+      // 路面本来就不接阴影（mkRoad 的 recvShadow=false），不需要那么大的补丁。
+      sun.shadow.bias = -0.0006;
+      sun.shadow.normalBias = 0.8;
       const sc = sun.shadow.camera;
-      sc.left = -260; sc.right = 260; sc.top = 260; sc.bottom = -260; sc.near = 10; sc.far = 4000;
+      // R100：阴影相机原来 ±260 m（只盖相机附近 520 m 见方）。航拍 220 m 看的是 1.4 km 的城，
+      // 阴影只在画面中央一块、边缘忽然没有，比"全都没有"更假。放宽到 ±420（840 m 见方），
+      // 1024² 下 0.82 m/texel，远处靠接触阴影暗片兜底。
+      const SH = 420;
+      sc.left = -SH; sc.right = SH; sc.top = SH; sc.bottom = -SH; sc.near = 10; sc.far = 4000;
       sc.updateProjectionMatrix();
     } else {
       renderer.shadowMap.enabled = false;

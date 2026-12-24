@@ -23,9 +23,9 @@ OUTDIR = Path(r"D:\tmp-wb")
 
 SHOTS = [
     ("globe", "/hud/universe3d.html", 16),
-    ("street", "/hud/universe3d.html?drive=1&land=1&pause=1", 30),
-    ("cockpit", "/hud/universe3d.html?drive=1&land=1&cam=1&pause=1", 30),
-    ("fly", "/hud/universe3d.html?fly=1&land=1&pause=1", 30),
+    ("street", "/hud/universe3d.html?drive=1&land=1&pause=1&noauto=1", 30),
+    ("cockpit", "/hud/universe3d.html?drive=1&land=1&cam=1&pause=1&noauto=1", 30),
+    ("fly", "/hud/universe3d.html?fly=1&land=1&pause=1&noauto=1", 30),
 ]
 
 
