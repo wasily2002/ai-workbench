@@ -143,18 +143,33 @@
   // ---------- 程序化建筑立面 ----------
   // 为什么不用照片：立面要一格格窗户 + 随机亮灯 + 玻璃反射，照片会在平铺时露出重复，
   // 而且照片里的窗户尺寸和我们的楼层高度对不上。这里按「一张图 = 6 开间 × 4 层」生成。
-  function facade(kind) {
-    const key = 'facade:' + kind;
+  // R122：变体表。同一条街上相邻两栋楼如果共用一张立面图，无论画得多细，
+  // 一眼就能看出"格子对齐" —— 这是航拍与街景里最后一块大面积"同一张图"的来源。
+  // 真实街区里楼层高度本来就不齐（3.0 / 3.6 / 3.9 m），窗垛宽窄也各不同。
+  // 所以同一个 kind 出 3 套：高密（3.0 m 层高、窄垛、玻璃占比大）、标准（3.6）、
+  // 老式（3.9、厚垛、石材感、亮灯略多）。12 张 1024² 贴图约 48 MB 显存，可接受。
+  const FAC_VARS = [
+    { rows: 9, inset: 9, pier: 4, sill: 6, litK: 0.80, tint: 'rgba(38,66,104,0.055)', floorM: 3.0 },
+    { rows: 8, inset: 12, pier: 5, sill: 7, litK: 1.00, tint: 'rgba(0,0,0,0)', floorM: 3.6 },
+    { rows: 7, inset: 13, pier: 6, sill: 8, litK: 1.30, tint: 'rgba(122,92,58,0.055)', floorM: 3.9 },
+  ];
+  window.PBR_FAC_VARS = FAC_VARS;
+
+  function facade(kind, variant) {
+    const v = Math.max(0, Math.min(FAC_VARS.length - 1, variant | 0));
+    const key = 'facade:' + kind + ':' + v;
     if (cache.has(key)) return cache.get(key);
     const W = 1024, H = 1024;
     const c = document.createElement('canvas');
     c.width = W; c.height = H;
     const g = c.getContext('2d');
-    const rnd = (function (s) { let x = s | 0; return function () { x = (x * 1103515245 + 12345) & 0x7fffffff; return x / 0x7fffffff; }; })(kind.length * 977 + 13);
+    const rnd = (function (s) { let x = s | 0; return function () { x = (x * 1103515245 + 12345) & 0x7fffffff; return x / 0x7fffffff; }; })(kind.length * 977 + 13 + v * 613);
 
     // R101：ROWS 4 → 8。一张图 6 开间 × 8 层 = 20 m × 28.8 m，100 m 高的楼只重复 3.5 次
     // （原来 4 层一张、重复 7 次，「同一张窗户阵列」是最容易被一眼认出 CG 的地方）。
-    const COLS = 6, ROWS = 8;
+    const COLS = 6;
+    const VV = FAC_VARS[v];
+    const ROWS = VV.rows;
     const cw = W / COLS, ch = H / ROWS;
     const style = {
       // R104：整片调亮。原来的 glassBot '#33414f' 是"夜里没开灯"的玻璃，
@@ -169,7 +184,7 @@
       // 却把近景街道压成阴天，窗格对比重新糊掉。
       // 判据：不要用一个全局亮度去修某个视角的局部问题 —— 高空发白要靠"远景贴图有低频对比"解决。
       glass: { wall: '#8b95a1', mullion: '#6a747f', glassTop: '#cfe0ef', glassBot: '#42505c', lit: 0.05 },
-      stone: { wall: '#a09889', mullion: '#7a7469', glassTop: '#b8c9d8', glassBot: '#434e59', lit: 0.04 },
+      stone: { wall: '#8e8779', mullion: '#6d675c', glassTop: '#b8c9d8', glassBot: '#434e59', lit: 0.04 },
       brick: { wall: '#8a5a4a', mullion: '#5e3a2e', glassTop: '#a3b5c3', glassBot: '#3c4652', lit: 0.04 },
       metal: { wall: '#9aa2ac', mullion: '#79838d', glassTop: '#c9dbeb', glassBot: '#4b5a68', lit: 0.05 },
     }[kind] || { wall: '#8d8579', mullion: '#6f6a61', glassTop: '#7d8ea0', glassBot: '#2c3239', lit: 0.22 };
@@ -177,6 +192,10 @@
     // 墙体底（带极细颗粒，远看是干净墙面，近看有材质）
     g.fillStyle = style.wall;
     g.fillRect(0, 0, W, H);
+    if (VV.tint !== 'rgba(0,0,0,0)') {
+      g.fillStyle = VV.tint;
+      g.fillRect(0, 0, W, H);
+    }
     const img = g.getImageData(0, 0, W, H);
     const p = img.data;
     for (let i = 0; i < p.length; i += 4) {
@@ -206,9 +225,9 @@
         const x = cIdx * cw, y = r * ch;
         // 每层的窗台梁：真实立面横向线条比竖向粗，这是"像写字楼"的关键
         g.fillStyle = style.mullion;
-        g.fillRect(x, y + ch - 7, cw, 7);          // 窗台梁压到 7 px，12 px 会变成一条白腰带
-        g.fillRect(x + cw - 5, y, 5, ch);
-        const inset = 12;
+        g.fillRect(x, y + ch - VV.sill, cw, VV.sill);   // 窗台梁，厚度随变体（老式更厚）
+        g.fillRect(x + cw - VV.pier, y, VV.pier, ch);
+        const inset = VV.inset;
         const tall = r < ROWS - 1 && rnd() < 0.10;
         if (tall) skip.add((r + 1) * COLS + cIdx);
         const gx = x + inset, gy = y + inset, gw = cw - inset * 2 - 8;
@@ -258,7 +277,7 @@
         g.fillRect(gx, gy + gh * 0.46, gw, 3);
         g.fillRect(gx + gw * 0.5 - 1.5, gy, 3, gh);
         // 亮灯：暖/冷两种色温，不代表「所有窗都亮」——真实夜里 1/3 左右
-        if (rnd() < style.lit) {
+        if (rnd() < style.lit * VV.litK) {
           const warm = rnd() < 0.72;
           g.fillStyle = warm ? `rgba(255,208,140,${0.50 + rnd() * 0.35})` : `rgba(196,224,255,${0.42 + rnd() * 0.3})`;
           g.fillRect(gx + 2, gy + 2, gw - 4, gh * 0.44);

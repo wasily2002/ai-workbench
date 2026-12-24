@@ -4755,22 +4755,31 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 这里用「一张图 6 开间」反推每套的米数：玻璃 20 m、石材 26 m、砖 17 m、金属 14 m。
     const FAC_BASE = {
       glass: { color: 0xb0b6be, rough: 0.78, metal: 0.05, emis: 0x2a1d10, ei: 0.07, uvH: 1 / 20, uvV: 1 / 28.8 },
-      stone: { color: 0xc2bcaf, rough: 0.93, metal: 0.02, emis: 0x241d16, ei: 0.05, uvH: 1 / 26, uvV: 1 / 32.4 },
+      stone: { color: 0xb2ac9f, rough: 0.93, metal: 0.02, emis: 0x241d16, ei: 0.05, uvH: 1 / 26, uvV: 1 / 32.4 },
       brick: { color: 0xb09b90, rough: 0.95, metal: 0.01, emis: 0x1d1512, ei: 0.04, uvH: 1 / 17, uvV: 1 / 22.4 },
       metal: { color: 0xa9b1bb, rough: 0.54, metal: 0.22, emis: 0x201a14, ei: 0.06, uvH: 1 / 14, uvV: 1 / 21.6 },
     };
     const bodyGeo = new THREE.BoxGeometry(1, 1, 1);
-    const facMat = {}, facBucket = {}, facOf = [];
+    const facMat = {}, facBucket = {}, facOf = [], facMeshByKey = {};
+    // R122：每种立面出 3 套节奏（层高 3.0 / 3.6 / 3.9 m，窗垛与亮灯比例各不同）。
+    // 原来整城每种风格只有一张图 → 相邻两栋楼窗户必然对齐，是最后一块大面积"复制粘贴"。
+    const FAC_VARS = (window.PBR_FAC_VARS || [{ rows: 8, floorM: 3.6 }]);
+    const FAC_KEYS = [];
+    FAC_KINDS.forEach(k => { for (let v = 0; v < FAC_VARS.length; v++) FAC_KEYS.push(k + '|' + v); });
     FAC_KINDS.forEach(k => {
-      const b = FAC_BASE[k], tex = PBRKit.facade(k);
-      const mt = new THREE.MeshStandardMaterial({
-        // R95 的亮度结论照旧：白天窗玻璃几乎不自发光，emissive 只留一点暖底，
-        // 基色压在混凝土真实反照率（0.45 上下），否则整城是被打亮的白泡沫。
-        color: b.color, map: tex, emissiveMap: tex, emissive: b.emis, emissiveIntensity: b.ei,
-        roughness: b.rough, metalness: b.metal,
-      });
-      PBRKit.worldUV(mt, { horizontal: b.uvH, vertical: b.uvV, from: 0, emissive: true });
-      facMat[k] = mt; facBucket[k] = [];
+      const b = FAC_BASE[k];
+      for (let v = 0; v < FAC_VARS.length; v++) {
+        const tex = PBRKit.facade(k, v);
+        const mt = new THREE.MeshStandardMaterial({
+          // R95 的亮度结论照旧：白天窗玻璃几乎不自发光，emissive 只留一点暖底，
+          // 基色压在混凝土真实反照率（0.45 上下），否则整城是被打亮的白泡沫。
+          color: b.color, map: tex, emissiveMap: tex, emissive: b.emis, emissiveIntensity: b.ei,
+          roughness: b.rough, metalness: b.metal,
+        });
+        // 竖向比例按该变体的真实层高算：一张图 = rows 层 = floorM*rows 米
+        PBRKit.worldUV(mt, { horizontal: b.uvH, vertical: 1 / (FAC_VARS[v].floorM * FAC_VARS[v].rows), from: 0, emissive: true });
+        facMat[k + '|' + v] = mt; facBucket[k + '|' + v] = [];
+      }
     });
     // 权重：玻璃 48% / 石材 26% / 砖 10% / 金属 16%。R116 的 46/24/16/14 拍出来砖楼偏多偏橙，
     // 真实建成区砖砌占比通常不到一成（老城改造区除外），权重下调并把余量给金属板。
@@ -4890,8 +4899,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         ? ((Math.abs(Math.sin(x * 0.041 + z * 0.029) * 43758.5453) % 1) < 0.62
             ? (alienFac ? 'stone' : 'glass') : 'metal')
         : facPick(x, z, h);
-      facOf[bi] = [fk, facBucket[fk].length];
-      facBucket[fk].push(m.clone());
+      // 节奏变体按楼 hash 选，保证相邻楼多半不同（12 套里 8 种不同）
+      const fv = Math.min(FAC_VARS.length - 1,
+        Math.floor(((Math.abs(Math.sin(x * 0.0173 + z * 0.0291 + h * 0.0113) * 43758.5453)) % 1) * FAC_VARS.length));
+      const fkey = fk + '|' + fv;
+      facOf[bi] = [fkey, facBucket[fkey].length];
+      facBucket[fkey].push(m.clone());
       m.compose(new THREE.Vector3(x, base + h + 0.15, z), q,
                 new THREE.Vector3(hw * 2 * wTop + 0.8, 0.4, hd * 2 * wTop + 0.8));
       roofs.setMatrixAt(bi, m);
@@ -4914,9 +4927,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // R116：四套立面的实例网格在这里落地。每套的实例数 = 分到该套的楼数，
     // 绘制调用 +3，换来的是一条街上不再出现两栋"窗户排布完全一样"的楼。
     const bodyMeshes = [];
-    FAC_KINDS.forEach(k => {
-      const arr = facBucket[k];
-      const mesh = new THREE.InstancedMesh(bodyGeo, facMat[k], Math.max(1, arr.length));
+    FAC_KEYS.forEach(kk => {
+      const arr = facBucket[kk];
+      if (!arr.length) return;
+      const mesh = new THREE.InstancedMesh(bodyGeo, facMat[kk], arr.length);
       mesh.frustumCulled = false;
       for (let i = 0; i < arr.length; i++) mesh.setMatrixAt(i, arr[i]);
       mesh.count = arr.length;
@@ -4924,10 +4938,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       if (tier.shadow) { mesh.castShadow = true; mesh.receiveShadow = true; }
       group.add(mesh);
       bodyMeshes.push(mesh);
+      facMeshByKey[kk] = mesh;
     });
     surface.bodyMeshes = bodyMeshes;
     surface.bodyKinds = FAC_KINDS.slice();
-    surface.facadeHist = FAC_KINDS.map(k => facBucket[k].length);
+    surface.bodyKeys = FAC_KEYS.slice();
+    surface.facadeHist = FAC_KINDS.map(k => FAC_VARS.reduce((s, _, v) => s + facBucket[k + '|' + v].length, 0));
     if (bi) {
       const col = new THREE.Color();
       for (let i = 0; i < bi; i++) {
@@ -4957,7 +4973,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
           col.setRGB(g * TONE[0], g * TONE[1], g * TONE[2]);
         }
         const slot = facOf[i];
-        if (slot) bodyMeshes[FAC_KINDS.indexOf(slot[0])].setColorAt(slot[1], col);
+        const mm = slot && facMeshByKey[slot[0]];
+        if (mm && mm.setColorAt) mm.setColorAt(slot[1], col);
       }
       bodyMeshes.forEach(mm => { if (mm.instanceColor) mm.instanceColor.needsUpdate = true; });
     }

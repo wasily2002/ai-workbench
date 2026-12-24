@@ -1,0 +1,19 @@
+R122：立面节奏分化（4 套风格 × 3 套层高 = 12 张）+ 商铺贴图取证
+
+Q1 整城每种立面只有一张图，1156 栋楼四张图，相邻楼窗格必然同相位。
+   pbr.js 加 facade(kind, variant)，三套变体：3.0/3.6/3.9 m 层高、窗垛 4/5/6 px、
+   亮灯权重 0.8/1.0/1.3、色调冷/中/暖。universe3d 侧分桶键改成 kind|variant，
+   竖向 UV 按各变体真实层高算，变体按楼 hash 选，实例网格 4 → 12 个。
+
+Q2 街面截图里那条米黄横带，我第一轮判成"商铺带贴图错"——错了。
+   新增 scripts/r122_texdump.py：把 material.map.image 的 canvas 直接导 PNG，
+   再清点全部 InstancedMesh（count/基色/有无贴图/首实例色/世界尺寸/y）。
+   结论：4 套商铺贴图本身完全正确（深色玻璃+货架货块+卷帘），
+   米黄带其实是石材立面在掠射角下窗玻璃被 mip 抹掉、只剩墙色。
+   没有这个脚本，这一轮会去改一张本来正确的贴图。
+
+Q3 石材立面色温与比例：wall #a09889→#8e8779、mullion 退黄、基色乘子 0xc2bcaf→0xb2ac9f、
+   老式变体窗垛 8→6 px、inset 16→13、窗台梁 9→8。
+
+验证：语法门 bad blocks 0；texdump 报 facadeCount 12 / facadeHist [551,318,123,173]；
+街景 docs/screenshots/r122-street.png 左右楼节奏与色调已分开。
