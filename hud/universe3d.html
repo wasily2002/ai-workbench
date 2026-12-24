@@ -2445,7 +2445,11 @@
   };
   const SURFACE_ORDER = ['low', 'mid', 'high'];
   // 太阳相对相机的偏移：阴影相机跟着相机走，方向保持一致
-  const SUN_OFFSET = new THREE.Vector3(-0.42, 0.34, -0.84).normalize().multiplyScalar(4000);
+  // R107：仰角 19.9° -> 28°，方位从「顺街道」转到「与街道成 35°」。
+  // 顺街道照 = 两侧立面同时背光 + 地面掠射 = 既没有受光面也没有长影。
+  // R107：方位再转一次 —— 与街道成 72°（x 主导），阳光斜切过街谷：
+  // 一侧路面受光（亮）、一侧落在楼影里（暗），这才是街景照片的读数。
+  const SUN_OFFSET = new THREE.Vector3(-0.78, 0.64, -0.25).normalize().multiplyScalar(4000);
   const SURFACE_KINDS = {
     earth:    { ground: [[0, [50, 74, 42]], [0.5, [78, 100, 56]], [0.82, [112, 106, 84]], [1, [158, 152, 140]]],
                 sky: 0x2f6fb5, horizon: 0xcfe3f5, water: true, city: true, sun: 0xfff0d4 },
@@ -4144,7 +4148,7 @@
     const walk = mkRoad(PBRKit.surface('PavingStones070', {
       tileMeters: 1.1, rough: 1, metal: 0.02, normalScale: 1.15, keepColor: true,
       color: tintOf(look.walk != null ? look.walk : 0x8d8f92, 0.58),
-    }), surface.cityY + 0.20, N * 2, false);
+    }), surface.cityY + 0.20, N * 2, true);   // R107：人行道也接阴影
     // R102：Asphalt012 的颜色图里有红褐色的"沥青修补缝"，白天近景看就是一片锈红裂纹。
     // 改用同一套贴图的 roughness 灰度层当反照率（颗粒感一样，但没有颜色污染），
     // 颜色只由材质 color 决定 —— 灰色沥青本来就是无色相的中性深灰。
@@ -4152,7 +4156,10 @@
     // 但它的灰度颗粒是这套素材里最像沥青的，所以不换图 —— 在 ready 后做一次像素级去红
     // （r > g*1.08 的像素把 r 压回 g*1.05），保留颗粒、去掉色相污染。
     const roadMat = new THREE.MeshStandardMaterial({
-      color: tintOf(look.road != null ? look.road : 0x4a4f57, 0.62),
+      // R107：路面色调改成「完全不染色」。原因：Asphalt012 的贴图本身就是真实沥青照片
+      // （平均反照率约 0.12-0.18），再乘一层 0.62 的 tint 就掉到 0.03 —— 那是煤堆不是马路。
+      // 地面接上阴影之后这一点才暴露：整条街在楼影里，路面黑成一片看不见石子。
+      color: look.road != null ? tintOf(look.road, 0.62) : 0xffffff,
       roughness: 1.0, metalness: 0.02,
     });
     // 注意：这里不能用 PBRKit.worldUV —— 它的纵向坐标取世界 y，而路面是水平面（y 恒定），
@@ -4192,7 +4199,7 @@
       });
       hook(nm, (t) => { roadMat.normalMap = t; roadMat.normalScale.set(1.0, 1.0); roadMat.needsUpdate = true; });
     }
-    const road = mkRoad(roadMat, surface.cityY + 0.34, N * 2, false);
+    const road = mkRoad(roadMat, surface.cityY + 0.34, N * 2, true);   // R107：接阴影（原来 false = 街上永远没有影子）
     const line = mkRoad(new THREE.MeshStandardMaterial({
       color: look.line != null ? look.line : 0xe4d2a0, roughness: 0.58, metalness: 0.02,
       emissive: look.line != null ? look.line : 0xe4d2a0, emissiveIntensity: 0.05,
@@ -7081,10 +7088,10 @@
 
     // R95：1.65 是"室内三点光"的量级，正午户外平行光在 three 里要 2.3–2.6 才像太阳；
     // 环境光同步抬一点，否则楼体暗面直接掉成纯黑（街道档验证过）。
-    const sunI = surface.theme ? clamp(Number(surface.theme.sunI) || 1.78, 0.4, 3.2) : 1.78;
+    const sunI = surface.theme ? clamp(Number(surface.theme.sunI) || 2.0, 0.4, 3.2) : 2.0;
     // R105：1.16 -> 0.52。半球光原来把背光面填到和受光面一个亮度，
     // 于是阴影贴图明明在工作、画面里却没有影子 —— 影子被环境光抹平了。
-    const hemi = new THREE.HemisphereLight(0xb6cdea, 0x50472f, 0.78 * clamp(sunI / 2.05, 0.35, 1.35));
+    const hemi = new THREE.HemisphereLight(0xb6cdea, 0x50472f, 1.12 * clamp(sunI / 2.05, 0.35, 1.35));
     scene2.add(hemi);
     scene2.hemi = hemi;
     const sun = new THREE.DirectionalLight(look.sun, sunI);
@@ -7092,7 +7099,7 @@
     // 逆光掠射下整个前方草地在 GGX 高光里被抬到纯白（截图里"路左边一大片白色水泥地"，
     // 放大看是过曝的草地）。真实正午/上午的太阳不会这样，抬高仰角后草地回到草绿，
     // 阴影也变短、更像航拍片里的城市。
-    sun.position.set(-0.38, 0.72, -0.58).normalize().multiplyScalar(4000);
+    sun.position.set(-0.78, 0.64, -0.25).normalize().multiplyScalar(4000);
     scene2.add(sun);
     scene2.add(sun.target);
     surface.sunLight = sun;
