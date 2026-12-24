@@ -225,16 +225,26 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
 .plan .pt span{font-weight:400;color:#8fa6c8}
 .plan table{width:100%;border-collapse:collapse;font:400 11.5px "Noto Sans SC",system-ui}
 .plan th,.plan td{padding:5px 10px;text-align:left;border-bottom:1px solid rgba(96,165,250,.10);color:#c2d0e6}
-.plan th{color:#7d8fae;font-weight:500}
+.plan th{color:#7d8fae;font-weight:500;white-space:nowrap}
+.plan td:first-child{min-width:0}
+.plan th:nth-child(2),.plan td:nth-child(2){white-space:nowrap;width:62px}
+.plan th:nth-child(3),.plan td:nth-child(3){white-space:nowrap}
 .plan td b{color:#9ad8ff;font-weight:500}
 .plan .shot{padding:8px 10px}
-.plan .shot img{width:100%;max-width:520px;margin:0 auto;border-radius:5px;border:1px solid rgba(96,165,250,.22);display:block}
+.plan .shot img{width:100%;max-width:100%;margin:0 auto;border-radius:5px;border:1px solid rgba(96,165,250,.22);display:block}
 .plan .steps{margin-top:4px;display:flex;flex-direction:column;gap:2px}
 .plan .steps .sln{font-size:12.5px;line-height:1.55;color:#a9bdd4}
 .plan .row2{display:flex;gap:10px;align-items:flex-start}
 .plan .row2 table{flex:1;min-width:0}
-.plan .row2 .side{flex:0 0 232px;padding:8px 10px 8px 0}
-.plan .row2 .side img{width:232px;border-radius:5px;border:1px solid rgba(96,165,250,.22);display:block}
+.plan .row2 .side{flex:0 0 300px;padding:8px 10px 8px 0}
+.plan .row2 .side img{width:300px;border-radius:5px;border:1px solid rgba(96,165,250,.22);display:block}
+.plan .stack{position:relative;width:300px;aspect-ratio:16/9;border-radius:5px;overflow:hidden;
+  border:1px solid rgba(96,165,250,.22);background:#0b1526}
+.plan .stack img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border:0;border-radius:0}
+.plan .stack img.pre{animation:spxf 3.2s ease-in-out infinite alternate}
+@keyframes spxf{from{opacity:0}to{opacity:1}}
+.plan .side .cap .tag{color:#7dd3fc}
+@media (prefers-reduced-motion:reduce){.plan .stack img.pre{animation:none;opacity:1}}
 .plan .shot .cap{font:400 10.5px "Noto Sans SC",system-ui;color:#7d8fae;margin-top:4px}
 .plan .act{display:flex;gap:8px;padding:9px 10px;border-top:1px solid rgba(96,165,250,.16);
   position:sticky;bottom:-10px;background:#0b1526}
@@ -319,6 +329,36 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       </select></div>
     <div class="act"><button class="pbtn primary" id="carAdd">放进世界</button></div>
     <ul class="wlist" id="carList"></ul>
+  </div>
+  <div class="sec">
+    <h5>物品</h5>
+    <p class="sub">尺寸按真实米填，放进世界就立在精灵旁边；同样记来源（自己做 / 系统默认 / 别人送）。</p>
+    <div class="chips" id="itemShape">
+      <button class="chip on" data-shape="box">箱体</button>
+      <button class="chip" data-shape="cyl">柱体</button>
+      <button class="chip" data-shape="sphere">球体</button>
+    </div>
+    <div class="srow"><span class="k">尺寸(m)</span><input id="skItemSize" type="range" min="0.3" max="3" step="0.1" value="1"><span class="v" id="skItemSizeV">1.0</span></div>
+    <div class="swatches" id="itemSw"></div>
+    <div class="srow"><span class="k">来源</span>
+      <select id="itemFrom" style="flex:1;height:26px;background:#0b1526;color:#cfe0ff;border:1px solid rgba(96,165,250,.3);border-radius:5px;font:400 11.5px 'Noto Sans SC',system-ui">
+        <option value="self">自己做</option><option value="default">系统默认</option><option value="gift">别人送</option>
+      </select></div>
+    <div class="act"><button class="pbtn primary" id="itemAdd">放进世界</button></div>
+    <ul class="wlist" id="itemList"></ul>
+  </div>
+  <div class="sec">
+    <h5>建筑</h5>
+    <p class="sub">高度与占地按真实米填，位置自动找空地块避开已有楼；外墙按 3.4 m 开间 / 3.6 m 层高铺立面。</p>
+    <div class="srow"><span class="k">高度(m)</span><input id="skBldH" type="range" min="6" max="160" step="2" value="36"><span class="v" id="skBldHV">36</span></div>
+    <div class="srow"><span class="k">占地(m)</span><input id="skBldW" type="range" min="6" max="48" step="2" value="16"><span class="v" id="skBldWV">16</span></div>
+    <div class="swatches" id="bldSw"></div>
+    <div class="srow"><span class="k">来源</span>
+      <select id="bldFrom" style="flex:1;height:26px;background:#0b1526;color:#cfe0ff;border:1px solid rgba(96,165,250,.3);border-radius:5px;font:400 11.5px 'Noto Sans SC',system-ui">
+        <option value="self">自己做</option><option value="default">系统默认</option><option value="gift">别人送</option>
+      </select></div>
+    <div class="act"><button class="pbtn primary" id="bldAdd">盖起来</button></div>
+    <ul class="wlist" id="bldList"></ul>
   </div>
   <div class="sec">
     <h5>世界数据集</h5>
@@ -5552,7 +5592,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
                                                    emissive: 0x0a1218, emissiveIntensity: 0.18 });
     const tyre = new THREE.MeshStandardMaterial({ color: 0x14171b, roughness: 0.95 });
     const head = new THREE.MeshStandardMaterial({ color: 0xfff6dc, emissive: 0xffe9b0, emissiveIntensity: 1.2 });
-    const tail = new THREE.MeshStandardMaterial({ color: 0x7a1420, emissive: 0xc0202e, emissiveIntensity: 1.1 });
+    // R114：尾灯原来是一整条高亮粉条，近景像贴纸。改成两段深红灯罩（低自发光、低粗糙度），
+    // 中间留出牌照位，上面压一条镀铬饰条 —— 这是量产车正后方最常见的读法。
+    const tail = new THREE.MeshStandardMaterial({ color: 0x4a0b12, emissive: 0x8f1620, emissiveIntensity: 0.45,
+                                                  roughness: 0.22, metalness: 0.3 });
+    const plate = new THREE.MeshStandardMaterial({ color: 0xcfd6dc, roughness: 0.55, metalness: 0.1 });
+    const hub = new THREE.MeshStandardMaterial({ color: 0x9aa2aa, roughness: 0.38, metalness: 0.55 });
     const trim = new THREE.MeshStandardMaterial({ color: 0x22272e, roughness: 0.8 });
 
     // R105：车头收窄 12%、车尾收 7%。直角盒子是"低模"最直接的读数 ——
@@ -5581,7 +5626,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     skirt.position.y = 0.4; g.add(skirt);
     const cab = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.46, 1.95), glass);
     cab.position.set(0, 1.26, -0.12); g.add(cab);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.12, 1.86), paint);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.12, 1.80), paint);
     roof.position.set(0, 1.55, -0.12); g.add(roof);
     const hood = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.14, 1.2), paint);
     hood.position.set(0, 1.1, 1.5); g.add(hood);
@@ -5599,8 +5644,42 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     for (const lx of [-0.62, 0.62]) {
       const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.08), head);
       hl.position.set(lx, 0.82, -2.21); g.add(hl);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.08), tail);
-      tl.position.set(lx, 0.84, 2.21); g.add(tl);
+    }
+    // R113：追尾视角里车尾是画面占比最大的近景，R112 复查时它还是「一块蓝板 + 两条粉灯」。
+    // 真车从正后方能看到：后风挡（斜、深色）、横贯尾灯、保险杠、牌照、排气、轮胎花纹以外的轮辋。
+    // 这些都只是薄板/短柱，只加在 carMesh 上（玩家车 + 精灵放的车，几台），
+    // 路边 620 台停车走的是 InstancedMesh，不受影响。
+    {
+      const rw = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.46, 0.05), glass);   // 后风挡
+      rw.position.set(0, 1.22, 0.90); rw.rotation.x = -0.19; g.add(rw);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.10, 0.05), trim);   // 尾灯上镀铬饰条
+      bar.position.set(0, 1.04, 2.19); g.add(bar);
+      for (const lx of [-0.44, 0.44]) {                                            // 两段灯罩
+        const blk = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.16, 0.05), tail);
+        blk.position.set(lx, 0.94, 2.20); g.add(blk);
+      }
+      const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.26, 0.14), trim);
+      bumper.position.set(0, 0.55, 2.16); g.add(bumper);
+      const diff = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.10, 0.10), trim);
+      diff.position.set(0, 0.42, 2.17); g.add(diff);
+      const pl = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.13, 0.03), plate);
+      pl.position.set(0, 0.74, 2.23); g.add(pl);
+      const exGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.12, 8);
+      for (const lx of [-0.55, 0.55]) {
+        const ex = new THREE.Mesh(exGeo, trim);
+        ex.rotation.x = Math.PI / 2; ex.position.set(lx, 0.42, 2.22); g.add(ex);
+      }
+      // 侧面腰线：一块 2 cm 高的暗条能把「一整块蓝板」切成「上车身 + 下车身」
+      for (const lx of [-0.952, 0.952]) {
+        const line = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.05, 3.1), trim);
+        line.position.set(lx, 0.93, 0.05); g.add(line);
+      }
+      // 轮辋：轮胎中心一块浅灰圆盘，轮子才不是「黑饼」
+      const hGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.30, 10);
+      for (const [wx, wz] of [[-0.9, 1.35], [0.9, 1.35], [-0.9, -1.4], [0.9, -1.4]]) {
+        const h = new THREE.Mesh(hGeo, hub);
+        h.rotation.z = Math.PI / 2; h.position.set(wx, 0.36, wz); g.add(h);
+      }
     }
     // 车内视角要藏掉车顶与风挡内壁，否则会看到朝内的面糊满屏幕；仪表台只在车内显示
     g.userData.roof = roof;
@@ -9229,8 +9308,10 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                    ['黑', '#1f2530'], ['银', '#b9c0c8'], ['黄', '#e0b010']];
   const SP_BASE_SUN = { alt: 40, az: 118 };
   const SP = { grp: null, core: null, ring: null, halo: null, label: null, state: 'idle',
-               hit: [], booted: false, cars: [], base: null, treeBase: null, pedList: null,
-               cloudBase: [], delta: {}, log: [], busy: false, pending: null, carSel: '#c0392b' };
+               hit: [], booted: false, cars: [], items: [], blds: [], base: null, treeBase: null, pedList: null,
+               cloudBase: [], delta: {}, log: [], busy: false, pending: null, carSel: '#c0392b',
+               itemSel: { shape: 'box', size: 1, color: '#c8ccd2' },
+               bldSel: { h: 36, w: 16, color: '#8f99a6' }, beam: null, foot: null, spin: 1 };
 
   function spStateColor(st) {
     return st === 'think' ? '#a78bfa' : st === 'wait' ? '#60a5fa'
@@ -9272,8 +9353,19 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: spLabelTex('待命'), transparent: true,
       depthWrite: false, opacity: 0.96 }));
     label.scale.set(2.5, 0.78, 1); label.position.y = 1.2;
-    g.add(halo, core, shell, ring, label);
+    // R114：用户要「也可以是精灵进入到某种状态然后就执行任务了」。
+    // 执行态不能只改一行小字，得让实体自己变：一束向上打的光柱 + 地面一圈刻度环，只在 work 时亮。
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.25, 7.2, 28, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.30,
+        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+    beam.position.y = 3.2; beam.visible = false;
+    const foot = new THREE.Mesh(new THREE.RingGeometry(1.55, 2.05, 48),
+      new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.4,
+        side: THREE.DoubleSide, depthWrite: false }));
+    foot.rotation.x = -Math.PI / 2; foot.position.y = -1.55; foot.visible = false;
+    g.add(halo, core, shell, ring, label, beam, foot);
     SP.grp = g; SP.core = core; SP.ring = ring; SP.halo = halo; SP.label = label;
+    SP.beam = beam; SP.foot = foot;
     SP.hit = [core, shell, ring];
     return g;
   }
@@ -9291,6 +9383,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       SP.label.material.map = nt; SP.label.material.needsUpdate = true;
     }
     if (SP.core) { SP.core.material.emissive = new THREE.Color(spStateColor(st)); }
+    if (SP.beam) { SP.beam.visible = st === 'work'; SP.foot.visible = st === 'work'; }
+    SP.spin = st === 'work' ? 3.4 : st === 'think' ? 2.0 : 1;
   }
   function spStep(dt, t) {
     if (!surface.active || !surface.detail) { SP.booted = false; return; }
@@ -9299,8 +9393,14 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const s = t * 0.001;
     const gy = groundY(SP_HOME.x, SP_HOME.z);
     SP.grp.position.set(SP_HOME.x, gy + 1.62 + Math.sin(s * 1.35) * 0.09, SP_HOME.z);
-    SP.core.rotation.y += dt * 0.6; SP.core.rotation.x += dt * 0.22;
-    SP.ring.rotation.z += dt * 0.5;
+    SP.core.rotation.y += dt * 0.6 * SP.spin; SP.core.rotation.x += dt * 0.22 * SP.spin;
+    SP.ring.rotation.z += dt * 0.5 * SP.spin;
+    if (SP.beam && SP.beam.visible) {
+      SP.beam.rotation.y += dt * 0.9;
+      SP.beam.material.opacity = 0.24 + Math.sin(s * 6.0) * 0.10;
+      SP.foot.rotation.z += dt * 1.6;
+      SP.foot.material.opacity = 0.45 + Math.sin(s * 6.0) * 0.15;
+    }
     if (SP.halo) SP.halo.material.opacity = 0.62 + Math.sin(s * 2.2) * 0.16;
     if (!SP.booted) { SP.booted = true; SP.base = null; spBoot(); }
   }
@@ -9395,6 +9495,144 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     spSave(); spRenderCars(); spRenderLog();
     return { x: x, z: z };
   }
+  // R113：用户原话「车如果想要可以自己做……这包括了介质、阳光、物品等」。
+  // 载具之外先给「物品」：形状 + 尺寸(米) + 颜色 + 来源，四件都进数据集，可导出可重放。
+  // 位置沿人行道排在精灵右手边：x 6.4 起、每件 1.9 m 一架，不压在车道与树池上。
+  function spItemMesh(spec) {
+    const c = new THREE.Color(spec.color).getHex();
+    const mat = new THREE.MeshStandardMaterial({ color: c, roughness: 0.58, metalness: 0.14 });
+    const sz = Math.max(0.2, Math.min(4, spec.size || 1));
+    let geo;
+    if (spec.shape === 'cyl') geo = new THREE.CylinderGeometry(sz * 0.18, sz * 0.22, sz, 14);
+    else if (spec.shape === 'sphere') geo = new THREE.SphereGeometry(sz * 0.42, 18, 12);
+    else geo = new THREE.BoxGeometry(sz, sz * 0.78, sz * 0.62);
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = true; m.receiveShadow = true;
+    return m;
+  }
+  function spAddItem(spec, by) {
+    const m = spItemMesh(spec);
+    const k = SP.items.length;
+    const x = 6.4 + (k % 3) * 1.9, z = SP_HOME.z - 3.2 - Math.floor(k / 3) * 2.0;
+    const sz = Math.max(0.2, Math.min(4, spec.size || 1));
+    const lift = spec.shape === 'sphere' ? sz * 0.42 : (spec.shape === 'cyl' ? sz / 2 : sz * 0.39);
+    m.position.set(x, groundY(x, z) + lift, z);
+    surface.detail.add(m);
+    SP.items.push({ mesh: m, spec: spec });
+    SP.delta.items = SP.items.map(o => o.spec);
+    SP.log.push({ t: Date.now(), kind: 'item', value: spec.size, label: '新增物品·' +
+      ({ box: '箱体', cyl: '柱体', sphere: '球体' }[spec.shape] || '箱体') + ' ' + spec.size + ' m', by: by || '面板' });
+    spSave(); spRenderItems(); spRenderLog();
+    return { x: x, z: z, y: m.position.y };
+  }
+  // R114：把「世界」从只能调环境，扩到能长出结构。结构是这条链的最后一环：
+  // 精灵自己盖一栋楼，尺寸按真实米，外墙走 PBRKit 立面贴图，并按真实开间/层高算重复次数，
+  // 不是把一张图拉伸铺满（那是「一看就假」的主因）。同样记来源（自己做 / 系统默认 / 别人送）。
+  function spBldMat(h, w, color) {
+    const base = new THREE.Color(color || '#8f99a6');
+    const mat = new THREE.MeshStandardMaterial({ color: base.clone(), roughness: 0.66, metalness: 0.06 });
+    if (window.PBRKit && PBRKit.facade) {
+      try {
+        const tx = PBRKit.facade('glass').clone();
+        tx.needsUpdate = true;
+        tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
+        // 一张立面贴图 = 3.4 m 开间 × 3.6 m 层高。重复次数 = 真实尺寸 / 这个基准。
+        tx.repeat.set(Math.max(1, w / 3.4), Math.max(1, h / 3.6));
+        mat.map = tx;
+        mat.color.setRGB(base.r * 0.55 + 0.28, base.g * 0.55 + 0.29, base.b * 0.55 + 0.30);
+        mat.needsUpdate = true;
+      } catch (_) {}
+    }
+    return mat;
+  }
+  function spSlot(w) {
+    const hw = w / 2;
+    const busy = (x, z) => {
+      if (Math.abs(x - SP_HOME.x) < hw + 9) return true;
+      for (const b of (surface.buildings || [])) {
+        if (Math.abs(x - b.x) < hw + (b.hw || 6) + 1.5 && Math.abs(z - b.z) < hw + (b.hd || 6) + 1.5) return true;
+      }
+      for (const o of SP.blds) {
+        if (Math.abs(x - o.x) < hw + o.w / 2 + 1.5 && Math.abs(z - o.z) < hw + o.w * 0.41 + 1.5) return true;
+      }
+      return false;
+    };
+    for (let g = 0; g < 5; g++) {
+      for (let i = -2; i <= 2; i++) {
+        const x = -24 - g * 15, z = SP_HOME.z + i * 17 - (g % 2) * 8.5;
+        if (!busy(x, z)) return { x: x, z: z };
+      }
+    }
+    return { x: -24 - SP.blds.length * 14, z: SP_HOME.z };
+  }
+  // 楼脚接触阴影：一块径向渐变的暗贴片。没有它，新楼看着像浮在地面上（这是「像摆件」的直接原因之一）。
+  let SP_SHADOW_TEX = null;
+  function spShadowTex() {
+    if (SP_SHADOW_TEX) return SP_SHADOW_TEX;
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const x = c.getContext('2d');
+    const g = x.createRadialGradient(64, 64, 6, 64, 64, 62);
+    g.addColorStop(0, 'rgba(0,0,0,0.62)');
+    g.addColorStop(0.55, 'rgba(0,0,0,0.30)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+    SP_SHADOW_TEX = new THREE.CanvasTexture(c);
+    return SP_SHADOW_TEX;
+  }
+  function spAddBuilding(spec, by) {
+    const w = Math.max(6, Math.min(48, Math.round(+spec.w || 16)));
+    const h = Math.max(6, Math.min(160, Math.round(+spec.h || 36)));
+    const pos = (spec.x != null && spec.z != null) ? { x: spec.x, z: spec.z } : spSlot(w);
+    const gy = groundY(pos.x, pos.z);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, w * 0.82), spBldMat(h, w, spec.color));
+    m.position.set(pos.x, gy + h / 2, pos.z);
+    m.castShadow = true; m.receiveShadow = true;
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.55, w * 0.82 + 0.6),
+      new THREE.MeshStandardMaterial({ color: 0x6e747d, roughness: 0.82, metalness: 0.08 }));
+    cap.position.set(pos.x, gy + h + 0.26, pos.z);
+    cap.castShadow = true;
+    // 女儿墙 + 屋顶机组：让天际线不是一块干净方盖
+    const pm = new THREE.MeshStandardMaterial({ color: 0x757b84, roughness: 0.85, metalness: 0.06 });
+    const wd = w * 0.82;
+    const par = [
+      [w + 0.9, 0.62, 0.32, pos.x, gy + h + 0.72, pos.z + wd / 2 + 0.16],
+      [w + 0.9, 0.62, 0.32, pos.x, gy + h + 0.72, pos.z - wd / 2 - 0.16],
+      [0.32, 0.62, wd + 0.9, pos.x + w / 2 + 0.16, gy + h + 0.72, pos.z],
+      [0.32, 0.62, wd + 0.9, pos.x - w / 2 - 0.16, gy + h + 0.72, pos.z]
+    ];
+    par.forEach(pp => {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(pp[0], pp[1], pp[2]), pm);
+      b.position.set(pp[3], pp[4], pp[5]); b.castShadow = true; surface.detail.add(b);
+    });
+    const unit = new THREE.Mesh(new THREE.BoxGeometry(w * 0.30, 1.35, w * 0.24),
+      new THREE.MeshStandardMaterial({ color: 0xb4bac0, roughness: 0.7, metalness: 0.18 }));
+    unit.position.set(pos.x + w * 0.12, gy + h + 1.23, pos.z - w * 0.10);
+    unit.castShadow = true; surface.detail.add(unit);
+    const foot = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.55, wd * 1.55),
+      new THREE.MeshBasicMaterial({ map: spShadowTex(), transparent: true, opacity: 0.5, depthWrite: false }));
+    foot.rotation.x = -Math.PI / 2; foot.position.set(pos.x, gy + 0.04, pos.z);
+    surface.detail.add(foot);
+    surface.detail.add(m); surface.detail.add(cap);
+    if (!surface.buildings) surface.buildings = [];
+    surface.buildings.push({ x: pos.x, z: pos.z, hw: w / 2, hd: w * 0.41, h: h, base: gy, tower: false });
+    SP.blds.push({ mesh: m, cap: cap, x: pos.x, z: pos.z, w: w, h: h, spec: spec });
+    SP.delta.blds = SP.blds.map(o => o.spec);
+    SP.log.push({ t: Date.now(), kind: 'bld', value: h,
+      label: '新建建筑 ' + h + ' m / 占地 ' + w + ' m', by: by || '面板' });
+    spSave(); spRenderLog(); spRenderBlds();
+    return { x: pos.x, z: pos.z, y: gy + h };
+  }
+  function spRenderBlds() {
+    const ul = document.getElementById('bldList'); if (!ul) return;
+    ul.innerHTML = '';
+    if (!SP.blds.length) { ul.innerHTML = '<li>还没有额外建筑</li>'; return; }
+    const nm = { self: '自己做', default: '系统默认', gift: '别人送' };
+    SP.blds.forEach((o, i) => {
+      const li = document.createElement('li');
+      li.innerHTML = '<span>#' + (i + 1) + ' ' + o.h + ' m / ' + o.w + ' m</span><b>' + (nm[o.spec.from] || o.spec.from) + '</b>';
+      ul.appendChild(li);
+    });
+  }
   function spBoot() {
     spLoad();
     const d = SP.delta, o = {};
@@ -9405,7 +9643,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     if (d.ped != null) o.ped = d.ped;
     if (Object.keys(o).length) spApply(o);
     (Array.isArray(d.cars) ? d.cars : []).forEach(c => spAddCar(c));
-    spRenderLog(); spRenderCars(); spSyncSliders();
+    (Array.isArray(d.items) ? d.items : []).forEach(it => spAddItem(it));
+    (Array.isArray(d.blds) ? d.blds : []).forEach(b => spAddBuilding(b));
+    spRenderLog(); spRenderCars(); spRenderItems(); spRenderBlds(); spSyncSliders();
   }
 
   // ---------- 面板渲染 ----------
@@ -9429,6 +9669,19 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     SP.cars.forEach((c, i) => {
       const li = document.createElement('li');
       li.innerHTML = '<span>#' + (i + 1) + ' ' + c.spec.color + '</span><b>' + (name[c.spec.from] || c.spec.from) + '</b>';
+      ul.appendChild(li);
+    });
+  }
+  function spRenderItems() {
+    const ul = document.getElementById('itemList'); if (!ul) return;
+    ul.innerHTML = '';
+    if (!SP.items.length) { ul.innerHTML = '<li>还没有额外物品</li>'; return; }
+    const nm = { self: '自己做', default: '系统默认', gift: '别人送' };
+    const sn = { box: '箱体', cyl: '柱体', sphere: '球体' };
+    SP.items.forEach((o, i) => {
+      const li = document.createElement('li');
+      li.innerHTML = '<span>#' + (i + 1) + ' ' + (sn[o.spec.shape] || '箱体') + ' ' + o.spec.size + ' m</span>' +
+                     '<b>' + (nm[o.spec.from] || o.spec.from) + '</b>';
       ul.appendChild(li);
     });
   }
@@ -9458,6 +9711,37 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       return c.toDataURL('image/jpeg', 0.6);
     } catch (_) { return null; }
   }
+  // R114：结果帧必须拍到「改动的那个东西」。原来一律用玩家当前视角抓图，
+  // 所以盖完楼交上来的还是一张空街 —— 这在用户眼里等于没干活。这里用一台临时相机
+  // 对着目标点拍一帧，拍完就丢，不动玩家视角。
+  function spShotAt(tx, ty, tz, dist, w) {
+    try {
+      const src = renderer.domElement;
+      const cw = w || 760, ch = Math.max(1, Math.round(cw * src.height / src.width));
+      const cam = new THREE.PerspectiveCamera(52, src.width / Math.max(1, src.height), 0.6, 9000);
+      const d = Math.max(18, dist || 60);
+      // 机位压平：抬太高会穿到天空罩之外看到黑块，也不像「站在街上抬头看」
+      const camY = Math.min(ty + d * 0.10, ty + 26);
+      cam.position.set(tx - d * 0.70, camY, tz + d * 0.72);
+      cam.lookAt(new THREE.Vector3(tx, ty, tz));
+      cam.updateMatrixWorld();
+      // 天空穹顶是跟着「玩家相机」走的；用临时相机拍就必须把穹顶搬到临时机位上，
+      // 否则会站在穹顶外面往外看——那就是结果图里那些黑块的来源。
+      const sky = surface.sky;
+      const keepPos = sky ? sky.position.clone() : null;
+      const keepScale = sky ? sky.scale.x : 1;
+      if (sky) {
+        sky.position.copy(cam.position);
+        sky.scale.setScalar(clamp((cam.far * 0.8) / 400000, 0.02, 12));
+      }
+      renderer.render(surface.scene, cam);
+      if (sky) { sky.position.copy(keepPos); sky.scale.setScalar(keepScale); }
+      const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+      c.getContext('2d').drawImage(src, 0, 0, cw, ch);
+      renderer.render(surface.scene, surface.camera);
+      return c.toDataURL('image/jpeg', 0.68);
+    } catch (_) { return null; }
+  }
   function spSay(text, who) {
     const feed = document.getElementById('spiritFeed'); if (!feed) return null;
     const row = document.createElement('div'); row.className = 'sm' + (who === 'me' ? ' me' : '');
@@ -9479,7 +9763,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       if (!document.getElementById('spiritFeed').dataset.hello) {
         document.getElementById('spiritFeed').dataset.hello = '1';
         spSay('我是这个世界里的精灵。你可以直接说想改什么，我先告诉你打算怎么做，等你点头我再动手。', 'sp');
-        spSay('能改的：太阳高度与方位、能见度、云量、行道树与行人的密度；也能给你放一辆车（自己做 / 系统默认 / 别人送，来源会记进世界数据集）。', 'sp');
+        spSay('能改的：太阳高度与方位、能见度、云量、行道树与行人的密度；也能往世界里放一辆车、一件物品（箱体/柱体/球体，按米给尺寸），或者盖一栋楼（按米给高度和占地）。每样都能选来源：自己做 / 系统默认 / 别人送，来源会记进世界数据集。', 'sp');
       }
       const i = document.getElementById('spiritIn'); if (i) setTimeout(() => i.focus(), 50);
     }
@@ -9496,6 +9780,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   }
 
   // 意图解析：只认能真落地的动作；认不出就说认不出，不假装理解
+  const CM2_DEF = '#c8ccd2';
   function spParse(text) {
     const t = (text || '').trim();
     if (!t) return [];
@@ -9504,11 +9789,15 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const num = (re) => { const m = t.match(re); return m ? Number(m[1]) : null; };
     if (/太阳|阳光|亮|暗|天黑|黄昏|傍晚|正午|中午|光照/.test(t)) {
       let alt = cur('sunAlt', SP_BASE_SUN.alt);
-      if (/暗|黄昏|傍晚/.test(t)) alt = 9;
+      if (/暗|黄昏|傍晚|压低|低一点|低一些|低点/.test(t)) alt = 9;
       else if (/天黑|夜里|夜晚/.test(t)) alt = 6;
       else if (/正午|中午/.test(t)) alt = 74;
-      else if (/亮/.test(t)) alt = Math.min(82, alt + 18);
-      const m = num(/高度\s*(\d{1,2})/); if (m != null) alt = m;
+      else if (/亮|高一点|高一些|高点/.test(t)) alt = Math.min(82, alt + 18);
+      // 「把太阳压低到 20 度」「高度 60 度」都要认：先认带「度」的绝对角度，再认「高度 N」
+      const md = num(/(?:到|至|为|成)?\s*(\d{1,2})\s*度/);
+      const mh = num(/高度\s*(\d{1,2})/);
+      if (md != null) alt = md;
+      else if (mh != null) alt = mh;
       items.push({ kind: 'sunAlt', value: Math.max(4, Math.min(82, Math.round(alt))), label: '太阳高度角', unit: '°',
                    from: cur('sunAlt', SP_BASE_SUN.alt) });
     }
@@ -9542,6 +9831,35 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       else if (/人少|清净|没人/.test(t)) d = Math.max(0.1, d * 0.45);
       items.push({ kind: 'ped', value: +Math.max(0.1, Math.min(1, d)).toFixed(2), label: '行人密度', unit: '×', from: cur('ped', 1) });
     }
+    if (/箱|柜|柱|球|物品|做一个|造一个|放个|摆个/.test(t) && !/车/.test(t)) {
+      const cmap2 = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530',
+                      银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f', 灰: '#c8ccd2' };
+      let color = CM2_DEF, cn = '灰';
+      for (const k in cmap2) { if (t.indexOf(k) >= 0) { color = cmap2[k]; cn = k; break; } }
+      const shape = /柱/.test(t) ? 'cyl' : (/球/.test(t) ? 'sphere' : 'box');
+      const sm = t.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)/);
+      const size = sm ? Math.max(0.3, Math.min(3, parseFloat(sm[1]))) : 1;
+      const from = /别人送|送的|赠/.test(t) ? 'gift' : (/默认|系统/.test(t) ? 'default' : 'self');
+      const sn = { box: '箱体', cyl: '柱体', sphere: '球体' }[shape];
+      items.push({ kind: 'item', value: { shape: shape, size: size, color: color, from: from },
+                   label: '新增物品（' + sn + ' ' + size + ' m / ' + cn + ' / ' + ({ self: '自己做', default: '系统默认', gift: '别人送' }[from]) + '）',
+                   unit: '', from: null });
+    }
+    if (/楼|塔|建筑|盖|建一栋|建房/.test(t) && !/车/.test(t)) {
+      const cmap3 = { 红: '#8d3b34', 蓝: '#3b5f8d', 白: '#c9c9c2', 黑: '#2b3038',
+                      银: '#9aa3ac', 黄: '#b79a45', 绿: '#3f6a52', 灰: '#8f99a6' };
+      let color = '#8f99a6', cn = '灰';
+      for (const k in cmap3) { if (t.indexOf(k) >= 0) { color = cmap3[k]; cn = k; break; } }
+      const hm = t.match(/(?:高|高度)?\s*([0-9]+)\s*(?:米|m|M)/);
+      const h = hm ? Math.max(6, Math.min(160, parseInt(hm[1], 10))) : 36;
+      const wm = t.match(/(?:占地|宽|底边)?\s*([0-9]+)\s*(?:米宽|米×|米x)/);
+      const w = wm ? Math.max(6, Math.min(48, parseInt(wm[1], 10))) : 16;
+      const from = /别人送|送的|赠/.test(t) ? 'gift' : (/默认|系统/.test(t) ? 'default' : 'self');
+      items.push({ kind: 'bld', value: { h: h, w: w, color: color, from: from },
+                   label: '新建建筑（' + h + ' m 高 / 占地 ' + w + ' m / ' + cn + ' / ' +
+                          ({ self: '自己做', default: '系统默认', gift: '别人送' }[from]) + '）',
+                   unit: '', from: null });
+    }
     if (/车|跑车|轿车|越野|载具/.test(t)) {
       const cmap = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530', 银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f' };
       let color = '#c0392b', cn = '红';
@@ -9550,6 +9868,54 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       items.push({ kind: 'car', value: { color: color, from: from }, label: '新增载具（' + cn + ' / ' + ({ self: '自己做', default: '系统默认', gift: '别人送' }[from]) + '）', unit: '', from: null });
     }
     return items;
+  }
+
+  // R113：用户要「精灵可以和我说他打算怎么做，这时候可以是视频展示、文字展示、图像展示」。
+  // 本机没有独显（SwiftShader，high 档 0–1 fps），实时预演视频不成立，所以做成
+  // 「现状帧 + 预演帧」两张**真渲染**的静帧交叉淡入：预演帧是真的把参数应用上去渲一帧再还原，
+  // 不是画出来的示意图。物品/载具是增量物，不进预演（会在执行时真放进去）。
+  function spPreview(items, w) {
+    const numeric = items.filter(it => it.kind !== 'car' && it.kind !== 'item' && it.kind !== 'bld');
+    if (!numeric.length || !surface.active) return null;
+    const back = {};
+    for (const it of numeric) {
+      const cur = (SP.delta[it.kind] != null) ? SP.delta[it.kind] : it.from;
+      back[it.kind] = (cur != null) ? cur : it.value;
+    }
+    try {
+      const o = {};
+      numeric.forEach(it => { o[it.kind] = it.value; });
+      spApply(o);
+      const shot = spShot(w || 300);
+      spApply(back);
+      return shot;
+    } catch (e) {
+      try { spApply(back); } catch (_) {}
+      return null;
+    }
+  }
+
+  // R114：结构类（盖楼）没法用「改数值」预演，但用户要「跟我说打算怎么做，可以是图像展示」。
+  // 做法是把这栋楼先以半透明「鬼影」真放进场景，对着它拍一帧，再摘掉——位置、体量、朝向都是真的。
+  function spGhostBld(spec, w) {
+    const sw = Math.max(6, Math.min(48, Math.round(+spec.w || 16)));
+    const sh = Math.max(6, Math.min(160, Math.round(+spec.h || 36)));
+    const pos = spSlot(sw);
+    const gy = groundY(pos.x, pos.z);
+    const dist = Math.max(70, sh * 2.2, sw * 4), cw = w || 300;
+    // 同一台相机拍两张：先拍「没这栋楼」，再把鬼影放进去拍一张。
+    // 两张只有楼在不在一处差别，交叉淡入时才不会跳视角。
+    const base = spShotAt(pos.x, gy + sh * 0.5, pos.z, dist, cw);
+    let mat;
+    try { mat = spBldMat(sh, sw, spec.color); } catch (_) { mat = new THREE.MeshStandardMaterial({ color: 0x8f99a6 }); }
+    mat.transparent = true; mat.opacity = 0.42; mat.depthWrite = false;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, sw * 0.82), mat);
+    m.position.set(pos.x, gy + sh / 2, pos.z);
+    surface.detail.add(m);
+    const pre = spShotAt(pos.x, gy + sh * 0.5, pos.z, dist, cw);
+    surface.detail.remove(m);
+    m.geometry.dispose(); mat.dispose();
+    return { pre: pre, base: base, pos: pos };
   }
 
   function spPlanCard(items) {
@@ -9563,19 +9929,36 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     tb.innerHTML = '<tr><th>改什么</th><th>现在</th><th>改完</th></tr>';
     for (const it of items) {
       const tr = document.createElement('tr');
-      const now = it.kind === 'car' ? '—' : (it.from + it.unit);
-      const to = it.kind === 'car' ? ('新增 ' + it.value.color) : (it.value + it.unit);
+      const addRow = (it.kind === 'car' || it.kind === 'item' || it.kind === 'bld');
+      const now = addRow ? '—' : (it.from + it.unit);
+      const to = it.kind === 'car' ? ('新增 ' + it.value.color)
+               : it.kind === 'item' ? ('新增 ' + it.value.size + ' m / ' + it.value.color)
+               : it.kind === 'bld' ? ('新建 ' + it.value.h + ' m / 占地 ' + it.value.w + ' m')
+               : (it.value + it.unit);
       tr.innerHTML = '<td>' + it.label + '</td><td>' + now + '</td><td><b>' + to + '</b></td>';
       tb.appendChild(tr);
     }
-    const shot = spShot(232);
+    const shot = spShot(300);
     const row2 = document.createElement('div'); row2.className = 'row2';
     row2.appendChild(tb);
     if (shot) {
       const side = document.createElement('div'); side.className = 'side';
-      const img = document.createElement('img'); img.src = shot; img.alt = '现状';
-      const cap = document.createElement('div'); cap.className = 'cap'; cap.textContent = '现状（改动前这一帧）';
-      side.appendChild(img); side.appendChild(cap);
+      const bld = items.find(it => it.kind === 'bld');
+      const ghost = bld ? spGhostBld(bld.value, 300) : null;
+      const pre = ghost ? ghost.pre : spPreview(items, 300);
+      if (pre) {
+        const st = document.createElement('div'); st.className = 'stack';
+        const a = document.createElement('img'); a.src = (ghost && ghost.base) ? ghost.base : shot; a.alt = '现状';
+        const b = document.createElement('img'); b.className = 'pre'; b.src = pre; b.alt = '预演';
+        st.appendChild(a); st.appendChild(b); side.appendChild(st);
+        const cap = document.createElement('div'); cap.className = 'cap';
+        cap.innerHTML = '现状 <span class="tag">→ 预演</span>（' + (ghost ? '同机位，半透明鬼影真放进世界后拍的一帧' : '同机位真渲染一帧后已还原') + '）';
+        side.appendChild(cap);
+      } else {
+        const img = document.createElement('img'); img.src = shot; img.alt = '现状';
+        const cap = document.createElement('div'); cap.className = 'cap'; cap.textContent = '现状（改动前一帧）';
+        side.appendChild(img); side.appendChild(cap);
+      }
       row2.appendChild(side);
     }
     card.appendChild(row2);
@@ -9608,11 +9991,14 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       if (feed) feed.scrollTop = feed.scrollHeight;
     };
     let i = 0;
+    let lastPos = null;
     const step = () => {
       if (i >= items.length) {
         SP.busy = false; spSetState('done');
         const done = spSay('做完了。这是结果：', 'sp');
-        const shot = spShot(560);
+        const shot = lastPos ? spShotAt(lastPos.x, lastPos.y, lastPos.z,
+                                 Math.max(70, (lastPos.h || 20) * 2.2, (lastPos.w || 16) * 4), 760)
+                             : spShot(760);
         if (done && shot) {
           const box = document.createElement('div'); box.className = 'plan';
           const inner = document.createElement('div'); inner.className = 'shot'; inner.style.padding = '8px';
@@ -9628,8 +10014,18 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         return;
       }
       const it = items[i++];
-      if (it.kind === 'car') {
+      if (it.kind === 'item') {
+        const p = spAddItem(it.value, '精灵');
+        lastPos = { x: p.x, y: p.y, z: p.z, h: it.value.size * 2.2 };
+        addLine('第 ' + i + ' 步：物品已放进世界，落在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
+      } else if (it.kind === 'bld') {
+        const p = spAddBuilding(it.value, '精灵');
+        lastPos = { x: p.x, y: (p.y + (p.y - it.value.h)) / 2, z: p.z, h: it.value.h };
+        addLine('第 ' + i + ' 步：建筑已立起来，' + it.value.h + ' m 高，落在 x=' + p.x.toFixed(1) +
+                ' m、z=' + p.z.toFixed(1) + ' m，外墙按真实开间铺了立面。');
+      } else if (it.kind === 'car') {
         const p = spAddCar(it.value, '精灵');
+        lastPos = { x: p.x, y: groundY(p.x, p.z) + 1.0, z: p.z, h: 16 };
         addLine('第 ' + i + ' 步：载具已放进世界，停在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
       } else {
         const read = spSet(it.kind, it.value, it.label, '精灵');
@@ -9649,7 +10045,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       spSetState('think');
       setTimeout(() => {
         spSetState('idle');
-        spSay('这句我没法落成动作。我现在能改的是：太阳高度/方位、能见度、云量、行道树密度、行人密度，以及往世界里放一辆指定颜色的车（来源分自己做/系统默认/别人送）。', 'sp');
+        spSay('这句我没法落成动作。我现在能改的是：太阳高度/方位、能见度、云量、行道树密度、行人密度，以及往世界里放一辆指定颜色的车或一件物品（箱体/柱体/球体，带尺寸），来源都分自己做 / 系统默认 / 别人送。', 'sp');
       }, 420);
       return;
     }
@@ -9717,6 +10113,62 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         sw.appendChild(b);
       });
     }
+    const iShape = document.getElementById('itemShape');
+    if (iShape) iShape.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-shape]'); if (!b) return;
+      SP.itemSel.shape = b.dataset.shape;
+      iShape.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === b));
+    });
+    const iSize = document.getElementById('skItemSize'), iSizeV = document.getElementById('skItemSizeV');
+    if (iSize) iSize.addEventListener('input', () => {
+      SP.itemSel.size = parseFloat(iSize.value);
+      if (iSizeV) iSizeV.textContent = SP.itemSel.size.toFixed(1);
+    });
+    const iSw = document.getElementById('itemSw');
+    if (iSw) {
+      iSw.innerHTML = '';
+      SP_CARS.forEach(([cn, hex]) => {
+        const b = document.createElement('button');
+        b.className = 'sw' + (hex === SP.itemSel.color ? ' on' : '');
+        b.style.background = hex; b.title = cn;
+        b.addEventListener('click', () => {
+          SP.itemSel.color = hex;
+          iSw.querySelectorAll('.sw').forEach(s2 => s2.classList.toggle('on', s2 === b));
+        });
+        iSw.appendChild(b);
+      });
+    }
+    const iAdd = document.getElementById('itemAdd');
+    if (iAdd) iAdd.addEventListener('click', () => {
+      const fromEl = document.getElementById('itemFrom');
+      spAddItem({ shape: SP.itemSel.shape, size: SP.itemSel.size, color: SP.itemSel.color,
+                  from: fromEl ? fromEl.value : 'self', at: Date.now() }, '场景面板');
+    });
+    const bH = document.getElementById('skBldH'), bHV = document.getElementById('skBldHV');
+    if (bH) bH.addEventListener('input', () => { SP.bldSel.h = +bH.value; if (bHV) bHV.textContent = SP.bldSel.h; });
+    const bW = document.getElementById('skBldW'), bWV = document.getElementById('skBldWV');
+    if (bW) bW.addEventListener('input', () => { SP.bldSel.w = +bW.value; if (bWV) bWV.textContent = SP.bldSel.w; });
+    const bSw = document.getElementById('bldSw');
+    if (bSw) {
+      const BL = [['灰', '#8f99a6'], ['蓝', '#3b5f8d'], ['白', '#c9c9c2'], ['红', '#8d3b34'], ['黑', '#2b3038']];
+      bSw.innerHTML = '';
+      BL.forEach(([cn, hex], i) => {
+        const b = document.createElement('button');
+        b.className = 'sw' + (i === 0 ? ' on' : '');
+        b.style.background = hex; b.title = cn;
+        b.addEventListener('click', () => {
+          SP.bldSel.color = hex;
+          bSw.querySelectorAll('.sw').forEach(s2 => s2.classList.toggle('on', s2 === b));
+        });
+        bSw.appendChild(b);
+      });
+    }
+    const bAdd = document.getElementById('bldAdd');
+    if (bAdd) bAdd.addEventListener('click', () => {
+      const fromEl = document.getElementById('bldFrom');
+      spAddBuilding({ h: SP.bldSel.h, w: SP.bldSel.w, color: SP.bldSel.color,
+                      from: fromEl ? fromEl.value : 'self' }, '场景面板');
+    });
     const add = document.getElementById('carAdd');
     if (add) add.addEventListener('click', () => {
       const fromEl = document.getElementById('carFrom');
@@ -9750,6 +10202,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   window.__wbSpirit = { open: spOpen, say: (t) => { spSay(t, 'sp'); }, handle: spHandle,
                         delta: () => JSON.parse(JSON.stringify(SP.delta)), log: () => SP.log.slice(),
                         state: () => SP.state, cars: () => SP.cars.map(c => c.spec),
+                        items: () => SP.items.map(o => o.spec),
+                        blds: () => SP.blds.map(o => ({ x: o.x, z: o.z, w: o.w, h: o.h, spec: o.spec })),
                         apply: (k, v) => spSet(k, v, k, 'API'), home: SP_HOME };
 
 })();

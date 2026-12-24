@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import subprocess
 import sys
 import time
@@ -18,7 +19,7 @@ import websockets
 
 BASE = "http://127.0.0.1:8010"
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
-OUT = r"C:\Users\Administrator\AppData\Local\Temp\wb111\shots"
+OUT = os.environ.get("WB_SHOT_DIR") or r"D:\wbshots\shots"
 
 
 class CDP:
@@ -116,6 +117,12 @@ async def main():
                               "if (!b) return 'no-plan'; b.click(); return 'clicked'; })()",
                 "returnByValue": True})
             print("confirm:", r.get("result", {}).get("result", {}).get("value"))
+            # R114：精灵进入「执行态」的那一帧（光柱 + 底部刻度环 + 状态标签）
+            await c.drain(1.2)
+            await c.send("Runtime.evaluate", {"expression": "window.__wbSpirit.open(false)", "returnByValue": True})
+            await c.drain(0.4)
+            await c.shot(OUT + "\\shot114-work.png")
+            await c.send("Runtime.evaluate", {"expression": "window.__wbSpirit.open(true)", "returnByValue": True})
             await c.drain(4.5)
             await c.shot(OUT + "\\shot112-result.png")
             r = await c.send("Runtime.evaluate", {
@@ -123,6 +130,8 @@ async def main():
                               " delta: window.__wbSpirit.delta(),"
                               " log: window.__wbSpirit.log().map(x => x.label + '=' + JSON.stringify(x.value)),"
                               " cars: window.__wbSpirit.cars(),"
+                              " items: window.__wbSpirit.items(),"
+                              " blds: window.__wbSpirit.blds(),"
                               " treeCount: window.__uni3d && window.__uni3d.surfaceTree ? 0 : undefined })",
                 "returnByValue": True})
             print("data:", r.get("result", {}).get("result", {}).get("value"))
