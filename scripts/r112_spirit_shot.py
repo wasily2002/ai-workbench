@@ -139,6 +139,33 @@ async def main():
                 "expression": "(document.getElementById('spiritFeed')||{}).innerText || ''",
                 "returnByValue": True})
             print("feed:", (r.get("result", {}).get("result", {}).get("value") or "")[-500:])
+            # R117：第二轮指令 —— 改「已有那一件」（改楼高 / 改车色），验证世界数据集能改不能只加。
+            edit_text = os.environ.get("WB_EDIT_TEXT")
+            if edit_text:
+                r = await c.send("Runtime.evaluate", {
+                    "expression": f"(() => {{ window.__wbSpirit.handle({json.dumps(edit_text)});"
+                                  f" return 'sent'; }})()",
+                    "returnByValue": True})
+                await c.drain(2.4)
+                await c.shot(OUT + "\\shot117-edit-plan.png")
+                r = await c.send("Runtime.evaluate", {
+                    "expression": "(() => { const all = document.querySelectorAll('.plan .pbtn.primary');"
+                                  "if (!all.length) return 'no-plan'; all[all.length - 1].click(); return 'clicked'; })()",
+                    "returnByValue": True})
+                print("edit confirm:", r.get("result", {}).get("result", {}).get("value"))
+                await c.drain(5.0)
+                await c.shot(OUT + "\\shot117-edit-result.png")
+                r = await c.send("Runtime.evaluate", {
+                    "expression": "JSON.stringify({ state: window.__wbSpirit.state(),"
+                                  " log: window.__wbSpirit.log().map(x => x.label + '=' + JSON.stringify(x.value)),"
+                                  " blds: window.__wbSpirit.blds(),"
+                                  " cars: window.__wbSpirit.cars() })",
+                    "returnByValue": True})
+                print("edit data:", r.get("result", {}).get("result", {}).get("value"))
+                r = await c.send("Runtime.evaluate", {
+                    "expression": "(document.getElementById('spiritFeed')||{}).innerText || ''",
+                    "returnByValue": True})
+                print("edit feed:", (r.get("result", {}).get("result", {}).get("value") or "")[-400:])
             # R115：撤销一步 —— 精灵之前只能加不能撤。这里真走一次接口并截图留证。
             r = await c.send("Runtime.evaluate", {
                 "expression": "(() => { const out = [];"

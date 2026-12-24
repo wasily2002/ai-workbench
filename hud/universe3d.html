@@ -736,6 +736,19 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   scene.fog = new THREE.FogExp2(0x02040a, 0.00016);
   const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.5, 12000);
   camera.position.set(0, 60, 140);
+  // R117b：给取证脚本一个相机/场景把手 —— 原来只能靠 UI 的固定机位，
+  // "街道立面上到底有没有雨棚"根本没法对着一张侧视截图判断。
+  // 注意：真正被画的是 render(scene, camera) 传进来的那对，跟上面这两个名字不一定同一个
+  // 对象（页面里有多套场景），所以从 render 调用里抓，不能直接暴露这两个变量。
+  {
+    const _render0 = renderer.render.bind(renderer);
+    renderer.render = function (sc, cam) { window.__wbLast = { scene: sc, camera: cam }; _render0(sc, cam); };
+    window.__wbView = {
+      get scene() { return window.__wbLast ? window.__wbLast.scene : null; },
+      get camera() { return window.__wbLast ? window.__wbLast.camera : null; },
+      get surface() { try { return surface; } catch (_) { return null; } },
+    };
+  }
   // 真实太空：只有一个太阳（平行光）+ 极弱环境散射，行星靠晨昏线出体积
   scene.add(new THREE.AmbientLight(0x2a3a55, 0.55));
   const keyLight = new THREE.DirectionalLight(0xfff4e2, 2.1);
@@ -744,6 +757,20 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   const SUN_DIR = keyLight.position.clone().normalize();
 
   const objects = [];        // 可 raycast
+  // R117：金属度刹车。场景没有环境贴图（PMREM 在 SwiftShader 下整场纯黑，见 R109 结论），
+  // 于是 metalness 高 = 无漫反射 + 无环境 = 贴着黑块；贴图还没解码完时更明显
+  // （飞行档发射塔实测两张截图一张纯黑一张正常）。所有 Standard 材质统一夹到 0.35。
+  function clampMetalness(root) {
+    let n = 0;
+    root.traverse(o => {
+      if (!o.material) return;
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      ms.forEach(mm => {
+        if (mm && mm.isMeshStandardMaterial && mm.metalness > 0.35) { mm.metalness = 0.35; mm.needsUpdate = true; n++; }
+      });
+    });
+    return n;
+  }
   const edges = [];          // 可视连线
   const shipGroup = new THREE.Group();
   scene.add(shipGroup);
@@ -4582,11 +4609,15 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 四套共用同一 worldUV 米制比例（一张图 = 6 开间 20 m × 8 层 28.8 m），窗户物理尺寸一致。
     const alienFac = (surface.planetKind === 'mars' || surface.planetKind === 'volcanic');
     const FAC_KINDS = alienFac ? ['stone', 'brick', 'metal'] : ['glass', 'stone', 'brick', 'metal'];
+    // R117：每套立面给各自的米制比例 —— 一张图覆盖多少米不同，开间宽度就不同。
+    // 此前四套共用 20 m × 28.8 m，整城窗户节奏完全一致（一条街看过去还是"复制粘贴"）。
+    // 真实街区里玻璃幕墙开间 1.5–2.0 m 级、石材 3–4 m、砖砌 2.5–3 m、金属板 1.2 m 级，
+    // 这里用「一张图 6 开间」反推每套的米数：玻璃 20 m、石材 26 m、砖 17 m、金属 14 m。
     const FAC_BASE = {
-      glass: { color: 0xb0b6be, rough: 0.78, metal: 0.05, emis: 0x2a1d10, ei: 0.07 },
-      stone: { color: 0xc2bcaf, rough: 0.93, metal: 0.02, emis: 0x241d16, ei: 0.05 },
-      brick: { color: 0xb09b90, rough: 0.95, metal: 0.01, emis: 0x1d1512, ei: 0.04 },
-      metal: { color: 0xa9b1bb, rough: 0.54, metal: 0.22, emis: 0x201a14, ei: 0.06 },
+      glass: { color: 0xb0b6be, rough: 0.78, metal: 0.05, emis: 0x2a1d10, ei: 0.07, uvH: 1 / 20, uvV: 1 / 28.8 },
+      stone: { color: 0xc2bcaf, rough: 0.93, metal: 0.02, emis: 0x241d16, ei: 0.05, uvH: 1 / 26, uvV: 1 / 32.4 },
+      brick: { color: 0xb09b90, rough: 0.95, metal: 0.01, emis: 0x1d1512, ei: 0.04, uvH: 1 / 17, uvV: 1 / 22.4 },
+      metal: { color: 0xa9b1bb, rough: 0.54, metal: 0.22, emis: 0x201a14, ei: 0.06, uvH: 1 / 14, uvV: 1 / 21.6 },
     };
     const bodyGeo = new THREE.BoxGeometry(1, 1, 1);
     const facMat = {}, facBucket = {}, facOf = [];
@@ -4598,15 +4629,15 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         color: b.color, map: tex, emissiveMap: tex, emissive: b.emis, emissiveIntensity: b.ei,
         roughness: b.rough, metalness: b.metal,
       });
-      PBRKit.worldUV(mt, { horizontal: 1 / 20, vertical: 1 / 28.8, from: 0, emissive: true });
+      PBRKit.worldUV(mt, { horizontal: b.uvH, vertical: b.uvV, from: 0, emissive: true });
       facMat[k] = mt; facBucket[k] = [];
     });
-    // 权重：玻璃 46% / 石材 24% / 砖 16% / 金属 14%。真实建成区里玻璃盒子其实不到一半，
-    // 石材与砖才是底色；全是玻璃幕墙反而更像渲染图。
+    // 权重：玻璃 48% / 石材 26% / 砖 10% / 金属 16%。R116 的 46/24/16/14 拍出来砖楼偏多偏橙，
+    // 真实建成区砖砌占比通常不到一成（老城改造区除外），权重下调并把余量给金属板。
     const facPick = (x, z, h) => {
       const u = (Math.abs(Math.sin(x * 0.0731 + z * 0.0517 + h * 0.0037) * 43758.5453)) % 1;
-      if (alienFac) return u < 0.55 ? 'stone' : (u < 0.82 ? 'brick' : 'metal');
-      return u < 0.46 ? 'glass' : (u < 0.70 ? 'stone' : (u < 0.86 ? 'brick' : 'metal'));
+      if (alienFac) return u < 0.58 ? 'stone' : (u < 0.80 ? 'brick' : 'metal');
+      return u < 0.48 ? 'glass' : (u < 0.74 ? 'stone' : (u < 0.84 ? 'brick' : 'metal'));
     };
     // 屋顶薄板：盖住带窗贴图的箱体顶面
     // R106：Metal032（金属屋面，贴图平均色偏亮）-> Concrete034（混凝土/防水卷材屋面）。
@@ -4731,7 +4762,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         _m.compose(new THREE.Vector3(x, base + h, z), _q, new THREE.Vector3(1, 1, 1));
         ants.setMatrixAt(ai2++, _m);
       }
-      buildings.push({ x, z, hw, hd, h, base, area: 'main', key: 'main:' + bi, tower: isTower, twrKind });
+      buildings.push({ x, z, hw, hd, h, base, area: 'main', key: 'main:' + bi, tower: isTower, twrKind, dir, wt: wTop });
       bi++;
     }
     roofs.count = bi;
@@ -4886,10 +4917,14 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       const c3 = new THREE.Color();
       for (let i = 0; i < buildings.length; i++) {
         const b = buildings[i];
+        // R117b：高个楼（h>110）的平面会按 wTop 放大（最高 +45%），楼体实际比 b.hw 宽。
+        // 首层门脸/招牌必须跟着放大后的楼体走，否则整条商铺带被埋进塔楼肚子里 ——
+        // 这就是"街上一条门脸都看不见"的真因。
+        const wt = b.wt || 1;
         q.identity();
-        m.compose(new THREE.Vector3(b.x, b.base + 1.9, b.z), q, new THREE.Vector3(b.hw * 2 + 0.34, 3.8, b.hd * 2 + 0.34));
+        m.compose(new THREE.Vector3(b.x, b.base + 1.9, b.z), q, new THREE.Vector3(b.hw * 2 * wt + 0.34, 3.8, b.hd * 2 * wt + 0.34));
         shops.setMatrixAt(i, m);
-        m.compose(new THREE.Vector3(b.x, b.base + 4.02, b.z), q, new THREE.Vector3(b.hw * 2 + 0.46, 0.46, b.hd * 2 + 0.46));
+        m.compose(new THREE.Vector3(b.x, b.base + 4.02, b.z), q, new THREE.Vector3(b.hw * 2 * wt + 0.46, 0.46, b.hd * 2 * wt + 0.46));
         signs.setMatrixAt(i, m);
         signs.setColorAt(i, c3.setHex(warm[Math.floor(srnd() * warm.length)]));
       }
@@ -4897,6 +4932,114 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       signs.instanceMatrix.needsUpdate = true;
       if (signs.instanceColor) signs.instanceColor.needsUpdate = true;
       group.add(shops); group.add(signs);
+
+      // R117：街面构件。此前临街只有"一条贴脸的商铺带 + 一条招牌色带"，整条街的剖面
+      // 是一面平墙 —— 走在路上（street 档）看不到任何凸出体，这是"街道像游戏贴图"的最后一环。
+      // 真实沿街剖面至少有三种东西：① 雨棚（出挑 1.2–1.8 m、离地 3.2–3.6 m）；
+      // ② 垂直挑出的灯箱（0.4 m 厚、贴墙 0.2 m 起）；③ 门洞（内凹 0.6 m、深色、常亮暖光）。
+      // 三者都做成实例网格，落位按"最近的那条路"算朝向，所以四面的楼都能正确面向街道。
+      {
+        const STEP = CITY_ROAD_STEP;
+        // R117b：朝向**不能**用"离哪条路近"来判。街墙楼的面宽/进深差一倍，
+        // 东西侧点位的楼最近的路往往落在它的窄边上 → 雨棚挂到了根本没有门脸的侧墙上，
+        // 或者干脆挂进邻居楼体里（截图取证：1152 条雨棚全在，但走到跟前一条都看不见）。
+        // 朝向由排布给定：dir===1（东西侧，长边沿 z）面朝 ±x；dir===0（南北侧，长边沿 x）面朝 ±z。
+        // 内院（-1）与塔位（-2）不挂街面构件：前者四面临院，后者四周是裙房退台，雨棚挂在悬挑上是假的。
+        const faceOf = (b) => {
+          if (!(b.dir === 0 || b.dir === 1)) return null;
+          const ax = b.dir === 1 ? 0 : 1;
+          const c = ax === 0 ? b.x : b.z;
+          const road = Math.round(c / STEP) * STEP;
+          return { axis: ax, sgn: (road >= c) ? 1 : -1 };
+        };
+        const awnMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02, side: THREE.DoubleSide });
+        const boxMat = new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.06,
+          emissive: 0x2a1c0c, emissiveIntensity: 0.55 });
+        const doorMat = new THREE.MeshStandardMaterial({ color: 0x14181c, roughness: 0.6, metalness: 0.1,
+          emissive: 0xffc987, emissiveIntensity: 0.35 });
+        const awnGeo = new THREE.BoxGeometry(1, 1, 1);
+        const awn = new THREE.InstancedMesh(awnGeo, awnMat, buildings.length);
+        const boxs = new THREE.InstancedMesh(awnGeo, boxMat, buildings.length);
+        const doors = new THREE.InstancedMesh(awnGeo, doorMat, buildings.length);
+        awn.frustumCulled = boxs.frustumCulled = doors.frustumCulled = false;
+        // 雨棚布色：深绿 / 酒红 / 米白 / 深灰 —— 真实街面雨棚基本都是这四类，且会被晒褪色
+        const AWN = [0x2f4a38, 0x5a2b2b, 0xcfc3a8, 0x3a3d42];
+        const c4 = new THREE.Color();
+        const HIDE = new THREE.Vector3(0.001, 0.001, 0.001);
+        const hideP = new THREE.Vector3(0, -900, 0);
+        let nStreet = 0;
+        for (let i = 0; i < buildings.length; i++) {
+          const b = buildings[i];
+          const f = faceOf(b);
+          q.identity();
+          // 没有街面门脸的楼：三个实例都缩到看不见，**绝不能**留下单位矩阵 ——
+          // InstancedMesh 里没赋值的槽是 identity，会在世界原点长出一个 1 m 的方块。
+          if (!f) {
+            m.compose(hideP, q, HIDE);
+            awn.setMatrixAt(i, m); boxs.setMatrixAt(i, m); doors.setMatrixAt(i, m);
+            awn.setColorAt(i, c4.setHex(0x2f4a38));
+            boxs.setColorAt(i, c4.setHex(0x2f4a38));
+            continue;
+          }
+          nStreet++;
+          const ax = f.axis, sg = f.sgn;
+          // 楼体在基座处的实际半宽：高个楼被 wTop 放大过，构件必须贴在放大后的墙面上
+          const hw = b.hw * (b.wt || 1), hd = b.hd * (b.wt || 1);
+          // 临街面的半尺寸：沿街方向 = 轴向垂直的那一条边
+          const halfAlong = ax === 0 ? hd : hw;          // 沿街宽度的一半
+          const outX = ax === 0 ? hw : 0, outZ = ax === 1 ? hd : 0;
+          q.identity();
+          // ① 雨棚：出挑 1.5 m，宽 = 临街面宽的 78%，厚 0.22 m，底面 3.3 m（商铺带上沿附近）
+          {
+            const wAlong = Math.min(halfAlong * 2 * 0.78, 16);
+            // 出挑深度逐栋不同（1.25–1.95 m）：真实街面雨棚是各店自己装的，绝不是一条齐平的板
+            const dep = 1.25 + ((Math.abs(Math.sin(b.x * 0.37 + b.z * 0.61) * 43758.5453)) % 1) * 0.7;
+            const px = b.x + (ax === 0 ? sg * (hw + dep * 0.5) : 0);
+            const pz = b.z + (ax === 1 ? sg * (hd + dep * 0.5) : 0);
+            const sx = ax === 0 ? dep : wAlong;
+            const sz = ax === 0 ? wAlong : dep;
+            // R117b：第一版放在 base+3.42，正好埋在 3.8 m 高的商铺带盒体里面 —— 截图上一条雨棚都看不见。
+            // 第二版抬到 3.92 又正好被 3.79–4.25 的招牌带吃掉一半。真实雨棚是挂在
+            // 「橱窗顶 / 招牌下」这条 2.8–3.2 m 的带子上，所以压到 base+3.05。
+            m.compose(new THREE.Vector3(px, b.base + 3.05, pz), q, new THREE.Vector3(sx, 0.24, sz));
+            awn.setMatrixAt(i, m);
+            const tv2 = (Math.abs(Math.sin(b.x * 1.31 + b.z * 2.17) * 43758.5453)) % 1;
+            c4.setHex(AWN[Math.floor(tv2 * AWN.length) % AWN.length]);
+          }
+          awn.setColorAt(i, c4);
+          // ② 垂直挑出灯箱：贴墙 0.2 m 起、0.4 m 厚、1.1 m 高，离地 4.6 m；约六成楼有
+          {
+            const hasBox = ((Math.abs(Math.sin(b.x * 0.77 + b.z * 1.93) * 43758.5453)) % 1) < 0.62;
+            if (hasBox) {
+              const px = b.x + (ax === 0 ? sg * (hw + 0.42) : 0);
+              const pz = b.z + (ax === 1 ? sg * (hd + 0.42) : 0);
+              const sx = ax === 0 ? 0.42 : 2.2;
+              const sz = ax === 0 ? 2.2 : 0.42;
+              m.compose(new THREE.Vector3(px, b.base + 5.0, pz), q, new THREE.Vector3(sx, 1.1, sz));
+            } else {
+              // 没有灯箱的楼给几何零尺寸，避免留在实例里变成街心的浮空盒子
+              m.compose(new THREE.Vector3(0, -900, 0), q, new THREE.Vector3(0.001, 0.001, 0.001));
+            }
+            boxs.setMatrixAt(i, m);
+            boxs.setColorAt(i, c4.setHex(warm[Math.floor(srnd() * warm.length)]));
+          }
+          // ③ 门洞：商铺带把墙面推到 hw+0.17，所以内侧放门是看不见的 ——
+          // 改成贴在商铺带**表面**的一块深色板（出 0.06 m），读作"凹进去的入口 + 暖光"。
+          {
+            const px = b.x + (ax === 0 ? sg * (hw + 0.20) : 0);
+            const pz = b.z + (ax === 1 ? sg * (hd + 0.20) : 0);
+            const sx = ax === 0 ? 0.12 : 2.6;
+            const sz = ax === 0 ? 2.6 : 0.12;
+            m.compose(new THREE.Vector3(px, b.base + 1.5, pz), q, new THREE.Vector3(sx, 3.0, sz));
+            doors.setMatrixAt(i, m);
+          }
+        }
+        awn.instanceMatrix.needsUpdate = boxs.instanceMatrix.needsUpdate = doors.instanceMatrix.needsUpdate = true;
+        [awn, boxs, doors].forEach(mm => { if (mm.instanceColor) mm.instanceColor.needsUpdate = true; });
+        if (tier.shadow) { awn.castShadow = true; awn.receiveShadow = true; }
+        group.add(awn); group.add(boxs); group.add(doors);
+        surface.streetKit = { awn: awn, box: boxs, door: doors, nStreet };
+      }
     }
 
     // R102：裙房退台。原来临街只有 3.8 m 商铺带，3.8 m 之上直接是塔楼 —— 真实沿街是
@@ -7934,6 +8077,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
 
     surface.scene = scene2;
     surface.camera = cam2;
+    // R117：两拍金属度刹车 —— 建完立刻一拍（挡住自建材质），5 s 后再一拍（挡住异步加载的远景构件）。
+    try { surface.metalClamped = clampMetalness(local); } catch (_) { surface.metalClamped = 0; }
+    setTimeout(() => { try { clampMetalness(scene2); } catch (_) {} }, 5000);
     surface.tierNote = `${SURFACE_TIERS[tier.key].label}（${SURFACE_TIERS[tier.key].desc}）`;
     // R50：换主题会整场重建，但重建时 surface.mode 已经是 ground —— 必须在这里按当前模式
     // 把「地表 / 球体」的可见性摆好，否则重建后看到的是球体内部（一片天空色、城市不见了）。
@@ -9634,6 +9780,15 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       }
       SP.delta.blds = SP.blds.map(x => x.spec); spRenderBlds();
       msg = '撤掉了最后立起的那栋楼（' + o.h + ' m）。';
+    } else if (last.kind === 'edit') {
+      // R117：改过的也能退回原值（改楼高退回原高、改车色退回原色，都走同一条重建路径）
+      if (last.target === 'bld') {
+        const r = spEditBld(last.prev.h, true);
+        msg = r.ok ? ('把那栋楼退回 ' + last.prev.h + ' m。') : r.msg;
+      } else {
+        const r = spEditCar(last.prev.color, true);
+        msg = r.ok ? ('把那辆车退回 ' + last.prev.color + '。') : r.msg;
+      }
     } else {
       const base = SP_UNDO_BASE();
       const back = (last.prev != null) ? last.prev : base[last.kind];
@@ -9794,10 +9949,48 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     surface.buildings.push(bEntry);
     SP.blds.push({ mesh: m, cap: cap, grp: grp, bEntry: bEntry, x: pos.x, z: pos.z, w: w, h: h, spec: spec });
     SP.delta.blds = SP.blds.map(o => o.spec);
-    SP.log.push({ t: Date.now(), kind: 'bld', value: h,
+    if (!SP.silent) SP.log.push({ t: Date.now(), kind: 'bld', value: h,
       label: '新建建筑 ' + h + ' m / 占地 ' + w + ' m', by: by || '面板' });
     spSave(); spRenderLog(); spRenderBlds();
     return { x: pos.x, z: pos.z, y: gy + h };
+  }
+  // R117：世界数据集此前只能"加"，不能"改" —— 用户要的是「通过对话完善自己的世界」，
+  // 改已有物件是绕不开的一环（说「把最后那栋楼改成 80 米」「最后那辆车换成蓝色」）。
+  // 楼不做 Group 缩 Y：楼体/女儿墙/屋顶机组/脚影的子节点都是**世界坐标绝对值**，
+  // 缩 Y 会把楼脚抬离地面、脚影也跟着缩。按同位置同占地重建一次才是对的，
+  // 顺带让立面重复次数（= 真实高度 / 层高）跟着新高度重算。
+  function spEditBld(nh0, noLog) {
+    const o = SP.blds[SP.blds.length - 1];
+    if (!o) return { ok: false, msg: '世界里还没有我盖的楼。' };
+    const oldH = o.h;
+    const nh = Math.max(6, Math.min(160, Math.round(+nh0)));
+    if (!isFinite(nh) || nh === oldH) return { ok: false, msg: '这栋楼已经是 ' + oldH + ' m 了。' };
+    const spec = Object.assign({}, o.spec, { h: nh, x: o.x, z: o.z, w: o.w });
+    spDetach(o.grp); spMeshDispose(o.grp);
+    const k = surface.buildings ? surface.buildings.indexOf(o.bEntry) : -1;
+    if (k >= 0) surface.buildings.splice(k, 1);
+    SP.blds.pop();
+    SP.silent = true;
+    const p = spAddBuilding(spec, '精灵');
+    SP.silent = false;
+    if (!noLog) SP.log.push({ t: Date.now(), kind: 'edit', target: 'bld', prev: { h: oldH },
+      value: nh, label: '改楼高 ' + oldH + ' → ' + nh + ' m', by: '精灵' });
+    spSave(); spRenderLog(); spRenderBlds();
+    return { ok: true, x: p.x, z: p.z, top: p.y, h: nh, oldH: oldH };
+  }
+  function spEditCar(color, noLog) {
+    const o = SP.cars[SP.cars.length - 1];
+    if (!o) return { ok: false, msg: '世界里还没有我给的车。' };
+    const old = o.spec.color;
+    const m2 = carMesh(new THREE.Color(color).getHex());
+    m2.position.copy(o.mesh.position); m2.rotation.copy(o.mesh.rotation);
+    spAttach(m2); spDetach(o.mesh); spMeshDispose(o.mesh);
+    o.mesh = m2; o.spec = Object.assign({}, o.spec, { color: color });
+    SP.delta.cars = SP.cars.map(c => c.spec);
+    if (!noLog) SP.log.push({ t: Date.now(), kind: 'edit', target: 'car', prev: { color: old },
+      value: color, label: '改车色 ' + old + ' → ' + color, by: '精灵' });
+    spSave(); spRenderLog(); spRenderCars();
+    return { ok: true, x: m2.position.x, z: m2.position.z, color: color, old: old };
   }
   function spRenderBlds() {
     const ul = document.getElementById('bldList'); if (!ul) return;
@@ -9953,7 +10146,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   }
   function spChips() {
     const box = document.getElementById('spiritQuick'); if (!box) return;
-    const list = ['亮一点', '暗一点', '雾大一点', '树少一点', '给我一辆红色的车', '撤销上一步'];
+    const list = ['亮一点', '暗一点', '雾大一点', '树少一点', '给我一辆红色的车',
+                  '把最后那栋楼改成 80 米', '撤销上一步'];
     box.innerHTML = '';
     list.forEach(t => {
       const b = document.createElement('button'); b.textContent = t;
@@ -9970,6 +10164,30 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const items = [];
     const cur = (k, dflt) => (SP.delta[k] != null ? SP.delta[k] : dflt);
     const num = (re) => { const m = t.match(re); return m ? Number(m[1]) : null; };
+    // R117：改「已有物件」的分支要排在所有"新增"之前 —— 用户说「改」的时候
+    // 期待的是动那一件，不是再长出一件新的。认不出改哪件就不认（不假装）。
+    // 支持两种：① 把最后那栋楼改成 80 米；② 把最后那辆车换成蓝色。
+    {
+      const CM = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530',
+                   银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f', 灰: '#c8ccd2' };
+      const CN = { 红: '红', 蓝: '蓝', 白: '白', 黑: '黑', 银: '银', 黄: '黄', 绿: '绿', 灰: '灰' };
+      const mb = t.match(/(?:把|将|给)?\s*(?:最后|刚才|刚刚)?\s*(?:那|这)?\s*(?:一)?\s*(?:栋)?\s*(?:楼|建筑|塔)[^0-9]{0,10}?(\d{1,3})\s*(?:米|m|M)/);
+      // R117b：这里必须同时有「指代已有那一件」+「改动动词」才认编辑。
+      // 第一版只要求 /高|矮|升|降/，「盖一栋楼，高 60 米」就撞进编辑分支，
+      // 结果不仅没盖楼，还回了「世界里还没有我盖的楼」（实测踩到）。
+      const hasRef = /(最后|刚才|刚刚|已有|之前|那栋|那辆|这栋|这辆)/.test(t);
+      const hasVerb = /(改|变成|换|调|升到|降到|抬高|压低)/.test(t);
+      if (hasRef && hasVerb && mb) {
+        const h = Math.max(6, Math.min(160, parseInt(mb[1], 10)));
+        return [{ kind: 'edit', target: 'bld', value: { h: h },
+                  label: '改已有建筑（高度 ' + h + ' m）', unit: '', from: null }];
+      }
+      const mc = t.match(/(?:把|将|给)?\s*(?:最后|刚才|刚刚)?\s*(?:那|这)?\s*(?:一)?\s*(?:辆|台)?\s*(?:车|载具)[^，。；]{0,12}?(红|蓝|白|黑|银|黄|绿|灰)/);
+      if (hasRef && hasVerb && mc) {
+        return [{ kind: 'edit', target: 'car', value: { color: CM[mc[1]], cn: CN[mc[1]] },
+                  label: '改已有载具（颜色 ' + CN[mc[1]] + '）', unit: '', from: null }];
+      }
+    }
     if (/太阳|阳光|亮|暗|天黑|黄昏|傍晚|正午|中午|光照/.test(t)) {
       let alt = cur('sunAlt', SP_BASE_SUN.alt);
       if (/暗|黄昏|傍晚|压低|低一点|低一些|低点/.test(t)) alt = 9;
@@ -10126,10 +10344,11 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     for (const it of items) {
       const tr = document.createElement('tr');
       const addRow = (it.kind === 'car' || it.kind === 'item' || it.kind === 'bld');
-      const now = addRow ? '—' : (it.from + it.unit);
+      const now = addRow ? '—' : (it.kind === 'edit' ? '已有那一件' : (it.from + it.unit));
       const to = it.kind === 'car' ? ('新增 ' + it.value.color)
                : it.kind === 'item' ? ('新增 ' + it.value.size + ' m / ' + it.value.color)
                : it.kind === 'bld' ? ('新建 ' + it.value.h + ' m / 占地 ' + it.value.w + ' m')
+               : it.kind === 'edit' ? (it.target === 'bld' ? ('改高到 ' + it.value.h + ' m') : ('改色 ' + it.value.cn))
                : (it.value + it.unit);
       tr.innerHTML = '<td>' + it.label + '</td><td>' + now + '</td><td><b>' + to + '</b></td>';
       tb.appendChild(tr);
@@ -10269,6 +10488,27 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         lastPos = { x: p.x, y: groundY(p.x, p.z) + 1.0, z: p.z, d: 15, top: groundY(p.x, p.z) + 1.7 };
         pts.push(lastPos);
         addLine('第 ' + i + ' 步：载具已放进世界，停在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
+      } else if (it.kind === 'edit') {
+        // R117：改已有物件。改完要把「那一件」本身作为取景目标，
+        // 否则结果帧会拍成"世界全景"，看不出到底改了什么。
+        if (it.target === 'bld') {
+          const r = spEditBld(it.value.h);
+          if (!r.ok) addLine('第 ' + i + ' 步：' + r.msg);
+          else {
+            lastPos = { x: r.x, y: (r.top + (r.top - r.h)) / 2, z: r.z,
+                        d: Math.max(60, Math.min(230, r.h * 1.25)), top: r.top };
+            pts.push(lastPos);
+            addLine('第 ' + i + ' 步：那栋楼从 ' + r.oldH + ' m 改成了 ' + r.h + ' m，立面按新高度重铺。');
+          }
+        } else {
+          const r = spEditCar(it.value.color);
+          if (!r.ok) addLine('第 ' + i + ' 步：' + r.msg);
+          else {
+            lastPos = { x: r.x, y: groundY(r.x, r.z) + 1.0, z: r.z, d: 15, top: groundY(r.x, r.z) + 1.7 };
+            pts.push(lastPos);
+            addLine('第 ' + i + ' 步：那辆车改成 ' + it.value.cn + '色（原来 ' + r.old + '）。');
+          }
+        }
       } else {
         const read = spSet(it.kind, it.value, it.label, '精灵');
         const got = it.kind === 'tree' ? (read.tree + ' 棵') : (it.kind === 'ped' ? (read.ped + ' 人')
@@ -10299,7 +10539,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       spSetState('think');
       setTimeout(() => {
         spSetState('idle');
-        spSay('这句我没法落成动作。我现在能改的是：太阳高度/方位、能见度、云量、行道树密度、行人密度，以及往世界里放一辆指定颜色的车、一件物品（箱体/柱体/球体，带尺寸）或一栋楼（高度/占地/颜色），来源都分自己做 / 系统默认 / 别人送。说「撤销」可以撤掉最近一条改动。', 'sp');
+        spSay('这句我没法落成动作。我现在能改的是：太阳高度/方位、能见度、云量、行道树密度、行人密度；能往世界里放一辆指定颜色的车、一件物品（箱体/柱体/球体，带尺寸）或一栋楼（高度/占地/颜色），来源都分自己做 / 系统默认 / 别人送；也能改已有的——「把最后那栋楼改成 80 米」「最后那辆车换成蓝色」。说「撤销」可以退掉最近一条改动。', 'sp');
       }, 420);
       return;
     }
