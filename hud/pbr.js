@@ -91,7 +91,11 @@
            // 立面朝向决定横向坐标：面向 ±Z 的墙面用 x，面向 ±X 的用 z。
            // 用物体空间法线判断（不经过视图矩阵），转角处不会互换，也不会出现被压扁的窗户。
            float wbH = abs(normal.x) > abs(normal.z) ? wbWp.z : wbWp.x;
-           vWbUV = vec2(wbH * ${o.horizontal.toFixed(4)}, wbWp.y * ${o.vertical.toFixed(4)});
+           // R102：from 是"UV 的米制零点"。楼基与商铺带都坐在地形上（base 不等于 0），
+           // 不做这段偏移时，3.8 m 高的首层立面就会从贴图 v=0.45 起采样 —— 只看到招牌底板
+           // 那一条深褐，橱窗整段被挤出采样范围。from 传地面高度即可对齐。
+           float wbY = wbWp.y - ${Number(o.from || 0).toFixed(3)};
+           vWbUV = vec2(wbH * ${o.horizontal.toFixed(4)}, wbY * ${o.vertical.toFixed(4)});
            vWbY = wbWp.y;
          }`
       );

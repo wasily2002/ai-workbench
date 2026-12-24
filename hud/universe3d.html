@@ -3666,6 +3666,137 @@
     return g;
   }
 
+  // R102：沿街首层立面。原来首层是一条 3.8 m 高的混凝土实墙 + 一条色带 —— 街景里
+  // 最假的一层。真实沿街首层是「墙裙 0.9 m + 玻璃橱窗 2.3 m + 招牌底板 0.6 m」，
+  // 每 4 m 一个开间，其中一部分是门。一张贴图 + 米制 UV 就能把这层补上。
+  function shopFrontTexture(res = 512) {
+    const c = document.createElement('canvas');
+    c.width = c.height = res;
+    const g = c.getContext('2d');
+    // canvas 的 y=0 在贴图 v=1（顶部），所以从下往上按 0.9 / 2.3 / 0.6 m 分段
+    const H = res, seg = (m) => H * (m / 3.8);
+    const yBul = H - seg(0.9);          // 墙裙顶
+    const ySign = seg(0.6);             // 招牌底板底（自顶算）
+    // 底色：深色石材
+    g.fillStyle = '#3b4046'; g.fillRect(0, 0, res, H);
+    // 墙裙
+    g.fillStyle = '#2b3036'; g.fillRect(0, yBul, res, H - yBul);
+    g.strokeStyle = 'rgba(255,255,255,0.05)'; g.lineWidth = 2;
+    for (let x = 0; x < res; x += res / 8) { g.beginPath(); g.moveTo(x, yBul); g.lineTo(x, H); g.stroke(); }
+    // 招牌底板
+    g.fillStyle = '#241f1c'; g.fillRect(0, 0, res, ySign);
+    g.fillStyle = 'rgba(255,255,255,0.06)'; g.fillRect(0, ySign - 3, res, 3);
+    // 玻璃橱窗：一个开间 = 整幅贴图宽（4 m），内部再分 2 格
+    const doorAt = Math.random() < 0.42 ? (Math.random() < 0.5 ? 0 : 1) : -1;
+    for (let k = 0; k < 2; k++) {
+      const x0 = (k * res) / 2 + 6, w = res / 2 - 12;
+      const isDoor = k === doorAt;
+      const yTop = ySign + 10;
+      const yBot = isDoor ? H - 4 : yBul - 4;     // 门的玻璃一直落到地面
+      if (isDoor) {
+        const grd0 = g.createLinearGradient(0, yTop, 0, yBot);
+        grd0.addColorStop(0, '#2a313a'); grd0.addColorStop(1, '#1a1f26');
+        g.fillStyle = grd0; g.fillRect(x0, yTop, w, yBot - yTop);
+        g.strokeStyle = 'rgba(200,210,220,0.35)'; g.lineWidth = 3;
+        g.strokeRect(x0, yTop, w, yBot - yTop);
+        g.fillStyle = 'rgba(210,220,230,0.5)';    // 门把手
+        g.fillRect(x0 + w - 14, (yTop + yBot) / 2, 5, 26);
+      } else {
+        const grd = g.createLinearGradient(0, yTop, 0, yBot);
+        grd.addColorStop(0.00, '#4d5866');
+        grd.addColorStop(0.28, '#33404d');
+        grd.addColorStop(0.62, '#222b34');
+        grd.addColorStop(1.00, '#151a20');
+        g.fillStyle = grd; g.fillRect(x0, yTop, w, yBot - yTop);
+        // 玻璃上的斜向反射条：有它才不像是"挖空的洞"
+        g.save();
+        g.beginPath(); g.rect(x0, yTop, w, yBot - yTop); g.clip();
+        g.fillStyle = 'rgba(190,210,235,0.10)';
+        for (let i = -1; i < 3; i++) {
+          g.beginPath();
+          g.moveTo(x0 + i * w * 0.55, yBot);
+          g.lineTo(x0 + i * w * 0.55 + w * 0.30, yBot);
+          g.lineTo(x0 + i * w * 0.55 + w * 0.70, yTop);
+          g.lineTo(x0 + i * w * 0.55 + w * 0.40, yTop);
+          g.closePath(); g.fill();
+        }
+        g.restore();
+        // 铝框
+        g.strokeStyle = 'rgba(180,190,200,0.42)'; g.lineWidth = 4;
+        g.strokeRect(x0, yTop, w, yBot - yTop);
+        g.beginPath(); g.moveTo(x0, (yTop + yBot) / 2); g.lineTo(x0 + w, (yTop + yBot) / 2); g.stroke();
+      }
+    }
+    // 竖向柱（每 4 m 一根，落在开间边界）
+    g.fillStyle = '#33383e'; g.fillRect(0, ySign, 12, H - ySign); g.fillRect(res - 12, ySign, 12, H - ySign);
+    return c;
+  }
+
+  // R102：叶簇卡片。二十面体树冠无论怎么扰动顶点，外轮廓仍是一条连续曲线 ——
+  // 人眼 0.2 秒判定「这是一个球」。真实树冠的两个可测特征：①轮廓是碎的、不连续；
+  // ②内部有透光孔。交叉卡片 + alpha 叶簇贴图同时满足这两条，代价是每棵树
+  // 仍是 1 个 instance（几何内部已经把 3 个面合并）。
+  function leafCardTexture(res = 256) {
+    const c = document.createElement('canvas');
+    c.width = c.height = res;
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, res, res);
+    const cx = res * 0.5, cy = res * 0.56, R = res * 0.49;
+    // 一层层往中心加叶子：外圈稀、内圈密，天然形成中间的实心核 + 边缘的碎轮廓
+    for (let layer = 0; layer < 5; layer++) {
+      const t = layer / 4;                       // 0 外圈 → 1 内圈
+      const n = 46 + Math.round(t * 60);
+      const rad = R * (1 - t * 0.62);
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * 6.2832;
+        const rr = Math.sqrt(Math.random()) * rad;
+        const px = cx + Math.cos(a) * rr;
+        const py = cy + Math.sin(a) * rr * 0.88;
+        const s = res * (0.020 + Math.random() * 0.030) * (1 - t * 0.25);
+        // 上亮下暗：树冠受光在顶面，底部接近黑绿
+        const up = 1 - (py - (cy - rad)) / (rad * 2);
+        const base = 104 + 92 * (0.35 + 0.65 * up) + (Math.random() - 0.5) * 26;
+        g.save();
+        g.translate(px, py);
+        g.rotate(a + (Math.random() - 0.5) * 1.2);
+        g.beginPath();
+        g.ellipse(0, 0, s * 1.55, s * 0.72, 0, 0, 6.2832);
+        // 后面量太少会破洞，太多会变成实心片；alpha 0.82–1.0 之间保留一点透光
+        const al = 0.82 + Math.random() * 0.18;
+        g.fillStyle = `rgba(${Math.round(base * 0.56)},${Math.round(base)},${Math.round(base * 0.40)},${al})`;
+        g.fill();
+        g.restore();
+      }
+    }
+    // 透明像素 RGB 填叶绿（与草叶同理：透明区 RGB=0 会在过滤后拉出黑边）
+    const img = g.getImageData(0, 0, res, res);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 6) { d[i] = 62; d[i + 1] = 104; d[i + 2] = 45; }
+    }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+
+  // 3 个互相交叉的单位面片（宽 1、高 1、底边在 y=0），用 scale 控制实际尺寸
+  function leafCardGeometry(n = 3) {
+    const pos = [], nor = [], uv = [];
+    for (let i = 0; i < n; i++) {
+      const p = new THREE.PlaneGeometry(1, 1, 1, 1).toNonIndexed();
+      p.rotateY((i * Math.PI) / n);
+      p.translate(0, 0.5, 0);
+      pos.push(...p.attributes.position.array);
+      nor.push(...p.attributes.normal.array);
+      uv.push(...p.attributes.uv.array);
+      p.dispose();
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    return g;
+  }
+
   // R96：草叶贴图。程序画若干根带弯曲的草叶（二次曲线填充 + 顶部收尖），
   // 64–128 px 足够 —— 真实感来自"有叶形和透明边"，不来自分辨率。
   function grassBladeTexture(res = 128) {
@@ -3753,7 +3884,10 @@
     const r = Math.hypot(bx + 0.5, bz + 0.5) * CITY_ROAD_STEP;
     const R = (typeof surface !== 'undefined' && surface && surface.cityR) || 600;
     const fade = clamp((r - R * 0.72) / (R * 0.55), 0, 1);
-    if (h < 0.40 + fade * 0.55) return 0;    // 绿地（外圈几乎全是）
+    // R102：中心区几乎不该有绿地。CBD 的地面是铺装与硬质广场，绿地只在边缘与街区内部。
+    // 判据不是"城市里有多少草"，而是"从中心往外走，草的比例应该单调上升"。
+    const core = 1 - clamp(r / (R * 0.46), 0, 1);
+    if (h < 0.40 + fade * 0.55 - core * 0.30) return 0;    // 绿地（外圈几乎全是）
     if (h < 0.66 + fade * 0.14) return 1;    // 停车场
     if (h < 0.88) return 2;                  // 铺装广场
     return 3;                                // 后巷 / 硬化地
@@ -3994,13 +4128,57 @@
       tileMeters: 3.2, rough: 1, metal: 0.02, normalScale: 1.15, keepColor: true,
       color: tintOf(look.walk != null ? look.walk : 0x8d8f92, 0.58),
     }), surface.cityY + 0.20, N * 2, false);
-    const road = mkRoad(PBRKit.surface('Asphalt012', {
-      tileMeters: 5.5, rough: 1, metal: 0.02, normalScale: 1.0, keepColor: true,
+    // R102：Asphalt012 的颜色图里有红褐色的"沥青修补缝"，白天近景看就是一片锈红裂纹。
+    // 改用同一套贴图的 roughness 灰度层当反照率（颗粒感一样，但没有颜色污染），
+    // 颜色只由材质 color 决定 —— 灰色沥青本来就是无色相的中性深灰。
+    // R102：Asphalt012 的颜色图里有红褐色的"沥青修补缝"，白天近景看是一片锈红裂纹。
+    // 但它的灰度颗粒是这套素材里最像沥青的，所以不换图 —— 在 ready 后做一次像素级去红
+    // （r > g*1.08 的像素把 r 压回 g*1.05），保留颗粒、去掉色相污染。
+    const roadMat = new THREE.MeshStandardMaterial({
       color: tintOf(look.road != null ? look.road : 0x4a4f57, 0.62),
-    }), surface.cityY + 0.34, N * 2, false);
+      roughness: 1.0, metalness: 0.02,
+    });
+    // 注意：这里不能用 PBRKit.worldUV —— 它的纵向坐标取世界 y，而路面是水平面（y 恒定），
+    // 结果整条路被压成一列像素、出现纵向拉丝条纹。水平面必须走几何自带的 metersUV。
+    {
+      const hook = (t, fn) => {
+        t.userData = t.userData || {};
+        if (t.userData.ready) fn(t);
+        else (t.userData.cbs = t.userData.cbs || []).push(fn);
+      };
+      const cm = PBRKit.tex('Asphalt012', 'color', 5.5);
+      const nm = PBRKit.tex('Asphalt012', 'normal', 5.5);
+      hook(cm, (t) => {
+        const img = t.image;
+        if (img && img.width) {
+          const cv = document.createElement('canvas');
+          cv.width = img.width; cv.height = img.height;
+          const cg = cv.getContext('2d');
+          cg.drawImage(img, 0, 0);
+          const dd = cg.getImageData(0, 0, cv.width, cv.height);
+          const a = dd.data;
+          for (let i = 0; i < a.length; i += 4) {
+            const r = a[i], gg = a[i + 1];
+            if (r > gg * 1.08) a[i] = Math.round(gg * 1.05);
+          }
+          cg.putImageData(dd, 0, 0);
+          const nt = new THREE.CanvasTexture(cv);
+          nt.wrapS = nt.wrapT = THREE.RepeatWrapping;
+          nt.repeat.copy(t.repeat);
+          nt.anisotropy = t.anisotropy;
+          PBRKit.markSRGB(nt);
+          roadMat.map = nt;
+        } else {
+          roadMat.map = t;
+        }
+        roadMat.needsUpdate = true;
+      });
+      hook(nm, (t) => { roadMat.normalMap = t; roadMat.normalScale.set(1.0, 1.0); roadMat.needsUpdate = true; });
+    }
+    const road = mkRoad(roadMat, surface.cityY + 0.34, N * 2, false);
     const line = mkRoad(new THREE.MeshStandardMaterial({
-      color: look.line != null ? look.line : 0xbfa05a, roughness: 0.62, metalness: 0.02,
-      emissive: look.line != null ? look.line : 0xbfa05a, emissiveIntensity: 0.16,
+      color: look.line != null ? look.line : 0xe4d2a0, roughness: 0.58, metalness: 0.02,
+      emissive: look.line != null ? look.line : 0xe4d2a0, emissiveIntensity: 0.05,
     }), surface.cityY + 0.40, N * 2, false);
     const mm = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     let ri = 0;
@@ -4056,7 +4234,13 @@
       // 格心放在道路网格的“街区”中央（道路在 120 的整数倍处）
       const cx = gx * CITY_ROAD_STEP + CITY_ROAD_STEP * 0.5;
       const cz = gz * CITY_ROAD_STEP + CITY_ROAD_STEP * 0.5;
-      if (Math.hypot(cx, cz) > surface.cityR) continue;
+      // R102：城市不是一个边长整齐的正方形。用两条低频正弦按方位角调制有效半径，
+      // 边缘一圈再按概率挖掉一部分街区 —— 边界必须是碎的，才像真实建成区。
+      const rr0 = Math.hypot(cx, cz);
+      if (rr0 > surface.cityR) continue;
+      const angc = Math.atan2(cz, cx);
+      const rn = 0.86 + 0.105 * Math.sin(angc * 3.1 + 1.2) + 0.055 * Math.sin(angc * 7.3 - 0.4);
+      if (rr0 > surface.cityR * rn) continue;
       cells.push([cx, cz]);
     }
     let bi = 0;
@@ -4093,16 +4277,27 @@
       const hd = dir === 0 ? long : (dir < 0 ? short : long);
       // 中心区更高（CBD），外圈矮一些
       const dense = clamp(1 - Math.hypot(sx0, sz0) / surface.cityR, 0, 1);
-      const h = (dir < 0 ? 9 : 11) + Math.pow(srnd(), 1.5) * (24 + dense * 64) * hMul;
+      // R102：天际线。原来 h 的分布是 pow(u,1.5)*(24+dense*64) —— 中位数只有 40 m 上下、
+      // 极少超过 90 m，航拍看到的是「一盘高度相近的方盒」，这是最不像真实城市的一条。
+      // 真实城市的高度分布是长尾：绝大多数矮、少数很高。改 pow(u,2.4) 让主体更矮，
+      // 再给中心区叠一个塔楼概率，长尾就出来了。
+      let h = (dir < 0 ? 9 : 11)
+              + Math.pow(srnd(), 2.4) * (20 + dense * 92) * hMul * (0.82 + Math.pow(dense, 1.6) * 0.95);
+      if (srnd() < 0.045 + dense * 0.11) h *= 2.0 + srnd() * 1.1;   // 塔楼
+      h = Math.min(h, 315);
       const x = sx0 + (srnd() - 0.5) * 2;
       const z = sz0 + (srnd() - 0.5) * 2;
       // 出生点附近留空（0, 96 周围 46m）
       if (Math.hypot(x, z - 96) < 46) continue;
       const base = terrainBase(x, z);
       q.identity();
-      m.compose(new THREE.Vector3(x, base + h / 2, z), q, new THREE.Vector3(hw * 2, h, hd * 2));
+      // R102：超高层的细高比。17 m 宽 x 250 m 高是 1:15 的纸板，真实超高层平面 30-45 m。
+      // h > 110 m 的塔把平面缩到 0.88x、h > 220 m 再缩到 0.80x（二次收分），不新增 mesh。
+      const wTop = h > 110 ? (h > 220 ? 0.80 : 0.88) : 1;
+      m.compose(new THREE.Vector3(x, base + h / 2, z), q, new THREE.Vector3(hw * 2 * wTop, h, hd * 2 * wTop));
       inst.setMatrixAt(bi, m);
-      m.compose(new THREE.Vector3(x, base + h + 0.15, z), q, new THREE.Vector3(hw * 2 + 0.8, 0.4, hd * 2 + 0.8));
+      m.compose(new THREE.Vector3(x, base + h + 0.15, z), q,
+                new THREE.Vector3(hw * 2 * wTop + 0.8, 0.4, hd * 2 * wTop + 0.8));
       roofs.setMatrixAt(bi, m);
       buildings.push({ x, z, hw, hd, h, base, area: 'main', key: 'main:' + bi });
       bi++;
@@ -4196,11 +4391,21 @@
     if (buildings.length) {
       const shopGeo = new THREE.BoxGeometry(1, 1, 1);
       // 底层门脸：混凝土 + 窗玻璃的实际材质，靠 emissive 让招牌带发暖光
-      const shopMat = PBRKit.surface('Concrete034', { tileMeters: 3, rough: 1, metal: 0.04, color: 0x9aa0a8, keepColor: true });
-      shopMat.emissive = new THREE.Color(0x141b24);
-      shopMat.emissiveIntensity = 0.55;
+      // R102：首层立面换成画出来的「墙裙 + 橱窗 + 招牌底板」，米制 UV（1 UV = 4 m 开间）
+      const shopTex = new THREE.CanvasTexture(shopFrontTexture(512));
+      shopTex.wrapS = THREE.RepeatWrapping; shopTex.wrapT = THREE.ClampToEdgeWrapping;
+      shopTex.anisotropy = 4;
+      PBRKit.markSRGB(shopTex);
+      const shopMat = new THREE.MeshStandardMaterial({
+        map: shopTex, roughness: 0.52, metalness: 0.22, color: 0xffffff,
+      });
+      PBRKit.worldUV(shopMat, { horizontal: 1 / 4, vertical: 1 / 3.8, from: surface.cityY });
       const shops = new THREE.InstancedMesh(shopGeo, shopMat, buildings.length);
-      const signs = new THREE.InstancedMesh(shopGeo, new THREE.MeshBasicMaterial({}), buildings.length);
+      // R102：招牌原来是 MeshBasicMaterial —— 不受光照，白天在背光面也是一条亮黄胶带，
+      // 近景最刺眼的假信号。改成 Standard 材质（受光、粗糙度高），白天它只是一条有颜色的带子，
+      // 背光面自然变暗；夜里要靠 theme 的 emissive 再抬（未做，见报告边界）。
+      const signMat = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.05 });
+      const signs = new THREE.InstancedMesh(shopGeo, signMat, buildings.length);
       shops.frustumCulled = false; signs.frustumCulled = false;
       const warm = [0xffd39a, 0xffb066, 0xfff0c4, 0x9ad6ff, 0xff9b8a];
       const c3 = new THREE.Color();
@@ -4217,6 +4422,46 @@
       signs.instanceMatrix.needsUpdate = true;
       if (signs.instanceColor) signs.instanceColor.needsUpdate = true;
       group.add(shops); group.add(signs);
+    }
+
+    // R102：裙房退台。原来临街只有 3.8 m 商铺带，3.8 m 之上直接是塔楼 —— 真实沿街是
+    // 高 12–20 m 的裙房（2–3 层商业），塔楼从裙房顶退台再起。只给 h > 45 m 的楼加：
+    // 矮楼本身就是裙房尺度，再加一层会变成"两层楼叠两个盒子"。
+    // y 从 3.8 m（商铺带顶）起，避免把商铺带和招牌整个包进裙房里看不见。
+    {
+      const pod = buildings.filter(b => b.h > 45);
+      if (pod.length) {
+        // 混凝土裸板在 30 m 内就是一面没有信息的灰墙（R102 截图里最刺眼的一块）。
+        // 裙房是商业体，立面必须有分格：用与塔楼同一套幕墙贴图，1 UV = 20 m × 28.8 m。
+        const podMat = new THREE.MeshStandardMaterial({
+          color: 0x9aa1a8, map: wTex, roughness: 0.76, metalness: 0.08,
+        });
+        // 裙房只有 8–16 m 高，用塔楼的 1/28.8（8 层一张）只会显示半层窗格，整片是贴图里的
+        // 浅灰墙面 —— 远看就是一道白墙。改成 1/14.4（4 层一张），裙房能看到 1–2 层完整窗格。
+        PBRKit.worldUV(podMat, { horizontal: 1 / 20, vertical: 1 / 14.4, from: surface.cityY });
+        const pmesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), podMat, pod.length);
+        pmesh.frustumCulled = false;
+        const pc = new THREE.Color();
+        let pj = 0;
+        for (const b of pod) {
+          const top = 12 + srnd() * 8;               // 裙房顶标高 12–20 m
+          const y0 = 3.8;
+          q.identity();
+          m.compose(new THREE.Vector3(b.x, b.base + (y0 + top) / 2, b.z), q,
+                    new THREE.Vector3(b.hw * 2 + 3.2, top - y0, b.hd * 2 + 3.2));
+          pmesh.setMatrixAt(pj, m);
+          const g3 = 0.84 + srnd() * 0.16;
+          pc.setRGB(g3, g3 * 1.004, g3 * 1.018);
+          pmesh.setColorAt(pj, pc);
+          pj++;
+        }
+        pmesh.count = pj;
+        pmesh.instanceMatrix.needsUpdate = true;
+        if (pmesh.instanceColor) pmesh.instanceColor.needsUpdate = true;
+        if (tier.shadow) { pmesh.castShadow = true; pmesh.receiveShadow = true; }
+        group.add(pmesh);
+        surface.podiumCount = pj;
+      }
     }
 
     // R97：接触阴影。低档 shadow:false 时楼群像"贴"在地面上（R96 报告第 3 条）。
@@ -4355,10 +4600,18 @@
       trunkGeo.translate(0, 2.4, 0);
       const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3b2b, roughness: 0.96, metalness: 0.0 });
       const crowns = [];
-      const crownGeoA = foliageGeometry(2.35, 2);
-      const crownGeoB = foliageGeometry(1.5, 1);
-      const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.0,
-                                                        vertexColors: true, flatShading: false });
+      // R102：树冠换成交叉叶卡（见 leafCardTexture 注释）。alphaTest 不是 blend，
+      // 排序/透明队列的坑全避开；side 双面因为从任何方向看都要有叶。
+      const crownGeoA = leafCardGeometry(3);
+      const crownGeoB = leafCardGeometry(3);
+      const crownTex = new THREE.CanvasTexture(leafCardTexture(256));
+      crownTex.wrapS = crownTex.wrapT = THREE.ClampToEdgeWrapping;
+      crownTex.anisotropy = 4;
+      PBRKit.markSRGB(crownTex);
+      const crownMat = new THREE.MeshStandardMaterial({
+        map: crownTex, alphaTest: 0.42, side: THREE.DoubleSide,
+        roughness: 0.88, metalness: 0.0, color: 0xdfe8d6,
+      });
       const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, tier.trees);
       const crownA = new THREE.InstancedMesh(crownGeoA, crownMat, tier.trees);
       const crownB = new THREE.InstancedMesh(crownGeoB, crownMat, tier.trees);
@@ -4378,10 +4631,11 @@
         q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
         m.compose(new THREE.Vector3(x, gy - 0.2, z), q, new THREE.Vector3(sc, sc, sc));
         trunks.setMatrixAt(ti, m);
-        m.compose(new THREE.Vector3(x, gy + 4.3 * sc, z), q, new THREE.Vector3(sc * 1.05, sc * 1.55, sc * 1.05));
+        // 底边在树干顶 60%（真实行道树的枝下高约 2.2–2.8 m），冠高 3.0–3.6 m
+        m.compose(new THREE.Vector3(x, gy + 2.6 * sc, z), q, new THREE.Vector3(5.0 * sc, 4.6 * sc, 5.0 * sc));
         crownA.setMatrixAt(ti, m);
-        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 1.1 * sc, gy + 6.6 * sc, z + (srnd() - 0.5) * 1.1 * sc),
-                  q, new THREE.Vector3(sc * 0.95, sc * 1.05, sc * 0.95));
+        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 0.8 * sc, gy + 4.4 * sc, z + (srnd() - 0.5) * 0.8 * sc),
+                  q, new THREE.Vector3(3.8 * sc, 3.8 * sc, 3.8 * sc));
         crownB.setMatrixAt(ti, m);
         ti++;
         return true;
