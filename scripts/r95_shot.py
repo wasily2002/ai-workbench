@@ -127,6 +127,10 @@ async def main():
             await c.send("Runtime.evaluate", {"expression":
                         f"localStorage.setItem('wb_token', {json.dumps(tok)}); 'ok'", "returnByValue": True})
             for name, path, wait in shots:
+                # R104：档位必须在进场前从 URL 锁定（enterSurface 对已进入地表直接 return，
+                # 运行期 setSurfaceTier 只改一个不会被读的变量，一直截到的是 low 档）。
+                if args.tier and args.tier != "auto":
+                    path = path + ("&" if "?" in path else "?") + "tier=" + args.tier
                 c.events = []
                 await c.send("Page.navigate", {"url": BASE + path})
                 await c.drain(min(wait, 12))

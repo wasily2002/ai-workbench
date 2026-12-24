@@ -146,10 +146,17 @@
     const COLS = 6, ROWS = 8;
     const cw = W / COLS, ch = H / ROWS;
     const style = {
-      glass: { wall: '#5a6673', mullion: '#8f9caa', glassTop: '#9fb4c8', glassBot: '#33414f', lit: 0.34 },
-      stone: { wall: '#8d8579', mullion: '#6f6a61', glassTop: '#7d8ea0', glassBot: '#2c3239', lit: 0.22 },
-      brick: { wall: '#7a4a3c', mullion: '#5d372c', glassTop: '#8ea0ae', glassBot: '#2a2f36', lit: 0.18 },
-      metal: { wall: '#7d8590', mullion: '#9aa4b0', glassTop: '#a8bccf', glassBot: '#3a4550', lit: 0.28 },
+      // R104：整片调亮。原来的 glassBot '#33414f' 是"夜里没开灯"的玻璃，
+      // 而白天玻璃幕墙的本质是**反射天空**：它比墙更亮、更蓝，不是更黑。
+      // 这一条错了，整条街看起来就是"集装箱堆"而不是"写字楼群"。
+      // R104：上一版整体提亮是对的，但提亮之后窗格失去了对比 —— 变成"浅灰大板 + 白横带"，
+      // 这比原来更假。真实玻璃幕墙的读数是「上段反射天空（亮）+ 下段室内（暗）+ 窗框是一道阴影线」，
+      // 不是「整块灰」。所以：墙/顶亮，底部反而要压暗，窗框改用深色而不是浅色。
+      // 另外 lit（亮灯窗）从 0.16 降到 0.05 —— 白天看到一整片暖黄色块是最刺眼的"游戏假"。
+      glass: { wall: '#8b95a1', mullion: '#6a747f', glassTop: '#cfe0ef', glassBot: '#42505c', lit: 0.05 },
+      stone: { wall: '#a09889', mullion: '#7a7469', glassTop: '#b8c9d8', glassBot: '#434e59', lit: 0.04 },
+      brick: { wall: '#8a5a4a', mullion: '#5e3a2e', glassTop: '#a3b5c3', glassBot: '#3c4652', lit: 0.04 },
+      metal: { wall: '#9aa2ac', mullion: '#79838d', glassTop: '#c9dbeb', glassBot: '#4b5a68', lit: 0.05 },
     }[kind] || { wall: '#8d8579', mullion: '#6f6a61', glassTop: '#7d8ea0', glassBot: '#2c3239', lit: 0.22 };
 
     // 墙体底（带极细颗粒，远看是干净墙面，近看有材质）
@@ -184,9 +191,9 @@
         const x = cIdx * cw, y = r * ch;
         // 每层的窗台梁：真实立面横向线条比竖向粗，这是"像写字楼"的关键
         g.fillStyle = style.mullion;
-        g.fillRect(x, y + ch - 12, cw, 12);
-        g.fillRect(x + cw - 8, y, 8, ch);
-        const inset = 18;
+        g.fillRect(x, y + ch - 7, cw, 7);          // 窗台梁压到 7 px，12 px 会变成一条白腰带
+        g.fillRect(x + cw - 5, y, 5, ch);
+        const inset = 12;
         const tall = r < ROWS - 1 && rnd() < 0.10;
         if (tall) skip.add((r + 1) * COLS + cIdx);
         const gx = x + inset, gy = y + inset, gw = cw - inset * 2 - 8;
@@ -195,10 +202,17 @@
         // 玻璃：上亮下暗的渐变，模拟天光反射（不是纯色块）
         const grad = g.createLinearGradient(gx, gy, gx, gy + gh);
         grad.addColorStop(0, style.glassTop);
-        grad.addColorStop(0.55, style.glassBot);
-        grad.addColorStop(1, style.glassTop);
+        grad.addColorStop(0.30, style.glassTop);
+        grad.addColorStop(0.58, style.glassBot);
+        grad.addColorStop(1, style.glassBot);
         g.fillStyle = grad;
         g.fillRect(gx, gy, gw, gh);
+        // 窗洞：幕墙玻璃是凹进结构里 100–150 mm 的，上沿会投下一条硬阴影。
+        // 平面贴图没有厚度，只能靠这条暗线读出"凹进去"。
+        g.fillStyle = 'rgba(0,0,0,0.34)';
+        g.fillRect(gx, gy, gw, 4);
+        g.fillStyle = 'rgba(0,0,0,0.12)';
+        g.fillRect(gx, gy, 3, gh);
         // 窗中横档 + 竖中梃
         g.fillStyle = 'rgba(20,24,30,0.55)';
         g.fillRect(gx, gy + gh * 0.46, gw, 3);

@@ -2455,7 +2455,17 @@
                 sky: 0x3a1c18, horizon: 0x8a4a30, water: false, city: false, sun: 0xffb27a },
   };
   const surface = {
-    active: false, booting: false, mode: 'idle', tier: null, tierOverride: null, planet: null,
+    active: false, booting: false, mode: 'idle', tier: null,
+    // R104：`?tier=high` 从地址栏锁定档位。原来只有运行期 setSurfaceTier()，
+    // 而 enterSurface() 对"已进入地表"直接 return —— 换档只改了一个永远不被读的变量，
+    // 截图与验收一直在看 low 档（256 贴图 / 900 栋）却以为在看成品。
+    // 档位必须在**进场前**就确定，所以只能走 URL。
+    tierOverride: (function () {
+      try {
+        const k = new URLSearchParams(location.search).get('tier');
+        return (k && typeof SURFACE_TIERS !== 'undefined' && SURFACE_TIERS[k]) ? k : null;
+      } catch (e) { return null; }
+    })(), planet: null,
     // R100：`?noauto=1` 锁定画质。自动降载按「最贵先关」的顺序，第一个关的就是阴影 ——
     // 在有独显的机器上也可能因为一次建城长帧就被判掉帧，把最值钱的开关永久关掉。
     // 用户手动选档时要能锁住（截图验收也用它保证跨轮可比）。
@@ -2466,7 +2476,7 @@
     buildings: [], globe: null, globeAtmo: null, globeClouds: null, local: null,
     sky: null, water: null, clouds: [], sunLight: null, tierNote: '', frameMs: 0,
     walk: 4.2, run: 9.2, eye: 1.7, cityY: 9, cityR: 560,
-    driving: false, car: null, carMesh: null, traffic: [], trafficBody: null, trafficTop: null,
+    driving: false, car: null, carMesh: null, traffic: [], trafficBody: null, trafficTop: null, trafficWheels: null, pedLegs: null,
     camMode: 0, lookYaw: 0,
   };
   const CITY_ROAD_STEP = 120;
@@ -3400,7 +3410,7 @@
     surface.plain = null; surface.detail = null; surface.outerRoads = null; surface.sprawl = null;
     surface.clouds = []; surface.buildings = []; surface.traffic = []; surface.peds = null;
     surface.areas = null; surface.areaBuildings = []; surface.areaNear = null;
-    surface.carMesh = null; surface.trafficBody = null; surface.trafficTop = null;
+    surface.carMesh = null; surface.trafficBody = null; surface.trafficTop = null; surface.trafficWheels = null; surface.pedLegs = null;
   }
 
   function applySceneTheme(theme) {
@@ -3755,7 +3765,9 @@
         const s = res * (0.020 + Math.random() * 0.030) * (1 - t * 0.25);
         // 上亮下暗：树冠受光在顶面，底部接近黑绿
         const up = 1 - (py - (cy - rad)) / (rad * 2);
-        const base = 104 + 92 * (0.35 + 0.65 * up) + (Math.random() - 0.5) * 26;
+        // R104：叶片亮度整体压低（原 104+92 → 峰值 rgb(110,196,78) 是荧光绿）。
+        // 真实树冠受光面约 rgb(90,140,60)，背光面接近 rgb(30,50,26)。
+        const base = 72 + 68 * (0.35 + 0.65 * up) + (Math.random() - 0.5) * 22;
         g.save();
         g.translate(px, py);
         g.rotate(a + (Math.random() - 0.5) * 1.2);
@@ -4243,6 +4255,13 @@
       if (rr0 > surface.cityR * rn) continue;
       cells.push([cx, cz]);
     }
+    // R104：塔顶天线。真实超高层顶部一定有航障灯杆/通信天线，纯平顶是"积木"的最后一条。
+    const antGeo = new THREE.CylinderGeometry(0.16, 0.52, 22, 6);
+    antGeo.translate(0, 11, 0);
+    const antMat = new THREE.MeshStandardMaterial({ color: 0x8d949c, roughness: 0.5, metalness: 0.15 });
+    const ants = new THREE.InstancedMesh(antGeo, antMat, nB);
+    ants.frustumCulled = false;
+    let ai2 = 0;
     let bi = 0;
     // R99：沿街连续排布（街墙）。原来每街区 3×3 = 9 个均匀撒点，130 栋摊在 144 个街区里，
     // 航拍看到的是「停车场城市」。真实城市的楼是**贴着街区边缘连成街墙**、内部留院子的形状：
@@ -4322,11 +4341,23 @@
       m.compose(new THREE.Vector3(x, base + h + 0.15, z), q,
                 new THREE.Vector3(hw * 2 * wTop + 0.8, 0.4, hd * 2 * wTop + 0.8));
       roofs.setMatrixAt(bi, m);
-      buildings.push({ x, z, hw, hd, h, base, area: 'main', key: 'main:' + bi });
+      const twrKind = isTower ? Math.floor(srnd() * 3) : -1;
+      if (isTower) {
+        const _q = new THREE.Quaternion(); _q.identity();
+        const _m = new THREE.Matrix4();
+        _m.compose(new THREE.Vector3(x, base + h, z), _q, new THREE.Vector3(1, 1, 1));
+        ants.setMatrixAt(ai2++, _m);
+      }
+      buildings.push({ x, z, hw, hd, h, base, area: 'main', key: 'main:' + bi, tower: isTower, twrKind });
       bi++;
     }
     inst.count = bi;
     roofs.count = bi;
+    ants.count = ai2;
+    ants.instanceMatrix.needsUpdate = true;
+    if (tier.shadow) ants.castShadow = true;
+    group.add(ants);
+    surface.antennaCount = ai2;
     // R99：逐栋细微色差。真实航拍里没有两栋楼是同一个白；全城同色 + 低档无阴影时，
     // 画面就是一套塑料白模。按确定性 hash 给每栋乘 0.80–1.02 灰阶 + 微弱冷暖偏移。
     if (bi) {
@@ -4334,8 +4365,19 @@
       for (let i = 0; i < bi; i++) {
         const t1 = (Math.abs(Math.sin((i + 1) * 12.9898) * 43758.5453)) % 1;
         const t2 = (Math.abs(Math.sin((i + 1) * 78.233) * 43758.5453)) % 1;
-        const g = 0.98 + t1 * 0.14;
-        col.setRGB(g * (0.960 + t2 * 0.060), g * (0.975 + t2 * 0.040), g * (0.995 + t2 * 0.030));
+        const bb = buildings[i];
+        if (bb && bb.tower) {
+          // R104：塔楼按 hash 分三种基色 —— 冷灰蓝（玻璃幕墙）/ 暖米（石材）/ 深青灰（金属）。
+          // 同一片 CBD 里全是同一种玻璃盒子是最容易辨认的"程序生成"痕迹。
+          // InstancedMesh 共享材质，无法逐实例换 map；色相 + 亮度差已足够把三栋塔区分开。
+          if (bb.twrKind === 0) col.setRGB(0.96, 1.01, 1.07);
+          else if (bb.twrKind === 1) col.setRGB(1.10, 1.02, 0.89);
+          else col.setRGB(0.78, 0.86, 0.95);
+          col.multiplyScalar(0.93 + t1 * 0.14);
+        } else {
+          const g = 0.98 + t1 * 0.14;
+          col.setRGB(g * (0.960 + t2 * 0.060), g * (0.975 + t2 * 0.040), g * (0.995 + t2 * 0.030));
+        }
         inst.setColorAt(i, col);
       }
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
@@ -4472,10 +4514,13 @@
         let pj = 0;
         for (const b of pod) {
           const top = 12 + srnd() * 8;               // 裙房顶标高 12–20 m
-          const y0 = 3.8;
+          // R104：`y0 = 3.8` + 出挑 11 m 是一个**悬臂 11 m 的空中环**——没有任何结构支撑。
+          // 在座舱视角里它就是从楼身横伸出来的一条褐色横梁，一眼判假（物理上也不成立）。
+          // 真实的「退台」是：裙房从地面起一个 12–20 m 的**底盘**，塔楼从底盘顶收进去再往上。
+          // 所以裙房必须落地（y0 = 0），出挑收到 5 m（雨棚/底商的尺度，不是 11 m 的悬臂）。
+          const y0 = 0;
           q.identity();
-          // R103：塔楼的裙房要出挑 11 m 才有"退台"可言（+3.2 m 的薄壳只是同宽的帽檐）
-          const ex = b.h > 110 ? 11 : 3.2;
+          const ex = b.h > 110 ? 5.0 : 3.2;
           m.compose(new THREE.Vector3(b.x, b.base + (y0 + top) / 2, b.z), q,
                     new THREE.Vector3(b.hw * 2 + ex, top - y0, b.hd * 2 + ex));
           pmesh.setMatrixAt(pj, m);
@@ -4639,7 +4684,9 @@
       PBRKit.markSRGB(crownTex);
       const crownMat = new THREE.MeshStandardMaterial({
         map: crownTex, alphaTest: 0.42, side: THREE.DoubleSide,
-        roughness: 0.88, metalness: 0.0, color: 0xdfe8d6,
+        // R104：原来是 0xdfe8d6（近白）。近白的材质色会把叶片贴图整体提亮成荧光绿，
+        // 而日照下真实树冠的反射率只有 0.1–0.2 —— 屏幕上应该是「深绿里带亮边」，不是一片亮绿。
+        roughness: 0.92, metalness: 0.0, color: 0xb0bd9e,
       });
       const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, tier.trees);
       const crownA = new THREE.InstancedMesh(crownGeoA, crownMat, tier.trees);
@@ -5149,8 +5196,11 @@
     // R95：车身改成「金属漆」——粗糙度低、金属度高，太阳会在车顶压出一条连续高光带。
     // 原来是 roughness 0.52 + metalness 0.04，看上去就是一块哑光塑料。
     const paint = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.24, metalness: 0.62 });
-    const glass = new THREE.MeshStandardMaterial({ color: 0x8fa9bd, roughness: 0.35, metalness: 0.1,
-                                                   emissive: 0x2b3d4c, emissiveIntensity: 0.55 });
+    // R104：原来 0x8fa9bd + emissive 0.55 —— 追尾视角里那块后风挡是一块发光的浅蓝白，
+    // 比车漆还亮，整辆车就变成「蓝盒子顶白条」。真实车玻璃是**深色**的：
+    // 白天从外面看车厢是暗的，透光率只有 20–30%。
+    const glass = new THREE.MeshStandardMaterial({ color: 0x131c26, roughness: 0.14, metalness: 0.06,
+                                                   emissive: 0x0a1218, emissiveIntensity: 0.18 });
     const tyre = new THREE.MeshStandardMaterial({ color: 0x14171b, roughness: 0.95 });
     const head = new THREE.MeshStandardMaterial({ color: 0xfff6dc, emissive: 0xffe9b0, emissiveIntensity: 1.2 });
     const tail = new THREE.MeshStandardMaterial({ color: 0x7a1420, emissive: 0xc0202e, emissiveIntensity: 1.1 });
@@ -5887,9 +5937,21 @@
     // 注意：本机没有 scene.environment，metalness 高就只剩镜面黑 —— 车身会变成一排黑箱子。
     // 真实车漆的"亮"靠的是环境反射，这里只能用低金属度 + 中等粗糙度近似。
     const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.52, metalness: 0.12 });
-    const topMat = new THREE.MeshStandardMaterial({ color: 0x33404e, roughness: 0.34, metalness: 0.18 });
+    const topMat = new THREE.MeshStandardMaterial({ color: 0x1e2a36, roughness: 0.22, metalness: 0.10 });
     const body = new THREE.InstancedMesh(bodyGeo, bodyMat, cap);
     const top = new THREE.InstancedMesh(topGeo, topMat, cap);
+    // R104：轮子。没有轮子的「车身 + 车顶」两个盒子，在路边就是两块水泥墩 ——
+    // 而在所有"这不像现代游戏"的判词里，最便宜、最有效的一刀就是加轮子：
+    // 4 个深黑圆柱把车身抬离地面 0.28 m，立刻有了"离地间隙"和"轮胎"两个真实世界的读数。
+    const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 10);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.92, metalness: 0.02 });
+    const wheels = new THREE.InstancedMesh(wheelGeo, wheelMat, cap * 4);
+    wheels.frustumCulled = false;
+    const WOFF = [[0.92, 1.45], [-0.92, 1.45], [0.92, -1.45], [-0.92, -1.45]];
+    const wv = new THREE.Vector3();
+    const ONE = new THREE.Vector3(1, 1, 1);
+    let wi = 0;
     body.frustumCulled = false; top.frustumCulled = false;
     const palette = [0x9aa4b2, 0x6b7280, 0xc9ced6, 0x8c2f39, 0x4a5566, 0x9a7a3a, 0x3f6f58, 0x828b96];
     const col = new THREE.Color();
@@ -5914,22 +5976,42 @@
           const z = axis === 0 ? t : g + off;
           if (Math.hypot(x, z) > rLim) continue;
           qq.setFromAxisAngle(upY, axis === 0 ? 0 : Math.PI / 2);
-          mm.compose(new THREE.Vector3(x, y0 + 0.42, z), qq, new THREE.Vector3(1, 1, 1));
+          // 车身抬到离地 0.28 m（原来贴地 0.42 = 轮子高度的一半），留出离地间隙
+          mm.compose(new THREE.Vector3(x, y0 + 0.68, z), qq, ONE);
           body.setMatrixAt(k, mm);
-          mm.compose(new THREE.Vector3(x, y0 + 1.09, z), qq, new THREE.Vector3(1, 1, 1));
+          mm.compose(new THREE.Vector3(x, y0 + 1.35, z), qq, ONE);
           top.setMatrixAt(k, mm);
+          for (let w = 0; w < 4; w++) {
+            wv.set(WOFF[w][0], 0.32, WOFF[w][1]).applyQuaternion(qq);
+            mm.compose(new THREE.Vector3(x + wv.x, y0 + wv.y, z + wv.z), qq, ONE);
+            wheels.setMatrixAt(wi++, mm);
+          }
           body.setColorAt(k, col.setHex(palette[Math.floor(srnd() * palette.length)]));
           k++;
         }
       }
     }
     body.count = top.count = k;
+    wheels.count = wi;
     body.instanceMatrix.needsUpdate = true;
     top.instanceMatrix.needsUpdate = true;
+    wheels.instanceMatrix.needsUpdate = true;
     if (body.instanceColor) body.instanceColor.needsUpdate = true;
     if (tier.shadow) { body.castShadow = true; top.castShadow = true; }
-    group.add(body); group.add(top);
+    group.add(body); group.add(top); group.add(wheels);
     surface.parkedCount = k;
+  }
+
+  // 车轮相对车身中心的 4 个偏移（x, z）
+  const WHEEL_OFF = [0.92, 1.45, -0.92, 1.45, 0.92, -1.45, -0.92, -1.45];
+  const WHEEL_LIFT = 0.28;      // 车底离地间隙
+  function writeWheels(wheels, i, x, yGround, z, q, mm, wv, one) {
+    if (!wheels) return;
+    for (let w = 0; w < 4; w++) {
+      wv.set(WHEEL_OFF[w * 2], 0.32, WHEEL_OFF[w * 2 + 1]).applyQuaternion(q);
+      mm.compose(new THREE.Vector3(x + wv.x, yGround + wv.y, z + wv.z), q, one);
+      wheels.setMatrixAt(i * 4 + w, mm);
+    }
   }
 
   function buildTraffic(tier, group) {
@@ -5943,6 +6025,13 @@
     const topMat = new THREE.MeshStandardMaterial({ color: 0x2b3644, roughness: 0.34, metalness: 0.18 });
     const body = new THREE.InstancedMesh(bodyGeo, bodyMat, n);
     const top = new THREE.InstancedMesh(topGeo, topMat, n);
+    // R104：车流也要有轮子。车身 + 车顶两个盒子放在路中间就是一排砖 ——
+    // 4 个深黑圆柱 + 0.28 m 离地间隙是"这是一辆车"最便宜的成立条件。
+    const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 10);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.92, metalness: 0.02 });
+    const wheels = new THREE.InstancedMesh(wheelGeo, wheelMat, n * 4);
+    wheels.frustumCulled = false;
     body.frustumCulled = false; top.frustumCulled = false;
     const palette = [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x4a5566, 0xa8813a, 0x3f7d5a];
     const col = new THREE.Color();
@@ -5966,8 +6055,9 @@
       body.setColorAt(i, col.setHex(palette[Math.floor(srnd() * palette.length)]));
     }
     if (body.instanceColor) body.instanceColor.needsUpdate = true;
-    group.add(body); group.add(top);
-    surface.trafficBody = body; surface.trafficTop = top;
+    if (tier.shadow) { body.castShadow = true; top.castShadow = true; }
+    group.add(body); group.add(top); group.add(wheels);
+    surface.trafficBody = body; surface.trafficTop = top; surface.trafficWheels = wheels;
   }
 
   // ---------- 信号灯：真的转色，车真的停 ----------
@@ -6043,7 +6133,7 @@
         for (let k = 0; k < surface.peds.length; k++) {
           const p = surface.peds[k];
           if (!p.cross || p.alongZ !== c.alongZ || p.road !== c.road) continue;
-          const off = p.side * (6.4 - p.cross.prog);
+          const off = p.side * (8.2 - p.cross.prog);
           if (Math.abs(off) > 7.4) continue;                  // 还在人行道上，不用让
           const ahead = (p.cross.at - c.t) * c.dir;            // 人到自己车头的纵向距离
           if (ahead > 0.4 && ahead < 30) {
@@ -6077,32 +6167,43 @@
       const z = c.alongZ ? c.t : c.road + c.lane;
       const yaw = c.alongZ ? (c.dir > 0 ? Math.PI : 0) : (c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-      const y = groundY(x, z) + 0.42;
-      m.compose(v3.set(x, y, z), q, one);
+      const gy = groundY(x, z);
+      m.compose(v3.set(x, gy + WHEEL_LIFT + 0.4, z), q, one);
       body.setMatrixAt(i, m);
-      m.compose(v3.set(x, y + 0.66, z), q, one);
+      m.compose(v3.set(x, gy + WHEEL_LIFT + 1.07, z), q, one);
       top.setMatrixAt(i, m);
+      writeWheels(surface.trafficWheels, i, x, gy, z, q, m, v3, one);
     }
     body.instanceMatrix.needsUpdate = true;
     top.instanceMatrix.needsUpdate = true;
+    if (surface.trafficWheels) surface.trafficWheels.instanceMatrix.needsUpdate = true;
   }
 
 
   // ---------- 行人：走人行道，红灯在路缘停住 ----------
   function buildPeds(tier, group) {
-    const n = { low: 70, mid: 150, high: 240 }[tier.key] || 70;
-    // 躯干 + 头：1.72 m 的人形轮廓，远看是一个「人」而不是一根柱子
-    const geo = new THREE.BoxGeometry(0.42, 1.28, 0.28);
-    geo.translate(0, 0.64, 0);
+    // R104：70 个人摊在 18 条 1.1 km 长的街上 = 每条街 4 个，等于没有人。
+    // 与 6.30.3 的"空路缘"同一个道理：可见性由密度决定，不由总数决定。
+    const n = { low: 170, mid: 330, high: 460 }[tier.key] || 170;
+    // R104：原来是一根 0.42×1.28 的柱子 + 一个 r=0.125 的白球，身高 1.54 m。
+    // 上街之后目视就是「红柱子顶着白球」—— 行人可见化了，但形状是错的。
+    // 拆成 上身 / 腿 / 头 三段：总高 1.68 m，腰线 0.88 m，这些都是真人的读数。
+    const geo = new THREE.BoxGeometry(0.38, 0.58, 0.24);
+    geo.translate(0, 1.20, 0);
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.04 });
     const inst = new THREE.InstancedMesh(geo, mat, n);
     inst.frustumCulled = false;
-    const headGeo = new THREE.SphereGeometry(0.125, 8, 6);
-    headGeo.translate(0, 1.41, 0);
+    const legGeo = new THREE.BoxGeometry(0.32, 0.86, 0.20);
+    legGeo.translate(0, 0.44, 0);
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x2c3138, roughness: 0.9, metalness: 0.02 });
+    const legs = new THREE.InstancedMesh(legGeo, legMat, n);
+    legs.frustumCulled = false;
+    const headGeo = new THREE.SphereGeometry(0.105, 8, 6);
+    headGeo.translate(0, 1.575, 0);
     const headMat = new THREE.MeshStandardMaterial({ color: 0xd8b393, roughness: 0.8, metalness: 0.02 });
     const heads = new THREE.InstancedMesh(headGeo, headMat, n);
     heads.frustumCulled = false;
-    const palette = [0xb4634f, 0x3f4c63, 0xd8d2c6, 0x2c4034, 0x8b3f52, 0xcdb37a];
+    const palette = [0xb4634f, 0x3f4c63, 0xd8d2c6, 0x2c4034, 0x6b3f4a, 0xcdb37a, 0x1f2937, 0x8a9199];
     const col = new THREE.Color();
     const list = [];
     const lim = surface.cityR * 0.94;
@@ -6112,7 +6213,9 @@
       const side = srnd() < 0.5 ? 1 : -1;
       list.push({
         alongZ, road, side,
-        lane: side * 6.4,               // 人行道：离路中心 6.4 m
+        // R104：原来 6.4 m —— 路面半宽 7 m，这个位置**在车道上**，而且与停放车（6.15 m）重叠。
+        // 人行道砖面在 7–9.5 m，人应该站在 8.2 m。
+        lane: side * 8.2,
         dir: srnd() < 0.5 ? 1 : -1,
         t: (srnd() - 0.5) * 2 * lim,
         v: 1.1 + srnd() * 0.6,
@@ -6121,10 +6224,13 @@
       inst.setColorAt(i, col.setHex(palette[Math.floor(srnd() * palette.length)]));
     }
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    if (tier.shadow) { inst.castShadow = true; legs.castShadow = true; }
     group.add(inst);
+    group.add(legs);
     group.add(heads);
     surface.peds = list;
     surface.pedMesh = inst;
+    surface.pedLegs = legs;
     surface.pedHead = heads;
   }
 
@@ -6138,11 +6244,15 @@
     const lim = surface.cityR * 0.94;
     const clock = performance.now() / 1000;
     // 躯干与头共用一套位姿：几何体已带偏移，头只是同一矩阵的另一个实例
+    // R104：行人的 y 原来用 groundY()（地形高度），而人行道面在其上方 0.20 m。
+    // 结果 170 个人全部埋在人行道板下 —— 这就是「HUD 显示 68/70 人但屏幕上一个都没有」。
+    const pedY = (x, z) => Math.max(groundY(x, z) + 0.02, surface.cityY + 0.23);
     const put = (i, x, y, z, yaw, bob) => {
       q.setFromAxisAngle(up, yaw);
       m.compose(v3.set(x, y + (bob || 0), z), q, one);
       mesh.setMatrixAt(i, m);
       if (heads) heads.setMatrixAt(i, m);
+      if (surface.pedLegs) surface.pedLegs.setMatrixAt(i, m);
     };
     for (let i = 0; i < surface.peds.length; i++) {
       const p = surface.peds[i];
@@ -6152,9 +6262,9 @@
         p.cross.prog += p.crossSpeed * dt;
         const off = p.side * (6.4 - p.cross.prog);
         const a = p.alongZ ? { x: p.road + off, z: p.cross.at } : { x: p.cross.at, z: p.road + off };
-        if (p.cross.prog >= 12.8) { p.side = -p.side; p.lane = p.side * 6.4; p.t = p.cross.at; p.cross = null; }
+        if (p.cross.prog >= 16.4) { p.side = -p.side; p.lane = p.side * 8.2; p.t = p.cross.at; p.cross = null; }
         const yawC = p.alongZ ? (p.side > 0 ? -Math.PI / 2 : Math.PI / 2) : (p.side > 0 ? 0 : Math.PI);
-        put(i, a.x, groundY(a.x, a.z) + 0.02, a.z, yawC, Math.abs(Math.sin(clock * 5.2 + i)) * 0.035);
+        put(i, a.x, pedY(a.x, a.z), a.z, yawC, Math.abs(Math.sin(clock * 5.2 + i)) * 0.035);
         continue;
       }
       // 到路口：约 45% 的人想过街。自己这条路的车停着（本向红灯）才敢下路缘，
@@ -6175,7 +6285,7 @@
         const wx = p.alongZ ? p.road + p.lane : p.t;
         const wz = p.alongZ ? p.t : p.road + p.lane;
         // 面向马路（不去看车来的方向也是错，就朝横向路面微微偏）
-        put(i, wx, groundY(wx, wz) + 0.02, wz, p.alongZ ? 0 : Math.PI / 2, 0);
+        put(i, wx, pedY(wx, wz), wz, p.alongZ ? 0 : Math.PI / 2, 0);
         continue;
       }
       const v = p.v;
@@ -6186,10 +6296,11 @@
       const x = p.alongZ ? p.road + p.lane : p.t;
       const z = p.alongZ ? p.t : p.road + p.lane;
       const yaw = p.alongZ ? (p.dir > 0 ? 0 : Math.PI) : (p.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
-      put(i, x, groundY(x, z) + 0.02, z, yaw, Math.abs(Math.sin(clock * 5.2 + i)) * 0.035);
+      put(i, x, pedY(x, z), z, yaw, Math.abs(Math.sin(clock * 5.2 + i)) * 0.035);
     }
     mesh.instanceMatrix.needsUpdate = true;
     if (heads) heads.instanceMatrix.needsUpdate = true;
+    if (surface.pedLegs) surface.pedLegs.instanceMatrix.needsUpdate = true;
   }
 
   // ---------- 时间轴：命名空间 = 空间 × 时间 ----------
@@ -6237,12 +6348,14 @@
       for (let i = 0; i < n; i++) {
         const x = entry.cars[i * 3], z = entry.cars[i * 3 + 1], yaw = entry.cars[i * 3 + 2];
         q.setFromAxisAngle(up, yaw);
-        const y = groundY(x, z) + 0.42;
-        m.compose(v3.set(x, y, z), q, one); body.setMatrixAt(i, m);
-        m.compose(v3.set(x, y + 0.66, z), q, one); if (top) top.setMatrixAt(i, m);
+        const gy = groundY(x, z);
+        m.compose(v3.set(x, gy + WHEEL_LIFT + 0.4, z), q, one); body.setMatrixAt(i, m);
+        m.compose(v3.set(x, gy + WHEEL_LIFT + 1.07, z), q, one); if (top) top.setMatrixAt(i, m);
+        writeWheels(surface.trafficWheels, i, x, gy, z, q, m, v3, one);
       }
       body.instanceMatrix.needsUpdate = true;
       if (top) top.instanceMatrix.needsUpdate = true;
+      if (surface.trafficWheels) surface.trafficWheels.instanceMatrix.needsUpdate = true;
     }
     const pm = surface.pedMesh, ph = surface.pedHead;
     if (pm && entry.peds) {
@@ -6250,12 +6363,14 @@
       for (let i = 0; i < n; i++) {
         const x = entry.peds[i * 3], z = entry.peds[i * 3 + 1], yaw = entry.peds[i * 3 + 2];
         q.setFromAxisAngle(up, yaw);
-        m.compose(v3.set(x, groundY(x, z) + 0.02, z), q, one);
+        m.compose(v3.set(x, Math.max(groundY(x, z) + 0.02, surface.cityY + 0.23), z), q, one);
         pm.setMatrixAt(i, m);
         if (ph) ph.setMatrixAt(i, m);
+        if (surface.pedLegs) surface.pedLegs.setMatrixAt(i, m);
       }
       pm.instanceMatrix.needsUpdate = true;
       if (ph) ph.instanceMatrix.needsUpdate = true;
+      if (surface.pedLegs) surface.pedLegs.instanceMatrix.needsUpdate = true;
     }
   }
   function ensureReplayAvatar() {
