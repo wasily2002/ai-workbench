@@ -222,6 +222,31 @@
         grad.addColorStop(1, style.glassBot);
         g.fillStyle = grad;
         g.fillRect(gx, gy, gw, gh);
+        // R109：玻璃反射。上亮下暗的统一渐变是一张「网格纸」——真实幕墙里
+        // 每一格照到的角度都不同：高层的映天空与太阳，中低层的映街对面那栋楼。
+        // 反射是整面墙唯一能提供「这是玻璃」线索的东西（metalness 被压到 0.15 以下，
+        // 真实环境反射在本机 SwiftShader 下必黑），所以直接画进贴图。
+        const refl = rnd();                       // 每格独立的反射强度
+        if (kind !== 'brick') {
+          // 天空亮块：一条从窗顶斜切下来的梯形，代表仰视天空的反射
+          if (refl > 0.40) {
+            const yy = gy + gh * (0.12 + refl * 0.20);
+            g.fillStyle = `rgba(228,240,252,${0.10 + refl * 0.15})`;
+            g.beginPath();
+            g.moveTo(gx, gy);
+            g.lineTo(gx + gw, gy + gh * 0.13);
+            g.lineTo(gx + gw, yy + gh * 0.30);
+            g.lineTo(gx, yy);
+            g.closePath();
+            g.fill();
+          }
+          // 对面楼：窗下半部一条压暗横带，高度随反射角变化
+          if (refl < 0.64) {
+            const bh = gh * (0.26 + refl * 0.28);
+            g.fillStyle = `rgba(26,32,40,${0.18 + (1 - refl) * 0.14})`;
+            g.fillRect(gx, gy + gh - bh, gw, bh);
+          }
+        }
         // 窗洞：幕墙玻璃是凹进结构里 100–150 mm 的，上沿会投下一条硬阴影。
         // 平面贴图没有厚度，只能靠这条暗线读出"凹进去"。
         g.fillStyle = 'rgba(0,0,0,0.34)';
