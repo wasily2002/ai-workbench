@@ -549,13 +549,14 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     <div class="snote" id="surfQuest">—</div>
     <div class="sact">
       <button id="actDrive" class="act primary">上车（F）</button>
-      <button id="actFly" class="act">起飞（G）</button>
+      <button id="actFly" class="act">起飞（T）</button>
+      <button id="actLaunch" class="act primary">出太空（Y）</button>
       <button id="actScene" class="act">场景</button>
       <button id="actGeoL" class="act">坐标定位（L）</button>
       <button id="actCompute" class="act">算力（N）</button>
       <button id="actOrbit" class="act">回轨道（Esc）</button>
     </div>
-    <div class="snote" id="surfHint">WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · <b>L</b> 坐标定位 · <b>N</b> 算力 · <b>O</b> 自适应 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道</div>
+    <div class="snote" id="surfHint">WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · <b>T</b> 起飞 · <b>Y</b> 出太空 · <b>L</b> 坐标定位 · <b>N</b> 算力 · <b>O</b> 自适应 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道</div>
   </div>
 
   <div class="geopanel" id="computePanel">
@@ -1512,46 +1513,169 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
 
   // ---------- 飞船 ----------
   // 按型号重建：外形、长度、涂装都随 SETTINGS 里的预设变化（长度单位 = 1 场景单位 = 100 km 显示尺度）
+  // R124：飞船重建。上一版是「圆锥 + 一块扁盒 + 一张火焰贴图」——
+  // 在星空里读作一枚飞镖，不像科幻电影里的飞行器。真实电影里的读数是四件事：
+  // ① 分段的机身（鼻锥 / 座舱 / 中段 / 发动机段，截面逐段变化，不是一根锥）
+  // ② 明确的座舱（玻璃罩，能看见"人坐在里面"，机甲感来自这个比例）
+  // ③ 后掠三角翼 + 双发动机短舱（翼与舱之间有真实的厚度与间隙，不是一块板）
+  // ④ 只有细节能撑住的尺度感：蒙皮分块线、背脊、RCS 小喷口、翼尖航行灯
+  // 全部用基础几何搭，不引外部模型（本机无资产管线，也没有加载器）。
   function buildShip() {
     while (shipGroup.children.length) shipGroup.remove(shipGroup.children[0]);
     const st = shipStats();
     const L = st.len;
-    const hullColor = new THREE.Color(st.color).lerp(new THREE.Color(0xdbeafe), 0.55);
-    const hullMat = new THREE.MeshStandardMaterial({ color: hullColor, emissive: st.color, emissiveIntensity: 0.35,
-                                                     metalness: 0.55, roughness: 0.38 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: st.color, emissive: st.color, emissiveIntensity: 0.85 });
-    let body;
-    if (shipProfile.preset === 'hauler') {
-      body = new THREE.Mesh(new THREE.BoxGeometry(L * 0.42, L * 0.34, L), hullMat);
-      const pod = new THREE.Mesh(new THREE.BoxGeometry(L * 0.62, L * 0.22, L * 0.36), trimMat);
-      pod.position.z = -L * 0.26;
-      shipGroup.add(pod);
-    } else if (shipProfile.preset === 'cruiser') {
-      body = new THREE.Mesh(new THREE.CylinderGeometry(L * 0.19, L * 0.24, L, 6), hullMat);
-      body.rotation.x = Math.PI / 2;
-    } else {
-      body = new THREE.Mesh(new THREE.ConeGeometry(L * 0.25, L, 4), hullMat);
-      body.rotation.x = Math.PI / 2;   // 机头指向 +Z
-      body.rotation.y = Math.PI / 4;
-    }
-    shipGroup.add(body);
-    // 翼/推进舱：给出明确的朝向感
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(L * 1.25, L * 0.06, L * 0.32), trimMat);
-    wing.position.z = -L * 0.18;
-    shipGroup.add(wing);
-    // 主发动机尾焰（加力时更亮，由 frame 里调 opacity）
+    const P = shipProfile.preset;
+    const hullColor = new THREE.Color(st.color).lerp(new THREE.Color(0xdbeafe), 0.30);
+    const hullMat = new THREE.MeshStandardMaterial({
+      color: hullColor, metalness: 0.72, roughness: 0.34,
+      emissive: st.color, emissiveIntensity: 0.03,
+    });
+    // 面板差色：同一艘船不能只有一种白。分段给一点明度差（0.86×），
+    // 从任何角度看都能读出"这里是两块蒙皮"，这是量产能读出来的关键。
+    const hullMat2 = new THREE.MeshStandardMaterial({
+      color: hullColor.clone().multiplyScalar(0.86), metalness: 0.68, roughness: 0.42,
+    });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x2b3442, metalness: 0.65, roughness: 0.48 });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: st.color, emissive: st.color, emissiveIntensity: 0.95, metalness: 0.2, roughness: 0.4,
+    });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x16304a, metalness: 0.85, roughness: 0.08,
+      emissive: 0x2f6f9e, emissiveIntensity: 0.75, transparent: true, opacity: 0.9,
+    });
+    // 蒙皮分块线专用材质：不能再用 darkMat（它 metalness 0.65，掠射角会反成一根根白头发丝）
+    const seamMat = new THREE.MeshStandardMaterial({ color: 0x161d28, metalness: 0.05, roughness: 0.95 });
+    // 轴向为 +Z（机头朝前，与旧版一致：翼在后、尾焰在最后）
+    // 注意：半径参数一律按"船长 L 的比例"给，函数内部乘 L —— 上一版忘了乘，
+    // 机身半径只有 0.02 个世界单位、而圆环是 0.06L，整机于是变成"细杆穿大环"。
+    const cylZ = (r0, r1, len, z, x, y, mat, seg) => {
+      // CylinderGeometry(顶半径, 底半径)：绕 X 轴 +90° 后「顶」朝 +Z（机头），
+      // 所以第一个参数是机头端半径、第二个是尾端半径 —— 顺序反了会得到一串朝前的喇叭口。
+      const g = new THREE.CylinderGeometry(r0 * L, r1 * L, len, seg || 18, 1, false);
+      const m = new THREE.Mesh(g, mat || hullMat);
+      m.rotation.x = Math.PI / 2;
+      m.position.set(x || 0, y || 0, z);
+      return m;
+    };
+    const box = (w, h, d, x, y, z, mat) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat || darkMat);
+      m.position.set(x || 0, y || 0, z || 0);
+      return m;
+    };
+    const wide = P === 'hauler' ? 1.28 : (P === 'cruiser' ? 1.10 : 1);
+    // ① 机身五段（截面：0.020 → 0.075 → 0.108 → 0.118 → 0.100 → 0.118）
+    // 装进一个组里整体压扁/加宽（x1.14, y0.80）：科幻飞行器的机身是"宽扁带棱线"，
+    // 正圆的桶身从侧面看永远是"一根管子"，压扁之后侧影才有腰线与棱角。
+    const fuselage = new THREE.Group();
+    fuselage.scale.set(1.14, 0.80, 1);
+    fuselage.add(cylZ(0.020, 0.075, L * 0.24, L * 0.38, 0, 0, hullMat));                     // 鼻锥
+    fuselage.add(cylZ(0.075, 0.108, L * 0.16, L * 0.18, 0, 0, hullMat2));                    // 座舱前段
+    fuselage.add(cylZ(0.108, 0.118 * wide, L * 0.26, L * -0.03, 0, 0, hullMat));             // 中段
+    fuselage.add(cylZ(0.118 * wide, 0.100, L * 0.18, L * -0.25, 0, 0, hullMat2));            // 收腰
+    fuselage.add(cylZ(0.100, 0.118, L * 0.10, L * -0.39, 0, 0, hullMat));                    // 发动机段
+    shipGroup.add(fuselage);
+    // ② 座舱玻璃罩：半椭球压扁 + 前风挡切面
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(L * 0.088, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.62), glassMat);
+    canopy.scale.set(1, 0.86, 1.95);
+    canopy.position.set(0, L * 0.068, L * 0.20);
+    shipGroup.add(canopy);
+    shipGroup.add(box(L * 0.10, L * 0.012, L * 0.09, 0, L * 0.070, L * 0.30, darkMat)); // 风挡横梁
+    // ③ 后掠三角翼（Shape 挤出，带真实厚度与后缘切角）+ 镜像
+    const wingShape = new THREE.Shape();
+    wingShape.moveTo(0, L * 0.10);
+    wingShape.lineTo(L * 0.44 * wide, L * -0.20);
+    wingShape.lineTo(L * 0.40 * wide, L * -0.30);
+    wingShape.lineTo(0, L * -0.31);
+    wingShape.closePath();
+    const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: L * 0.022, bevelEnabled: true, bevelSize: L * 0.006, bevelThickness: L * 0.004, bevelSegments: 1 });
+    wingGeo.translate(0, 0, -L * 0.011);              // 厚度对中，翼面落在机身中线上
+    const wingR = new THREE.Mesh(wingGeo, hullMat);
+    // Shape 在局部 (x,y) 平面、沿 +z 挤出：绕 X 轴 +90° 后，局部 +y → 世界 +z（机头方向），
+    // 局部 +z（厚度）→ 世界 -y，即水平翼面。多转一次 z 会把翼立起来，那是错的。
+    wingR.rotation.x = Math.PI / 2;
+    shipGroup.add(wingR);
+    const wingL = wingR.clone();
+    wingL.scale.x = -1;
+    shipGroup.add(wingL);
+    // 翼根上表面的加强条：没有它，翼与机身之间是一道"贴纸缝"
+    [-1, 1].forEach(s => {
+      shipGroup.add(box(L * 0.30 * wide, L * 0.016, L * 0.052, s * L * 0.17 * wide, L * 0.030, L * -0.10, darkMat));
+    });
+    // ④ 双发动机短舱：外壳 + 进气唇 + 喷口环 + 发光尾盘
+    const nacX = L * 0.27 * wide;
+    [-1, 1].forEach(s => {
+      const nx = s * nacX;
+      shipGroup.add(cylZ(0.062, 0.056, L * 0.34, L * -0.20, nx, L * -0.005));
+      const lip = new THREE.Mesh(new THREE.TorusGeometry(L * 0.060, L * 0.010, 10, 22), darkMat);
+      lip.position.set(nx, L * -0.005, L * -0.028);
+      shipGroup.add(lip);
+      const noz = new THREE.Mesh(new THREE.TorusGeometry(L * 0.052, L * 0.009, 10, 22), trimMat);
+      noz.position.set(nx, L * -0.005, L * -0.372);
+      shipGroup.add(noz);
+      const core = new THREE.Mesh(new THREE.CircleGeometry(L * 0.046, 20),
+        new THREE.MeshBasicMaterial({ color: 0x9fd8ff, toneMapped: false }));
+      core.position.set(nx, L * -0.005, L * -0.376);
+      core.rotation.y = Math.PI;
+      shipGroup.add(core);
+      // 短舱与机身之间的挂架
+      shipGroup.add(box(L * 0.10, L * 0.020, L * 0.16, s * L * 0.16 * wide, L * 0.005, L * -0.16, darkMat));
+      // 翼尖航行灯（左红右绿，与航空器同一套规矩）
+      const nav = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: makeHaloTexture(s < 0 ? '255,90,90' : '90,255,140'), transparent: true,
+        opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+      }));
+      nav.scale.set(L * 0.10, L * 0.10, 1);
+      nav.position.set(s * L * 0.42 * wide, L * 0.012, L * -0.23);
+      shipGroup.add(nav);
+    });
+    // 双垂尾（外倾 20°，电影里用来"压住"后半球轮廓）
+    [-1, 1].forEach(s => {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(L * 0.012, L * 0.13, L * 0.11), hullMat);
+      fin.position.set(s * L * 0.075, L * 0.075, L * -0.33);
+      fin.rotation.z = s * 0.35;
+      shipGroup.add(fin);
+    });
+    // 背脊 + 腹部进气：把机身从"圆柱"改回"飞行器"
+    shipGroup.add(box(L * 0.026, L * 0.018, L * 0.30, 0, L * 0.100, L * -0.06, darkMat));
+    shipGroup.add(box(L * 0.12, L * 0.030, L * 0.16, 0, L * -0.098, L * -0.06, darkMat));
+    // 蒙皮分块线：三道细环（半径跟着该处截面走），近看有拼装感、远看只是明暗变化
+    [[L * 0.11, 0.088], [L * -0.05, 0.119], [L * -0.24, 0.104]].forEach(([zz, rr], i) => {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(L * rr * (P === 'hauler' && i === 1 ? wide : 1), L * 0.0028, 8, 26), seamMat);
+      ring.position.set(0, 0, zz);
+      shipGroup.add(ring);
+    });
+    // RCS 姿控小喷口：机身两侧各两个方块 + 一个亮点
+    [-1, 1].forEach(s => {
+      [L * 0.12, L * -0.16].forEach(zz => {
+        shipGroup.add(box(L * 0.020, L * 0.016, L * 0.026, s * L * 0.112, L * 0.030, zz, darkMat));
+      });
+    });
+    // 收口：机甲感来自"明暗关系"，不是几何数量。电影里的飞行器是上浅下深 + 一条彩色识别带，
+    // 纯色桶身在星空里会读成塑料玩具。这里补三样：腹部暗板、两侧识别带、鼻尖暗锥。
+    shipGroup.add(box(L * 0.20, L * 0.030, L * 0.52, 0, L * -0.083, L * -0.02, darkMat));   // 腹部暗板
+    // 识别带必须长在船壳外面：机身在机上被压扁加宽后半径到 0.135L 左右，
+    // 上一版放到 0.128L 直接被机身吞掉（截图里一点都看不到）。
+    [-1, 1].forEach(s => {
+      shipGroup.add(box(L * 0.010, L * 0.022, L * 0.40, s * L * 0.140, L * 0.016, L * -0.04, trimMat));  // 识别带
+    });
+    const noseCap = new THREE.Mesh(new THREE.ConeGeometry(L * 0.022, L * 0.10, 12), darkMat);
+    noseCap.rotation.x = Math.PI / 2;
+    noseCap.position.set(0, 0, L * 0.47);
+    shipGroup.add(noseCap);
+    // 尾焰（frame 里按加力改 opacity/scale，名字保持不变）
     const flame = new THREE.Sprite(new THREE.SpriteMaterial({
       map: makeHaloTexture('120,200,255'), transparent: true, opacity: 0.35, depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.AdditiveBlending, toneMapped: false,
     }));
-    flame.scale.set(L * 1.6, L * 1.6, 1);
-    flame.position.z = -L * 0.62;
+    flame.scale.set(L * 1.15, L * 1.15, 1);
+    flame.position.z = L * -0.50;
     shipGroup.add(flame);
     shipGroup.userData.flame = flame;
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: makeHaloTexture('56,189,248'), transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending,
+      map: makeHaloTexture('56,189,248'), transparent: true, opacity: 0.55, depthWrite: false,
+      blending: THREE.AdditiveBlending,
     }));
-    halo.scale.set(L * 2.2, L * 2.2, 1);
+    halo.scale.set(L * 1.8, L * 1.8, 1);
     shipGroup.add(halo);
     const me = makeLabel('我', '#e0f2fe');
     me.position.y = L * 0.9;
@@ -1967,6 +2091,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     cam.yaw = ship.heading + Math.PI; cam.pitch = 0.52; cam.dist = 300;
   }
   function updateCamera(dt) {    // 轨道相机（?view=orbit|approach 进入）：绕天体转，而不是绕船转。
+    // R124：取证钩子。相机每帧都会被这里重写，脚本摆好的机位下一帧就被冲掉 ——
+    // 于是加一个只给探针用的锁定开关（__wbCamLock = true 时本函数让位），
+    // 玩法代码不会去写它，正常交互不受影响。
+    if (window.__wbCamLock) return;
     // 这是"像 Google Earth 一样看星球"的前置条件——绕船转时星球永远贴着画面边缘。
     if (viewOrbit.target) {
       const t0 = viewOrbit.target;
@@ -2529,6 +2657,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         if (air.on) stopAir(true); else startAir();
         e.preventDefault(); return;
       }
+      if (e.code === 'KeyY' && surface.mode === 'ground') { launchToOrbit(); e.preventDefault(); return; }
       if (e.code === 'KeyC' && (surface.driving || air.on)) { cycleCamMode(); e.preventDefault(); return; }
       if (e.code === 'KeyE' && surface.mode === 'ground' && !air.on) {
         // R41：准星前 120 m 内有楼就进楼，没有才扫街 —— 一个键，符合「走到楼前推门进去」的直觉
@@ -2559,12 +2688,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         toast(`当前位置 ${fmtGeo(g)} · ${surface.geo.name}`);
         e.preventDefault(); return;
       }
-      if (e.code === 'KeyT' && surface.mode === 'ground') {
-        const q = surface.quest || (surface.quest = { idx: 0, t0: performance.now(), done: [], total: 0 });
-        q.idx = (q.idx + 1) % (QUEST_LIST.length + 1);
-        toast(q.idx < QUEST_LIST.length ? `切到任务 ${q.idx + 1} · ${QUEST_LIST[q.idx].hint}` : '任务清单已走完');
-        e.preventDefault(); return;
-      }
+      // R124：删掉这里第二段 KeyT 分支 —— 上面 KeyT 已在同一条件下 return，这段永远走不到
+      // （切任务改成 O 旁边的独立键位，见 KeyO 下方）
       if (e.code === 'KeyO' && surface.mode === 'ground') {
         surface.autoTier = !surface.autoTier;
         if (!surface.autoTier) { applyLoadLevel(0); surface.autoBudget = null; }
@@ -9122,9 +9247,74 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', (ev) => { ev.stopPropagation(); fn(); }); };
     on('actDrive', () => toggleDrive());
     on('actFly', () => { if (air.on) stopAir(true); else startAir(); });
+    on('actLaunch', () => launchToOrbit());
     on('actGeoL', () => toggleGeoPanel());
     on('actCompute', () => toggleComputePanel());
     on('actOrbit', () => exitSurface());
+  }
+
+  // ---------- R124：从地表飞出星球 ----------
+  // 旧版「回轨道」是从地表直接瞬切回星图：可用的按钮，但不是"坐着飞行器飞出去"。
+  // 这一轮补的是上行链路：加力爬上、穿云、越过卡门线、进入近地轨道，全程不黑屏切断。
+  // 收尾仍复用 exitSurface()（它负责释放地表场景资源），只是把"瞬切"换成"飞上去再切"。
+  const launch = { on: false, t0: 0, stage: -1, raf: 0 };
+  const LAUNCH_STAGES = [
+    [0.00, '加力拉起 · 助推器点火'],
+    [0.20, '穿越云层 · 大气密度下降'],
+    [0.45, '越过卡门线 · 天空转黑'],
+    [0.72, '进入近地轨道 · 推进器待机'],
+  ];
+  function launchToOrbit() {
+    if (!surface.active || surface.mode !== 'ground' || launch.on) return;
+    if (!air.on && !startAir()) return;
+    launch.on = true; launch.t0 = performance.now(); launch.stage = -1;
+    keys.clear();
+    const veil = $('surfVeil');
+    if (veil) veil.style.opacity = '0';
+    const DUR = 6200;
+    const tick = () => {
+      if (!launch.on) return;
+      const p = clamp((performance.now() - launch.t0) / DUR, 0, 1);
+      let s = 0;
+      for (let i = 0; i < LAUNCH_STAGES.length; i++) if (p >= LAUNCH_STAGES[i][0]) s = i;
+      if (s !== launch.stage) {
+        launch.stage = s;
+        addEvent('出太空', LAUNCH_STAGES[s][1]);
+        toast(LAUNCH_STAGES[s][1]);
+      }
+      // 姿态与推力每帧由本地接管：这段必须是"抬着头一直往上顶"，交给玩家按键是不确定的
+      air.thr = 1;
+      air.pitch = p < 0.5 ? 0.12 + p * 0.76 : Math.max(0.10, 0.50 - (p - 0.5) * 1.35);
+      air.v = Math.min(900, air.v + 0.9);                     // 助推段抬到亚轨道量级（900 m/s）
+      air.stall = 0; air.alpha = 0;                            // 助推段不该进失速判据
+      if (surface.scene && surface.scene.fog) {
+        surface.scene.fog.density *= 0.986;                    // 空气变稀：能见度越来越远
+      }
+      // 后半段用云/暗幕把天空压黑：天空球是程序着色器，不带淡出系数，
+      // 直接盖一层渐显的暗幕比改着色器稳，也正好遮住换场接缝。
+      if (veil && p > 0.34) veil.style.opacity = clamp((p - 0.34) / 0.34, 0, 1).toFixed(3);
+      if (p >= 1) { finishLaunch(); return; }
+    };
+    // 用 setInterval 而不是 rAF 推进：上行这 6 秒是"状态机"，不该被帧率绑架。
+    // 软渲染下 1 fps 时 rAF 回调可能 6 秒才来一次，第一次 tick 的 p 就直接 =1，
+    // 整段起飞会压缩成一帧（实测就是这样跳过的）。状态推进与画面帧率解耦。
+    launch.timer = setInterval(tick, 16);
+    tick();
+  }
+  function finishLaunch() {
+    launch.on = false;
+    if (launch.timer) { clearInterval(launch.timer); launch.timer = 0; }
+    try { cancelAnimationFrame(launch.raf); } catch (_) {}
+    launch.raf = 0;
+    const veil = $('surfVeil');
+    exitSurface();
+    if (veil) { veil.style.opacity = '0'; }
+    addEvent('出太空', '已进入近地轨道');
+    toast('已进入轨道 · 星系里点一颗星体锁定，按 F 跃迁；靠近可着陆');
+    // 轨道视角下给一次「现在能干什么」的提示，别让人回到星图后不知道下一步
+    setTimeout(() => {
+      if (!surface.active) toast('轨道提示：滚轮缩放 · 点星体锁定 · F 曲速跃迁 · 双击/着陆进入地表');
+    }, 2600);
   }
 
   function exitSurface() {
@@ -10173,6 +10363,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                  driving: () => surface.driving,
                  air: () => (air.on ? { on: true, x: +air.x.toFixed(1), y: +air.y.toFixed(1), z: +air.z.toFixed(1), v: +air.v.toFixed(1), vs: +air.vs.toFixed(2), pitch: +air.pitch.toFixed(3), roll: +air.roll.toFixed(3), stall: +air.stall.toFixed(2), thr: +air.thr.toFixed(2) } : { on: false }),
                  fly: (on) => (on ? startAir() : stopAir(!!on)),
+                 launch: () => launchToOrbit(),
+                 launchState: () => ({ on: launch.on, stage: launch.stage, active: !!surface.active }),
+                 shipGroup: () => shipGroup, shipLen: () => (shipGroup.userData.len || 0),
                  camMode: () => surface.camMode,
                  // R71：座舱与六联仪表（探针用，看仪表是否真在跟状态走）
                  cockpit: () => ({
