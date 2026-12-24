@@ -9806,9 +9806,10 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       items.push({ kind: 'sunAz', value: m != null ? Math.max(0, Math.min(359, m)) : (cur('sunAz', SP_BASE_SUN.az) + 70) % 360,
                    label: '太阳方位角', unit: '°', from: cur('sunAz', SP_BASE_SUN.az) });
     }
-    if (/雾|霾|能见|通透|清楚|灰/.test(t)) {
+    // 「灰」不能单独当雾的判据：用户说「一个灰色的箱子」会被顺带改成雾密度（实测踩到过）
+    if (/雾|霾|能见|通透|清楚|灰蒙蒙/.test(t)) {
       let f = cur('fog', 1);
-      if (/雾大|起雾|霾重|灰/.test(t)) f = Math.min(3, f * 1.7);
+      if (/雾大|起雾|霾重|灰蒙蒙/.test(t)) f = Math.min(3, f * 1.7);
       else if (/通透|清楚|雾小|散雾/.test(t)) f = Math.max(0.3, f * 0.45);
       const m = num(/([\d.]+)\s*倍雾/); if (m != null) f = m;
       items.push({ kind: 'fog', value: +Math.max(0.3, Math.min(3, f)).toFixed(2), label: '雾密度', unit: '×', from: cur('fog', 1) });
@@ -9996,8 +9997,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       if (i >= items.length) {
         SP.busy = false; spSetState('done');
         const done = spSay('做完了。这是结果：', 'sp');
-        const shot = lastPos ? spShotAt(lastPos.x, lastPos.y, lastPos.z,
-                                 Math.max(70, (lastPos.h || 20) * 2.2, (lastPos.w || 16) * 4), 760)
+        const shot = lastPos ? spShotAt(lastPos.x, lastPos.y, lastPos.z, lastPos.d, 760)
                              : spShot(760);
         if (done && shot) {
           const box = document.createElement('div'); box.className = 'plan';
@@ -10016,16 +10016,17 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const it = items[i++];
       if (it.kind === 'item') {
         const p = spAddItem(it.value, '精灵');
-        lastPos = { x: p.x, y: p.y, z: p.z, h: it.value.size * 2.2 };
+        lastPos = { x: p.x, y: p.y, z: p.z, d: Math.max(11, it.value.size * 6.5) };
         addLine('第 ' + i + ' 步：物品已放进世界，落在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
       } else if (it.kind === 'bld') {
         const p = spAddBuilding(it.value, '精灵');
-        lastPos = { x: p.x, y: (p.y + (p.y - it.value.h)) / 2, z: p.z, h: it.value.h };
+        lastPos = { x: p.x, y: (p.y + (p.y - it.value.h)) / 2, z: p.z,
+                    d: Math.max(70, it.value.h * 2.2, it.value.w * 4) };
         addLine('第 ' + i + ' 步：建筑已立起来，' + it.value.h + ' m 高，落在 x=' + p.x.toFixed(1) +
                 ' m、z=' + p.z.toFixed(1) + ' m，外墙按真实开间铺了立面。');
       } else if (it.kind === 'car') {
         const p = spAddCar(it.value, '精灵');
-        lastPos = { x: p.x, y: groundY(p.x, p.z) + 1.0, z: p.z, h: 16 };
+        lastPos = { x: p.x, y: groundY(p.x, p.z) + 1.0, z: p.z, d: 15 };
         addLine('第 ' + i + ' 步：载具已放进世界，停在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
       } else {
         const read = spSet(it.kind, it.value, it.label, '精灵');
