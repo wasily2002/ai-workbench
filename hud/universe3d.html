@@ -2429,13 +2429,13 @@
   // 单位：米。地面用极坐标地形（内圈 0.5–300m 细分、外圈 300–24km 等比），
   // 顶点按曲率 d²/2R 下压，所以地平线与远处沉降是真实星球几何，而不是贴图假象。
   const SURFACE_TIERS = {
-    low:  { key: 'low',  label: '低', ang: 96,  radial: 28, ring: 56, tex: 256,  buildings: 900, trees: 260,
+    low:  { key: 'low',  label: '低', ang: 96,  radial: 28, ring: 56, tex: 256,  buildings: 900, trees: 260, parked: 260,
             outerRoads: false, sprawl: 0,
             clouds: 1, water: false, shadow: true,  draw: 9000,  fog: 1 / 5200, desc: '低配：省电/集显，仅近景与少量建筑' },
-    mid:  { key: 'mid',  label: '中', ang: 128, radial: 36, ring: 72, tex: 512,  buildings: 1400, trees: 560,
+    mid:  { key: 'mid',  label: '中', ang: 128, radial: 36, ring: 72, tex: 512,  buildings: 1400, trees: 560, parked: 460,
             outerRoads: true, sprawl: 240,
             clouds: 2, water: true,  shadow: true,  draw: 16000, fog: 1 / 7600, desc: '中配：地形起伏 + 水面 + 街区' },
-    high: { key: 'high', label: '高', ang: 160, radial: 44, ring: 92, tex: 1024, buildings: 2000, trees: 1100,
+    high: { key: 'high', label: '高', ang: 160, radial: 44, ring: 92, tex: 1024, buildings: 2000, trees: 1100, parked: 620,
             outerRoads: true, sprawl: 420,
             clouds: 3, water: true,  shadow: true,  draw: 24000, fog: 1 / 9800, desc: '高配：全街区 + 树 + 阴影 + 远山' },
   };
@@ -4125,7 +4125,7 @@
       return inst;
     };
     const walk = mkRoad(PBRKit.surface('PavingStones070', {
-      tileMeters: 3.2, rough: 1, metal: 0.02, normalScale: 1.15, keepColor: true,
+      tileMeters: 1.1, rough: 1, metal: 0.02, normalScale: 1.15, keepColor: true,
       color: tintOf(look.walk != null ? look.walk : 0x8d8f92, 0.58),
     }), surface.cityY + 0.20, N * 2, false);
     // R102：Asphalt012 的颜色图里有红褐色的"沥青修补缝"，白天近景看就是一片锈红裂纹。
@@ -4257,43 +4257,66 @@
         spots.push([cx + k * 18, cz - 34, 0]);   // 北边，长边沿 x
         spots.push([cx + k * 18, cz + 34, 0]);   // 南边
       }
-      // 内院只在非「停车场 / 后巷」街区建几栋，停车场街区要保持空才有停车场的意义
-      if (bt === 0 || bt === 2) {
+      // R103：超高层不能用「街墙位上的一栋矮楼拉高」来做 —— 街墙位 17 m 宽，
+      // 拉到 250 m 就是 1:15 的纸板。真实 CBD 的塔楼是**占整个街区中心**、
+      // 平面 30–50 m 见方、四面退线，裙房绕着它转。所以给中心区按概率开「塔位」
+      // （dir = -2），有塔的街区不再放内院 4 栋（否则塔基会与内院楼重叠）。
+      const rrT = Math.hypot(cx, cz) / Math.max(1, surface.cityR);
+      const coreT = clamp(1 - rrT / 0.58, 0, 1);
+      const hasTower = bt !== 1 && srnd() < 0.03 + coreT * 0.46;
+      if (hasTower) {
+        spots.push([cx, cz, -2]);
+      } else if (bt === 0 || bt === 2) {
+        // 内院只在非「停车场 / 后巷」街区建几栋，停车场街区要保持空才有停车场的意义
         for (const ox of [-13, 13]) for (const oz of [-13, 13]) spots.push([cx + ox, cz + oz, -1]);
       }
     }
     // 排序：沿街优先（内院 +500），靠市中心优先，再叠一点确定性抖动避免成一圈同心圆
     for (const sp of spots) {
       const hh = Math.abs(Math.sin(sp[0] * 0.0113 + sp[1] * 0.0179) * 43758.5453) % 1;
-      sp[3] = (Math.hypot(sp[0], sp[1]) / Math.max(1, surface.cityR)) * 0.55 + hh * 0.45 + (sp[2] < 0 ? 0.4 : 0);
+      const bonus = sp[2] === -2 ? -0.6 : (sp[2] < 0 ? 0.4 : 0);
+      sp[3] = (Math.hypot(sp[0], sp[1]) / Math.max(1, surface.cityR)) * 0.55 + hh * 0.45 + bonus;
     }
     spots.sort((a, b) => a[3] - b[3]);
     for (const [sx0, sz0, dir] of spots) {
       if (bi >= nB) break;
+      const isTower = dir === -2;
       // 沿街楼：长边顺街（街墙），内院楼：小体量
-      const long = dir < 0 ? 0 : (8.2 + srnd() * 1.6);
-      const short = dir < 0 ? (4.6 + srnd() * 2.2) : (5.4 + srnd() * 1.4);
-      const hw = dir === 0 ? short : (dir < 0 ? short : long);
-      const hd = dir === 0 ? long : (dir < 0 ? short : long);
+      const long = (dir < 0 && !isTower) ? 0 : (8.2 + srnd() * 1.6);
+      const short = (dir < 0 && !isTower) ? (4.6 + srnd() * 2.2) : (5.4 + srnd() * 1.4);
+      const hw = isTower ? (11 + srnd() * 4.5)
+                : (dir === 0 ? short : (dir < 0 ? short : long));
+      const hd = isTower ? hw
+                : (dir === 0 ? long : (dir < 0 ? short : long));
       // 中心区更高（CBD），外圈矮一些
       const dense = clamp(1 - Math.hypot(sx0, sz0) / surface.cityR, 0, 1);
       // R102：天际线。原来 h 的分布是 pow(u,1.5)*(24+dense*64) —— 中位数只有 40 m 上下、
       // 极少超过 90 m，航拍看到的是「一盘高度相近的方盒」，这是最不像真实城市的一条。
       // 真实城市的高度分布是长尾：绝大多数矮、少数很高。改 pow(u,2.4) 让主体更矮，
       // 再给中心区叠一个塔楼概率，长尾就出来了。
-      let h = (dir < 0 ? 9 : 11)
-              + Math.pow(srnd(), 2.4) * (20 + dense * 92) * hMul * (0.82 + Math.pow(dense, 1.6) * 0.95);
-      if (srnd() < 0.045 + dense * 0.11) h *= 2.0 + srnd() * 1.1;   // 塔楼
-      h = Math.min(h, 315);
-      const x = sx0 + (srnd() - 0.5) * 2;
-      const z = sz0 + (srnd() - 0.5) * 2;
+      let h;
+      if (isTower) {
+        // 塔位：22–31 m 见方、115–300 m 高（细高比 1:4–1:13，真实超高层范围）
+        h = (115 + Math.pow(srnd(), 1.15) * 185) * clamp(hMul, 0.75, 1.5);
+        h = Math.min(h, 330);
+      } else {
+        h = (dir < 0 ? 9 : 11)
+            + Math.pow(srnd(), 2.4) * (20 + dense * 92) * hMul * (0.82 + Math.pow(dense, 1.6) * 0.95);
+        if (srnd() < 0.045 + dense * 0.11) h *= 2.0 + srnd() * 1.1;   // 街墙里的高个
+        h = Math.min(h, 315);
+      }
+      const x = isTower ? sx0 : (sx0 + (srnd() - 0.5) * 2);
+      const z = isTower ? sz0 : (sz0 + (srnd() - 0.5) * 2);
       // 出生点附近留空（0, 96 周围 46m）
       if (Math.hypot(x, z - 96) < 46) continue;
       const base = terrainBase(x, z);
       q.identity();
       // R102：超高层的细高比。17 m 宽 x 250 m 高是 1:15 的纸板，真实超高层平面 30-45 m。
       // h > 110 m 的塔把平面缩到 0.88x、h > 220 m 再缩到 0.80x（二次收分），不新增 mesh。
-      const wTop = h > 110 ? (h > 220 ? 0.80 : 0.88) : 1;
+      // R103：平面随高度放大，而不是缩小。真实 300 m 塔平面 40–60 m 见方（细高比 1:6–1:8），
+      // 这里街墙位只有 17 m 宽，所以高个必须往外长（最多 +45%），塔位本身已 22–31 m 见方。
+      const wTop = isTower ? (1 + Math.min(0.22, (h - 115) / 900))
+                : (h > 110 ? (1 + Math.min(0.45, (h - 110) / 320)) : 1);
       m.compose(new THREE.Vector3(x, base + h / 2, z), q, new THREE.Vector3(hw * 2 * wTop, h, hd * 2 * wTop));
       inst.setMatrixAt(bi, m);
       m.compose(new THREE.Vector3(x, base + h + 0.15, z), q,
@@ -4331,8 +4354,12 @@
       eq.frustumCulled = false;
       let ei = 0;
       for (const b of buildings) {
+        // R103：屋顶设备的尺寸必须跟着楼高走。1.6–4.2 m 的设备放在 200 m 高的塔顶，
+        // 在飞行档里连一个像素都没有 —— 塔顶就是一片干净的白平面，这是"积木塔"的最后一环。
+        const eSc = 1 + Math.min(2.4, b.h / 100);
         for (let k = 0; k < 2; k++) {
-          const w = 1.6 + srnd() * 2.6, d = 1.4 + srnd() * 2.2, hh = 1.1 + srnd() * 2.6;
+          const w = (1.6 + srnd() * 2.6) * eSc, d = (1.4 + srnd() * 2.2) * eSc,
+                hh = (1.1 + srnd() * 2.6) * Math.min(1.8, eSc);
           const ox = (srnd() - 0.5) * Math.max(0, b.hw * 2 - w - 1.8);
           const oz = (srnd() - 0.5) * Math.max(0, b.hd * 2 - d - 1.8);
           q.identity();
@@ -4447,8 +4474,10 @@
           const top = 12 + srnd() * 8;               // 裙房顶标高 12–20 m
           const y0 = 3.8;
           q.identity();
+          // R103：塔楼的裙房要出挑 11 m 才有"退台"可言（+3.2 m 的薄壳只是同宽的帽檐）
+          const ex = b.h > 110 ? 11 : 3.2;
           m.compose(new THREE.Vector3(b.x, b.base + (y0 + top) / 2, b.z), q,
-                    new THREE.Vector3(b.hw * 2 + 3.2, top - y0, b.hd * 2 + 3.2));
+                    new THREE.Vector3(b.hw * 2 + ex, top - y0, b.hd * 2 + ex));
           pmesh.setMatrixAt(pj, m);
           const g3 = 0.84 + srnd() * 0.16;
           pc.setRGB(g3, g3 * 1.004, g3 * 1.018);
@@ -4924,7 +4953,7 @@
     const top = new THREE.InstancedMesh(new THREE.BoxGeometry(1.6, 0.55, 2.1),
       new THREE.MeshStandardMaterial({ color: 0x18222e, roughness: 0.25, metalness: 0.5 }), n);
     body.frustumCulled = false; top.frustumCulled = false;
-    const palette = [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x1f2937, 0xb98a2a, 0x2f7d5a];
+    const palette = [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x4a5566, 0xa8813a, 0x3f7d5a];
     const col = new THREE.Color();
     const kN = Math.floor(AREA_R / CITY_ROAD_STEP);
     const roads = [];
@@ -5847,6 +5876,62 @@
   }
 
   // 车流：沿道路格网循环行驶的实例化车体（只有车身 + 车顶，够看且省算力）
+  // R103：街边停放车辆。真实街道的可信度有相当一部分来自「路缘停满车」：
+  // 空的马路牙子 + 只有路中间几辆在跑，一眼就是演示场景。
+  // 停放车是静态的，一次写入矩阵，后续不动 —— 与车流分开，互不影响。
+  function buildParkedCars(tier, group) {
+    const cap = tier.parked | 0;
+    if (!cap) return;
+    const bodyGeo = new THREE.BoxGeometry(1.9, 0.8, 4.4);
+    const topGeo = new THREE.BoxGeometry(1.55, 0.55, 2.05);
+    // 注意：本机没有 scene.environment，metalness 高就只剩镜面黑 —— 车身会变成一排黑箱子。
+    // 真实车漆的"亮"靠的是环境反射，这里只能用低金属度 + 中等粗糙度近似。
+    const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.52, metalness: 0.12 });
+    const topMat = new THREE.MeshStandardMaterial({ color: 0x33404e, roughness: 0.34, metalness: 0.18 });
+    const body = new THREE.InstancedMesh(bodyGeo, bodyMat, cap);
+    const top = new THREE.InstancedMesh(topGeo, topMat, cap);
+    body.frustumCulled = false; top.frustumCulled = false;
+    const palette = [0x9aa4b2, 0x6b7280, 0xc9ced6, 0x8c2f39, 0x4a5566, 0x9a7a3a, 0x3f6f58, 0x828b96];
+    const col = new THREE.Color();
+    const qq = new THREE.Quaternion();
+    const upY = new THREE.Vector3(0, 1, 0);
+    const mm = new THREE.Matrix4();
+    const y0 = surface.cityY + 0.34;
+    const RN = Math.max(3, Math.round(surface.cityR / CITY_ROAD_STEP) - 1);
+    const roads = [];
+    for (let i = -RN; i <= RN; i++) roads.push(i);
+    const rLim = surface.cityR * 0.9;
+    let k = 0;
+    for (let ri = 0; ri < roads.length && k < cap; ri++) {
+      const g = roads[ri] * CITY_ROAD_STEP;
+      for (let axis = 0; axis < 2 && k < cap; axis++) {
+        for (let t = -rLim; t <= rLim && k < cap; t += 7.4) {
+          const og = ((t % CITY_ROAD_STEP) + CITY_ROAD_STEP) % CITY_ROAD_STEP;
+          if (Math.min(og, CITY_ROAD_STEP - og) < 27) continue;   // 路口范围不停车
+          if (srnd() > 0.46) continue;                            // 不是每个车位都满
+          const off = (srnd() < 0.5 ? -1 : 1) * 6.15;             // 贴路缘，半个车身在路面
+          const x = axis === 0 ? g + off : t;
+          const z = axis === 0 ? t : g + off;
+          if (Math.hypot(x, z) > rLim) continue;
+          qq.setFromAxisAngle(upY, axis === 0 ? 0 : Math.PI / 2);
+          mm.compose(new THREE.Vector3(x, y0 + 0.42, z), qq, new THREE.Vector3(1, 1, 1));
+          body.setMatrixAt(k, mm);
+          mm.compose(new THREE.Vector3(x, y0 + 1.09, z), qq, new THREE.Vector3(1, 1, 1));
+          top.setMatrixAt(k, mm);
+          body.setColorAt(k, col.setHex(palette[Math.floor(srnd() * palette.length)]));
+          k++;
+        }
+      }
+    }
+    body.count = top.count = k;
+    body.instanceMatrix.needsUpdate = true;
+    top.instanceMatrix.needsUpdate = true;
+    if (body.instanceColor) body.instanceColor.needsUpdate = true;
+    if (tier.shadow) { body.castShadow = true; top.castShadow = true; }
+    group.add(body); group.add(top);
+    surface.parkedCount = k;
+  }
+
   function buildTraffic(tier, group) {
     // 车流密度跟着城市面积走：4× 街区的城市不能还是 54 辆车
     // R101：原来 14/32/54 辆摊在 13×13 个路口的路网上，等于空街。真实城区干道每 100 m
@@ -5854,12 +5939,12 @@
     const n = Math.round(({ low: 72, mid: 120, high: 170 }[tier.key] || 72) * Math.pow(surface.cityScale, 1.5));
     const bodyGeo = new THREE.BoxGeometry(1.9, 0.8, 4.4);
     const topGeo = new THREE.BoxGeometry(1.6, 0.55, 2.1);
-    const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.4 });
-    const topMat = new THREE.MeshStandardMaterial({ color: 0x18222e, roughness: 0.25, metalness: 0.5 });
+    const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.12 });
+    const topMat = new THREE.MeshStandardMaterial({ color: 0x2b3644, roughness: 0.34, metalness: 0.18 });
     const body = new THREE.InstancedMesh(bodyGeo, bodyMat, n);
     const top = new THREE.InstancedMesh(topGeo, topMat, n);
     body.frustumCulled = false; top.frustumCulled = false;
-    const palette = [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x1f2937, 0xb98a2a, 0x2f7d5a];
+    const palette = [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x4a5566, 0xa8813a, 0x3f7d5a];
     const col = new THREE.Color();
     // 车道铺满整个城区：城市放大到 1.7× 时，车不能还只在 ±360 m 里打转
     const RN = Math.max(3, Math.round(surface.cityR / CITY_ROAD_STEP) - 1);
@@ -6888,6 +6973,7 @@
     buildOuterRoads(tier, detail);
     buildSprawl(tier, detail);
     buildTraffic(tier, detail);
+    buildParkedCars(tier, detail);
     buildPeds(tier, detail);
     buildCourse(detail);
     buildAirfield(detail);   // R72：跑道（着陆/滑跑用，夜景靠边灯认）
