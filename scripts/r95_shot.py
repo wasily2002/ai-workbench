@@ -13,13 +13,14 @@ import subprocess
 import sys
 import time
 import urllib.request
+import os
 from pathlib import Path
 
 import websockets
 
 BASE = "http://127.0.0.1:8010"
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
-OUTDIR = Path(r"D:\tmp-wb")
+OUTDIR = Path(os.environ.get("WB_SHOT_DIR") or r"D:\tmp-wb")
 
 SHOTS = [
     ("globe", "/hud/universe3d.html", 16),
@@ -97,7 +98,7 @@ async def main():
     proc = subprocess.Popen([CHROME, "--headless=new", "--use-gl=angle", "--use-angle=swiftshader",
                              "--enable-unsafe-swiftshader", "--hide-scrollbars",
                              f"--remote-debugging-port={args.port}",
-                             f"--user-data-dir=D:\\tmp-wb\\cdp-r95-{int(time.time())}",
+                             f"--user-data-dir={OUTDIR / ("cdp-r95-" + str(int(time.time())))}",
                              f"--window-size={args.w},{args.h}", "about:blank"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     report = {}
