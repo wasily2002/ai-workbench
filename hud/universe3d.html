@@ -2451,7 +2451,7 @@
   // 一侧路面受光（亮）、一侧落在楼影里（暗），这才是街景照片的读数。
   const SUN_OFFSET = new THREE.Vector3(-0.78, 0.64, -0.25).normalize().multiplyScalar(4000);
   const SURFACE_KINDS = {
-    earth:    { ground: [[0, [50, 74, 42]], [0.5, [78, 100, 56]], [0.82, [112, 106, 84]], [1, [158, 152, 140]]],
+    earth:    { ground: [[0, [64, 68, 50]], [0.5, [90, 94, 68]], [0.82, [112, 106, 84]], [1, [158, 152, 140]]],
                 sky: 0x2f6fb5, horizon: 0xcfe3f5, water: true, city: true, sun: 0xfff0d4 },
     ocean:    { ground: [[0, [74, 96, 70]], [0.5, [104, 118, 76]], [1, [168, 160, 132]]],
                 sky: 0x2b6aa8, horizon: 0xd2e6f6, water: true, city: true, sun: 0xfff2da },
@@ -2876,7 +2876,7 @@
     // 远近压暗必须用「绝对半径」而不是各自网格的 r1：
     // 三段地形（near / far / far 之外的远景层）在 24 km 接缝处，用 r1 会算出 0.86 vs 1.00 的
     // 亮度跳变，远看就是一整圈明显的圆环。统一按 1200 km 衰减后接缝才连得上。
-    const shade = 0.86 + 0.14 * clamp(1 - r / 1200000, 0, 1);
+    const shade = 0.74 + 0.12 * clamp(1 - r / 1200000, 0, 1);
     const biome = surface.planet && surface.planet._nA ? fbm(surface.planet._nA, x * 0.00028, 7.5, z * 0.00028, 3) : 0.5;
     // 远景层一圈的顶点很稀，色差在远处会被拉成一根根「放射条纹」，
     // 所以植被色差按半径淡出（150 km 外不再有冷暖差异），远处统一成一个色相
@@ -3802,15 +3802,25 @@
   // 3 个互相交叉的单位面片（宽 1、高 1、底边在 y=0），用 scale 控制实际尺寸
   function leafCardGeometry(n = 3) {
     const pos = [], nor = [], uv = [];
-    for (let i = 0; i < n; i++) {
-      const p = new THREE.PlaneGeometry(1, 1, 1, 1).toNonIndexed();
-      p.rotateY((i * Math.PI) / n);
-      p.translate(0, 0.5, 0);
+    const add = (p) => {
       pos.push(...p.attributes.position.array);
       nor.push(...p.attributes.normal.array);
       uv.push(...p.attributes.uv.array);
       p.dispose();
+    };
+    // R108：原来是纯竖直卡片（只 rotateY），从任意视角总有一张近乎正侧，
+    // 屏幕上就是一条贯到底的竖绿带。改成绕 X 倾斜 58° 的伞瓣 + 一张顶盖：
+    // 水平投影 = cos58° ≈ 0.53，任何水平视角都吃得到面积。
+    for (let i = 0; i < n; i++) {
+      const p = new THREE.PlaneGeometry(1, 1, 1, 1).toNonIndexed();
+      p.rotateX(-1.01);
+      p.rotateY((i * Math.PI * 2) / n);
+      add(p);
     }
+    const cap = new THREE.PlaneGeometry(1, 1, 1, 1).toNonIndexed();
+    cap.rotateX(-Math.PI / 2);
+    cap.translate(0, 0.30, 0);
+    add(cap);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
@@ -4184,6 +4194,12 @@
           for (let i = 0; i < a.length; i += 4) {
             const r = a[i], gg = a[i + 1];
             if (r > gg * 1.08) a[i] = Math.round(gg * 1.05);
+            // R108：去红之后这套图的平均亮度仍只有约 30/255（真实沥青照片的中调偏暗），
+            // 乘 albedo + ACES 之后近景路面落在 rgb(12,12,14) —— 那是煤堆。
+            // 用 gamma 0.72 抬中间调（30 -> 54），保留石子颗粒的对比不被抹平。
+            for (let k = 0; k < 3; k++) {
+              a[i + k] = Math.min(255, Math.round(255 * Math.pow(a[i + k] / 255, 0.72)));
+            }
           }
           cg.putImageData(dd, 0, 0);
           const nt = new THREE.CanvasTexture(cv);
@@ -4687,8 +4703,8 @@
     // （detail 1 的 80 面对近景太大块，detail 2 的 320 面 × 130 棵只多 3 万面）。
     if (tier.trees > 0) {
       // R97：树干 0.13 m 在 20 m 外基本看不见（测过），真实行道树胸径 0.25–0.4 m
-      const trunkGeo = new THREE.CylinderGeometry(0.22, 0.42, 4.8, 6, 1);
-      trunkGeo.translate(0, 2.4, 0);
+      const trunkGeo = new THREE.CylinderGeometry(0.085, 0.155, 6.4, 8, 2);
+      trunkGeo.translate(0, 3.2, 0);
       const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3b2b, roughness: 0.96, metalness: 0.0 });
       const crowns = [];
       // R102：树冠换成交叉叶卡（见 leafCardTexture 注释）。alphaTest 不是 blend，
@@ -4725,10 +4741,10 @@
         m.compose(new THREE.Vector3(x, gy - 0.2, z), q, new THREE.Vector3(sc, sc, sc));
         trunks.setMatrixAt(ti, m);
         // 底边在树干顶 60%（真实行道树的枝下高约 2.2–2.8 m），冠高 3.0–3.6 m
-        m.compose(new THREE.Vector3(x, gy + 2.6 * sc, z), q, new THREE.Vector3(5.0 * sc, 4.6 * sc, 5.0 * sc));
+        m.compose(new THREE.Vector3(x, gy + 5.0 * sc, z), q, new THREE.Vector3(6.2 * sc, 5.6 * sc, 6.2 * sc));
         crownA.setMatrixAt(ti, m);
-        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 0.8 * sc, gy + 4.4 * sc, z + (srnd() - 0.5) * 0.8 * sc),
-                  q, new THREE.Vector3(3.8 * sc, 3.8 * sc, 3.8 * sc));
+        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 1.1 * sc, gy + 6.6 * sc, z + (srnd() - 0.5) * 1.1 * sc),
+                  q, new THREE.Vector3(4.6 * sc, 4.2 * sc, 4.6 * sc));
         crownB.setMatrixAt(ti, m);
         ti++;
         return true;
@@ -4749,7 +4765,7 @@
               const og = (((axis === 0 ? z : x) % CITY_ROAD_STEP) + CITY_ROAD_STEP) % CITY_ROAD_STEP;
               if (Math.min(og, CITY_ROAD_STEP - og) < 26) continue;
               const hh = gfr(Math.sin(x * 3.1 + z * 5.7) * 1213.5);
-              put(x, z, 0.56 + hh * 0.16, hh * TAU);
+              put(x, z, 0.72 + hh * 0.18, hh * TAU);
             }
           }
         }
@@ -4803,7 +4819,7 @@
         mat.envMapIntensity = 0.35;
         const inst = new THREE.InstancedMesh(bGeo, mat, cells.length);
         inst.frustumCulled = false;
-        inst.receiveShadow = false;   // 大平面掠射角必自遮挡出条纹，与路面同理
+        inst.receiveShadow = true;    // R108：与 R107 路面同一个病 —— 不接阴影的平面永远读作贴纸
         cells.forEach((pos, ii) => {
           bm.makeTranslation(pos[0], surface.cityY + 0.14, pos[1]);
           inst.setMatrixAt(ii, bm);
@@ -7091,7 +7107,7 @@
     const sunI = surface.theme ? clamp(Number(surface.theme.sunI) || 2.0, 0.4, 3.2) : 2.0;
     // R105：1.16 -> 0.52。半球光原来把背光面填到和受光面一个亮度，
     // 于是阴影贴图明明在工作、画面里却没有影子 —— 影子被环境光抹平了。
-    const hemi = new THREE.HemisphereLight(0xb6cdea, 0x50472f, 1.12 * clamp(sunI / 2.05, 0.35, 1.35));
+    const hemi = new THREE.HemisphereLight(0xc3d4e8, 0x5e5442, 1.30 * clamp(sunI / 2.05, 0.35, 1.35));
     scene2.add(hemi);
     scene2.hemi = hemi;
     const sun = new THREE.DirectionalLight(look.sun, sunI);
