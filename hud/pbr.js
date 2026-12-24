@@ -117,11 +117,22 @@
         );
       }
       if (o.from !== undefined && o.from !== null) {
-        // 楼脚 0～8 m 加一点「近地脏」，real world 的墙脚永远比墙面脏
+        // R105：接触阴影（AO）。原来只有一条 0–8 m 的"近地脏"（乘 0.82），
+        // 那是污渍，不是遮挡 —— 它太淡太高，屏幕上看不出来，物体仍然像"贴"在地面上。
+        // 真实世界的墙根有一条 1–2 m 的暗角：天光被地面和相邻体量挡掉，
+        // 亮度从墙根 0.5 左右快速恢复到 1.0。这条暗角是"物体站在地上"最直接的读数。
+        const ao = (o.ao === undefined ? 1.6 : o.ao);
+        const aoMin = (o.aoMin === undefined ? 0.52 : o.aoMin);
         sh.fragmentShader = sh.fragmentShader.replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-           diffuseColor.rgb *= 1.0 - 0.18 * (1.0 - smoothstep(0.0, 8.0, vWbY - ${Number(o.from).toFixed(2)}));`
+           {
+             float wbH = max(vWbY - ${Number(o.from).toFixed(2)}, 0.0);
+             // 接触阴影：0–${ao.toFixed(2)} m
+             diffuseColor.rgb *= ${aoMin.toFixed(2)} + ${(1 - aoMin).toFixed(2)} * smoothstep(0.0, ${ao.toFixed(2)}, wbH);
+             // 近地污渍：0–8 m，轻微
+             diffuseColor.rgb *= 1.0 - 0.13 * (1.0 - smoothstep(0.0, 8.0, wbH));
+           }`
         );
       }
     };
@@ -153,6 +164,10 @@
       // 这比原来更假。真实玻璃幕墙的读数是「上段反射天空（亮）+ 下段室内（暗）+ 窗框是一道阴影线」，
       // 不是「整块灰」。所以：墙/顶亮，底部反而要压暗，窗框改用深色而不是浅色。
       // 另外 lit（亮灯窗）从 0.16 降到 0.05 —— 白天看到一整片暖黄色块是最刺眼的"游戏假"。
+      // R105：试过用"整体回落 12%"去修飞行档的过曝 —— **回滚了**。
+      // 回落对高空帮助有限（mip 平均后的白来自"没有低频对比"，不是"太亮"），
+      // 却把近景街道压成阴天，窗格对比重新糊掉。
+      // 判据：不要用一个全局亮度去修某个视角的局部问题 —— 高空发白要靠"远景贴图有低频对比"解决。
       glass: { wall: '#8b95a1', mullion: '#6a747f', glassTop: '#cfe0ef', glassBot: '#42505c', lit: 0.05 },
       stone: { wall: '#a09889', mullion: '#7a7469', glassTop: '#b8c9d8', glassBot: '#434e59', lit: 0.04 },
       brick: { wall: '#8a5a4a', mullion: '#5e3a2e', glassTop: '#a3b5c3', glassBot: '#3c4652', lit: 0.04 },
