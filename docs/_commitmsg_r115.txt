@@ -1,0 +1,29 @@
+R115: 世界页游戏化外壳 + 精灵可撤销 + 复合指令解析修复
+
+外壳（对应"顶部一大堆菜单"）:
+- 顶栏只留世界名与三枚状态徽标，精灵/场景/工作台三入口移到右下角竖排方钮
+  （图标在上、文字在下，640 宽缩到 50px，精灵面板打开时淡到 0.28，不压操作条）
+
+精灵可撤销 / 可回滚:
+- spUndo() + SP_UNDO_BASE：数值回上一读数、增量物摘 mesh 并回写数据集
+- spSet 记 prev，整栋楼收进 Group 并记 bEntry，撤销楼时同步剔除 surface.buildings 的 AABB
+- 对话说"撤销"是一等动作（不进计划卡），快捷 chips 与面板各有入口
+
+业务逻辑修复（工程师视角）:
+- 一句两件事不再互相吞：去掉 楼/车 互斥，物品改按形状词判定
+- 颜色/尺寸/来源按分句作用域取值，不再出现"蓝楼被车染成红色"
+- 挂载统一走 spAttach/spDetach，surface.detail 未就绪先挂 scene；
+  spExecute 每步 try/catch，失败明说并收回待命，不再永久卡在"执行中"
+
+结果帧与质感:
+- 结果帧取体量最大那件为主角，机位退到街道走廊、抬高 d*0.22，不再穿楼撞墙
+- 多件时在每件顶上打指示柱（撤拍即清，toneMapped:false 防曝光压白）
+- 精灵新建建筑按 (高,占地,基色) 哈希在 glass/stone/brick/metal 四套立面里选一套 + anisotropy
+
+工具与证据:
+- scripts/r115_syntax.py：抽出内联脚本交 node --check（45 万字符脚本的语法门）
+- scripts/r112_spirit_shot.py：连撤两次并打印回执与对话正文
+- docs/R115_REPORT.md、docs/screenshots/r115-*.png
+
+验证：语法 0 错；test_r66_globe_lod 6 passed；精灵实测"盖 60m 蓝楼 + 给红车"
+两件都落地且颜色分句正确，连续两次撤销回待命。

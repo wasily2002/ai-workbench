@@ -175,6 +175,33 @@ body.scene-shell .topbar{height:48px;background:rgba(7,13,27,.92);border-bottom:
 .sbtn kbd{font:500 10px "Noto Sans SC",system-ui;color:#8fa6c8;border:1px solid rgba(143,166,200,.4);
   border-radius:3px;padding:0 3px}
 
+/* R115：游戏外壳。原话「世界点开后顶部有一大堆菜单，我要的是和游戏里一样的方式」。
+ * 顶栏只留世界名 + 运行状态徽标（那是信息，不是菜单）；「精灵 / 场景 / 回工作台」
+ * 三个入口挪到右下角竖排方钮，图标在上、文字在下（与移动端底栏同一套视觉），不占画面顶部。 */
+.hudctl{position:fixed;right:14px;bottom:16px;z-index:41;display:flex;flex-direction:column;gap:8px}
+.hudctl .hb{position:relative;width:56px;height:54px;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:4px;border-radius:10px;border:1px solid rgba(96,165,250,.34);
+  background:rgba(9,17,32,.86);color:#cfe0ff;font:500 10.5px "Noto Sans SC",system-ui,-apple-system,sans-serif;
+  cursor:pointer;text-decoration:none;padding:0}
+.hudctl .hb:hover{background:#152a4c;color:#eaf1ff;border-color:rgba(96,165,250,.6)}
+.hudctl .hb.on{background:#1b3a6b;border-color:#2f6bff;color:#eaf1ff}
+.hudctl .hb svg{width:18px;height:18px;display:block;stroke:currentColor;fill:none;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round}
+.hudctl .hb .kk{position:absolute;top:4px;right:6px;font:500 9px ui-monospace,monospace;color:#7d8fae}
+body.spirit-open .hudctl{opacity:.28}
+/* 底部动作条整体左移半格，给右下角圆钮让位（否则手机上「锁定」按钮压在场景钮上） */
+body.scene-shell .actionbar{left:calc(50% - 34px)}
+@media (max-width:820px){
+  /* 窄屏上对话框不再居中，往左让出右下角按钮那一列，否则输入行被钮压住 */
+  #spiritPanel{left:10px;width:calc(100vw - 78px);bottom:70px;transform:translateY(12px)}
+  #spiritPanel.on{transform:translateY(0)}
+}
+@media (max-width:640px){
+  .hudctl{right:10px;bottom:12px;gap:6px}
+  .hudctl .hb{width:50px;height:50px;font-size:10px}
+  body.scene-shell .actionbar{left:0;right:64px;transform:none;padding:0 8px;gap:6px;justify-content:center}
+}
+
 #sceneDrawer{position:fixed;top:48px;right:0;width:330px;max-height:calc(100vh - 48px);overflow-y:auto;
   background:#070d1b;border-left:1px solid rgba(96,165,250,.26);z-index:38;
   transform:translateX(100%);transition:transform .18s ease}
@@ -365,6 +392,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     <p class="sub">每一次改动都落在这里，刷新或重进场景后自动重放，不依赖后端。</p>
     <ul class="wlist" id="deltaLog"></ul>
     <div class="act" style="display:flex;gap:8px;margin-top:8px">
+      <button class="pbtn" id="deltaUndo">撤回一步</button>
       <button class="pbtn" id="deltaExport">导出 JSON</button>
       <button class="pbtn" id="deltaReset">恢复默认</button>
     </div>
@@ -386,12 +414,25 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     <span id="counts" class="badge">加载中…</span>
     <span id="engineBadge" class="badge wait">引擎 · 探测中</span>
     <span id="online" class="badge">在线 1</span>
-    <button class="sbtn" id="btnSpirit" title="和世界里的精灵对话，让它改你的世界">精灵 <kbd>G</kbd></button>
-    <button class="sbtn" id="btnScene" title="场景与自定义参数都在这个抽屉里">场景</button>
-    <a class="sbtn" id="btnBack" href="/static/app.html" title="回到工作台">工作台</a>
-    
   </div>
 </header>
+
+<!-- R115：菜单不再长在顶栏上。三个入口固定在右下角，像游戏 HUD 的手柄位 -->
+<div class="hudctl" id="hudCtl">
+  <button class="hb" id="btnSpirit" title="和世界里的精灵对话，让它改你的世界（G）">
+    <span class="kk">G</span>
+    <svg viewBox="0 0 24 24"><path d="M12 3.2l2.5 4.8 4.9 2.5-4.9 2.5L12 17.8l-2.5-4.8L4.6 10.5l4.9-2.5z"/><circle cx="17.4" cy="17.2" r="1.5"/></svg>
+    <span>精灵</span>
+  </button>
+  <button class="hb" id="btnScene" title="场景、自定义参数、载具/物品/建筑都在这个抽屉里">
+    <svg viewBox="0 0 24 24"><path d="M12 3.2l8.2 4.4-8.2 4.4-8.2-4.4z"/><path d="M3.8 11.8l8.2 4.4 8.2-4.4"/><path d="M3.8 16.2l8.2 4.4 8.2-4.4"/></svg>
+    <span>场景</span>
+  </button>
+  <a class="hb" id="btnBack" href="/static/app.html" title="回到工作台">
+    <svg viewBox="0 0 24 24"><rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/><rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/><rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/><rect x="13.4" y="13.4" width="7" height="7" rx="1.6"/></svg>
+    <span>工作台</span>
+  </a>
+</div>
 
 <div class="hud">
   <section class="panel status">
@@ -9313,6 +9354,12 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                itemSel: { shape: 'box', size: 1, color: '#c8ccd2' },
                bldSel: { h: 36, w: 16, color: '#8f99a6' }, beam: null, foot: null, spin: 1 };
 
+  // R115：surface.detail 是「细节档」的容器，SwiftShader 下要几十秒才建好。
+  // 精灵早一步执行就会抛 "Cannot read properties of undefined (reading 'add')"，
+  // 而且异常把 busy 卡死。所有挂载统一走这里：没有 detail 就先挂到 scene 上，位置不变。
+  function spRoot() { return (surface && (surface.detail || surface.scene)) || null; }
+  function spAttach(o) { const r = spRoot(); if (r) r.add(o); return r; }
+  function spDetach(o) { const r = spRoot(); if (r) r.remove(o); }
   function spStateColor(st) {
     return st === 'think' ? '#a78bfa' : st === 'wait' ? '#60a5fa'
          : st === 'work' ? '#fbbf24' : st === 'done' ? '#4ade80' : '#7dd3fc';
@@ -9475,11 +9522,59 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   }
   function spSet(kind, value, label, by) {
     const o = {}; o[kind] = value;
+    const prev = (SP.delta[kind] != null) ? SP.delta[kind] : null;   // R115：撤销要知道回到哪
     const read = spApply(o);
     SP.delta[kind] = value;
-    SP.log.push({ t: Date.now(), kind: kind, value: value, label: label, by: by || '面板', read: read });
+    SP.log.push({ t: Date.now(), kind: kind, value: value, prev: prev, label: label, by: by || '面板', read: read });
     spSave(); spRenderLog(); spSyncSliders();
     return read;
+  }
+  // R115：精灵此前只能加、不能撤 —— 说错一句就只能整世界重置。
+  // 撤销 = 按最后一条日志回退：数值类回上一个读数（没有上一个就回出厂基准），
+  // 增量类把那一件从场景里摘掉并把数据集同步回收。一次撤一条，连撤就一直到空。
+  const SP_UNDO_BASE = () => ({ sunAlt: SP_BASE_SUN.alt, sunAz: SP_BASE_SUN.az,
+                                fog: 1, cloud: 1, tree: 1, ped: 1 });
+  function spMeshDispose(m) {
+    if (!m) return;
+    m.traverse ? m.traverse(o => { if (o.geometry) o.geometry.dispose(); }) : null;
+    if (!m.traverse && m.geometry) m.geometry.dispose();
+  }
+  function spUndo(by) {
+    const last = SP.log[SP.log.length - 1];
+    if (!last) return { ok: false, msg: '还没有可撤的改动。' };
+    let msg = '';
+    if (last.kind === 'car' && SP.cars.length) {
+      const c = SP.cars.pop();
+      spDetach(c.mesh); spMeshDispose(c.mesh);
+      SP.delta.cars = SP.cars.map(o => o.spec); spRenderCars();
+      msg = '撤掉了最后放的那辆车（' + c.spec.color + '）。';
+    } else if (last.kind === 'item' && SP.items.length) {
+      const o = SP.items.pop();
+      spDetach(o.mesh); spMeshDispose(o.mesh);
+      SP.delta.items = SP.items.map(x => x.spec); spRenderItems();
+      msg = '撤掉了最后放的那件物品。';
+    } else if (last.kind === 'bld' && SP.blds.length) {
+      const o = SP.blds.pop();
+      if (o.grp) { spDetach(o.grp); spMeshDispose(o.grp); }
+      else { [o.mesh, o.cap].forEach(mm => { if (mm) { spDetach(mm); spMeshDispose(mm); } }); }
+      const ent = o.bEntry;
+      if (ent && surface.buildings) {
+        const k = surface.buildings.indexOf(ent); if (k >= 0) surface.buildings.splice(k, 1);
+      }
+      SP.delta.blds = SP.blds.map(x => x.spec); spRenderBlds();
+      msg = '撤掉了最后立起的那栋楼（' + o.h + ' m）。';
+    } else {
+      const base = SP_UNDO_BASE();
+      const back = (last.prev != null) ? last.prev : base[last.kind];
+      if (back == null) return { ok: false, msg: '这一条撤不回去。' };
+      const o = {}; o[last.kind] = back;
+      spApply(o);
+      if (last.prev != null) SP.delta[last.kind] = back; else delete SP.delta[last.kind];
+      msg = '把「' + (last.label || last.kind) + '」退回到 ' + back + '。';
+    }
+    SP.log.pop();
+    spSave(); spRenderLog(); spSyncSliders();
+    return { ok: true, msg: msg };
   }
   function spAddCar(spec, by) {
     const hex = new THREE.Color(spec.color).getHex();
@@ -9488,7 +9583,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const x = 3.6, z = 76 - k * 8;
     m.position.set(x, groundY(x, z), z);
     m.rotation.y = 0;
-    surface.detail.add(m);
+    spAttach(m);
     SP.cars.push({ mesh: m, spec: spec });
     SP.delta.cars = SP.cars.map(c => c.spec);
     SP.log.push({ t: Date.now(), kind: 'car', value: spec.color, label: '新增载具', by: by || '面板' });
@@ -9517,7 +9612,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const sz = Math.max(0.2, Math.min(4, spec.size || 1));
     const lift = spec.shape === 'sphere' ? sz * 0.42 : (spec.shape === 'cyl' ? sz / 2 : sz * 0.39);
     m.position.set(x, groundY(x, z) + lift, z);
-    surface.detail.add(m);
+    spAttach(m);
     SP.items.push({ mesh: m, spec: spec });
     SP.delta.items = SP.items.map(o => o.spec);
     SP.log.push({ t: Date.now(), kind: 'item', value: spec.size, label: '新增物品·' +
@@ -9533,9 +9628,16 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const mat = new THREE.MeshStandardMaterial({ color: base.clone(), roughness: 0.66, metalness: 0.06 });
     if (window.PBRKit && PBRKit.facade) {
       try {
-        const tx = PBRKit.facade('glass').clone();
+        // R115：精灵盖的每一栋都用同一张 glass 立面，站在街上就是「同款楼复制」。
+        // 按 (高, 占地, 基色) 做确定性 hash 在 4 套立面里挑一套 —— 同一栋楼每次重放还是同一套，
+        // 不同楼之间玻璃幕墙 / 石材 / 红砖 / 金属各占一部分，天际线这才有材质层次。
+        const KINDS = ['glass', 'stone', 'brick', 'metal'];
+        const hx = Math.abs(Math.sin(h * 12.9898 + w * 78.233 + (parseInt((color || '#888888').slice(1, 3), 16) || 0) * 0.0173));
+        const kind = KINDS[Math.floor(hx * KINDS.length) % KINDS.length];
+        const tx = PBRKit.facade(kind).clone();
         tx.needsUpdate = true;
         tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
+        try { tx.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); } catch (_) {}
         // 一张立面贴图 = 3.4 m 开间 × 3.6 m 层高。重复次数 = 真实尺寸 / 这个基准。
         tx.repeat.set(Math.max(1, w / 3.4), Math.max(1, h / 3.6));
         mat.map = tx;
@@ -9600,22 +9702,26 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       [0.32, 0.62, wd + 0.9, pos.x + w / 2 + 0.16, gy + h + 0.72, pos.z],
       [0.32, 0.62, wd + 0.9, pos.x - w / 2 - 0.16, gy + h + 0.72, pos.z]
     ];
+    // R115：整栋楼收进一个 Group。撤销时摘一个节点就干净，
+    // 否则女儿墙/屋顶机组/接地阴影会留在原地（撤一栋楼剩一圈浮空栏杆）。
+    const grp = new THREE.Group();
     par.forEach(pp => {
       const b = new THREE.Mesh(new THREE.BoxGeometry(pp[0], pp[1], pp[2]), pm);
-      b.position.set(pp[3], pp[4], pp[5]); b.castShadow = true; surface.detail.add(b);
+      b.position.set(pp[3], pp[4], pp[5]); b.castShadow = true; grp.add(b);
     });
     const unit = new THREE.Mesh(new THREE.BoxGeometry(w * 0.30, 1.35, w * 0.24),
       new THREE.MeshStandardMaterial({ color: 0xb4bac0, roughness: 0.7, metalness: 0.18 }));
     unit.position.set(pos.x + w * 0.12, gy + h + 1.23, pos.z - w * 0.10);
-    unit.castShadow = true; surface.detail.add(unit);
+    unit.castShadow = true; grp.add(unit);
     const foot = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.55, wd * 1.55),
       new THREE.MeshBasicMaterial({ map: spShadowTex(), transparent: true, opacity: 0.5, depthWrite: false }));
     foot.rotation.x = -Math.PI / 2; foot.position.set(pos.x, gy + 0.04, pos.z);
-    surface.detail.add(foot);
-    surface.detail.add(m); surface.detail.add(cap);
+    grp.add(foot); grp.add(m); grp.add(cap);
+    spAttach(grp);
     if (!surface.buildings) surface.buildings = [];
-    surface.buildings.push({ x: pos.x, z: pos.z, hw: w / 2, hd: w * 0.41, h: h, base: gy, tower: false });
-    SP.blds.push({ mesh: m, cap: cap, x: pos.x, z: pos.z, w: w, h: h, spec: spec });
+    const bEntry = { x: pos.x, z: pos.z, hw: w / 2, hd: w * 0.41, h: h, base: gy, tower: false };
+    surface.buildings.push(bEntry);
+    SP.blds.push({ mesh: m, cap: cap, grp: grp, bEntry: bEntry, x: pos.x, z: pos.z, w: w, h: h, spec: spec });
     SP.delta.blds = SP.blds.map(o => o.spec);
     SP.log.push({ t: Date.now(), kind: 'bld', value: h,
       label: '新建建筑 ' + h + ' m / 占地 ' + w + ' m', by: by || '面板' });
@@ -9720,9 +9826,15 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const cw = w || 760, ch = Math.max(1, Math.round(cw * src.height / src.width));
       const cam = new THREE.PerspectiveCamera(52, src.width / Math.max(1, src.height), 0.6, 9000);
       const d = Math.max(18, dist || 60);
-      // 机位压平：抬太高会穿到天空罩之外看到黑块，也不像「站在街上抬头看」
-      const camY = Math.min(ty + d * 0.10, ty + 26);
-      cam.position.set(tx - d * 0.70, camY, tz + d * 0.72);
+      // 机位高度：小件贴地平视（像站在街上），大体量（楼）要抬起来一点，
+      // 否则 60 m 的楼被前排塔楼挡个严实，结果帧里根本找不到自己刚建的东西。
+      const camY = Math.min(ty + d * 0.22, ty + 44);
+      // 机位：站在精灵那侧的人行道上，沿街往目标方向退 d，斜看过去。
+      // 早两版分别「绕到目标背后」和「沿精灵方向直插」—— 都会撞进两侧楼里，
+      // 结果帧半屏是一面墙。街道走廊是唯一保证不被挡的机位。
+      const along = Math.max(0, d * 0.75);
+      const sx = SP_HOME.x + Math.max(-6, Math.min(6, (tx - SP_HOME.x) * 0.15));
+      cam.position.set(sx, camY, tz + along);
       cam.lookAt(new THREE.Vector3(tx, ty, tz));
       cam.updateMatrixWorld();
       // 天空穹顶是跟着「玩家相机」走的；用临时相机拍就必须把穹顶搬到临时机位上，
@@ -9770,7 +9882,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   }
   function spChips() {
     const box = document.getElementById('spiritQuick'); if (!box) return;
-    const list = ['亮一点', '暗一点', '雾大一点', '树少一点', '给我一辆红色的车'];
+    const list = ['亮一点', '暗一点', '雾大一点', '树少一点', '给我一辆红色的车', '撤销上一步'];
     box.innerHTML = '';
     list.forEach(t => {
       const b = document.createElement('button'); b.textContent = t;
@@ -9832,40 +9944,52 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       else if (/人少|清净|没人/.test(t)) d = Math.max(0.1, d * 0.45);
       items.push({ kind: 'ped', value: +Math.max(0.1, Math.min(1, d)).toFixed(2), label: '行人密度', unit: '×', from: cur('ped', 1) });
     }
-    if (/箱|柜|柱|球|物品|做一个|造一个|放个|摆个/.test(t) && !/车/.test(t)) {
+    // R115：原来这两条各自带一个 !/车/ 互斥，本意是别把「车」认成箱子/楼，
+    // 实测代价是「盖一栋楼……再给我一辆车」这种一句两件事的需求，楼被静默吞掉。
+    // 改成按「形状词」判物品（箱/柜/柱/球/物品），楼不再跟车互斥 —— 一句里要几件就落几件。
+    // R115：一句里说两件事时，颜色/尺寸必须取自「和这件东西同一个分句」。
+    // 实测：「盖一栋楼，高 60 米，蓝色……再给我一辆红色的车」→ 因为全句含「红」，
+    // 楼被刷成红色（#8d3b34）。所以按句读 + 并列连词切段，各自只看自己那一段。
+    // 逗号不切：属性（高 60 米 / 蓝色 / 自己做）就挂在同一个逗号串后面。
+    const SEG = t.split(/[。；;]|然后|并且|同时|另外|再给我|再送我|再帮我|再要|还有/).filter(s => s.trim());
+    const segOf = (re) => (SEG.find(s => re.test(s)) || t);
+    if (/箱|柜|柱|球|物品/.test(t)) {
+      const ct = segOf(/箱|柜|柱|球|物品/);
       const cmap2 = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530',
                       银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f', 灰: '#c8ccd2' };
       let color = CM2_DEF, cn = '灰';
-      for (const k in cmap2) { if (t.indexOf(k) >= 0) { color = cmap2[k]; cn = k; break; } }
-      const shape = /柱/.test(t) ? 'cyl' : (/球/.test(t) ? 'sphere' : 'box');
-      const sm = t.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)/);
+      for (const k in cmap2) { if (ct.indexOf(k) >= 0) { color = cmap2[k]; cn = k; break; } }
+      const shape = /柱/.test(ct) ? 'cyl' : (/球/.test(ct) ? 'sphere' : 'box');
+      const sm = ct.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)/);
       const size = sm ? Math.max(0.3, Math.min(3, parseFloat(sm[1]))) : 1;
-      const from = /别人送|送的|赠/.test(t) ? 'gift' : (/默认|系统/.test(t) ? 'default' : 'self');
+      const from = /别人送|送的|赠/.test(ct) ? 'gift' : (/默认|系统/.test(ct) ? 'default' : 'self');
       const sn = { box: '箱体', cyl: '柱体', sphere: '球体' }[shape];
       items.push({ kind: 'item', value: { shape: shape, size: size, color: color, from: from },
                    label: '新增物品（' + sn + ' ' + size + ' m / ' + cn + ' / ' + ({ self: '自己做', default: '系统默认', gift: '别人送' }[from]) + '）',
                    unit: '', from: null });
     }
-    if (/楼|塔|建筑|盖|建一栋|建房/.test(t) && !/车/.test(t)) {
+    if (/楼|塔|建筑|盖|建一栋|建房/.test(t)) {
+      const ct = segOf(/楼|塔|建筑|盖|建一栋|建房/);
       const cmap3 = { 红: '#8d3b34', 蓝: '#3b5f8d', 白: '#c9c9c2', 黑: '#2b3038',
                       银: '#9aa3ac', 黄: '#b79a45', 绿: '#3f6a52', 灰: '#8f99a6' };
       let color = '#8f99a6', cn = '灰';
-      for (const k in cmap3) { if (t.indexOf(k) >= 0) { color = cmap3[k]; cn = k; break; } }
-      const hm = t.match(/(?:高|高度)?\s*([0-9]+)\s*(?:米|m|M)/);
+      for (const k in cmap3) { if (ct.indexOf(k) >= 0) { color = cmap3[k]; cn = k; break; } }
+      const hm = ct.match(/(?:高|高度)?\s*([0-9]+)\s*(?:米|m|M)/);
       const h = hm ? Math.max(6, Math.min(160, parseInt(hm[1], 10))) : 36;
-      const wm = t.match(/(?:占地|宽|底边)?\s*([0-9]+)\s*(?:米宽|米×|米x)/);
+      const wm = ct.match(/(?:占地|宽|底边)?\s*([0-9]+)\s*(?:米宽|米×|米x)/);
       const w = wm ? Math.max(6, Math.min(48, parseInt(wm[1], 10))) : 16;
-      const from = /别人送|送的|赠/.test(t) ? 'gift' : (/默认|系统/.test(t) ? 'default' : 'self');
+      const from = /别人送|送的|赠/.test(ct) ? 'gift' : (/默认|系统/.test(ct) ? 'default' : 'self');
       items.push({ kind: 'bld', value: { h: h, w: w, color: color, from: from },
                    label: '新建建筑（' + h + ' m 高 / 占地 ' + w + ' m / ' + cn + ' / ' +
                           ({ self: '自己做', default: '系统默认', gift: '别人送' }[from]) + '）',
                    unit: '', from: null });
     }
     if (/车|跑车|轿车|越野|载具/.test(t)) {
+      const ct = segOf(/车|跑车|轿车|越野|载具/);
       const cmap = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530', 银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f' };
       let color = '#c0392b', cn = '红';
-      for (const k in cmap) { if (t.indexOf(k) >= 0) { color = cmap[k]; cn = k; break; } }
-      const from = /别人送|送的|赠/.test(t) ? 'gift' : (/默认|系统/.test(t) ? 'default' : 'self');
+      for (const k in cmap) { if (ct.indexOf(k) >= 0) { color = cmap[k]; cn = k; break; } }
+      const from = /别人送|送的|赠/.test(ct) ? 'gift' : (/默认|系统/.test(ct) ? 'default' : 'self');
       items.push({ kind: 'car', value: { color: color, from: from }, label: '新增载具（' + cn + ' / ' + ({ self: '自己做', default: '系统默认', gift: '别人送' }[from]) + '）', unit: '', from: null });
     }
     return items;
@@ -9912,9 +10036,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     mat.transparent = true; mat.opacity = 0.42; mat.depthWrite = false;
     const m = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, sw * 0.82), mat);
     m.position.set(pos.x, gy + sh / 2, pos.z);
-    surface.detail.add(m);
+    spAttach(m);
     const pre = spShotAt(pos.x, gy + sh * 0.5, pos.z, dist, cw);
-    surface.detail.remove(m);
+    spDetach(m);
     m.geometry.dispose(); mat.dispose();
     return { pre: pre, base: base, pos: pos };
   }
@@ -9977,6 +10101,37 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       spSay('行，那先不动。你直接说新的意思就行。', 'sp'); });
   }
 
+  // R115：结果帧里如果只拍全景，「我新建的那栋在哪」根本认不出来。
+  // 真游戏的做法是给刚生成的东西打标记：脚下光圈 + 竖直光柱，拍完就撤，不留痕。
+  function spMarkAdd(pts) {
+    const grp = new THREE.Group();
+    // 标记色必须 toneMapped:false：这个场景曝光 0.9 + ACES，饱和绿被压成白光，
+    // 结果帧上只剩一根白柱子，看不出是「刚做的那件东西」。
+    const mat = new THREE.MeshBasicMaterial({ color: 0x15803d, transparent: true, opacity: 0.92,
+      toneMapped: false, side: THREE.DoubleSide, depthWrite: false });
+    pts.forEach(p => {
+      // 标记必须落在「物件顶上」：脚标会被自己的楼体整个包住（第一版就是这样消失的）。
+      // 尺寸还要跟拍摄距离等比放大 —— 85 m 外一根 0.34 m 的柱子只有半个像素，等于没标。
+      const sc = Math.max(1, (p.d || 40) / 45);
+      const top = (p.top != null ? p.top : groundY(p.x, p.z) + 1.2) + 0.6;
+      const h = Math.max(6, Math.min(26, p.d * 0.22));
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.1 * sc, 1.1 * sc, h, 16, 1, true), mat);
+      beam.position.set(p.x, top + h / 2, p.z);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(1.5 * sc, 2.1 * sc, 40), mat);
+      ring.rotation.x = -Math.PI / 2; ring.position.set(p.x, top, p.z);
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(2.4 * sc, 5.0 * sc, 18), mat);
+      tip.rotation.x = Math.PI; tip.position.set(p.x, top + h + 1.3 * sc, p.z);
+      grp.add(beam, ring, tip);
+    });
+    spAttach(grp);
+    return grp;
+  }
+  function spMarkClear(grp) {
+    if (!grp) return;
+    spDetach(grp);
+    spMeshDispose(grp);
+  }
+
   function spExecute(items) {
     if (SP.busy) return;
     SP.busy = true; SP.pending = null;
@@ -9993,12 +10148,21 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     };
     let i = 0;
     let lastPos = null;
+    const pts = [];   // R115：结果帧不能只拍最后一件 —— 一句里盖了楼又给了车，只看车等于没交代楼
     const step = () => {
       if (i >= items.length) {
         SP.busy = false; spSetState('done');
         const done = spSay('做完了。这是结果：', 'sp');
+        // R115：一句里改了几件，结果帧就取「体量最大那一件」为主角并把镜头拉 10% —— 既能看清它，
+        // 旁边的小件（车、箱）也仍在画面里。之前是取最后一件（先盖楼后给车，就只剩车）。
+        if (pts.length > 1) {
+          const big = pts.reduce((a, b) => (b.d > a.d ? b : a), pts[0]);
+          lastPos = { x: big.x, y: big.y, z: big.z, d: Math.min(220, big.d * 1.1) };
+        }
+        const mark = pts.length ? spMarkAdd(pts) : null;
         const shot = lastPos ? spShotAt(lastPos.x, lastPos.y, lastPos.z, lastPos.d, 760)
                              : spShot(760);
+        spMarkClear(mark);
         if (done && shot) {
           const box = document.createElement('div'); box.className = 'plan';
           const inner = document.createElement('div'); inner.className = 'shot'; inner.style.padding = '8px';
@@ -10014,25 +10178,36 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         return;
       }
       const it = items[i++];
+      // R115：一步抛异常不能让精灵永久卡在「执行中」（实测有一次盖楼报错，状态就再也回不来）。
+      // 落不下就明说落不下，并把状态收回待命，用户能接着下一条指令。
+      try {
       if (it.kind === 'item') {
         const p = spAddItem(it.value, '精灵');
-        lastPos = { x: p.x, y: p.y, z: p.z, d: Math.max(11, it.value.size * 6.5) };
+        lastPos = { x: p.x, y: p.y, z: p.z, d: Math.max(11, it.value.size * 6.5), top: p.y + it.value.size * 0.5 };
+        pts.push(lastPos);
         addLine('第 ' + i + ' 步：物品已放进世界，落在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
       } else if (it.kind === 'bld') {
         const p = spAddBuilding(it.value, '精灵');
-        lastPos = { x: p.x, y: (p.y + (p.y - it.value.h)) / 2, z: p.z,
+        lastPos = { x: p.x, y: (p.y + (p.y - it.value.h)) / 2, z: p.z, top: p.y,
                     d: Math.max(70, it.value.h * 2.2, it.value.w * 4) };
+        pts.push(lastPos);
         addLine('第 ' + i + ' 步：建筑已立起来，' + it.value.h + ' m 高，落在 x=' + p.x.toFixed(1) +
                 ' m、z=' + p.z.toFixed(1) + ' m，外墙按真实开间铺了立面。');
       } else if (it.kind === 'car') {
         const p = spAddCar(it.value, '精灵');
-        lastPos = { x: p.x, y: groundY(p.x, p.z) + 1.0, z: p.z, d: 15 };
+        lastPos = { x: p.x, y: groundY(p.x, p.z) + 1.0, z: p.z, d: 15, top: groundY(p.x, p.z) + 1.7 };
+        pts.push(lastPos);
         addLine('第 ' + i + ' 步：载具已放进世界，停在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
       } else {
         const read = spSet(it.kind, it.value, it.label, '精灵');
         const got = it.kind === 'tree' ? (read.tree + ' 棵') : (it.kind === 'ped' ? (read.ped + ' 人')
                   : it.kind === 'sunAlt' ? (read.sunAlt + '°') : (read[it.kind] + it.unit));
         addLine('第 ' + i + ' 步：' + it.label + ' 已生效，当前读数 ' + got + '。');
+      }
+      } catch (e) {
+        addLine('第 ' + i + ' 步没落成：' + ((e && e.message) || e));
+        SP.busy = false; spSetState('idle');
+        return;
       }
       setTimeout(step, 320);
     };
@@ -10041,12 +10216,19 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
 
   function spHandle(text) {
     if (SP.busy) { spSay('我正在执行上一条，等它跑完再说。', 'sp'); return; }
+    // R115：撤销是一等动作，不进计划卡 —— 撤一条不需要再确认一次
+    if (/^\s*(撤销|撤掉|撤回|回退|undo)/i.test(text || '')) {
+      const r = spUndo('精灵');
+      spSetState('done'); spSay(r.msg, 'sp');
+      setTimeout(() => spSetState('idle'), 1600);
+      return;
+    }
     const items = spParse(text);
     if (!items.length) {
       spSetState('think');
       setTimeout(() => {
         spSetState('idle');
-        spSay('这句我没法落成动作。我现在能改的是：太阳高度/方位、能见度、云量、行道树密度、行人密度，以及往世界里放一辆指定颜色的车或一件物品（箱体/柱体/球体，带尺寸），来源都分自己做 / 系统默认 / 别人送。', 'sp');
+        spSay('这句我没法落成动作。我现在能改的是：太阳高度/方位、能见度、云量、行道树密度、行人密度，以及往世界里放一辆指定颜色的车、一件物品（箱体/柱体/球体，带尺寸）或一栋楼（高度/占地/颜色），来源都分自己做 / 系统默认 / 别人送。说「撤销」可以撤掉最近一条改动。', 'sp');
       }, 420);
       return;
     }
@@ -10182,6 +10364,11 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       a.href = URL.createObjectURL(blob); a.download = 'world-delta.json'; a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     });
+    const und = document.getElementById('deltaUndo');
+    if (und) und.addEventListener('click', () => {
+      const r = spUndo('面板');
+      if (r.ok) { spOpen(true); spSay('从面板撤回了一步：' + r.msg, 'sp'); }
+    });
     const rst = document.getElementById('deltaReset');
     if (rst) rst.addEventListener('click', () => {
       if (!confirm('把这个世界的数据集清空，并恢复到默认环境？')) return;
@@ -10205,7 +10392,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                         state: () => SP.state, cars: () => SP.cars.map(c => c.spec),
                         items: () => SP.items.map(o => o.spec),
                         blds: () => SP.blds.map(o => ({ x: o.x, z: o.z, w: o.w, h: o.h, spec: o.spec })),
-                        apply: (k, v) => spSet(k, v, k, 'API'), home: SP_HOME };
+                        apply: (k, v) => spSet(k, v, k, 'API'),
+                        undo: () => spUndo('API'), home: SP_HOME };
 
 })();
 </script>

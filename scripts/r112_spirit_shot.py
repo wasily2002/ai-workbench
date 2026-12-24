@@ -135,6 +135,22 @@ async def main():
                               " treeCount: window.__uni3d && window.__uni3d.surfaceTree ? 0 : undefined })",
                 "returnByValue": True})
             print("data:", r.get("result", {}).get("result", {}).get("value"))
+            r = await c.send("Runtime.evaluate", {
+                "expression": "(document.getElementById('spiritFeed')||{}).innerText || ''",
+                "returnByValue": True})
+            print("feed:", (r.get("result", {}).get("result", {}).get("value") or "")[-500:])
+            # R115：撤销一步 —— 精灵之前只能加不能撤。这里真走一次接口并截图留证。
+            r = await c.send("Runtime.evaluate", {
+                "expression": "(() => { const out = [];"
+                              " for (let i = 0; i < 2; i++) out.push(window.__wbSpirit.undo().msg);"
+                              " return JSON.stringify({ msgs: out, delta: window.__wbSpirit.delta(),"
+                              " blds: window.__wbSpirit.blds().length,"
+                              " items: window.__wbSpirit.items().length,"
+                              " cars: window.__wbSpirit.cars().length }); })()",
+                "returnByValue": True})
+            print("undo:", r.get("result", {}).get("result", {}).get("value"))
+            await c.drain(1.6)
+            await c.shot(OUT + "\\shot115-undo.png")
     finally:
         proc.kill()
     return 0
