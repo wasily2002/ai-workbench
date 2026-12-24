@@ -47,10 +47,11 @@
   .preset small{display:block;color:var(--muted);font-size:11px;margin-top:3px;line-height:1.5}
   .range{flex:1;accent-color:#2f6bff;height:4px}
   .cfgnote{margin:10px 0 0;font-size:11px;color:var(--muted);line-height:1.65}
-  .surfhud{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);width:min(620px,86vw);z-index:22;
+  .surfhud{position:absolute;left:14px;bottom:14px;transform:none;width:min(348px,58vw);z-index:22;
     padding:9px 14px;border:1px solid var(--border);border-radius:12px;background:rgba(6,12,24,.82);
     backdrop-filter:blur(8px);pointer-events:none;display:none;font-size:12px}
-  .surfhud .sact{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+  .surfhud .sact{display:flex;gap:5px;margin-top:7px;flex-wrap:wrap}
+  .surfhud .snote{font-size:10.5px;line-height:1.45}
   .surfhud .act{background:#0f1d31;color:#dbe6ff;border:1px solid rgba(96,165,250,.34);
     border-radius:999px;padding:4px 11px;font-size:11.5px;cursor:pointer;font-family:inherit;line-height:1.6}
   .surfhud .act:hover{border-color:#2f6bff;color:#fff}
@@ -156,6 +157,101 @@
   /* R66：手机/竖屏平板。以前 5 块面板全按桌面尺寸叠在 3D 画面上，
      一颗地球被「目标详情」整块盖住，等于手机上根本看不到星球。
      这里只留一块可滚动的详情卡贴底，其余让位给画面。 */
+/* ===== R112 世界外壳 =====
+ * 需求原话：「世界点开后顶部有一大堆菜单，我要的是和游戏里一样的方式，
+ * 菜单不同场景，自定义场景这些都是在这个页面里边修改」。
+ * 做法：本页进入场景模式（body.scene-shell），全站导航整条隐藏，
+ * 顶栏只留「世界名 + 场景 + 精灵 + 回到工作台」，其余全部收进页面内的场景抽屉。
+ * 配色沿用工作台：#070d1b 底、#2f6bff 主色、Noto Sans SC、无渐变无阴影。
+ */
+body.scene-shell #hudNav{display:none!important}
+body.scene-shell{padding-top:0!important}
+body.scene-shell .topbar{height:48px;background:rgba(7,13,27,.92);border-bottom:1px solid rgba(96,165,250,.20)}
+.sbtn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 11px;border-radius:6px;
+  border:1px solid rgba(96,165,250,.34);background:#0d1830;color:#cfe0ff;
+  font:500 12px "Noto Sans SC",system-ui,-apple-system,sans-serif;cursor:pointer;text-decoration:none}
+.sbtn:hover{background:#152a4c;color:#eaf1ff}
+.sbtn.on{background:#1b3a6b;border-color:#2f6bff;color:#eaf1ff}
+.sbtn kbd{font:500 10px "Noto Sans SC",system-ui;color:#8fa6c8;border:1px solid rgba(143,166,200,.4);
+  border-radius:3px;padding:0 3px}
+
+#sceneDrawer{position:fixed;top:48px;right:0;width:330px;max-height:calc(100vh - 48px);overflow-y:auto;
+  background:#070d1b;border-left:1px solid rgba(96,165,250,.26);z-index:38;
+  transform:translateX(100%);transition:transform .18s ease}
+#sceneDrawer.on{transform:translateX(0)}
+#sceneDrawer .sec{padding:12px 14px;border-bottom:1px solid rgba(96,165,250,.14)}
+#sceneDrawer h5{margin:0 0 8px;font:600 12.5px "Noto Sans SC",system-ui;color:#eaf1ff;letter-spacing:.2px}
+#sceneDrawer .sub{font:400 11px "Noto Sans SC",system-ui;color:#7d8fae;margin:0 0 9px;line-height:1.5}
+.srow{display:flex;align-items:center;gap:8px;margin:7px 0}
+.srow .k{flex:0 0 62px;font:400 11.5px "Noto Sans SC",system-ui;color:#93a4c4}
+.srow input[type=range]{flex:1;height:18px;accent-color:#2f6bff;background:transparent}
+.srow .v{flex:0 0 46px;text-align:right;font:500 11.5px "Menlo",ui-monospace,monospace;color:#cfe0ff}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{height:26px;padding:0 10px;border-radius:6px;border:1px solid rgba(96,165,250,.28);
+  background:#0b1526;color:#93a4c4;font:500 11.5px "Noto Sans SC",system-ui;cursor:pointer}
+.chip.on{background:#1b3a6b;border-color:#2f6bff;color:#eaf1ff}
+.swatches{display:flex;gap:6px;flex-wrap:wrap}
+.sw{width:24px;height:24px;border-radius:5px;border:1px solid rgba(255,255,255,.22);cursor:pointer}
+.sw.on{outline:2px solid #2f6bff;outline-offset:1px}
+.wlist{margin:8px 0 0;padding:0;list-style:none}
+.wlist li{display:flex;justify-content:space-between;gap:8px;padding:5px 0;
+  border-bottom:1px dashed rgba(96,165,250,.16);font:400 11.5px "Noto Sans SC",system-ui;color:#a9bbd8}
+.wlist li b{font-weight:500;color:#eaf1ff}
+
+/* 精灵对话：游戏式的贴底对话框，不挡准星、不挡右侧仪表 */
+#spiritPanel{position:fixed;left:50%;bottom:74px;transform:translateX(-50%) translateY(12px);
+  width:min(740px,calc(100vw - 20px));background:#070d1b;border:1px solid rgba(96,165,250,.30);
+  border-radius:10px;z-index:44;opacity:0;pointer-events:none;transition:opacity .16s ease,transform .16s ease}
+#spiritPanel.on{opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0)}
+#spiritPanel .hd{display:flex;align-items:center;gap:9px;padding:9px 12px;border-bottom:1px solid rgba(96,165,250,.18)}
+#spiritPanel .dot{width:9px;height:9px;border-radius:50%;background:#7dd3fc}
+#spiritPanel .nm{font:600 12.5px "Noto Sans SC",system-ui;color:#eaf1ff}
+#spiritPanel .st{margin-left:auto;font:500 11px "Noto Sans SC",system-ui;color:#7dd3fc;
+  border:1px solid rgba(125,211,252,.4);border-radius:5px;padding:1px 7px}
+#spiritPanel .x{width:24px;height:24px;border-radius:5px;border:1px solid rgba(96,165,250,.28);
+  background:#0d1830;color:#93a4c4;font:500 14px/1 system-ui;cursor:pointer}
+#spiritFeed{max-height:min(54vh,430px);overflow-y:auto;padding:10px 12px}
+body.spirit-open .actionbar,body.spirit-open .lockbar{opacity:.18;pointer-events:none}
+body.spirit-open #sceneDrawer{transform:translateX(100%)}
+.sm{display:flex;gap:8px;margin:0 0 9px}
+.sm .av{flex:0 0 22px;height:22px;border-radius:6px;background:#12325c;border:1px solid rgba(125,211,252,.35);
+  color:#9ad8ff;font:600 11px/20px "Noto Sans SC",system-ui;text-align:center}
+.sm.me .av{background:#1d2b46;border-color:rgba(147,164,196,.4);color:#c7d3e8}
+.sm .bd{flex:1;min-width:0;font:400 12.5px/1.62 "Noto Sans SC",system-ui;color:#d7e2f5}
+.sm .bd .who{display:block;font:500 10.5px "Noto Sans SC",system-ui;color:#7d8fae;margin-bottom:2px}
+.plan{margin:8px 0 0;border:1px solid rgba(96,165,250,.26);border-radius:8px;background:#0b1526;overflow:hidden}
+.plan .pt{display:flex;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(96,165,250,.16);
+  font:500 11.5px "Noto Sans SC",system-ui;color:#cfe0ff}
+.plan .pt span{font-weight:400;color:#8fa6c8}
+.plan table{width:100%;border-collapse:collapse;font:400 11.5px "Noto Sans SC",system-ui}
+.plan th,.plan td{padding:5px 10px;text-align:left;border-bottom:1px solid rgba(96,165,250,.10);color:#c2d0e6}
+.plan th{color:#7d8fae;font-weight:500}
+.plan td b{color:#9ad8ff;font-weight:500}
+.plan .shot{padding:8px 10px}
+.plan .shot img{width:100%;max-width:520px;margin:0 auto;border-radius:5px;border:1px solid rgba(96,165,250,.22);display:block}
+.plan .steps{margin-top:4px;display:flex;flex-direction:column;gap:2px}
+.plan .steps .sln{font-size:12.5px;line-height:1.55;color:#a9bdd4}
+.plan .row2{display:flex;gap:10px;align-items:flex-start}
+.plan .row2 table{flex:1;min-width:0}
+.plan .row2 .side{flex:0 0 232px;padding:8px 10px 8px 0}
+.plan .row2 .side img{width:232px;border-radius:5px;border:1px solid rgba(96,165,250,.22);display:block}
+.plan .shot .cap{font:400 10.5px "Noto Sans SC",system-ui;color:#7d8fae;margin-top:4px}
+.plan .act{display:flex;gap:8px;padding:9px 10px;border-top:1px solid rgba(96,165,250,.16);
+  position:sticky;bottom:-10px;background:#0b1526}
+.pbtn{height:28px;padding:0 13px;border-radius:6px;border:1px solid rgba(96,165,250,.34);
+  background:#0d1830;color:#cfe0ff;font:500 12px "Noto Sans SC",system-ui;cursor:pointer}
+.pbtn.primary{background:#2f6bff;border-color:#2f6bff;color:#fff}
+.pbtn:disabled{opacity:.5;cursor:default}
+#spiritBar{display:flex;gap:8px;padding:9px 12px;border-top:1px solid rgba(96,165,250,.18)}
+#spiritIn{flex:1;height:34px;padding:0 11px;border-radius:7px;border:1px solid rgba(96,165,250,.30);
+  background:#0b1526;color:#eaf1ff;font:400 12.5px "Noto Sans SC",system-ui;outline:none}
+#spiritIn:focus{border-color:#2f6bff}
+#spiritSend{height:34px;padding:0 16px;border-radius:7px;border:1px solid #2f6bff;background:#2f6bff;
+  color:#fff;font:500 12.5px "Noto Sans SC",system-ui;cursor:pointer}
+#spiritQuick{display:flex;gap:6px;flex-wrap:wrap;padding:0 12px 10px}
+#spiritQuick button{height:24px;padding:0 9px;border-radius:12px;border:1px solid rgba(96,165,250,.26);
+  background:#0b1526;color:#93a4c4;font:400 11px "Noto Sans SC",system-ui;cursor:pointer}
+#spiritQuick button:hover{color:#eaf1ff;border-color:#2f6bff}
   @media (max-width:760px){
     .topbar{height:auto;min-height:44px;padding:5px 10px;gap:6px;flex-wrap:wrap}
     .brand{font-size:12.5px}
@@ -172,11 +268,76 @@
     .lockbar,.lockbar.show{display:none}
     .toast{top:auto;bottom:calc(40vh + 104px);font-size:11px;padding:5px 12px;max-width:calc(100% - 24px);text-align:center}
     #computePanel,#scenePanel,.geopanel{left:8px;right:8px;width:auto;max-height:50vh}
+    #sceneDrawer{width:min(94vw,330px)}
+    .surfhud{width:min(300px,64vw);bottom:8px;left:8px}
+    #spiritPanel{bottom:56px;width:calc(100vw - 12px)}
+    #spiritFeed{max-height:44vh}
+    .plan .row2{flex-direction:column}
+    .plan .row2 .side{flex:none;padding:0 10px 8px}
   }
 </style>
 </head>
-<body>
+<body class="scene-shell">
 <nav id="hudNav"></nav><script src="nav.js" defer></script>
+
+
+<!-- ===== R112：场景抽屉 + 精灵 =====
+     需求原话：「菜单不同场景，自定义场景这些都是在这个页面里边修改」，
+     「可以在世界中有个精灵，这个精灵是实体的，可以通过和精灵对话实现对自己的世界进行修改」。
+     所以：全站导航在本页隐藏（body.scene-shell），能改世界的东西全部收进这两块。 -->
+<div id="sceneDrawer">
+  <div class="sec">
+    <h5>场景</h5>
+    <p class="sub">切场景不再走顶栏，都在这里；深链参数由页面自己拼。</p>
+    <div class="chips" id="sceneChips">
+      <button class="chip" data-go="?land=1">地表</button>
+      <button class="chip" data-go="?drive=1&land=1">驾驶舱</button>
+      <button class="chip" data-go="?fly=1&land=1">飞行</button>
+      <a class="chip" href="universe.html">星图</a>
+    </div>
+  </div>
+  <div class="sec">
+    <h5>环境</h5>
+    <div class="srow"><span class="k">太阳高度</span><input id="skAlt" type="range" min="4" max="82" step="1"><span class="v" id="skAltV">—</span></div>
+    <div class="srow"><span class="k">太阳方位</span><input id="skAz" type="range" min="0" max="359" step="1"><span class="v" id="skAzV">—</span></div>
+    <div class="srow"><span class="k">能见度</span><input id="skFog" type="range" min="0.3" max="3" step="0.05"><span class="v" id="skFogV">—</span></div>
+    <div class="srow"><span class="k">云量</span><input id="skCloud" type="range" min="0" max="2" step="0.05"><span class="v" id="skCloudV">—</span></div>
+  </div>
+  <div class="sec">
+    <h5>密度</h5>
+    <div class="srow"><span class="k">行道树</span><input id="skTree" type="range" min="0.15" max="1" step="0.05"><span class="v" id="skTreeV">—</span></div>
+    <div class="srow"><span class="k">行人</span><input id="skPed" type="range" min="0.1" max="1" step="0.05"><span class="v" id="skPedV">—</span></div>
+    <p class="sub">树与行人只能往下减：实例容量在 build 时就定了，往上加必须重建街区（下一轮做增量补建）。</p>
+  </div>
+  <div class="sec">
+    <h5>载具</h5>
+    <p class="sub">来源是数据集里的一等字段：自己做 / 系统默认 / 别人送，三种都能查得到。</p>
+    <div class="swatches" id="carSw"></div>
+    <div class="srow"><span class="k">来源</span>
+      <select id="carFrom" style="flex:1;height:26px;background:#0b1526;color:#cfe0ff;border:1px solid rgba(96,165,250,.3);border-radius:5px;font:400 11.5px 'Noto Sans SC',system-ui">
+        <option value="self">自己做</option><option value="default">系统默认</option><option value="gift">别人送</option>
+      </select></div>
+    <div class="act"><button class="pbtn primary" id="carAdd">放进世界</button></div>
+    <ul class="wlist" id="carList"></ul>
+  </div>
+  <div class="sec">
+    <h5>世界数据集</h5>
+    <p class="sub">每一次改动都落在这里，刷新或重进场景后自动重放，不依赖后端。</p>
+    <ul class="wlist" id="deltaLog"></ul>
+    <div class="act" style="display:flex;gap:8px;margin-top:8px">
+      <button class="pbtn" id="deltaExport">导出 JSON</button>
+      <button class="pbtn" id="deltaReset">恢复默认</button>
+    </div>
+  </div>
+</div>
+
+<div id="spiritPanel">
+  <div class="hd"><span class="dot" id="spDot"></span><span class="nm">精灵 · 世界意志</span>
+    <span class="st" id="spState">待命</span><button class="x" id="spClose">×</button></div>
+  <div id="spiritFeed"></div>
+  <div id="spiritQuick"></div>
+  <div id="spiritBar"><input id="spiritIn" placeholder="跟精灵说：亮一点 / 雾大一点 / 树少一点 / 给我一辆红色的车"><button id="spiritSend">说</button></div>
+</div>
 
 <canvas id="scene"></canvas>
 <header class="topbar">
@@ -185,6 +346,9 @@
     <span id="counts" class="badge">加载中…</span>
     <span id="engineBadge" class="badge wait">引擎 · 探测中</span>
     <span id="online" class="badge">在线 1</span>
+    <button class="sbtn" id="btnSpirit" title="和世界里的精灵对话，让它改你的世界">精灵 <kbd>G</kbd></button>
+    <button class="sbtn" id="btnScene" title="场景与自定义参数都在这个抽屉里">场景</button>
+    <a class="sbtn" id="btnBack" href="/static/app.html" title="回到工作台">工作台</a>
     
   </div>
 </header>
@@ -1768,6 +1932,7 @@
         else if (e.drive) { if (!surface.driving) { toggleDrive(true); toast('已上车：WASD 驾驶，Shift 加速，空格/↓ 刹车，C 换视角'); } }
       }
       if (window.__wbShadowSpan) window.__wbShadowSpan(surface.alt || 0);
+      if (window.__wbSpiritStep) window.__wbSpiritStep(dt, t);
       renderer.render(surface.scene, surface.camera);
       hudT += dt;
       if (hudT > 0.1) { hudT = 0; updateSurfaceHud(); }
@@ -4924,6 +5089,8 @@
       }
       trunks.count = crownA.count = crownB.count = ti;
       trunks.instanceMatrix.needsUpdate = crownA.instanceMatrix.needsUpdate = crownB.instanceMatrix.needsUpdate = true;
+      // R112：留句柄。树密度 = 三份实例同索引等距抽稀，三条必须一起改，否则干与冠会错位
+      surface.treeMeshes = [trunks, crownA, crownB];
       group.add(trunks); group.add(crownA); group.add(crownB);
       surface.treeCount = ti;
       q.identity();   // 树用了 q 做朝向，后面草簇与停车继续复用它，必须先复位
@@ -6406,6 +6573,83 @@
     return out;
   }
 
+
+  // ===================== R112：屋顶设备 =====================
+  // R111 复查的结论：fly 档 220 m 俯视时最大的短板是屋顶 —— 1156 栋楼全是干净平板，
+  // 俯视里屋顶占总屏面积很大，「一块块干净的矩形」就是模型感的主要来源。
+  // 真实屋顶的读数：女儿墙 0.6–1.2 m 高、空调机组 1–3 台、约 1/5 有水塔、约 1/10 有楼梯间。
+  // 三样都做进 InstancedMesh（4 个 draw call），按楼体位置 hash 分配，不用随机数（可复现）。
+  function buildRoofProps(tier, group, buildings) {
+    if (!buildings || !buildings.length) return;
+    const nB = buildings.length;
+    const box = () => new THREE.BoxGeometry(1, 1, 1);
+    const parMat = new THREE.MeshStandardMaterial({ color: 0x6e747d, roughness: 0.94, metalness: 0.02 });
+    const acMat = new THREE.MeshStandardMaterial({ color: 0xb4bac0, roughness: 0.7, metalness: 0.3 });
+    const tankMat = new THREE.MeshStandardMaterial({ color: 0xb6b0a2, roughness: 0.88, metalness: 0.04 });
+    const stMat = new THREE.MeshStandardMaterial({ color: 0x7b8087, roughness: 0.92, metalness: 0.04 });
+    const par = new THREE.InstancedMesh(box(), parMat, nB * 4);
+    const acs = new THREE.InstancedMesh(box(), acMat, nB * 3);
+    const tanks = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 12), tankMat, nB);
+    const stairs = new THREE.InstancedMesh(box(), stMat, nB);
+    for (const o of [par, acs, tanks, stairs]) { o.frustumCulled = false; o.receiveShadow = !!tier.shadow; }
+    if (tier.shadow) { par.castShadow = true; acs.castShadow = true; stairs.castShadow = true; }
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3();
+    q.identity();
+    let np = 0, na = 0, nt = 0, ns = 0;
+    const h1 = (x, z, k) => { const t = Math.sin(x * 0.0173 + z * 0.0311 + k * 2.7) * 43758.5453; return t - Math.floor(t); };
+    for (let i = 0; i < nB; i++) {
+      const b = buildings[i];
+      if (!b || !(b.h > 0)) continue;
+      // 与 buildCity 里同一套收分公式，否则屋顶尺寸会对不上楼体
+      const wTop = b.tower ? (1 + Math.min(0.22, (b.h - 115) / 900))
+                           : (b.h > 110 ? (1 + Math.min(0.45, (b.h - 110) / 320)) : 1);
+      const W = b.hw * 2 * wTop, D = b.hd * 2 * wTop;
+      const roofY = b.base + b.h + 0.35;
+      if (W < 5 || D < 5) continue;
+      // 女儿墙：四道，厚度 0.34、高 0.9
+      const t = 0.34, ph = 0.9;
+      const put = (px, pz, sx, sz) => {
+        if (np >= par.count) return;
+        m.compose(v.set(b.x + px, roofY + ph / 2, b.z + pz), q, sc.set(sx, ph, sz));
+        par.setMatrixAt(np++, m);
+      };
+      put(0, D / 2 - t / 2, W + 0.5, t);
+      put(0, -D / 2 + t / 2, W + 0.5, t);
+      put(W / 2 - t / 2, 0, t, D + 0.5);
+      put(-W / 2 + t / 2, 0, t, D + 0.5);
+      // 空调机组：1–3 台，尺寸 1.9–3.4 × 1.1–1.7 × 1.6–2.6
+      const nAc = 1 + Math.floor(h1(b.x, b.z, 1) * 3.2);
+      for (let k = 0; k < nAc; k++) {
+        if (na >= acs.count) break;
+        const r = 3, ax = (h1(b.x, b.z, 2 + k) - 0.5) * Math.max(0, W - r * 2);
+        const az = (h1(b.x, b.z, 7 + k) - 0.5) * Math.max(0, D - r * 2);
+        const w1 = 1.9 + h1(b.x, b.z, 11 + k) * 1.5;
+        const h1h = 1.1 + h1(b.x, b.z, 13 + k) * 0.6;
+        const d1 = 1.6 + h1(b.x, b.z, 17 + k) * 1.0;
+        m.compose(v.set(b.x + ax, roofY + h1h / 2, b.z + az), q, sc.set(w1, h1h, d1));
+        acs.setMatrixAt(na++, m);
+      }
+      // 水塔：约 1/5，r 1.5–1.9、高 2.2，底下垫一圈基座
+      if (h1(b.x, b.z, 23) < 0.2 && nt < tanks.count) {
+        const r = 1.5 + h1(b.x, b.z, 29) * 0.4;
+        m.compose(v.set(b.x, roofY + 0.25, b.z), q, sc.set(r * 2.4, 0.5, r * 2.4));
+        if (na < acs.count) acs.setMatrixAt(na++, m);
+        m.compose(v.set(b.x, roofY + 0.5 + 1.1, b.z), q, sc.set(r, 2.2, r));
+        tanks.setMatrixAt(nt++, m);
+      }
+      // 楼梯间：约 1/7，3.4 × 3.0 × 3.2，贴一个角
+      if (h1(b.x, b.z, 31) < 0.14 && ns < stairs.count) {
+        const sx = W / 2 - 2.2, sz = -D / 2 + 2.0;
+        m.compose(v.set(b.x + sx, roofY + 1.5, b.z + sz), q, sc.set(3.4, 3.0, 3.2));
+        stairs.setMatrixAt(ns++, m);
+      }
+    }
+    par.count = np; acs.count = na; tanks.count = nt; stairs.count = ns;
+    for (const o of [par, acs, tanks, stairs]) o.instanceMatrix.needsUpdate = true;
+    group.add(par); group.add(acs); group.add(tanks); group.add(stairs);
+    surface.roofProps = { parapet: np, ac: na, tank: nt, stair: ns };
+  }
+
   function buildPeds(tier, group) {
     // R104：70 个人摊在 18 条 1.1 km 长的街上 = 每条街 4 个，等于没有人。
     // 与 6.30.3 的"空路缘"同一个道理：可见性由密度决定，不由总数决定。
@@ -7466,6 +7710,7 @@
     buildParkedCars(tier, detail);
     buildStreetProps(tier, detail);
     buildPeds(tier, detail);
+    buildRoofProps(tier, detail, surface.buildings);
     buildCourse(detail);
     buildAirfield(detail);   // R72：跑道（着陆/滑跑用，夜景靠边灯认）
     // 玩家载具：停在右侧车道，走到旁边按 F 上车
@@ -7486,6 +7731,7 @@
       plane.position.set(0, 5200 + i * 1400, 0);
       plane.frustumCulled = false;
       local.add(plane);
+      plane.userData.baseOpacity = plane.material.opacity;
       surface.clouds.push(plane);
     }
     scene2.add(local);
@@ -8970,6 +9216,542 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                  anchor: () => surface.geo,
                  landmarks: () => (surface.landmarks || []).map(m => ({ name: m.name, x: m.x, z: m.z, h: m.h,
                                                                        ground: +groundY(m.x, m.z).toFixed(1) })) };
+  // ===================== R112：精灵 + 世界数据集 =====================
+  // 设计要点（对着需求逐条）：
+  // 1) 精灵是「实体」：它有自己的几何、光晕、环绕环、状态标签，站在人行道上，可以被准星打到、被点开。
+  // 2) 交互是「打算怎么做 → 我确认 → 它去执行 → 交结果」四拍，不是一问一答就完事：
+  //    规划卡里给「现状截图 + 参数从 A 到 B」，执行有状态机（待命/思考/执行/完成），
+  //    完成后给「结果截图 + 实际生效读数」。
+  // 3) 世界数据集：所有改动写一份 delta（含载具来源），刷新/重进场景自动重放。
+  const SP_KEY = 'wb:world:delta:v1';
+  const SP_HOME = { x: 9.2, z: 74 };
+  const SP_CARS = [['红', '#c0392b'], ['蓝', '#2f6bff'], ['白', '#e8e8e6'],
+                   ['黑', '#1f2530'], ['银', '#b9c0c8'], ['黄', '#e0b010']];
+  const SP_BASE_SUN = { alt: 40, az: 118 };
+  const SP = { grp: null, core: null, ring: null, halo: null, label: null, state: 'idle',
+               hit: [], booted: false, cars: [], base: null, treeBase: null, pedList: null,
+               cloudBase: [], delta: {}, log: [], busy: false, pending: null, carSel: '#c0392b' };
+
+  function spStateColor(st) {
+    return st === 'think' ? '#a78bfa' : st === 'wait' ? '#60a5fa'
+         : st === 'work' ? '#fbbf24' : st === 'done' ? '#4ade80' : '#7dd3fc';
+  }
+  function spLabelTex(txt) {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 160;
+    const x = c.getContext('2d');
+    x.fillStyle = 'rgba(7,13,27,0.80)'; x.fillRect(10, 26, 492, 100);
+    x.strokeStyle = 'rgba(125,211,252,0.55)'; x.lineWidth = 3; x.strokeRect(10, 26, 492, 100);
+    x.fillStyle = '#eaf1ff'; x.textAlign = 'center';
+    x.font = '600 44px "Noto Sans SC", system-ui, sans-serif';
+    x.fillText('精灵 · ' + txt, 256, 92);
+    const t = new THREE.CanvasTexture(c); return t;
+  }
+  function spGlowTex() {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const x = c.getContext('2d');
+    const g = x.createRadialGradient(64, 64, 3, 64, 64, 62);
+    g.addColorStop(0, 'rgba(205,240,255,0.85)');
+    g.addColorStop(0.42, 'rgba(110,190,255,0.26)');
+    g.addColorStop(1, 'rgba(60,140,220,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(c);
+  }
+  function spBuild() {
+    const g = new THREE.Group();
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34, 1),
+      new THREE.MeshStandardMaterial({ color: 0x8fd4f5, emissive: 0x2f9bd6, emissiveIntensity: 0.55,
+        roughness: 0.28, metalness: 0.12, transparent: true, opacity: 0.94 }));
+    const shell = new THREE.Mesh(new THREE.IcosahedronGeometry(0.58, 1),
+      new THREE.MeshBasicMaterial({ color: 0xbfe9ff, wireframe: true, transparent: true, opacity: 0.5 }));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.022, 8, 64),
+      new THREE.MeshBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0.65 }));
+    ring.rotation.x = Math.PI * 0.42;
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: spGlowTex(), transparent: true,
+      blending: THREE.AdditiveBlending, depthWrite: false, color: 0x9ad8ff, opacity: 0.8 }));
+    halo.scale.set(3.4, 3.4, 1);
+    const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: spLabelTex('待命'), transparent: true,
+      depthWrite: false, opacity: 0.96 }));
+    label.scale.set(2.5, 0.78, 1); label.position.y = 1.2;
+    g.add(halo, core, shell, ring, label);
+    SP.grp = g; SP.core = core; SP.ring = ring; SP.halo = halo; SP.label = label;
+    SP.hit = [core, shell, ring];
+    return g;
+  }
+  function spSetState(st) {
+    SP.state = st;
+    const txt = st === 'think' ? '思考中' : st === 'wait' ? '等你确认'
+              : st === 'work' ? '执行中' : st === 'done' ? '已完成' : '待命';
+    const chip = document.getElementById('spState');
+    if (chip) { chip.textContent = txt; chip.style.color = spStateColor(st); chip.style.borderColor = spStateColor(st); }
+    const dot = document.getElementById('spDot');
+    if (dot) dot.style.background = spStateColor(st);
+    if (SP.label) {
+      const nt = spLabelTex(txt);
+      if (SP.label.material.map) SP.label.material.map.dispose();
+      SP.label.material.map = nt; SP.label.material.needsUpdate = true;
+    }
+    if (SP.core) { SP.core.material.emissive = new THREE.Color(spStateColor(st)); }
+  }
+  function spStep(dt, t) {
+    if (!surface.active || !surface.detail) { SP.booted = false; return; }
+    if (!SP.grp) { surface.detail.add(spBuild()); }
+    else if (SP.grp.parent !== surface.detail) { surface.detail.add(SP.grp); SP.booted = false; }
+    const s = t * 0.001;
+    const gy = groundY(SP_HOME.x, SP_HOME.z);
+    SP.grp.position.set(SP_HOME.x, gy + 1.62 + Math.sin(s * 1.35) * 0.09, SP_HOME.z);
+    SP.core.rotation.y += dt * 0.6; SP.core.rotation.x += dt * 0.22;
+    SP.ring.rotation.z += dt * 0.5;
+    if (SP.halo) SP.halo.material.opacity = 0.62 + Math.sin(s * 2.2) * 0.16;
+    if (!SP.booted) { SP.booted = true; SP.base = null; spBoot(); }
+  }
+
+  // ---------- 世界数据集 ----------
+  function spLoad() {
+    try {
+      const raw = localStorage.getItem(SP_KEY);
+      const d = raw ? JSON.parse(raw) : null;
+      SP.delta = (d && typeof d === 'object') ? d : {};
+      SP.log = Array.isArray(SP.delta.log) ? SP.delta.log : [];
+    } catch (_) { SP.delta = {}; SP.log = []; }
+  }
+  function spSave() {
+    SP.delta.log = SP.log.slice(-40);
+    try { localStorage.setItem(SP_KEY, JSON.stringify(SP.delta)); } catch (_) {}
+  }
+  function spCaptureBase() {
+    if (SP.base) return;
+    const tm = surface.treeMeshes || [];
+    SP.base = {
+      fog: surface.tier ? surface.tier.fog : 1,
+      tree: tm.length ? tm[0].count : 0,
+      ped: surface.peds ? surface.peds.length : 0,
+    };
+    SP.treeBase = tm.length ? tm.map(m => m.instanceMatrix.array.slice()) : null;
+    SP.pedList = surface.peds ? surface.peds.slice() : null;
+    SP.cloudBase = (surface.clouds || []).map(c => (c.userData.baseOpacity != null ? c.userData.baseOpacity : 0));
+  }
+  function spApply(o) {
+    spCaptureBase();
+    const out = {};
+    if (o.sunAlt != null || o.sunAz != null) {
+      const alt = (o.sunAlt != null ? o.sunAlt : (SP.delta.sunAlt != null ? SP.delta.sunAlt : SP_BASE_SUN.alt)) * Math.PI / 180;
+      const az = (o.sunAz != null ? o.sunAz : (SP.delta.sunAz != null ? SP.delta.sunAz : SP_BASE_SUN.az)) * Math.PI / 180;
+      SUN_OFFSET.set(Math.cos(alt) * Math.sin(az), Math.sin(alt), Math.cos(alt) * Math.cos(az))
+        .normalize().multiplyScalar(4000);
+      out.sunAlt = Math.round(alt * 180 / Math.PI);
+      out.sunAz = Math.round(az * 180 / Math.PI);
+    }
+    if (o.fog != null && surface.tier) { surface.tier.fog = SP.base.fog * o.fog; out.fog = o.fog; }
+    if (o.cloud != null) {
+      (surface.clouds || []).forEach((c, i) => {
+        const b = SP.cloudBase[i] != null ? SP.cloudBase[i] : 0;
+        c.material.transparent = true;
+        c.material.opacity = Math.min(0.9, b * o.cloud);
+        if (o.cloud <= 0.04) c.visible = false;
+      });
+      out.cloud = o.cloud;
+    }
+    if (o.tree != null && SP.treeBase && SP.base.tree > 0) {
+      const n = Math.max(10, Math.round(SP.base.tree * o.tree));
+      (surface.treeMeshes || []).forEach((m, mi) => {
+        const src = SP.treeBase[mi], dst = m.instanceMatrix.array, base = SP.base.tree;
+        for (let i = 0; i < n; i++) {
+          const j = Math.min(base - 1, Math.round(i / o.tree));
+          for (let k = 0; k < 16; k++) dst[i * 16 + k] = src[j * 16 + k];
+        }
+        m.count = n; m.instanceMatrix.needsUpdate = true;
+      });
+      surface.treeCount = n; out.tree = n;
+    }
+    if (o.ped != null && SP.pedList) {
+      const n = Math.max(8, Math.round(SP.pedList.length * o.ped));
+      surface.peds = SP.pedList.slice(0, n);
+      if (surface.pedMesh) surface.pedMesh.count = n;
+      if (surface.pedLegs) surface.pedLegs.count = n;
+      if (surface.pedHead) surface.pedHead.count = n;
+      out.ped = n;
+    }
+    return out;
+  }
+  function spSet(kind, value, label, by) {
+    const o = {}; o[kind] = value;
+    const read = spApply(o);
+    SP.delta[kind] = value;
+    SP.log.push({ t: Date.now(), kind: kind, value: value, label: label, by: by || '面板', read: read });
+    spSave(); spRenderLog(); spSyncSliders();
+    return read;
+  }
+  function spAddCar(spec, by) {
+    const hex = new THREE.Color(spec.color).getHex();
+    const m = carMesh(hex);
+    const k = SP.cars.length;
+    const x = 3.6, z = 76 - k * 8;
+    m.position.set(x, groundY(x, z), z);
+    m.rotation.y = 0;
+    surface.detail.add(m);
+    SP.cars.push({ mesh: m, spec: spec });
+    SP.delta.cars = SP.cars.map(c => c.spec);
+    SP.log.push({ t: Date.now(), kind: 'car', value: spec.color, label: '新增载具', by: by || '面板' });
+    spSave(); spRenderCars(); spRenderLog();
+    return { x: x, z: z };
+  }
+  function spBoot() {
+    spLoad();
+    const d = SP.delta, o = {};
+    if (d.sunAlt != null) { o.sunAlt = d.sunAlt; o.sunAz = (d.sunAz != null ? d.sunAz : SP_BASE_SUN.az); }
+    if (d.fog != null) o.fog = d.fog;
+    if (d.cloud != null) o.cloud = d.cloud;
+    if (d.tree != null) o.tree = d.tree;
+    if (d.ped != null) o.ped = d.ped;
+    if (Object.keys(o).length) spApply(o);
+    (Array.isArray(d.cars) ? d.cars : []).forEach(c => spAddCar(c));
+    spRenderLog(); spRenderCars(); spSyncSliders();
+  }
+
+  // ---------- 面板渲染 ----------
+  function spRenderLog() {
+    const ul = document.getElementById('deltaLog'); if (!ul) return;
+    ul.innerHTML = '';
+    const rows = SP.log.slice(-8).reverse();
+    if (!rows.length) { ul.innerHTML = '<li>还没有改动</li>'; return; }
+    for (const r of rows) {
+      const li = document.createElement('li');
+      const t = new Date(r.t); const hh = ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2);
+      li.innerHTML = '<span>' + hh + ' ' + (r.label || r.kind) + '</span><b>' + (r.by || '') + '</b>';
+      ul.appendChild(li);
+    }
+  }
+  function spRenderCars() {
+    const ul = document.getElementById('carList'); if (!ul) return;
+    ul.innerHTML = '';
+    if (!SP.cars.length) { ul.innerHTML = '<li>还没有额外载具</li>'; return; }
+    const name = { self: '自己做', default: '系统默认', gift: '别人送' };
+    SP.cars.forEach((c, i) => {
+      const li = document.createElement('li');
+      li.innerHTML = '<span>#' + (i + 1) + ' ' + c.spec.color + '</span><b>' + (name[c.spec.from] || c.spec.from) + '</b>';
+      ul.appendChild(li);
+    });
+  }
+  function spSyncSliders() {
+    const d = SP.delta;
+    const set = (id, v, fmt) => {
+      const el = document.getElementById(id), lab = document.getElementById(id + 'V');
+      if (el && v != null) el.value = v;
+      if (lab && v != null) lab.textContent = fmt ? fmt(v) : v;
+    };
+    set('skAlt', d.sunAlt != null ? d.sunAlt : SP_BASE_SUN.alt, v => v + '°');
+    set('skAz', d.sunAz != null ? d.sunAz : SP_BASE_SUN.az, v => v + '°');
+    set('skFog', d.fog != null ? d.fog : 1, v => (+v).toFixed(2) + '×');
+    set('skCloud', d.cloud != null ? d.cloud : 1, v => (+v).toFixed(2) + '×');
+    set('skTree', d.tree != null ? d.tree : 1, v => Math.round(v * 100) + '%');
+    set('skPed', d.ped != null ? d.ped : 1, v => Math.round(v * 100) + '%');
+  }
+
+  // ---------- 精灵对话 ----------
+  function spShot(w) {
+    try {
+      renderer.render(surface.scene, surface.camera);
+      const src = renderer.domElement;
+      const cw = w || 320, ch = Math.max(1, Math.round(cw * src.height / src.width));
+      const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+      c.getContext('2d').drawImage(src, 0, 0, cw, ch);
+      return c.toDataURL('image/jpeg', 0.6);
+    } catch (_) { return null; }
+  }
+  function spSay(text, who) {
+    const feed = document.getElementById('spiritFeed'); if (!feed) return null;
+    const row = document.createElement('div'); row.className = 'sm' + (who === 'me' ? ' me' : '');
+    const av = document.createElement('div'); av.className = 'av'; av.textContent = who === 'me' ? '我' : '灵';
+    const bd = document.createElement('div'); bd.className = 'bd';
+    const nm = document.createElement('span'); nm.className = 'who'; nm.textContent = who === 'me' ? '我' : '精灵';
+    bd.appendChild(nm);
+    const tx = document.createElement('span'); tx.textContent = text; bd.appendChild(tx);
+    row.appendChild(av); row.appendChild(bd); feed.appendChild(row);
+    feed.scrollTop = feed.scrollHeight;
+    return bd;
+  }
+  function spOpen(on) {
+    const p = document.getElementById('spiritPanel'); if (!p) return;
+    const want = on !== false;
+    p.classList.toggle('on', want);
+    document.body.classList.toggle('spirit-open', want);
+    if (want) {
+      if (!document.getElementById('spiritFeed').dataset.hello) {
+        document.getElementById('spiritFeed').dataset.hello = '1';
+        spSay('我是这个世界里的精灵。你可以直接说想改什么，我先告诉你打算怎么做，等你点头我再动手。', 'sp');
+        spSay('能改的：太阳高度与方位、能见度、云量、行道树与行人的密度；也能给你放一辆车（自己做 / 系统默认 / 别人送，来源会记进世界数据集）。', 'sp');
+      }
+      const i = document.getElementById('spiritIn'); if (i) setTimeout(() => i.focus(), 50);
+    }
+  }
+  function spChips() {
+    const box = document.getElementById('spiritQuick'); if (!box) return;
+    const list = ['亮一点', '暗一点', '雾大一点', '树少一点', '给我一辆红色的车'];
+    box.innerHTML = '';
+    list.forEach(t => {
+      const b = document.createElement('button'); b.textContent = t;
+      b.addEventListener('click', () => { spSay(t, 'me'); spHandle(t); });
+      box.appendChild(b);
+    });
+  }
+
+  // 意图解析：只认能真落地的动作；认不出就说认不出，不假装理解
+  function spParse(text) {
+    const t = (text || '').trim();
+    if (!t) return [];
+    const items = [];
+    const cur = (k, dflt) => (SP.delta[k] != null ? SP.delta[k] : dflt);
+    const num = (re) => { const m = t.match(re); return m ? Number(m[1]) : null; };
+    if (/太阳|阳光|亮|暗|天黑|黄昏|傍晚|正午|中午|光照/.test(t)) {
+      let alt = cur('sunAlt', SP_BASE_SUN.alt);
+      if (/暗|黄昏|傍晚/.test(t)) alt = 9;
+      else if (/天黑|夜里|夜晚/.test(t)) alt = 6;
+      else if (/正午|中午/.test(t)) alt = 74;
+      else if (/亮/.test(t)) alt = Math.min(82, alt + 18);
+      const m = num(/高度\s*(\d{1,2})/); if (m != null) alt = m;
+      items.push({ kind: 'sunAlt', value: Math.max(4, Math.min(82, Math.round(alt))), label: '太阳高度角', unit: '°',
+                   from: cur('sunAlt', SP_BASE_SUN.alt) });
+    }
+    if (/太阳方位|朝东|朝西|方向/.test(t)) {
+      const m = num(/方位\s*(\d{1,3})/);
+      items.push({ kind: 'sunAz', value: m != null ? Math.max(0, Math.min(359, m)) : (cur('sunAz', SP_BASE_SUN.az) + 70) % 360,
+                   label: '太阳方位角', unit: '°', from: cur('sunAz', SP_BASE_SUN.az) });
+    }
+    if (/雾|霾|能见|通透|清楚|灰/.test(t)) {
+      let f = cur('fog', 1);
+      if (/雾大|起雾|霾重|灰/.test(t)) f = Math.min(3, f * 1.7);
+      else if (/通透|清楚|雾小|散雾/.test(t)) f = Math.max(0.3, f * 0.45);
+      const m = num(/([\d.]+)\s*倍雾/); if (m != null) f = m;
+      items.push({ kind: 'fog', value: +Math.max(0.3, Math.min(3, f)).toFixed(2), label: '雾密度', unit: '×', from: cur('fog', 1) });
+    }
+    if (/云/.test(t)) {
+      let c = cur('cloud', 1);
+      if (/云多|多云|阴/.test(t)) c = Math.min(2, c * 1.5);
+      else if (/云少|晴|放晴/.test(t)) c = Math.max(0, c * 0.35);
+      items.push({ kind: 'cloud', value: +Math.max(0, Math.min(2, c)).toFixed(2), label: '云量', unit: '×', from: cur('cloud', 1) });
+    }
+    if (/树|林|绿化|绿植/.test(t)) {
+      let d = cur('tree', 1);
+      if (/树多|多些树|种树|茂密/.test(t)) d = Math.min(1, d * 1.15);
+      else if (/树少|少些树|稀疏|砍/.test(t)) d = Math.max(0.15, d * 0.6);
+      items.push({ kind: 'tree', value: +Math.max(0.15, Math.min(1, d)).toFixed(2), label: '行道树密度', unit: '×', from: cur('tree', 1) });
+    }
+    if (/行人|人多|人少|路上的人/.test(t)) {
+      let d = cur('ped', 1);
+      if (/人多|热闹/.test(t)) d = Math.min(1, d * 1.2);
+      else if (/人少|清净|没人/.test(t)) d = Math.max(0.1, d * 0.45);
+      items.push({ kind: 'ped', value: +Math.max(0.1, Math.min(1, d)).toFixed(2), label: '行人密度', unit: '×', from: cur('ped', 1) });
+    }
+    if (/车|跑车|轿车|越野|载具/.test(t)) {
+      const cmap = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530', 银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f' };
+      let color = '#c0392b', cn = '红';
+      for (const k in cmap) { if (t.indexOf(k) >= 0) { color = cmap[k]; cn = k; break; } }
+      const from = /别人送|送的|赠/.test(t) ? 'gift' : (/默认|系统/.test(t) ? 'default' : 'self');
+      items.push({ kind: 'car', value: { color: color, from: from }, label: '新增载具（' + cn + ' / ' + ({ self: '自己做', default: '系统默认', gift: '别人送' }[from]) + '）', unit: '', from: null });
+    }
+    return items;
+  }
+
+  function spPlanCard(items) {
+    const bd = spSay('我的打算是这样，你看行不行：', 'sp');
+    if (!bd) return;
+    const card = document.createElement('div'); card.className = 'plan';
+    const head = document.createElement('div'); head.className = 'pt';
+    head.innerHTML = '<span>' + items.length + ' 步</span><span>确认后按顺序执行，每步都会读一次生效值</span>';
+    card.appendChild(head);
+    const tb = document.createElement('table');
+    tb.innerHTML = '<tr><th>改什么</th><th>现在</th><th>改完</th></tr>';
+    for (const it of items) {
+      const tr = document.createElement('tr');
+      const now = it.kind === 'car' ? '—' : (it.from + it.unit);
+      const to = it.kind === 'car' ? ('新增 ' + it.value.color) : (it.value + it.unit);
+      tr.innerHTML = '<td>' + it.label + '</td><td>' + now + '</td><td><b>' + to + '</b></td>';
+      tb.appendChild(tr);
+    }
+    const shot = spShot(232);
+    const row2 = document.createElement('div'); row2.className = 'row2';
+    row2.appendChild(tb);
+    if (shot) {
+      const side = document.createElement('div'); side.className = 'side';
+      const img = document.createElement('img'); img.src = shot; img.alt = '现状';
+      const cap = document.createElement('div'); cap.className = 'cap'; cap.textContent = '现状（改动前这一帧）';
+      side.appendChild(img); side.appendChild(cap);
+      row2.appendChild(side);
+    }
+    card.appendChild(row2);
+    const act = document.createElement('div'); act.className = 'act';
+    const ok = document.createElement('button'); ok.className = 'pbtn primary'; ok.textContent = '就这么做';
+    const no = document.createElement('button'); no.className = 'pbtn'; no.textContent = '再想想';
+    act.appendChild(ok); act.appendChild(no); card.appendChild(act);
+    bd.appendChild(card);
+    const feed = document.getElementById('spiritFeed');
+    if (feed) feed.scrollTop = feed.scrollHeight;
+    SP.pending = items;
+    spSetState('wait');
+    ok.addEventListener('click', () => { ok.disabled = true; no.disabled = true; spExecute(items); });
+    no.addEventListener('click', () => { ok.disabled = true; no.disabled = true; SP.pending = null; spSetState('idle');
+      spSay('行，那先不动。你直接说新的意思就行。', 'sp'); });
+  }
+
+  function spExecute(items) {
+    if (SP.busy) return;
+    SP.busy = true; SP.pending = null;
+    spSetState('work');
+    const bd = spSay('开始执行，我按顺序一条条落生效值。', 'sp');
+    const lines = document.createElement('div'); lines.className = 'steps';
+    if (bd) bd.appendChild(lines);
+    const addLine = (txt) => {
+      if (!bd) return;
+      const ln = document.createElement('div'); ln.className = 'sln';
+      ln.textContent = '· ' + txt; lines.appendChild(ln);
+      const feed = document.getElementById('spiritFeed');
+      if (feed) feed.scrollTop = feed.scrollHeight;
+    };
+    let i = 0;
+    const step = () => {
+      if (i >= items.length) {
+        SP.busy = false; spSetState('done');
+        const done = spSay('做完了。这是结果：', 'sp');
+        const shot = spShot(560);
+        if (done && shot) {
+          const box = document.createElement('div'); box.className = 'plan';
+          const inner = document.createElement('div'); inner.className = 'shot'; inner.style.padding = '8px';
+          const img = document.createElement('img'); img.src = shot; img.alt = '结果';
+          img.onload = () => { const f = document.getElementById('spiritFeed'); if (f) f.scrollTop = f.scrollHeight; };
+          const cap = document.createElement('div'); cap.className = 'cap'; cap.textContent = '结果（改动后这一帧）';
+          inner.appendChild(img); inner.appendChild(cap); box.appendChild(inner);
+          done.appendChild(box);
+        }
+        const feed = document.getElementById('spiritFeed');
+        if (feed) feed.scrollTop = feed.scrollHeight;
+        setTimeout(() => spSetState('idle'), 2200);
+        return;
+      }
+      const it = items[i++];
+      if (it.kind === 'car') {
+        const p = spAddCar(it.value, '精灵');
+        addLine('第 ' + i + ' 步：载具已放进世界，停在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。');
+      } else {
+        const read = spSet(it.kind, it.value, it.label, '精灵');
+        const got = it.kind === 'tree' ? (read.tree + ' 棵') : (it.kind === 'ped' ? (read.ped + ' 人')
+                  : it.kind === 'sunAlt' ? (read.sunAlt + '°') : (read[it.kind] + it.unit));
+        addLine('第 ' + i + ' 步：' + it.label + ' 已生效，当前读数 ' + got + '。');
+      }
+      setTimeout(step, 320);
+    };
+    step();
+  }
+
+  function spHandle(text) {
+    if (SP.busy) { spSay('我正在执行上一条，等它跑完再说。', 'sp'); return; }
+    const items = spParse(text);
+    if (!items.length) {
+      spSetState('think');
+      setTimeout(() => {
+        spSetState('idle');
+        spSay('这句我没法落成动作。我现在能改的是：太阳高度/方位、能见度、云量、行道树密度、行人密度，以及往世界里放一辆指定颜色的车（来源分自己做/系统默认/别人送）。', 'sp');
+      }, 420);
+      return;
+    }
+    spSetState('think');
+    setTimeout(() => { spPlanCard(items); }, 460);
+  }
+
+  // ---------- 事件绑定 ----------
+  function spBind() {
+    spChips();
+    const btnS = document.getElementById('btnSpirit'); if (btnS) btnS.addEventListener('click', () => spOpen(true));
+    const btnSc = document.getElementById('btnScene');
+    const drawer = document.getElementById('sceneDrawer');
+    if (btnSc && drawer) btnSc.addEventListener('click', () => {
+      const on = !drawer.classList.contains('on');
+      drawer.classList.toggle('on', on); btnSc.classList.toggle('on', on);
+    });
+    const close = document.getElementById('spClose'); if (close) close.addEventListener('click', () => spOpen(false));
+    const send = document.getElementById('spiritSend'); const inp = document.getElementById('spiritIn');
+    const go = () => { const v = inp ? inp.value.trim() : ''; if (!v) return; spSay(v, 'me'); if (inp) inp.value = ''; spHandle(v); };
+    if (send) send.addEventListener('click', go);
+    if (inp) inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    window.addEventListener('keydown', (e) => {
+      if (e.target && /input|textarea|select/i.test(e.target.tagName)) return;
+      if (e.key === 'g' || e.key === 'G') { e.preventDefault(); spOpen(!document.getElementById('spiritPanel').classList.contains('on')); }
+    });
+    // 点世界里的精灵本体（准星之外的直接点击也认）
+    const cvs = document.getElementById('scene');
+    const rc = new THREE.Raycaster(), v2 = new THREE.Vector2();
+    cvs.addEventListener('pointerdown', (ev) => {
+      if (!surface.active || !SP.grp || !surface.camera) return;
+      const r = cvs.getBoundingClientRect();
+      v2.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+      rc.setFromCamera(v2, surface.camera);
+      const hits = rc.intersectObjects(SP.hit, false);
+      if (hits.length && hits[0].distance < 90) { spOpen(true); }
+    }, true);
+    // 场景抽屉里的滑杆
+    const bind = (id, kind, label, unit) => {
+      const el = document.getElementById(id); if (!el) return;
+      el.addEventListener('input', () => {
+        const lab = document.getElementById(id + 'V');
+        if (lab) lab.textContent = (kind === 'tree' || kind === 'ped') ? (Math.round(el.value * 100) + '%')
+          : (kind === 'fog' || kind === 'cloud') ? ((+el.value).toFixed(2) + '×') : (el.value + (unit || ''));
+      });
+      el.addEventListener('change', () => { spSet(kind, +el.value, label, '场景面板'); });
+    };
+    bind('skAlt', 'sunAlt', '太阳高度角', '°');
+    bind('skAz', 'sunAz', '太阳方位角', '°');
+    bind('skFog', 'fog', '雾密度', '×');
+    bind('skCloud', 'cloud', '云量', '×');
+    bind('skTree', 'tree', '行道树密度', '×');
+    bind('skPed', 'ped', '行人密度', '×');
+    // 载具
+    const sw = document.getElementById('carSw');
+    if (sw) {
+      SP_CARS.forEach(([nm, hex], i) => {
+        const b = document.createElement('div'); b.className = 'sw' + (i === 0 ? ' on' : '');
+        b.style.background = hex; b.title = nm;
+        b.addEventListener('click', () => {
+          SP.carSel = hex;
+          [...sw.children].forEach(c => c.classList.remove('on'));
+          b.classList.add('on');
+        });
+        sw.appendChild(b);
+      });
+    }
+    const add = document.getElementById('carAdd');
+    if (add) add.addEventListener('click', () => {
+      const fromEl = document.getElementById('carFrom');
+      spAddCar({ color: SP.carSel, from: fromEl ? fromEl.value : 'self', at: Date.now() }, '场景面板');
+    });
+    const exp = document.getElementById('deltaExport');
+    if (exp) exp.addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(SP.delta, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'world-delta.json'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    });
+    const rst = document.getElementById('deltaReset');
+    if (rst) rst.addEventListener('click', () => {
+      if (!confirm('把这个世界的数据集清空，并恢复到默认环境？')) return;
+      try { localStorage.removeItem(SP_KEY); } catch (_) {}
+      location.reload();
+    });
+    // 场景切换
+    const chips = document.getElementById('sceneChips');
+    if (chips) chips.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-go]');
+      if (b) location.href = b.getAttribute('data-go');
+    });
+  }
+
+  window.__wbSpiritStep = spStep;
+  spLoad();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', spBind);
+  else spBind();
+  window.__wbSpirit = { open: spOpen, say: (t) => { spSay(t, 'sp'); }, handle: spHandle,
+                        delta: () => JSON.parse(JSON.stringify(SP.delta)), log: () => SP.log.slice(),
+                        state: () => SP.state, cars: () => SP.cars.map(c => c.spec),
+                        apply: (k, v) => spSet(k, v, k, 'API'), home: SP_HOME };
+
 })();
 </script>
 </body>
