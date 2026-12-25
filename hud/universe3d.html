@@ -209,10 +209,33 @@ body.scene-shell .actionbar{left:calc(50% - 34px)}
   body.scene-shell .actionbar{left:0;right:64px;transform:none;padding:0 8px;gap:6px;justify-content:center}
 }
 
-#sceneDrawer{position:fixed;top:48px;right:0;width:330px;max-height:calc(100vh - 48px);overflow-y:auto;
+#sceneDrawer,#routePanel{position:fixed;top:48px;right:0;width:330px;max-height:calc(100vh - 48px);overflow-y:auto;
   background:#070d1b;border-left:1px solid rgba(96,165,250,.26);z-index:38;
   transform:translateX(100%);transition:transform .18s ease}
 #sceneDrawer.on{transform:translateX(0)}
+/* R127：星系航线面板 —— 游戏式右侧栏：贴右边、占满高度、顶到 topbar 下面，
+   打开时把右下那组 HUD 按钮整体让开（移动端放不下就直接淡出，别一半压一半露）。 */
+#routePanel{z-index:39;top:0;bottom:0;max-height:none;width:min(348px,94vw);
+  padding:52px 0 86px;overflow-y:auto}
+#routePanel.on{transform:translateX(0)}
+body.route-open .hudctl{right:calc(min(348px,94vw) + 12px)}
+/* 顶栏右侧的徽标也别被侧栏切一半：让出同样的宽度 */
+body.route-open .topbar{padding-right:calc(min(348px,94vw) + 12px)}
+#routePanel .sec{padding:12px 14px;border-bottom:1px solid rgba(96,165,250,.14)}
+#routePanel h5{margin:0 0 8px;font:600 12.5px "Noto Sans SC",system-ui;color:#eaf1ff;letter-spacing:.2px}
+#routePanel .sub{font:400 11px "Noto Sans SC",system-ui;color:#7d8fae;margin:0 0 9px;line-height:1.5}
+.rrow{display:flex;align-items:center;gap:7px;width:100%;padding:7px 9px;margin:0 0 5px;
+  border:1px solid rgba(96,165,250,.22);border-radius:7px;background:#0b1526;color:#cfe0ff;
+  font:500 12px "Noto Sans SC",system-ui;cursor:pointer;text-align:left}
+.rrow:hover{background:#152a4c;border-color:rgba(96,165,250,.5)}
+.rrow.on{background:#1b3a6b;border-color:#2f6bff;color:#eaf1ff}
+.rrow b{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rrow .tag{font:500 10px "Noto Sans SC",system-ui;color:#7dd3fc;border:1px solid rgba(125,211,252,.35);
+  border-radius:4px;padding:0 5px;flex:0 0 auto}
+.rrow i{font:500 10.5px "Menlo",ui-monospace,monospace;color:#93a4c4;font-style:normal;flex:0 0 auto}
+@media (max-width:720px){
+  body.route-open .hudctl{opacity:.14;pointer-events:none}
+}
 #sceneDrawer .sec{padding:12px 14px;border-bottom:1px solid rgba(96,165,250,.14)}
 #sceneDrawer h5{margin:0 0 8px;font:600 12.5px "Noto Sans SC",system-ui;color:#eaf1ff;letter-spacing:.2px}
 #sceneDrawer .sub{font:400 11px "Noto Sans SC",system-ui;color:#7d8fae;margin:0 0 9px;line-height:1.5}
@@ -414,6 +437,19 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   </div>
 </div>
 
+<div id="routePanel">
+  <div class="sec">
+    <h5>星系航线</h5>
+    <p class="sub">飞出本星后由这里选目的地。点一行即锁定；能量够（25）就直接跃迁到它的近轨，然后靠近双击着陆。</p>
+    <div id="routeList"></div>
+  </div>
+  <div class="sec">
+    <h5>当前</h5>
+    <p class="sub" id="routeNow">—</p>
+    <div class="act"><button class="pbtn primary" id="routeGo">跃迁（F）</button></div>
+  </div>
+</div>
+
 <div id="spiritPanel">
   <div class="hd"><span class="dot" id="spDot"></span><span class="nm">精灵 · 世界意志</span>
     <span class="st" id="spState">待命</span><button class="x" id="spClose">×</button></div>
@@ -443,6 +479,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     <span class="kk">G</span>
     <svg viewBox="0 0 24 24"><path d="M12 3.2l2.5 4.8 4.9 2.5-4.9 2.5L12 17.8l-2.5-4.8L4.6 10.5l4.9-2.5z"/><circle cx="17.4" cy="17.2" r="1.5"/></svg>
     <span>精灵</span>
+  </button>
+  <button class="hb" id="btnRoute" title="星系航线：选一颗星球跃迁过去（M，出太空后）">
+    <span class="kk">M</span>
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.4"/><ellipse cx="12" cy="12" rx="9.2" ry="4.4" transform="rotate(-24 12 12)"/><circle cx="19.6" cy="7.6" r="1.5"/></svg>
+    <span>航线</span>
   </button>
   <button class="hb" id="btnScene" title="场景、自定义参数、载具/物品/建筑都在这个抽屉里">
     <svg viewBox="0 0 24 24"><path d="M12 3.2l8.2 4.4-8.2 4.4-8.2-4.4z"/><path d="M3.8 11.8l8.2 4.4 8.2-4.4"/><path d="M3.8 16.2l8.2 4.4 8.2-4.4"/></svg>
@@ -2496,8 +2537,76 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     stats.warps++; progress('warp');
     t.discovered = true; t.label.visible = true;
     addEvent('曲速', `跃迁至 ${t.name}`);
-    toast(`已跃迁：${t.name}`);
+    toast(`已跃迁：${t.name} · 再靠近可着陆`);
+    if (routeOn) renderRoute();
     dirty = true;
+  }
+  // ---------- R127：星系航线面板 ----------
+  // 用户要「飞出自己的星球、在星际间穿梭访问其他星球」。此前只有「点星体锁定 + F 跃迁」：
+  // 近轨里的星体常常在身后或屏幕外，等于没有目的地入口，也看不出"我离哪颗星球多远"。
+  // 这里给一张游戏式的航线表：按"我到它的航程"排序，写清类型 / 尺度 / 距离，点一行即锁定。
+  // 距离用每个目标自己的缩放还原成 km（星球 r 与 radiusKm 同源，除一下就是本星系的 m/单位）。
+  let routeOn = false, routeTimer = null;
+  // R127 复审：之前每颗星球按自己的 radiusKm/r 换算 km，结果"4.2 万 / 6.3 万"看着像巧合，
+  // 同一片星系里其实不可比；空间站还直接甩出一个 "820u"，同一列里混了两种单位。
+  // 改成全星系取一次中位比例，所有目标（含空间站）统一换算 —— 这样航程能横着比。
+  let routeKMU = 0;
+  function routeScaleOf(t) { return t.kind === 'world' ? (Number(t.radiusKm) || 6000) / Math.max(1, t.r) : 0; }
+  function refreshRouteScale() {
+    const arr = targets.filter(t => t.kind === 'world').map(routeScaleOf).filter(v => v > 0).sort((a, b) => a - b);
+    routeKMU = arr.length ? arr[Math.floor(arr.length / 2)] : 30;
+  }
+  function fmtKm(km) {
+    if (!km || !isFinite(km)) return '—';
+    if (km >= 1e8) return (km / 1e8).toFixed(2) + ' 亿km';
+    if (km >= 1e4) return (km / 1e4).toFixed(1) + ' 万km';
+    return Math.round(km).toLocaleString('zh-CN') + ' km';
+  }
+  function routeRows() {
+    if (!routeKMU) refreshRouteScale();
+    return targets
+      .filter(t => t.kind === 'world' || t.kind === 'node')
+      .map(t => {
+        const d = Math.hypot(t.x - ship.x, t.z - ship.z);
+        return { t, d, km: d * routeKMU };
+      })
+      .sort((a, b) => a.d - b.d);
+  }
+  function renderRoute() {
+    const box = $('routeList');
+    if (!box) return;
+    const rows = routeRows();
+    box.innerHTML = rows.length ? '' : '<p class="sub" style="margin:0">这一片还没有可去的星球。</p>';
+    // 同一批世界里有一堆同名（"我的图书馆"能出现 6 颗）—— 光看名字分不清是哪一颗，
+    // 按航程顺序给同名加圈码 ①②③，这是航线表最小代价的可辨识手段。
+    const seen = Object.create(null);
+    const mark = ['', '①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨'];
+    rows.slice(0, 14).forEach(({ t, d, km }) => {
+      seen[t.name] = (seen[t.name] || 0) + 1;
+      const nm = t.name + (seen[t.name] > 1 ? ' ' + (mark[seen[t.name]] || ('(' + seen[t.name] + ')')) : '');
+      const b = document.createElement('button');
+      b.className = 'rrow' + (lockId === t.id ? ' on' : '');
+      const kind = t.kind === 'node' ? '空间站'
+        : (t.isDefault ? '我的星球' : (t.planetKind === 'gas' ? '气态行星' : '行星'));
+      b.innerHTML = `<b>${nm}</b><span class="tag">${kind}</span><i>${fmtKm(km)}</i>`;
+      b.title = t.kind === 'node' ? '空间站：轨道外的中继节点' : '星球：跃迁到近轨后继续靠近着陆';
+      b.onclick = () => { lockTarget(t); renderRoute(); };
+      box.appendChild(b);
+    });
+    const cur = lockId ? byId.get(lockId) : null;
+    $('routeNow').textContent = cur
+      ? `锁定：${cur.name} · 按 F 跃迁（25 能量，现有 ${Math.round(ship.energy)}）`
+      : '未锁定：点上面任意一行，或直接点画面里的星体。';
+  }
+  function toggleRoute(on) {
+    routeOn = on === undefined ? !routeOn : !!on;
+    $('routePanel').classList.toggle('on', routeOn);
+    $('btnRoute').classList.toggle('on', routeOn);
+    document.body.classList.toggle('route-open', routeOn);
+    if (routeOn) {
+      renderRoute();
+      if (!routeTimer) routeTimer = setInterval(() => { if (routeOn) renderRoute(); }, 1400);
+    } else if (routeTimer) { clearInterval(routeTimer); routeTimer = null; }
   }
   function fire() {
     const t = lockId ? byId.get(lockId) : null;
@@ -6524,6 +6633,110 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     return g;
   }
 
+  // R127：地表载具从塞斯纳 172 换成「穿梭机」——R124 起叙事就是"坐飞船出太空"，
+  // 但地表档一直是螺旋桨通航机，用户看到的和听到的不是同一件东西。
+  // 造型按科幻电影里最常见的读法：扁平泪滴机身 + 两侧短舱 + 后掠三角翼 + 双 V 尾 + 青蓝引擎光。
+  // 尺寸仍按"能装进 30 m 跑道"来：全长 13 m、翼展 8.6 m、高 2.6 m ——
+  // 物理内核（16.2 m² 翼面积 / Vr）不改，换的只是外形，飞起来的手感与 R74 一致。
+  function shuttleMesh() {
+    const g = new THREE.Group();
+    // R127 复审：R124 的塞斯纳换掉之后，第一版穿梭机是"一整块白色塑料"。
+    // 原因不是配色，是**没有分块、没有明度差、metalness 0.42 在 SwiftShader 下没有环境可反**，
+    // 于是所有面都落到同一个太阳高光值上。这一版按真机涂装拆：
+    //   主蒙皮（灰白哑光）/ 上部蒙皮（略暗一档，读"上面板是另一块") / 抗热瓦（深灰，机腹+尾）/
+    //   结构件（近黑）/ 强调色（蓝，只用在翼尖与舱框）。
+    const paint = new THREE.MeshStandardMaterial({ color: 0xccd3dc, roughness: 0.54, metalness: 0.20 });
+    const paint2 = new THREE.MeshStandardMaterial({ color: 0xa9b2be, roughness: 0.58, metalness: 0.22 });
+    const accent = new THREE.MeshStandardMaterial({ color: 0x2f6bff, roughness: 0.42, metalness: 0.2 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x232830, roughness: 0.72, metalness: 0.3 });
+    const tile = new THREE.MeshStandardMaterial({ color: 0x181c22, roughness: 0.88, metalness: 0.14 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x0e1720, roughness: 0.1, metalness: 0.55,
+                                                   emissive: 0x18304a, emissiveIntensity: 0.5 });
+    const glow = new THREE.MeshBasicMaterial({ color: 0x59f0ff, toneMapped: false, transparent: true, opacity: 0.85 });
+    // 主机身（机头朝 -Z）：中段方体 + 前后椭球，接成一枚泪滴
+    const mid = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.86, 7.6), paint);
+    mid.position.set(0, 1.26, 0.2); g.add(mid);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(1.45, 20, 14), tile);
+    nose.scale.set(1.0, 0.30, 1.55); nose.position.set(0, 1.26, -4.2); g.add(nose);
+    const tail = new THREE.Mesh(new THREE.SphereGeometry(1.45, 20, 14), paint);
+    tail.scale.set(0.98, 0.30, 1.15); tail.position.set(0, 1.26, 3.9); g.add(tail);
+    // R127：俯视要能读出"两块" —— 4.5 cm 的缝在 200 m 外只有 1 px，等于没做。
+    // 真实航天飞机从上往下看最清楚的是**货舱门那一整块不同明度的板**，所以这里给一块 1.9 m 宽的上部舱门。
+    const bayDoor = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.03, 4.6), paint2);
+    bayDoor.position.set(0, 1.695, 0.45); g.add(bayDoor);
+    // 座舱罩：前上部一段深色玻璃，前低后高（星际运输机的风挡读法）
+    const cab = new THREE.Mesh(new THREE.SphereGeometry(1.0, 20, 14), glass);
+    cab.scale.set(0.80, 0.38, 1.95); cab.position.set(0, 1.60, -2.55); g.add(cab);
+    // 机腹抗热瓦：机腹一条深色带，俯视看不到，侧视给出"这是航天器"的读法
+    const belly = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.16, 6.4), tile);
+    belly.position.set(0, 0.86, 0.2); g.add(belly);
+    // 上蒙皮分段：三条 3 cm 的暗缝横箍，读"分块蒙皮"而不是一体成型外壳
+    for (const zz of [-1.9, -0.1, 1.7]) {
+      const seam = new THREE.Mesh(new THREE.BoxGeometry(2.92, 0.90, 0.045), dark);
+      seam.position.set(0, 1.26, zz); g.add(seam);
+    }
+    // 尾段发动机舱：比中段窄一档的深色框，尾焰才有"出处"
+    const aft = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.80, 1.1), tile);
+    aft.position.set(0, 1.26, 3.42); g.add(aft);
+    // 两侧短舱：圆柱 + 前环 + 后喷口
+    const pods = [];
+    for (const sx of [-1, 1]) {
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.56, 5.0, 16), paint2);
+      // 短舱抬到 y 1.30：机翼在 y 1.14，短舱要在翼面之上，尾焰才不会"从机翼里穿出来"
+      pod.rotation.x = Math.PI / 2; pod.position.set(sx * 2.15, 1.30, 0.4); g.add(pod);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.09, 8, 18), accent);
+      ring.position.set(sx * 2.15, 1.30, -2.05); g.add(ring);
+      const noz = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.40, 0.5, 14), dark);
+      noz.rotation.x = Math.PI / 2; noz.position.set(sx * 2.15, 1.30, 2.95); g.add(noz);
+      // 喷口光盘（toneMapped:false 保证在 ACES 之后仍是青蓝，不被压成白）
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(0.40, 20), glow);
+      disc.position.set(sx * 2.15, 1.30, 3.21); disc.rotation.y = Math.PI; g.add(disc);
+      // 尾焰：外层青光锥 + 内层白热芯。单层青锥在远看只是一支"冰锥"，两层才有推力质感。
+      // z0 = 喷口面位置；锥体中心 = z0 + 半长×长度系数（长度系数由油门给，见 stepAir）。
+      const Z0 = 3.18, FL = 3.6;
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.42, FL, 16, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0x86f4ff, toneMapped: false, transparent: true, opacity: 0.0, depthWrite: false }));
+      flame.rotation.x = -Math.PI / 2; flame.position.set(sx * 2.15, 1.30, Z0 + FL * 0.5); g.add(flame);
+      const core = new THREE.Mesh(new THREE.ConeGeometry(0.20, FL * 0.72, 12, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.0, depthWrite: false }));
+      core.rotation.x = -Math.PI / 2; core.position.set(sx * 2.15, 1.30, Z0 + FL * 0.36); g.add(core);
+      pods.push({ disc, flame, core, z0: Z0, fl: FL });
+    }
+    // 后掠三角翼：两片厚板各自绕 Y 转出后掠角（ExtrudeGeometry 的等厚三角翼在 R124 里出过问题）
+    for (const sx of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.16, 3.3), paint);
+      wing.position.set(sx * 2.75, 1.14, 1.5); wing.rotation.y = sx * 0.30; wing.rotation.z = sx * 0.05; g.add(wing);
+      // 翼前缘条：一条深色窄条压在翼前缘 —— 俯视时翼的边界靠这条暗边读出来，
+      // 否则白翼压在灰白蒙皮上，天空一照就是一整片白。
+      const le = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.14, 0.26), dark);
+      le.position.set(sx * 2.75, 1.15, -0.02); le.rotation.y = sx * 0.30; le.rotation.z = sx * 0.05; g.add(le);
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.20, 1.9), accent);
+      tip.position.set(sx * 4.05, 1.14, 2.1); tip.rotation.y = sx * 0.30; g.add(tip);
+      // 双 V 垂尾
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.7, 1.5), paint);
+      fin.position.set(sx * 1.15, 1.95, 3.3); fin.rotation.z = sx * 0.22; fin.rotation.x = 0.10; g.add(fin);
+    }
+    // 起落架：三条短腿 + 圆盘（悬浮/滑跑共用同一个读法）
+    for (const [wx, wz] of [[-1.15, -2.4], [1.15, -2.4], [0, 3.0]]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.62, 0.16), dark);
+      leg.position.set(wx, 0.62, wz); g.add(leg);
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.30, 0.12, 12), dark);
+      pad.position.set(wx, 0.34, wz); g.add(pad);
+    }
+    // 航行灯：左红右绿（机头 -Z，所以左是 -X）
+    const lampL = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xff4433, toneMapped: false }));
+    lampL.position.set(-3.95, 1.16, 2.0); g.add(lampL);
+    const lampR = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0x33ff77, toneMapped: false }));
+    lampR.position.set(3.95, 1.16, 2.0); g.add(lampR);
+    // 兼容既有每帧逻辑：userData.prop 会被旋转（这里做成喷口盘，转起来无感）
+    g.userData.prop = pods[0].disc;
+    // 每侧一组 {disc, flame, core, z0, fl}：由 stepAir 按油门改透明度与长度
+    g.userData.thrust = pods;
+    return g;
+  }
+
   function planeMesh() {
     const g = new THREE.Group();
     // R105：0xeef2f8 -> 0xdbe1e8，并把 R/G/B 轻微偏冷；纯白在高空 ACES 之后会烧成一片。
@@ -6930,7 +7143,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   function startAir() {
     if (!surface.active || surface.mode !== 'ground' || !surface.local) return false;
     if (!air.mesh) {
-      air.mesh = planeMesh();
+      // R127：地表载具 = 穿梭机（原来这里是塞斯纳 172：叙事说"坐飞船出太空"，画面却是螺旋桨通航机）
+      air.mesh = shuttleMesh();
       surface.local.add(air.mesh);
     }
     if (!air.cock) {
@@ -7136,6 +7350,23 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       air.mesh.rotation.set(air.pitch, air.yaw, -air.roll, 'YXZ');
       const prop = air.mesh.userData.prop;
       if (prop) prop.rotation.z += dt * (6 + air.thr * 42);
+      // R127：穿梭机的引擎光随油门走 —— 巡航一段淡青，满推时拉出双层尾焰（外层青光 + 白热芯）。
+      // 长度按锥高缩放（本地 Y 绕 X −90° 后对应世界 +Z），中心同时后移半个增量，锥根才始终贴着喷口。
+      const th = air.mesh.userData.thrust;
+      if (th) {
+        const k = clamp(air.thr, 0, 1);
+        for (let i = 0; i < th.length; i++) {
+          const e = th[i];
+          e.disc.material.opacity = 0.35 + k * 0.6;
+          const len = 0.30 + k * 1.30;
+          e.flame.material.opacity = 0.04 + Math.pow(k, 2.0) * 0.72;
+          e.flame.scale.set(1, len, 1);
+          e.flame.position.z = e.z0 + e.fl * len * 0.5;
+          e.core.material.opacity = Math.pow(k, 3.0) * 0.9;
+          e.core.scale.set(1, len * 0.9, 1);
+          e.core.position.z = e.z0 + e.fl * 0.72 * len * 0.5;
+        }
+      }
     }
     // R71：座舱内壳跟随同一姿态；进座舱（camMode 1）显内壳、藏外壳
     if (air.cock) {
@@ -9373,7 +9604,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     exitSurface();
     if (veil) { veil.style.opacity = '0'; }
     addEvent('出太空', '已进入近地轨道');
-    toast('已进入轨道 · 星系里点一颗星体锁定，按 F 跃迁；靠近可着陆');
+    toast('已进入轨道 · 按 M 打开星系航线选星球，或点星体锁定后 F 跃迁');
+    // R127：出太空就把航线表打开一次 —— 用户要的是"飞出自己星球去别的星球"，
+    // 不能让人到了轨道还找不到目的地入口。
+    try { toggleRoute(true); } catch (_) {}
     // 轨道视角下给一次「现在能干什么」的提示，别让人回到星图后不知道下一步
     setTimeout(() => {
       if (!surface.active) toast('轨道提示：滚轮缩放 · 点星体锁定 · F 曲速跃迁 · 双击/着陆进入地表');
@@ -10426,6 +10660,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                  driving: () => surface.driving,
                  air: () => (air.on ? { on: true, x: +air.x.toFixed(1), y: +air.y.toFixed(1), z: +air.z.toFixed(1), v: +air.v.toFixed(1), vs: +air.vs.toFixed(2), pitch: +air.pitch.toFixed(3), roll: +air.roll.toFixed(3), stall: +air.stall.toFixed(2), thr: +air.thr.toFixed(2) } : { on: false }),
                  fly: (on) => (on ? startAir() : stopAir(!!on)),
+                 // R127：探针用 —— 只在飞起来之后改状态（油门/位置/姿态），不参与正常操作
+                 setAir: (o) => { if (air.on && o) Object.assign(air, o); return !!air.on; },
                  launch: () => launchToOrbit(),
                  launchState: () => ({ on: launch.on, stage: launch.stage, active: !!surface.active }),
                  shipGroup: () => shipGroup, shipLen: () => (shipGroup.userData.len || 0),
@@ -12089,6 +12325,19 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     if (btnSc && drawer) btnSc.addEventListener('click', () => {
       const on = !drawer.classList.contains('on');
       drawer.classList.toggle('on', on); btnSc.classList.toggle('on', on);
+      if (on) toggleRoute(false);
+    });
+    // R127：星系航线（轨道档用）。地表档点它不报错，只提示先出太空。
+    const btnRt = document.getElementById('btnRoute');
+    if (btnRt) btnRt.addEventListener('click', () => {
+      if (surface.active) { toast('先按 Y 出太空，再选航线'); return; }
+      toggleRoute();
+    });
+    const rtGo = document.getElementById('routeGo');
+    if (rtGo) rtGo.addEventListener('click', () => warpToLocked());
+    window.addEventListener('keydown', (e) => {
+      if (e.target && /input|textarea|select/i.test(e.target.tagName)) return;
+      if ((e.key === 'm' || e.key === 'M') && !surface.active) { e.preventDefault(); toggleRoute(); }
     });
     const close = document.getElementById('spClose'); if (close) close.addEventListener('click', () => spOpen(false));
     const send = document.getElementById('spiritSend'); const inp = document.getElementById('spiritIn');
