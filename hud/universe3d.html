@@ -4925,7 +4925,16 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // R106：Metal032（金属屋面，贴图平均色偏亮）-> Concrete034（混凝土/防水卷材屋面）。
     // 只压 color 不管用：底图亮 + 太阳 2.05 + ACES，反射率 0.19 的中灰在屏幕上就是 0.7 的浅灰白。
     // 真实航拍城市的大半屏是屋顶，屋顶反射率只有 0.08-0.15（沥青/卷材），这是城市能不能沉下来的唯一来源。
-    const roofMat = PBRKit.surface('Concrete034', { tileMeters: 5, rough: 1, metal: 0.02, normalScale: 0.7, color: 0x4f545b, keepColor: true });
+    // R126：0x4f545b 不够暗。真实屋面是沥青/卷材/砾石，反照率 0.10–0.15；
+    // 而 0x4f545b（≈0.31）× 太阳 2.3 × ACES 在屏幕上落在 0.7 的浅灰白 ——
+    // 38° 俯视下这块面积占全屏一半，就是"一堆干净的白色盒子"的来源。压到 0.14 一级。
+    // R126-b：屋面板不再依赖贴图。两个原因：
+    // ① InstancedMesh 的 UV 不随实例缩放变化，一张 4 m 的贴图被拉伸到 20–40 m 只剩一片平均色；
+    // ② PBRKit 的贴图缓存键不含 tileMeters，主城（4.2）与卫星城（6）会抢同一张 map 的 repeat。
+    // 改成「纯色材质 + 逐实例灰度」：每栋楼顶在 sRGB 0x1c1f24–0x2b2f35（反照率 0.11–0.17）间随机，
+    // 航拍视角天然分出深浅层次，不再是一整片同亮度的白板。
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.97, metalness: 0.02 });
+    const ROOF_SHADES = [0x1c1f24, 0x22252a, 0x282c31, 0x2b2f35, 0x1f2328];
     const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), roofMat, nB);
     roofs.frustumCulled = false;
     const m = new THREE.Matrix4();
@@ -5041,6 +5050,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       m.compose(new THREE.Vector3(x, base + h + 0.15, z), q,
                 new THREE.Vector3(hw * 2 * wTop + 0.8, 0.4, hd * 2 * wTop + 0.8));
       roofs.setMatrixAt(bi, m);
+      roofs.setColorAt(bi, new THREE.Color(ROOF_SHADES[Math.floor(srnd() * ROOF_SHADES.length)]));
       const twrKind = isTower ? Math.floor(srnd() * 3) : -1;
       if (isTower) {
         const _q = new THREE.Quaternion(); _q.identity();
@@ -5052,6 +5062,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       bi++;
     }
     roofs.count = bi;
+    if (roofs.instanceColor) roofs.instanceColor.needsUpdate = true;
     ants.count = ai2;
     ants.instanceMatrix.needsUpdate = true;
     if (tier.shadow) ants.castShadow = true;
@@ -5946,8 +5957,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     if (bodyMat) PBRKit.worldUV(bodyMat, { horizontal: 1 / 20, vertical: 1 / 14.4, from: 0, emissive: false });
     bodyMat.color.setHex(0x9aa0a8);          // 立面贴图本身偏亮，乘一点冷灰压回真实水泥调
     const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bodyMat, nB);
+    // R126-b：与主城同一套「纯色 + 逐实例灰度」屋面板（见主城 roofMat 注释）
     const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
-      PBRKit.surface('Concrete034', { tileMeters: 6, rough: 1, metal: 0.03, normalScale: 0.5, color: 0x6d737b, keepColor: true }), nB);
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.97, metalness: 0.02 }), nB);
+    const RSAT_SHADES = [0x1c1f24, 0x22252a, 0x282c31, 0x2b2f35, 0x1f2328];
     inst.frustumCulled = false; roofs.frustumCulled = false;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion();
     let bi = 0;
@@ -5966,10 +5979,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       inst.setMatrixAt(bi, m);
       m.compose(new THREE.Vector3(x, base + h + 0.15, z), q, new THREE.Vector3(hw * 2 + 0.8, 0.4, hd * 2 + 0.8));
       roofs.setMatrixAt(bi, m);
+      roofs.setColorAt(bi, new THREE.Color(RSAT_SHADES[Math.floor(rnd() * RSAT_SHADES.length)]));
       buildings.push({ x, z, hw, hd, h, base, area: key, key: key + ':' + bi });
       bi++;
     }
     inst.count = bi; roofs.count = bi;
+    if (roofs.instanceColor) roofs.instanceColor.needsUpdate = true;
     if (tier.shadow) { inst.castShadow = true; inst.receiveShadow = true; roofs.castShadow = true; }
     inst.instanceMatrix.needsUpdate = true;
     roofs.instanceMatrix.needsUpdate = true;
@@ -6289,7 +6304,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
                                                    roughness: 0.10, metalness: 0.18,
                                                    emissive: 0x060c12, emissiveIntensity: 0.16 });
     const tyre = new THREE.MeshStandardMaterial({ color: 0x14171b, roughness: 0.95 });
-    const head = new THREE.MeshStandardMaterial({ color: 0xfff6dc, emissive: 0xffe9b0, emissiveIntensity: 1.2 });
+    const head = new THREE.MeshStandardMaterial({ color: 0xfff6dc, emissive: 0xffe9b0, emissiveIntensity: 0.55 });
     // R119：尾灯原来是一整条高亮粉条，近景像贴纸。改成两段深红灯罩（低自发光、低粗糙度），
     // 中间留出牌照位，上面压一条镀铬饰条 —— 这是量产车正后方最常见的读法。
     // R121：灯罩改用带结构的贴图材质（见 carTailTex），自发光压到 0.45 —— 白天尾灯是"暗红玻璃"，
@@ -6332,6 +6347,16 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       // 腰线（分件线）：从翼子板贯穿到车尾，厚 12 mm，露 6 mm
       const wl = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.040, 3.0), trim);
       wl.position.set(lx, 0.92, 0.05); g.add(wl);
+    }
+    // R126：B 柱。R119–R125 的座舱是一整块连成一片的黑玻璃（前风挡→侧窗→后风挡一条面），
+    // 侧视读作"蓝车里插了一块黑楔子"。真实车侧面一定是「前门窗 / B 柱 / 后门窗」三段。
+    // 加一根车漆色的细柱（比玻璃窄 2 cm，露在玻璃两侧），侧窗立刻分段。
+    {
+      const pb = new THREE.Mesh(new THREE.BoxGeometry(1.505, 0.44, 0.075), paint);
+      pb.position.set(0, 1.255, -0.06); g.add(pb);
+      // C 柱：后门窗与后风挡之间那段，真实车这里车漆更宽
+      const pc = new THREE.Mesh(new THREE.BoxGeometry(1.50, 0.40, 0.16), paint);
+      pc.position.set(0, 1.245, 1.03); g.add(pc);
     }
     // 轮拱已经有真开口，旧的"外挂轮眉盒子"（半宽 0.895、高 0.20）反而会在开口里
     // 变成一块悬空黑条，R119 直接删掉；翼子板改由轮廓本身表达。
@@ -7176,20 +7201,24 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       bevelSegments: 2, curveSegments: 2,
     });
     shell.translate(0, 0, -CAR_W / 2);
-    const warp = (g, roofK, tumble) => {
+    const warp = (g, roofK, tumble, waist) => {
       const p = g.attributes.position;
       for (let i = 0; i < p.count; i++) {
         const u = p.getX(i), v = p.getY(i);
         const az = Math.min(1, Math.max(0, (Math.abs(u) - 1.30) / 0.92));
         const gy = Math.min(1, Math.max(0, (v - 1.04) / 0.44));
-        p.setZ(i, p.getZ(i) * (1 - 0.10 * az) * (1 - roofK * gy) * (1 - (tumble || 0) * gy));
+        // R126：腰部鼓起试过（waist 0.055）—— ExtrudeGeometry 的侧面只在轮廓拐点上有顶点，
+        // 沿高度方向只有几个 y 采样，鼓形直接变成前后两块三角折面（棚拍图里像剪纸），
+        // 所以 waist 固定为 0，车身宽度只在顶篷收分里变化。
+        const bw = 1 + waist * Math.sin(Math.PI * Math.min(1, Math.max(0, (v - 0.24) / 0.72)));
+        p.setZ(i, p.getZ(i) * (1 - 0.10 * az) * (1 - roofK * gy) * (1 - (tumble || 0) * gy) * bw);
       }
       p.needsUpdate = true;
       g.rotateY(Math.PI / 2);
       g.computeVertexNormals();
       return g;
     };
-    warp(shell, 0.06, 0);
+    warp(shell, 0.06, 0, 0);
     // 玻璃座舱：腰线以上整块都是它（前风挡 / 侧窗 / 后风挡一条面），
     // 宽度 1.52 m 比腰线处车体窄 13 cm —— 真实车的"肩线台阶"。
     const gprof = [
@@ -7216,7 +7245,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       for (let i = 0; i < uv.count; i++) uv.setXY(i, (p.getX(i) - bb.min.x) / du, (p.getY(i) - bb.min.y) / dv);
       uv.needsUpdate = true;
     }
-    warp(glass, 0.0, 0.09);
+    warp(glass, 0.0, 0.09, 0);
     // 车顶盖：座舱顶上一块车漆板。R118 这块板子放在 z −1.04..−0.02 —— 那是机盖上方，
     // 等于在车头上悬了一块板。座舱顶面在世界 z 0.10..1.02（shape 的 x 经 rotateY 变成 −z），
     // 所以车顶盖必须落在 z +0.56 附近；宽度也要收到比玻璃座舱（1.52）窄，
@@ -7762,19 +7791,30 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     if (!buildings || !buildings.length) return;
     const nB = buildings.length;
     const box = () => new THREE.BoxGeometry(1, 1, 1);
-    const parMat = new THREE.MeshStandardMaterial({ color: 0x6e747d, roughness: 0.94, metalness: 0.02 });
-    const acMat = new THREE.MeshStandardMaterial({ color: 0xb4bac0, roughness: 0.7, metalness: 0.3 });
-    const tankMat = new THREE.MeshStandardMaterial({ color: 0xb6b0a2, roughness: 0.88, metalness: 0.04 });
-    const stMat = new THREE.MeshStandardMaterial({ color: 0x7b8087, roughness: 0.92, metalness: 0.04 });
+    // R126：女儿墙原来是 0.34 厚 / 0.9 高、颜色 0x6e747d —— 俯视下只是屋顶边上一条浅线，
+    // 等于没有。真实女儿墙 1.0–1.4 m 高、常见 0.5 m 厚，且比屋面亮一档（抹灰/涂料）。
+    // R126-b：屋面压暗之后，屋顶上那些纯浅灰的箱子（空调机组 / 楼梯间 / 水塔）成了新的"白盒子"——
+    // 俯视下一栋楼就是"深灰板上贴几片白塑料"。真实屋顶设备是灰金属/镀锌板，被屋顶反光压着，
+    // 比女儿墙还暗一档。同时补两样俯视里最抓眼的细节：屋面检修走道（浅色长条，给出尺度与方向）
+    // 与排气管簇（深色小圆柱，破掉大片均匀面）。
+    const parMat = new THREE.MeshStandardMaterial({ color: 0x6a7078, roughness: 0.94, metalness: 0.02 });
+    const acMat = new THREE.MeshStandardMaterial({ color: 0x5f656d, roughness: 0.58, metalness: 0.5 });
+    const tankMat = new THREE.MeshStandardMaterial({ color: 0x8a867c, roughness: 0.9, metalness: 0.06 });
+    const stMat = new THREE.MeshStandardMaterial({ color: 0x585e66, roughness: 0.93, metalness: 0.04 });
+    // 走道是镀锌格栅，比女儿墙暗一档；第一版给 0x9aa0a6 在俯视图里成了两条白胶带
+    const walkMat = new THREE.MeshStandardMaterial({ color: 0x74797f, roughness: 0.95, metalness: 0.06 });
+    const ventMat = new THREE.MeshStandardMaterial({ color: 0x3d434b, roughness: 0.7, metalness: 0.35 });
     const par = new THREE.InstancedMesh(box(), parMat, nB * 4);
     const acs = new THREE.InstancedMesh(box(), acMat, nB * 3);
     const tanks = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 12), tankMat, nB);
     const stairs = new THREE.InstancedMesh(box(), stMat, nB);
-    for (const o of [par, acs, tanks, stairs]) { o.frustumCulled = false; o.receiveShadow = !!tier.shadow; }
+    const walks = new THREE.InstancedMesh(box(), walkMat, nB);
+    const vents = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.17, 0.20, 1, 8), ventMat, nB * 5);
+    for (const o of [par, acs, tanks, stairs, walks, vents]) { o.frustumCulled = false; o.receiveShadow = !!tier.shadow; }
     if (tier.shadow) { par.castShadow = true; acs.castShadow = true; stairs.castShadow = true; }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3();
     q.identity();
-    let np = 0, na = 0, nt = 0, ns = 0;
+    let np = 0, na = 0, nt = 0, ns = 0, nw = 0, nv = 0;
     const h1 = (x, z, k) => { const t = Math.sin(x * 0.0173 + z * 0.0311 + k * 2.7) * 43758.5453; return t - Math.floor(t); };
     for (let i = 0; i < nB; i++) {
       const b = buildings[i];
@@ -7785,8 +7825,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       const W = b.hw * 2 * wTop, D = b.hd * 2 * wTop;
       const roofY = b.base + b.h + 0.35;
       if (W < 5 || D < 5) continue;
-      // 女儿墙：四道，厚度 0.34、高 0.9
-      const t = 0.34, ph = 0.9;
+      // 女儿墙：四道，厚度 0.5、高 1.2（R126 加高加厚，见上）
+      const t = 0.5, ph = 1.2;
       const put = (px, pz, sx, sz) => {
         if (np >= par.count) return;
         m.compose(v.set(b.x + px, roofY + ph / 2, b.z + pz), q, sc.set(sx, ph, sz));
@@ -7822,11 +7862,30 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         m.compose(v.set(b.x + sx, roofY + 1.5, b.z + sz), q, sc.set(3.4, 3.0, 3.2));
         stairs.setMatrixAt(ns++, m);
       }
+      // 检修走道：沿长边一条 1.3 m 宽的浅色走道，7 成楼有（屋面尺度的基准）
+      if (h1(b.x, b.z, 37) < 0.7 && nw < walks.count) {
+        const alongX = W >= D;
+        const lw = (alongX ? W : D) * 0.62;
+        m.compose(v.set(b.x + (alongX ? 0 : W * 0.18), roofY + 0.06, b.z + (alongX ? D * 0.18 : 0)),
+                  q, sc.set(alongX ? lw : 1.3, 0.08, alongX ? 1.3 : lw));
+        walks.setMatrixAt(nw++, m);
+      }
+      // 排气管簇：2–5 根，贴边走，深色小圆柱
+      const nVent = 2 + Math.floor(h1(b.x, b.z, 41) * 3.9);
+      for (let k = 0; k < nVent && nv < vents.count; k++) {
+        const vx = (h1(b.x, b.z, 43 + k) - 0.5) * Math.max(0, W - 3);
+        const vz = (h1(b.x, b.z, 53 + k) - 0.5) * Math.max(0, D - 3);
+        const vh = 0.5 + h1(b.x, b.z, 61 + k) * 0.7;
+        m.compose(v.set(b.x + vx, roofY + vh / 2, b.z + vz), q, sc.set(1, vh, 1));
+        vents.setMatrixAt(nv++, m);
+      }
     }
     par.count = np; acs.count = na; tanks.count = nt; stairs.count = ns;
-    for (const o of [par, acs, tanks, stairs]) o.instanceMatrix.needsUpdate = true;
+    walks.count = nw; vents.count = nv;
+    for (const o of [par, acs, tanks, stairs, walks, vents]) o.instanceMatrix.needsUpdate = true;
     group.add(par); group.add(acs); group.add(tanks); group.add(stairs);
-    surface.roofProps = { parapet: np, ac: na, tank: nt, stair: ns };
+    group.add(walks); group.add(vents);
+    surface.roofProps = { parapet: np, ac: na, tank: nt, stair: ns, walk: nw, vent: nv };
   }
 
   function buildPeds(tier, group) {
@@ -11301,21 +11360,91 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   // R114：结果帧必须拍到「改动的那个东西」。原来一律用玩家当前视角抓图，
   // 所以盖完楼交上来的还是一张空街 —— 这在用户眼里等于没干活。这里用一台临时相机
   // 对着目标点拍一帧，拍完就丢，不动玩家视角。
+  // R126：结果帧机位要"看得见刚改的东西"。R125 的固定机位（目标正后方 0.78d、抬 0.62d）
+  // 在目标落进楼群时会把相机塞进两栋楼之间——R126 取证图里右半屏就是一整面山墙，
+  // 用户看到的是"图糊了"。这里在目标周围 16 个方位 × 3 个俯角里挑第一个
+  // 「相机不在楼体内、且 相机→目标 的连线不穿过任何楼 AABB」的机位；全被挡就选遮挡最少的。
+  function spBlocked(x0, y0, z0, x1, y1, z1, blds) {
+    // 线段 vs AABB（slab 法），命中返回 true
+    const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+    for (let i = 0; i < blds.length; i++) {
+      const b = blds[i];
+      if (!b || !(b.hw > 0)) continue;
+      const pad = 0.6;
+      const minx = b.x - b.hw - pad, maxx = b.x + b.hw + pad;
+      const minz = b.z - b.hd - pad, maxz = b.z + b.hd + pad;
+      const miny = (b.base || 0) - 1;
+      const maxy = (b.base || 0) + (b.h || 6);
+      // 目标自己所在的那栋楼不算遮挡（否则新盖的楼永远"被自己挡住"）
+      if (Math.abs(x1 - b.x) < b.hw + pad && Math.abs(z1 - b.z) < b.hd + pad &&
+          y1 >= miny && y1 <= maxy) continue;
+      let t0 = 0, t1 = 1, ok = true;
+      const slab = (p, dd, lo, hi) => {
+        if (Math.abs(dd) < 1e-6) { if (p < lo || p > hi) ok = false; return; }
+        let a = (lo - p) / dd, c = (hi - p) / dd;
+        if (a > c) { const s = a; a = c; c = s; }
+        if (a > t0) t0 = a;
+        if (c < t1) t1 = c;
+        if (t0 > t1) ok = false;
+      };
+      slab(x0, dx, minx, maxx);
+      if (!ok) continue;
+      slab(y0, dy, miny, maxy);
+      if (!ok) continue;
+      slab(z0, dz, minz, maxz);
+      if (!ok) continue;
+      // 只认"线段中间被挡"：起点或终点贴着楼（目标本身就在楼里）时不算
+      if (t1 - t0 > 0.02) return true;
+    }
+    return false;
+  }
+  function spCamInside(x, y, z, blds) {
+    for (let i = 0; i < blds.length; i++) {
+      const b = blds[i];
+      if (!b || !(b.hw > 0)) continue;
+      if (Math.abs(x - b.x) < b.hw + 1.2 && Math.abs(z - b.z) < b.hd + 1.2 &&
+          y > (b.base || 0) - 2 && y < (b.base || 0) + (b.h || 6) + 1.5) return true;
+    }
+    return false;
+  }
+  function spPickCam(tx, ty, tz, d) {
+    const blds = surface.buildings || [];
+    const R = d * 0.78;
+    // 小件（车/物品）用更平的机位：对一辆 4.6 m 的车，抬到 +13 m 等于俯视一台玩具，
+    // 街景里的车应该接近人眼高度、略带俯角。楼才需要抬起去看屋面。
+    // R126-b：但 0.34（≈7.5 m）正好落在行道树冠的高度带（冠心 5 m、直径 7 m），
+    // 结果帧左下被一团树叶糊住。先试 0.75（≈16 m，视线在冠上过），再退到 0.55 / 1.05。
+    const lifts = d < 35 ? [0.75, 0.55, 1.05] : [0.62, 0.95, 1.45];
+    const tries = [];
+    for (const lift of lifts) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + 0.19;
+        tries.push({ x: tx + Math.cos(a) * R, y: ty + d * lift, z: tz + Math.sin(a) * R, lift, i });
+      }
+    }
+    let best = null, bestCost = 1e9;
+    for (const t of tries) {
+      if (spCamInside(t.x, t.y, t.z, blds)) continue;
+      const blocked = spBlocked(t.x, t.y, t.z, tx, ty, tz, blds);
+      // 代价：被挡最贵；其次偏离「从玩家所在一侧看」太多（保持"我在场"的连续感）；
+      // 再次是俯角变化（0.62 最自然）。
+      const dxh = Math.abs(Math.atan2(t.z - tz, t.x - tx) - Math.atan2(SP_HOME.z - tz, SP_HOME.x - tx));
+      const side = Math.min(dxh, Math.PI * 2 - dxh) / Math.PI;
+      const cost = (blocked ? 100 : 0) + t.i * 0.2 + side * 1.4 + (t.lift - 0.62) * 2.2;
+      if (cost < bestCost) { bestCost = cost; best = t; }
+      if (!blocked && cost < 1.2) break;      // 够好就不挑了
+    }
+    return best || { x: tx + Math.max(-14, Math.min(14, (SP_HOME.x - tx) * 0.25)), y: ty + d * 0.62, z: tz + d * 0.78 };
+  }
   function spShotAt(tx, ty, tz, dist, w) {
     try {
       const src = renderer.domElement;
       const cw = w || 760, ch = Math.max(1, Math.round(cw * src.height / src.width));
       const cam = new THREE.PerspectiveCamera(52, src.width / Math.max(1, src.height), 0.6, 9000);
       const d = Math.max(18, dist || 60);
-      // 机位高度：小件贴地平视（像站在街上），大体量（楼）要抬起来一点，
-      // 否则 60 m 的楼被前排塔楼挡个严实，结果帧里根本找不到自己刚建的东西。
-      const camY = ty + d * 0.62;
-      // 机位：从目标上方向斜下方看（俯角约 38°）。R125 之前是近乎平视、沿 SP_HOME 那条街退，
-      // 一旦目标在隔壁街区（x 差 80 多米），视线就直接横穿整片街墙，
-      // 结果帧半屏是一面棕色网格墙 —— 用户看到的就是"图糊了"。
-      const along = d * 0.78;
-      const sx = tx + Math.max(-14, Math.min(14, (SP_HOME.x - tx) * 0.25));
-      cam.position.set(sx, camY, tz + along);
+      // R126：机位由 spPickCam 按「不被楼挡」挑选（见上），不再固定抬 0.62 / 退 0.78。
+      const pick = spPickCam(tx, ty, tz, d);
+      cam.position.set(pick.x, pick.y, pick.z);
       cam.lookAt(new THREE.Vector3(tx, ty, tz));
       cam.updateMatrixWorld();
       // 天空穹顶是跟着「玩家相机」走的；用临时相机拍就必须把穹顶搬到临时机位上，
@@ -11716,16 +11845,23 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     pts.forEach(p => {
       // 标记必须落在「物件顶上」：脚标会被自己的楼体整个包住（第一版就是这样消失的）。
       // 尺寸还要跟拍摄距离等比放大 —— 85 m 外一根 0.34 m 的柱子只有半个像素，等于没标。
-      const sc = Math.max(1, (p.d || 40) / 45);
-      const top = (p.top != null ? p.top : groundY(p.x, p.z) + 1.2) + 0.6;
-      const h = Math.max(6, Math.min(26, p.d * 0.22));
-      const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.1 * sc, 1.1 * sc, h, 16, 1, true), mat);
+      // R126：小件（车/物品）不能沿用楼的标记口径：1.1 m 半径、6 m 高的柱子在 4.6 m 长的车头上
+      // 就是一根薄荷绿柱子把车整个罩住（结果帧里看不到车）。小件改用细杆 + 矮环。
+      const small = !!p.small;
+      const sc = small ? 1 : Math.max(1, (p.d || 40) / 45);
+      const top = (p.top != null ? p.top : groundY(p.x, p.z) + 1.2) + (small ? 0.05 : 0.6);
+      const h = small ? 2.6 : Math.max(6, Math.min(26, p.d * 0.22));
+      const br = small ? 0.30 : 1.1 * sc;
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(br, br, h, 16, 1, true), mat);
       beam.position.set(p.x, top + h / 2, p.z);
-      const ring = new THREE.Mesh(new THREE.RingGeometry(1.5 * sc, 2.1 * sc, 40), mat);
-      ring.rotation.x = -Math.PI / 2; ring.position.set(p.x, top, p.z);
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(2.4 * sc, 5.0 * sc, 18), mat);
-      tip.rotation.x = Math.PI; tip.position.set(p.x, top + h + 1.3 * sc, p.z);
-      grp.add(beam, ring, tip);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(small ? 0.9 : 1.5 * sc, small ? 1.15 : 2.1 * sc, 40), mat);
+      ring.rotation.x = -Math.PI / 2; ring.position.set(p.x, top + 0.02, p.z);
+      grp.add(beam, ring);
+      if (!small) {
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(2.4 * sc, 5.0 * sc, 18), mat);
+        tip.rotation.x = Math.PI; tip.position.set(p.x, top + h + 1.3 * sc, p.z);
+        grp.add(tip);
+      }
     });
     spAttach(grp);
     return grp;
@@ -11827,7 +11963,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const doOne = () => {
         if (it.kind === 'item') {
           const p = spAddItem(it.value, '精灵');
-          lastPos = { x: p.x, y: p.y, z: p.z, d: Math.max(11, it.value.size * 6.5), top: p.y + it.value.size * 0.5 };
+          lastPos = { x: p.x, y: p.y, z: p.z, d: Math.max(11, it.value.size * 6.5), top: p.y + it.value.size * 0.5, small: true };
           pts.push(lastPos);
           return '物品已放进世界（' + (SRC_CN[it.value.from] || '自己做') + '），落在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。';
         }
@@ -11841,7 +11977,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         }
         if (it.kind === 'car') {
           const p = spAddCar(it.value, '精灵');
-          lastPos = { x: p.x, y: groundY(p.x, p.z) + 1.0, z: p.z, d: 15, top: groundY(p.x, p.z) + 1.7 };
+          lastPos = { x: p.x, y: groundY(p.x, p.z) + 1.0, z: p.z, d: 22, top: groundY(p.x, p.z) + 1.7, small: true };
           pts.push(lastPos);
           return '载具已放进世界（' + (SRC_CN[it.value.from] || '自己做') + '），停在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。';
         }
@@ -11851,8 +11987,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
           const rc = r.rec;
           lastPos = rc.kind === 'bld'
             ? { x: rc.x, y: (rc.top + Math.max(0, rc.top - 40)) / 2, z: rc.z, d: Math.max(80, (rc.top || 40) * 1.3), top: rc.top }
-            : { x: rc.x, y: (rc.y != null ? rc.y : groundY(rc.x, rc.z) + 1), z: rc.z, d: rc.kind === 'car' ? 15 : 12,
-                top: (rc.y != null ? rc.y : groundY(rc.x, rc.z)) + 1.7 };
+            : { x: rc.x, y: (rc.y != null ? rc.y : groundY(rc.x, rc.z) + 1), z: rc.z, d: rc.kind === 'car' ? 22 : 14,
+                top: (rc.y != null ? rc.y : groundY(rc.x, rc.z)) + 1.7, small: true };
           pts.push(lastPos);
           return r.msg;
         }
@@ -11869,7 +12005,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
           }
           const r = spEditCar(it.value.color);
           if (!r.ok) return r.msg;
-          lastPos = { x: r.x, y: groundY(r.x, r.z) + 1.0, z: r.z, d: 15, top: groundY(r.x, r.z) + 1.7 };
+          lastPos = { x: r.x, y: groundY(r.x, r.z) + 1.0, z: r.z, d: 22, top: groundY(r.x, r.z) + 1.7, small: true };
           pts.push(lastPos);
           return '那辆车改成 ' + it.value.cn + '色（原来 ' + r.old + '）。';
         }
@@ -12125,6 +12261,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                         apply: (k, v) => spSet(k, v, k, 'API'),
                         undo: () => spUndo('API'), del: (t) => spDel(t), redo: () => spRedo('API'),
                         home: SP_HOME };
+  // R126：把「结果帧机位」的拍摄函数暴露出来。俯视下的画质问题（白屋顶、贴图缺失）
+  // 只有在精灵结果帧那个 38° 俯角下才看得见，玩家平视相机取证不到 —— 必须能直接拍。
+  window.__wbShotAt = spShotAt;
 
 })();
 </script>

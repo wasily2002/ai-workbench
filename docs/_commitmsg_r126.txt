@@ -1,0 +1,15 @@
+R126 世界页画质：俯视白盒子收口（实例色屋面 + 屋顶设备压暗/细节）、结果帧机位遮挡感知、车侧窗 B/C 柱
+
+- 屋面：Concrete034+color 乘子 → 无贴图纯色 + 逐实例 sRGB 灰度 0x1c1f24–0x2b2f35（主城与卫星城）。
+  真因有两条：PBRKit 的 keepColor 让贴图就绪后 color 只当乘子；InstancedMesh 的 UV 不随实例尺寸缩放，
+  4 m 贴图被拉到 20–40 m 只剩平均色；且贴图缓存键不含 tileMeters，主城/卫星城会抢同一张 map 的 repeat。
+- 屋顶设备：空调 0x5f656d/metal .5、楼梯间 0x585e66、水塔 0x8a867c；新增屋面检修走道（0x74797f, 1.3 m）
+  与排气管簇（0x3d434b, 每栋 2–5 根），俯视有尺度参照。
+- 结果帧机位：新增 spBlocked/spCamInside/spPickCam，16 方位 × 3 俯角挑「相机不在楼内且连线不穿楼 AABB」；
+  小件俯角 0.75/0.55/1.05（0.34 会撞行道树冠）、楼 0.62/0.95/1.45。
+- 标记：车/物品改 0.30 m 细杆 + 小环、去掉锥体（原来 1.1 m 半径绿柱把车整个罩住）；车取景 d 15→22。
+- 玩家车：新增 B 柱（z −0.06）与 C 柱（z 1.03），侧窗分成前后两段；前大灯 emissiveIntensity 1.2→0.55。
+  waist 腰部鼓起试过并回退——ExtrudeGeometry 侧面顶点不足，鼓形会变成三角折面。
+- 取证：docs/screenshots/r126-result-bld.png、r126-result-car.png、r126-car-arch.png、r126-plan.png、r126-work.png、r126-undo.png
+- 报告：docs/R126_REPORT.md；脚本 scripts/r126_whomap.py、scripts/r126_tint.py
+- 语法门：script blocks 1 / bad blocks 0（544,939 字符）
