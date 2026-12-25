@@ -10101,17 +10101,20 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         window.__followHit = (window.__followHit || 0) + 1;
         const t = SP.watch;
         const t2 = SP.state === 'work' || SP.state === 'wait';
-        // 取景中心放在「精灵 ↔ 楼」的中点：只对着楼就只剩一堵立面，只对着精灵就没有工地。
-        const mx = SP.post ? (SP.post.x + t.x) / 2 : t.x;
-        const mz = SP.post ? (SP.post.z + t.z) / 2 : t.z;
-        const ty = groundY(mx, mz) + (t2 ? 7.2 : Math.max(4.2, (t.h || 0) * 0.75));
+        // 取景中心：施工时对着**精灵本人**（楼在画面背景里），完工后才看整栋楼。
+        // 之前取"精灵↔楼"的中点，那个点常常落在新楼体内 —— 视线直接穿进楼里，
+        // 画面只剩一片立面（2026-12-25 实测 c2）。
+        const mx = (t2 && SP.post) ? SP.post.x : t.x;
+        const mz = (t2 && SP.post) ? SP.post.z : t.z;
+        const ty = groundY(mx, mz) + (t2 ? 1.6 : Math.max(4.2, (t.h || 0) * 0.75));
         // 距离按"施工中近景 / 完工后全景"分两档：
         // 施工时整城俯视根本看不见 7.2 m 的精灵光柱（80 m 外只有 5°），
-        // 所以干活的阶段贴到 30 m 看人，交结果那一下再拉回 80 m 看整栋。
-        const dd = t2 ? 30 : Math.min(160, Math.max(46, (t.h || 0) * 1.35 + 26));
+        // 所以干活的阶段贴到 26 m 平视看人，交结果那一下再拉回 80 m 看整栋。
         const nowT = performance.now();
-        if (!SP.followCam || nowT - (SP.followCamT || 0) > 1200) {
-          SP.followCam = spPickCam(mx, ty, mz, dd);
+        if (!SP.followCam || nowT - (SP.followCamT || 0) > 1200 || SP.followMode !== (t2 ? 1 : 0)) {
+          SP.followMode = t2 ? 1 : 0;
+          SP.followCam = t2 ? spFollowCam(mx, ty, mz, 14)
+                            : spPickCam(mx, ty, mz, Math.min(160, Math.max(46, (t.h || 0) * 1.35 + 26)));
           SP.followCamT = nowT;
         }
         const fp = SP.followCam;
@@ -11178,13 +11181,13 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                      // forceWork：SwiftShader 下这一帧要渲 3 s，等渲完施工早结束了，
                      // 于是"施工中该用近景档"永远判不出来。取证时用参数把档位钉死。
                      const tg2 = !!forceWork || SP.state === 'work' || SP.state === 'wait';
-                     const mx2 = SP.post ? (SP.post.x + tg.x) / 2 : tg.x;
-                     const mz2 = SP.post ? (SP.post.z + tg.z) / 2 : tg.z;
-                     const ty2 = groundY(mx2, mz2) + (tg2 ? 7.2 : Math.max(4.2, (tg.h || 0) * 0.75));
+                     const mx2 = (tg2 && SP.post) ? SP.post.x : tg.x;
+                     const mz2 = (tg2 && SP.post) ? SP.post.z : tg.z;
+                     const ty2 = groundY(mx2, mz2) + (tg2 ? 1.6 : Math.max(4.2, (tg.h || 0) * 0.75));
                      // 不复用 SP.followCam 缓存：缓存可能还是上一帧（甚至上一阶段）算的机位，
                      // 取证时就会拍到"施工中却用完工全景机位"的怪图。这里一律现算。
-                     const fp2 = spPickCam(mx2, ty2, mz2,
-                       tg2 ? 30 : Math.min(160, Math.max(46, (tg.h || 0) * 1.35 + 26)));
+                     const fp2 = tg2 ? spFollowCam(mx2, ty2, mz2, 14)
+                       : spPickCam(mx2, ty2, mz2, Math.min(160, Math.max(46, (tg.h || 0) * 1.35 + 26)));
                      const fp = fp2;
                      window.__fsDbg = { st: SP.state, tg2: tg2, fp: [+fp.x.toFixed(1), +fp.y.toFixed(1), +fp.z.toFixed(1)],
                        ty: +ty2.toFixed(1), tgt: [tg.x, tg.z], mid: [+mx2.toFixed(1), +mz2.toFixed(1)],
@@ -11886,15 +11889,27 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const az = SP.delta.sunAz != null ? SP.delta.sunAz : SP_BASE_SUN.az;
     return { alt: alt, az: az };
   }
+  // R128c：选址只看 surface.buildings 是错的 —— 那份只有**主城当前实例**，
+  // 流式卫星地块（surface.areaBuildings）里的楼不在其中，精灵自己落的楼 SP.blds 也不在。
+  // 结果就是"扫描说这块是空地"，实际这里有栋 100 m 的楼：精灵站进别人楼里，
+  // 任何跟拍机位都被那栋楼整面糊死（R128b 实测 -52/-46）。这里统一成一份"全城楼集"。
+  function spAllBlds() {
+    const out = [];
+    for (const b of (surface.buildings || [])) out.push(b);
+    for (const b of (surface.areaBuildings || [])) out.push(b);
+    for (const o of (SP.blds || [])) {
+      out.push({ x: o.x, z: o.z, hw: (o.w || 16) / 2, hd: (o.d || (o.w || 16) * 0.82) / 2,
+                 h: o.h || 20, base: o.base || 0, _sp: true });
+    }
+    return out;
+  }
   function spSite(sw, sh) {
     const hw = sw / 2;
+    const ALL = spAllBlds();
     const busy = (x, z) => {
       if (Math.abs(x - SP_HOME.x) < hw + 9 && Math.abs(z - SP_HOME.z) < hw + 9) return true;
-      for (const b of (surface.buildings || [])) {
+      for (const b of ALL) {
         if (Math.abs(x - b.x) < hw + (b.hw || 6) + 1.0 && Math.abs(z - b.z) < hw + (b.hd || 6) + 1.0) return true;
-      }
-      for (const o of SP.blds) {
-        if (Math.abs(x - o.x) < hw + o.w / 2 + 1.5 && Math.abs(z - o.z) < hw + o.w * 0.41 + 1.5) return true;
       }
       return false;
     };
@@ -11904,7 +11919,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const shadowDeg = (x, z) => {
       let worst = 0;
       const gy = groundY(x, z);
-      for (const b of (surface.buildings || [])) {
+      for (const b of ALL) {
         const dx = b.x - x, dz = b.z - z;
         const along = dx * sunDir.x + dz * sunDir.z;
         if (along <= 0 || along > 95) continue;
@@ -11917,6 +11932,19 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       return worst;
     };
     const cands = [];
+    // 净空：8 个方位朝外 26 m 各探一次，被楼挡住几个方向。
+    // 四周被楼夹住的点即使"没压到楼"也不能用 —— 那是天井，精灵站进去没人看得见，
+    // 跟拍镜头也会被楼面糊满（R128b 的 -52/-46 就是这种夹缝）。
+    const openScore = (x, z) => {
+      const y0 = groundY(x, z) + 12;
+      let blocked = 0;
+      for (let i = 0; i < 8; i++) {
+        const a = i / 8 * Math.PI * 2;
+        const ex = x + Math.cos(a) * 26, ez = z + Math.sin(a) * 26;
+        if (spBlocked(x, y0, z, ex, groundY(ex, ez) + 12, ez, ALL)) blocked++;
+      }
+      return 1 - blocked / 8;
+    };
     // naive = 离精灵站位最近的可用空位 —— 这才是"不动脑子就近放一个"的直觉点，
     // 也才是用户脑子里那个对比对象。不能拿扫描顺序的第一个点当 naive：
     // 那是 200 m 外另一个街区，说出来就是"我往后挪了 216 米"，不是人话。
@@ -11924,7 +11952,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     // 街区里第一排能落地的深度不能猜：街墙那一条已经被楼占住了，得按场景里真实的楼深量。
     // wallDepth = 最近一排沿街楼的「外沿」到路中心的距离；新楼从它后面起排。
     let wallDepth = ROAD_HALF;
-    for (const b of (surface.buildings || [])) {
+    for (const b of ALL) {
       if (b.x < 0 && Math.abs(b.x) <= 90 && Math.abs(b.z - SP_HOME.z) < 80) {
         wallDepth = Math.max(wallDepth, Math.abs(b.x) + (b.hw || 6));
       }
@@ -11950,18 +11978,27 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         // （不加这条会为了躲一次阴影把楼推到 380 m 外，用户只会觉得它乱来。）
         const away = Math.hypot(x - SP_HOME.x, z - SP_HOME.z);
         if (away > 150) continue;
-        const score = 1.15 * access + 0.6 * (1 - noise) + 0.45 * (1 - shadow);
+        const open = openScore(x, z);
+        if (open < 0.5) continue;            // 天井：八面有半数方向被楼堵死，不进候选
+        const score = 1.15 * access + 0.6 * (1 - noise) + 0.45 * (1 - shadow) + 0.7 * open;
         const cand = { x: x, z: z, edge: edge, junc: junc, shd: shd, noise: noise,
-                       shadow: shadow, access: access, score: score };
+                       shadow: shadow, access: access, open: open, score: score };
         cands.push(cand);
         if (away < naiveD) { naiveD = away; naive = cand; }
       }
     }
     if (!cands.length) {
       try { window.__wbSiteDbg = { cands: 0, wallDepth: wallDepth, hw: hw, rows: rows }; } catch (e) {}
-      // 全占满时的兜底：仍然给一个位置，但把话说清楚
-      return { x: -24 - SP.blds.length * 14, z: SP_HOME.z, why: ['这一片已经排满了，我先在街区外沿临时落一个位'],
-               moved: 0, score: 0 };
+      // 全占满时的兜底：沿街往 -x 挪，找第一个真空地。
+      // 上一版直接给 (-24 - blds*14, home.z)，那个点没有经过 busy() 检查 ——
+      // 上一栋楼盖在附近时它正好落在楼里，精灵就被塞进别人楼里了。
+      let bx = -24, bz = SP_HOME.z;
+      for (let k = 0; k < 48; k++) {
+        const tx = -24 - k * 9;
+        if (!busy(tx, SP_HOME.z)) { bx = tx; break; }
+      }
+      return { x: bx, z: bz, why: ['这一片已经排满了，我先在街区外沿临时落一个位'],
+               moved: 0, score: 0, open: 0 };
     }
     cands.sort((a, b) => b.score - a.score);
     const best = cands[0];
@@ -11992,6 +12029,11 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     why.push(best.shd > sun.alt - 4
       ? ('这块正午会被挡约 ' + best.shd.toFixed(0) + '°（太阳高度 ' + sun.alt + '°），这一带没有更开阔的地块，我如实报')
       : ('太阳方位（' + Math.round(sun.az) + '° / 高度 ' + sun.alt + '°）上没有更高的遮挡，正午不被压阴影'));
+    // R128c：净空也要报。夹在两栋楼之间的天井地，压不到楼也不能用 ——
+    // 站在里面没人看得见，跟拍镜头也只会拍到对面楼面。
+    const openN = Math.round((best.open != null ? best.open : 1) * 8);
+    why.push(openN >= 7 ? ('四周 ' + openN + '/8 个方向 26 m 内没有楼挡，站在这里谁都看得见')
+                        : ('四周 ' + openN + '/8 个方向通透，已经是这一片最开阔的地块'));
     return { x: best.x, z: best.z, why: why, moved: moved, score: best.score };
   }
   function spSlot(w) {
@@ -12238,6 +12280,54 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
           y > (b.base || 0) - 2 && y < (b.base || 0) + (b.h || 6) + 1.5) return true;
     }
     return false;
+  }
+  // R128c：跟拍是"看人干活"，不是"看楼"。spPickCam 那套俯角（0.62~1.45）对 40 m 楼合适，
+  // 对 1.6 m 的精灵就是航拍 —— 人在画面里只有十几个像素，用户根本看不出它在干。
+  // 这里单独给一组接近游戏第三人称的机位：水平距离 26 m、机位高度只比人高 1.6~12 m。
+  function spFollowCam(mx, ty, mz, R) {
+    const blds = spAllBlds();
+    // 行道树不在 blds 里，但一根树干竖在镜头前面就足够毁掉这一帧（c4 实测：树干正好杵在精灵身上）。
+    // 树的实例矩阵在 surface.treeMeshes[0]（trunks），只取近处几十棵判距离就够。
+    const trees = [];
+    try {
+      const tm = surface.treeMeshes && surface.treeMeshes[0];
+      if (tm && tm.count) {
+        const e = new THREE.Matrix4(), v = new THREE.Vector3();
+        for (let i = 0; i < tm.count; i++) {
+          tm.getMatrixAt(i, e); v.setFromMatrixPosition(e);
+          if (Math.hypot(v.x - mx, v.z - mz) < R + 12) trees.push({ x: v.x, z: v.z });
+        }
+      }
+    } catch (_) {}
+    // 点到线段（水平面）距离：树干只要贴着视线就算挡
+    const segD = (px, pz, ax, az, bx, bz) => {
+      const dx = bx - ax, dz = bz - az;
+      const L2 = dx * dx + dz * dz || 1;
+      let t = ((px - ax) * dx + (pz - az) * dz) / L2;
+      t = Math.max(0, Math.min(1, t));
+      return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+    };
+    let best = null, bestCost = 1e9;
+    // 行道树冠心在离地 5 m、冠径 ~7 m。机位落在 3.2~7.5 m 这一带就一定被树叶糊满
+    // （R126-b 的结果帧就踩过一次）。所以先给"人眼高度"和"冠上"，冠带留作最后备选。
+    const ups = [1.6, 10.0, 5.0];
+    for (const up of ups) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + 0.19;
+        const x = mx + Math.cos(a) * R, z = mz + Math.sin(a) * R, y = ty + up;
+        if (spCamInside(x, y, z, blds)) continue;
+        const blocked = spBlocked(x, y, z, mx, ty, mz, blds);
+        const crown = (up > 1.6 && up < 8.5) ? 6 : 0;      // 冠带重罚
+        let tre = 0;
+        for (const tr of trees) {
+          if (Math.hypot(tr.x - x, tr.z - z) < 2.4) tre += 8;          // 机位贴着树干
+          if (segD(tr.x, tr.z, x, z, mx, mz) < 1.6) tre += 20;         // 树干挡在视线正中
+        }
+        const cost = (blocked ? 100 : 0) + Math.abs(up - 1.6) * 0.5 + i * 0.15 + crown + tre;
+        if (cost < bestCost) { bestCost = cost; best = { x: x, y: y, z: z }; }
+      }
+    }
+    return best || { x: mx + R * 0.7, y: ty + 1.6, z: mz + R * 0.7 };
   }
   function spPickCam(tx, ty, tz, d) {
     // R128b：机位遮挡必须把**精灵自己建出来的楼**也算进去。
@@ -12875,10 +12965,19 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
           if (lastPos && lastPos.x != null) {
             SP.watch = { x: lastPos.x, z: lastPos.z, h: lastPos.h || 0 };
             // 精灵同时走到工地边上（朝自己家那一侧、楼基座外 6 m），
-            // 这样跟拍镜头里既有它、也有正在长起来的楼。
+            // 这样跟拍镜头里既有它、也有正在长起来的楼。站位本身也要避楼，
+            // 否则"它站在别人楼里面"，镜头照样是一片立面。
             const hwL = Math.max(6, lastPos.hw || 8);
-            SP.post = { x: lastPos.x + (SP_HOME.x >= lastPos.x ? hwL + 6 : -(hwL + 6)),
-                        z: lastPos.z + hwL * 0.6 };
+            const dirX = SP_HOME.x >= lastPos.x ? 1 : -1;
+            let qx = lastPos.x + dirX * (hwL + 6), qz = lastPos.z + hwL * 0.6;
+            const allB = spAllBlds();
+            for (let q = 0; q < 6; q++) {
+              const hitB = allB.some(b => Math.abs(qx - b.x) < (b.hw || 6) + 2.5 &&
+                                          Math.abs(qz - b.z) < (b.hd || 6) + 2.5);
+              if (!hitB) break;
+              qx += dirX * 7; qz += dirX * 4;
+            }
+            SP.post = { x: qx, z: qz };
           }
           k++;
           setTimeout(adv, 1100);
