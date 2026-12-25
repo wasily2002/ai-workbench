@@ -1,0 +1,38 @@
+R127b：蒙皮贴图分块 / 连续穿大气层 / 统一船模 / 轨道镜头收口
+
+用户点名四项"1234 都做"，本轮全部落地，并按复审发现又收了两轮美术。
+
+1) 蒙皮贴图分块
+- shuttlePaintTex 重画：灰白底 + 明度带 + 板缝（横 3 环缝 / 竖 2 纵缝）+ 检修口 + 黄黑警示条 + 红识别带 + 脏污
+- 编号文字移出平铺贴图：新增 shipDecalTex('ORBITER · WB-07')，左右各贴一片 decal，只出现一次
+  （上一版把字画进平铺贴图，到 L=13 的圆柱段上被拉成斜纹、字被拉扁）
+- 新增 uvTune(g, ru, rv)：按"米"给几何 UV 定标，一个贴图循环 = 3 m
+
+2) 连续穿大气层
+- buildSky 新增 uSpace(0 地表→1 太空) / uTop0 / uHz0，fragment 叠星空与压黑，地平线项乘 (1-uSpace)
+- launchToOrbit 每帧插值 uSpace、云量、top/horizon，并同步插值 surface.scene.fog.color
+  根因：只改天球不改雾，"地平线一圈亮白霾带"永远消不掉（本轮实测）
+- 暗幕 #surfVeil 起点 0.34 → 0.86，只盖换场接缝
+
+3) 统一船模
+- buildShip 与穿梭机共用蒙皮贴图，型号色当乘子；翼面单独 clone 后 repeat 1/3
+- hullColor lerp → 0xd6dde5@0.52（不再泛青）；emissiveIntensity 0.025 → 0.012
+- 新增鼻锥过渡环、短舱进气口黑盘、进气唇外移（圆柱端盖默认白色实心面会露白）
+- glassMat 0.9 透明 + emissive 0.75 → opacity 0.97 / emissive 0.30 / color 0x0d2032
+- 座舱罩 0.088L/scale(1,0.86,1.95) → 0.062L/scale(1,0.70,1.78)，不再吞掉整段机身
+- finishLaunch toast 改为「已进入轨道 · 已换乘轨道船 · 按 M 打开星系航线」
+
+4) 轨道镜头
+- 新增 arrive 缓动对象，updateCamera 在 __wbCamLock 之后接管 cam.yaw/pitch/dist
+- warpToLocked 2600ms 环绕 dist0=max(48,dist*0.66) / dist1=max(62,dist*0.86)
+- finishLaunch cam.dist = clamp(L*3.2, 40, 120) + 2400ms 抵达环绕
+- 滚轮缩放下限 45 → 26（45 时飞船只有百来像素）
+
+取证 scripts/r127b_sky.py（CDP 9421+）：
+  sky set 0.5: 1 / sky set 0.92: 1 / orbit {"frames":12,"len":13} / lock+warp: 我的图书馆 / exceptions: []
+入库截图 docs/screenshots/r127b-sky-surface|sky-half|sky-space|orbit-close|orbit-arrive.png
+
+已知问题：机号 decal 在追尾机位仍读不清；noz 端面在侧后方视角露空心；uSpace 0.92 时海面仍亮青
+（真实流程被 veil 盖住）；仍无真正星系地图面板；pytest / acceptance_matrix / r93_audit 待补跑。
+
+详见 docs/R127b_REPORT.md

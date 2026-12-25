@@ -737,6 +737,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     try { localStorage.setItem('wb_ship_profile', JSON.stringify(shipProfile)); } catch (_) {}
   }
   const cam = { yaw: Math.PI, pitch: 0.52, dist: 300 };
+  // R127b：抵达镜头。跃迁/出太空后飞船突然出现在目标旁边，镜头不动就只是"画面换了一下"。
+  // 这里给 2.6 s 的缓动环绕 + 推拉，让"到这里了"有落点感（游戏里所有跃迁都有这一段）。
+  const arrive = { on: false, t0: 0, dur: 2600, yaw0: 0, dist0: 300, dist1: 300 };
   // 轨道相机：null = 跟船；有 target = 绕某颗天体（滚轮缩放、拖拽转向都复用 cam.yaw/pitch）
   const viewOrbit = { target: null, dist: 0, R: 0 };
   const keys = new Set();
@@ -1570,23 +1573,39 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const st = shipStats();
     const L = st.len;
     const P = shipProfile.preset;
-    const hullColor = new THREE.Color(st.color).lerp(new THREE.Color(0xdbeafe), 0.30);
+    const hullColor = new THREE.Color(st.color).lerp(new THREE.Color(0xd6dde5), 0.52);
+    // R127b：轨道船与地表穿梭机用**同一张蒙皮贴图**（分块缝 / 检修口 / 编号 / 警示条），
+    // 型号色仍由 shipProfile 决定（贴图当乘子）。出太空不再像"换了另一条船"。
+    let skinMap = null;
+    try { skinMap = shuttlePaintTex(); } catch (_) { skinMap = null; }
+    // 翼面用独立的 repeat：ExtrudeGeometry 的 uv 直接是"米"，
+    // 跟蒙皮同一张图会让翼上每 1 m 出现一次板缝（近看像瓦楞板）。
+    let skinMapW = null;
+    try {
+      if (skinMap) { skinMapW = skinMap.clone(); skinMapW.needsUpdate = true; skinMapW.repeat.set(1 / 3, 1 / 3); }
+    } catch (_) { skinMapW = null; }
     const hullMat = new THREE.MeshStandardMaterial({
-      color: hullColor, metalness: 0.72, roughness: 0.34,
-      emissive: st.color, emissiveIntensity: 0.03,
+      map: skinMap, color: hullColor, metalness: 0.30, roughness: 0.52,
+      emissive: st.color, emissiveIntensity: 0.012,
     });
     // 面板差色：同一艘船不能只有一种白。分段给一点明度差（0.86×），
     // 从任何角度看都能读出"这里是两块蒙皮"，这是量产能读出来的关键。
     const hullMat2 = new THREE.MeshStandardMaterial({
-      color: hullColor.clone().multiplyScalar(0.86), metalness: 0.68, roughness: 0.42,
+      map: skinMap, color: hullColor.clone().multiplyScalar(0.86), metalness: 0.28, roughness: 0.56,
     });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x2b3442, metalness: 0.65, roughness: 0.48 });
+    const hullMatW = new THREE.MeshStandardMaterial({
+      map: skinMapW, color: hullColor.clone().multiplyScalar(0.94), metalness: 0.28, roughness: 0.54,
+    });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1b2029, metalness: 0.55, roughness: 0.62 });
     const trimMat = new THREE.MeshStandardMaterial({
       color: st.color, emissive: st.color, emissiveIntensity: 0.95, metalness: 0.2, roughness: 0.4,
     });
     const glassMat = new THREE.MeshStandardMaterial({
-      color: 0x16304a, metalness: 0.85, roughness: 0.08,
-      emissive: 0x2f6f9e, emissiveIntensity: 0.75, transparent: true, opacity: 0.9,
+      // R127b：上一版 0.9 透明 + emissive 0.75，近景读成"罩了一层青绿塑料膜"，
+      // 底下机身若隐若现。座舱玻璃必须是不透光的深色镀膜（真机也是这样）。
+      color: 0x0d2032, metalness: 0.88, roughness: 0.07,
+      emissive: 0x1b4a6e, emissiveIntensity: 0.30, transparent: true, opacity: 0.97,
+      side: THREE.FrontSide,
     });
     // 蒙皮分块线专用材质：不能再用 darkMat（它 metalness 0.65，掠射角会反成一根根白头发丝）
     const seamMat = new THREE.MeshStandardMaterial({ color: 0x161d28, metalness: 0.05, roughness: 0.95 });
@@ -1597,6 +1616,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       // CylinderGeometry(顶半径, 底半径)：绕 X 轴 +90° 后「顶」朝 +Z（机头），
       // 所以第一个参数是机头端半径、第二个是尾端半径 —— 顺序反了会得到一串朝前的喇叭口。
       const g = new THREE.CylinderGeometry(r0 * L, r1 * L, len, seg || 18, 1, false);
+      // 蒙皮贴图按"米"铺：一个循环 = 3 m。不缩放的话，一段 3.4 m 的机身
+      // 会把整张贴图铺满，板缝全被拉成斜纹（近景一眼假）。
+      if (mat && mat.map) {
+        const circ = Math.PI * (r0 + r1) * L;
+        uvTune(g, circ / 3, Math.max(len / 3, 0.34));
+      }
       const m = new THREE.Mesh(g, mat || hullMat);
       m.rotation.x = Math.PI / 2;
       m.position.set(x || 0, y || 0, z);
@@ -1613,18 +1638,46 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 正圆的桶身从侧面看永远是"一根管子"，压扁之后侧影才有腰线与棱角。
     const fuselage = new THREE.Group();
     fuselage.scale.set(1.14, 0.80, 1);
-    fuselage.add(cylZ(0.020, 0.075, L * 0.24, L * 0.38, 0, 0, hullMat));                     // 鼻锥
+    fuselage.add(cylZ(0.020, 0.075, L * 0.24, L * 0.38, 0, 0, darkMat));                     // 鼻锥（黑鼻锥，与地表穿梭机同一读法）
+    // 鼻锥与白色机身的接缝：一圈浅灰过渡环。
+    // 没有它，黑锥和白筒是两个零件"怼"在一起（近景最刺眼的一处）。
+    {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(L * 0.0765, L * 0.0075, 8, 26),
+        new THREE.MeshStandardMaterial({ color: 0x7d8592, metalness: 0.45, roughness: 0.5 }));
+      ring.position.set(0, 0, L * 0.262);
+      fuselage.add(ring);
+    }
     fuselage.add(cylZ(0.075, 0.108, L * 0.16, L * 0.18, 0, 0, hullMat2));                    // 座舱前段
     fuselage.add(cylZ(0.108, 0.118 * wide, L * 0.26, L * -0.03, 0, 0, hullMat));             // 中段
     fuselage.add(cylZ(0.118 * wide, 0.100, L * 0.18, L * -0.25, 0, 0, hullMat2));            // 收腰
     fuselage.add(cylZ(0.100, 0.118, L * 0.10, L * -0.39, 0, 0, hullMat));                    // 发动机段
     shipGroup.add(fuselage);
+    // 机号 decal：左右各一，只出现一次（贴图里不再画字，见 shuttlePaintTex 的注释）
+    {
+      const dTex = shipDecalTex('ORBITER · WB-07');
+      const dMat = new THREE.MeshStandardMaterial({
+        map: dTex, transparent: true, roughness: 0.72, metalness: 0.1,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false,
+      });
+      const dw = L * 0.15, dh = L * 0.0375, dx = L * 0.127;
+      [-1, 1].forEach(s => {
+        const d = new THREE.Mesh(new THREE.PlaneGeometry(dw, dh), dMat);
+        // 贴在座舱罩之后的中段侧面（z≈+0.07L）：那里是纯粹的白蒙皮，翼根/短舱都挡不到。
+        // 上一版放在 -0.035L 正好被翼根加强条压住，截图里一个字都读不到。
+        d.position.set(s * dx, L * 0.004, L * 0.07);
+        d.rotation.y = s * Math.PI / 2;
+        d.renderOrder = 2;
+        shipGroup.add(d);
+      });
+    }
     // ② 座舱玻璃罩：半椭球压扁 + 前风挡切面
-    const canopy = new THREE.Mesh(new THREE.SphereGeometry(L * 0.088, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.62), glassMat);
-    canopy.scale.set(1, 0.86, 1.95);
-    canopy.position.set(0, L * 0.068, L * 0.20);
+    // R127b：上一版球半径 0.088L、z 向拉到 1.95，等于把一个 2.3 m 的蛋盖在 2.2 m 高的机身上，
+    // 整段机身被玻璃吞掉。真机的座舱罩是"嵌在机背里的一道窗"，高度不超过机身高的一半。
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(L * 0.062, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.58), glassMat);
+    canopy.scale.set(1, 0.70, 1.78);
+    canopy.position.set(0, L * 0.056, L * 0.215);
     shipGroup.add(canopy);
-    shipGroup.add(box(L * 0.10, L * 0.012, L * 0.09, 0, L * 0.070, L * 0.30, darkMat)); // 风挡横梁
+    shipGroup.add(box(L * 0.08, L * 0.010, L * 0.07, 0, L * 0.060, L * 0.318, darkMat)); // 风挡横梁
     // ③ 后掠三角翼（Shape 挤出，带真实厚度与后缘切角）+ 镜像
     const wingShape = new THREE.Shape();
     wingShape.moveTo(0, L * 0.10);
@@ -1634,7 +1687,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     wingShape.closePath();
     const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: L * 0.022, bevelEnabled: true, bevelSize: L * 0.006, bevelThickness: L * 0.004, bevelSegments: 1 });
     wingGeo.translate(0, 0, -L * 0.011);              // 厚度对中，翼面落在机身中线上
-    const wingR = new THREE.Mesh(wingGeo, hullMat);
+    const wingR = new THREE.Mesh(wingGeo, hullMatW);
     // Shape 在局部 (x,y) 平面、沿 +z 挤出：绕 X 轴 +90° 后，局部 +y → 世界 +z（机头方向），
     // 局部 +z（厚度）→ 世界 -y，即水平翼面。多转一次 z 会把翼立起来，那是错的。
     wingR.rotation.x = Math.PI / 2;
@@ -1651,8 +1704,14 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     [-1, 1].forEach(s => {
       const nx = s * nacX;
       shipGroup.add(cylZ(0.062, 0.056, L * 0.34, L * -0.20, nx, L * -0.005));
-      const lip = new THREE.Mesh(new THREE.TorusGeometry(L * 0.060, L * 0.010, 10, 22), darkMat);
-      lip.position.set(nx, L * -0.005, L * -0.028);
+      // 进气口：圆柱端盖默认是白色实心面，远看像"棍子头上套了个白头"。
+      // 用一个近黑的圆盘把端面盖住 —— 真机的进气口就是一个黑洞。
+      const inlet = new THREE.Mesh(new THREE.CircleGeometry(L * 0.058, 24),
+        new THREE.MeshStandardMaterial({ color: 0x0a0e14, metalness: 0.4, roughness: 0.85 }));
+      inlet.position.set(nx, L * -0.005, L * -0.0246);
+      shipGroup.add(inlet);
+      const lip = new THREE.Mesh(new THREE.TorusGeometry(L * 0.062, L * 0.009, 10, 24), darkMat);
+      lip.position.set(nx, L * -0.005, L * -0.020);
       shipGroup.add(lip);
       const noz = new THREE.Mesh(new THREE.TorusGeometry(L * 0.052, L * 0.009, 10, 22), trimMat);
       noz.position.set(nx, L * -0.005, L * -0.372);
@@ -2140,6 +2199,15 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 于是加一个只给探针用的锁定开关（__wbCamLock = true 时本函数让位），
     // 玩法代码不会去写它，正常交互不受影响。
     if (window.__wbCamLock) return;
+    // 抵达环绕：只改 cam 的三个参数，后面照常走跟船逻辑（位置仍是 lerp，不会跳）
+    if (arrive.on) {
+      const p = clamp((performance.now() - arrive.t0) / arrive.dur, 0, 1);
+      const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      cam.yaw = arrive.yaw0 + e * Math.PI * 0.85;
+      cam.pitch = 0.30 + 0.20 * Math.sin(p * Math.PI);
+      cam.dist = arrive.dist0 + (arrive.dist1 - arrive.dist0) * e;
+      if (p >= 1) arrive.on = false;
+    }
     // 这是"像 Google Earth 一样看星球"的前置条件——绕船转时星球永远贴着画面边缘。
     if (viewOrbit.target) {
       const t0 = viewOrbit.target;
@@ -2534,6 +2602,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     $('flash').style.opacity = '0.9';
     setTimeout(() => { $('flash').style.opacity = '0'; }, 160);
     ship.x = nx; ship.z = nz; ship.vx = ship.vz = 0;
+    // 抵达镜头：拉一段缓动环绕（见 updateCamera 里的 arrive 分支）
+    arrive.on = true; arrive.t0 = performance.now(); arrive.dur = 2600;
+    arrive.yaw0 = cam.yaw;
+    arrive.dist0 = Math.max(48, cam.dist * 0.66);
+    // 抵达后要"船 + 目标星同框"：95 起步时 13 m 的船只有一个点，
+    // 压到 62（船长 3.2 倍附近）才有"我刚飞到这颗星球面前"的体量关系。
+    arrive.dist1 = Math.max(62, cam.dist * 0.86);
     stats.warps++; progress('warp');
     t.discovered = true; t.label.visible = true;
     addEvent('曲速', `跃迁至 ${t.name}`);
@@ -2886,7 +2961,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       viewOrbit.dist = clamp(viewOrbit.dist * (e.deltaY < 0 ? 0.9 : 1.1), R0 * 1.25, R0 * 90);
       return;
     }
-    cam.dist = clamp(cam.dist * (e.deltaY < 0 ? 0.9 : 1.1), 45, 600);
+    // R127b：下限从 45 收到 26 —— 45 时飞船只有百来像素，"看自己的船"这件事做不到
+    cam.dist = clamp(cam.dist * (e.deltaY < 0 ? 0.9 : 1.1), 26, 600);
   }, { passive: false });
   addEventListener('resize', () => {
     renderer.setSize(innerWidth, innerHeight);
@@ -3737,12 +3813,19 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         uAmt: { value: 0.9 },
         uCloudOn: { value: cloudOn },
         uTime: { value: 0 },
+        // R127b：0 = 地表天空，1 = 太空。爬升过程中由 launchToOrbit 每帧推上去，
+        // 天顶/地平线颜色一起向近黑收敛、云量退掉、星点淡入 —— 这样"飞出大气层"是连续的，
+        // 不再是云层遮住 → 直接换场。
+        uSpace: { value: 0 },
+        // 起始天顶/地平线色（当前主题的"地表原色"），爬升时按它向太空色插值，
+        // 不能在 launch 里写死地球蓝 —— 火星/夜侧主题的原色完全不同。
+        uTop0: { value: new THREE.Color(look.sky) },
+        uHz0: { value: new THREE.Color(look.horizon) },
       },
       vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: [
         'uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunCol;',
-        'uniform float uCov; uniform float uAmt; uniform float uCloudOn; uniform float uTime;',
-        'varying vec3 vDir;',
+        'uniform float uCov; uniform float uAmt; uniform float uCloudOn; uniform float uTime; uniform float uSpace;',        'varying vec3 vDir;',
         'float hash21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }',
         'float vnoise(vec2 p){',
         '  vec2 i = floor(p), f = fract(p);',
@@ -3780,7 +3863,17 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         '    ccol = mix(ccol, sunCol * 1.05, pow(cov, 3.0) * 0.30 * d);',
         '    col = mix(col, ccol, cov * uAmt);',
         '  }',
-        '  col = mix(col, horizon * 0.7, clamp(-h * 3.0, 0.0, 1.0));',
+        '  col = mix(col, horizon * 0.7, clamp(-h * 3.0, 0.0, 1.0) * (1.0 - uSpace));',
+        // R127b：太空过渡。先整体压到近黑（带一点深蓝），再叠星点；
+        // 星点用方向投影到 2D 格点做 hash，格点尺寸随 |y| 收放，天顶到地平线的密度才匀。
+        '  if (uSpace > 0.001) {',
+        '    col = mix(col, vec3(0.006, 0.010, 0.022), clamp(uSpace * 0.95, 0.0, 1.0));',
+        '    vec2 sp2 = dir.xz / max(abs(dir.y) + 0.30, 0.18) * 96.0;',
+        '    float st = hash21(floor(sp2));',
+        '    float star = smoothstep(0.9955, 0.9994, st);',
+        '    float tw = 0.75 + 0.25 * sin(uTime * 3.1 + st * 90.0);',
+        '    col += vec3(0.92, 0.95, 1.0) * star * tw * uSpace * smoothstep(-0.02, 0.35, h);',
+        '  }',
         '  gl_FragColor = vec4(col, 1.0);',
         '}'].join('\n'),
       side: THREE.BackSide, depthWrite: false, fog: false,
@@ -6638,6 +6731,99 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   // 造型按科幻电影里最常见的读法：扁平泪滴机身 + 两侧短舱 + 后掠三角翼 + 双 V 尾 + 青蓝引擎光。
   // 尺寸仍按"能装进 30 m 跑道"来：全长 13 m、翼展 8.6 m、高 2.6 m ——
   // 物理内核（16.2 m² 翼面积 / Vr）不改，换的只是外形，飞起来的手感与 R74 一致。
+  // R127b：蒙皮贴图。上一版只有纯色 + 几条 4.5 cm 的实体缝 —— 200 m 外缝只剩 1 px，
+  // 读出来还是"一整块白"。真机的可读性来自**贴图里的低频结构**：分块缝、检修口、编号、
+  // 一条警示色带、以及不均的脏污。这些用 canvas 画一次，全机共用一张。
+  let SHUTTLE_TEX = null;
+  const SHIP_DECALS = {};
+  // 蒙皮贴图：**只画可平铺的模式，不写编号文字**。
+  // 上一版把 "WB-07 / SHUTTLE · 07" 画进平铺贴图，结果在 L=13 的轨道船圆柱段上
+  // 被周向拉成一片斜纹、字被拉扁（r127b-orbit-close 实测）。
+  // 编号属于"只出现一次的标记"，必须用单独 decal 面片贴，贴图才能自由按米平铺。
+  function shuttlePaintTex() {
+    if (SHUTTLE_TEX) return SHUTTLE_TEX;
+    const S = 512;
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = S;
+    const x = cv.getContext('2d');
+    // 底：蒙皮灰白 + 极轻的竖向明度带（喷漆/清洗留下的不均匀）
+    x.fillStyle = '#ccd3dc'; x.fillRect(0, 0, S, S);
+    for (let i = 0; i < 26; i++) {
+      const g = 196 + Math.floor(Math.random() * 26);
+      x.fillStyle = `rgba(${g},${g + 4},${g + 10},0.16)`;
+      x.fillRect(Math.random() * S, 0, 6 + Math.random() * 26, S);
+    }
+    // 板缝：横 3 条（沿轴=环缝）+ 竖 2 条（沿周长=纵缝）。
+    // 平铺周期 3 m，环缝每 1 m 一条接近真机桁距，远看是一片规律细纹而非"格子"。
+    const seam = (px, py, w, h) => {
+      x.fillStyle = 'rgba(70,78,90,0.55)'; x.fillRect(px, py, w, h);
+      x.fillStyle = 'rgba(255,255,255,0.30)'; x.fillRect(px, py + h, w, 1);
+    };
+    for (let i = 1; i <= 3; i++) seam(0, Math.round(S * i / 4), S, 2);
+    for (let i = 1; i <= 2; i++) seam(Math.round(S * i / 3), 0, 2, S);
+    // 检修口：一块 78×54 的深框 + 四角铆钉
+    const panel = (px, py, w, h) => {
+      x.strokeStyle = 'rgba(66,74,86,0.75)'; x.lineWidth = 3; x.strokeRect(px, py, w, h);
+      x.fillStyle = 'rgba(120,130,144,0.45)';
+      for (const [dx, dy] of [[6, 6], [w - 10, 6], [6, h - 10], [w - 10, h - 10]]) x.fillRect(px + dx, py + dy, 4, 4);
+    };
+    panel(300, 268, 118, 72); panel(60, 120, 84, 54);
+    // 警示色带（真机机腹/舱门边的黄黑条）+ 一条细红带
+    for (let i = 0; i < 18; i++) {
+      x.fillStyle = i % 2 ? '#d9b23a' : '#2a2b2e';
+      x.fillRect(i * 12, 452, 12, 12);
+    }
+    x.fillStyle = 'rgba(176,54,46,0.75)'; x.fillRect(0, 430, S, 5);
+    // 脏污：机腹侧与缝附近的低透明深斑
+    for (let i = 0; i < 40; i++) {
+      const r = 6 + Math.random() * 26;
+      x.beginPath();
+      x.fillStyle = `rgba(58,64,74,${0.03 + Math.random() * 0.06})`;
+      x.ellipse(Math.random() * S, Math.random() * S, r, r * (0.4 + Math.random() * 0.6), Math.random() * 3, 0, 6.3);
+      x.fill();
+    }
+    const t = new THREE.CanvasTexture(cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(1, 1);   // 平铺周期由几何 UV 决定（见 uvTune），贴图自身不再叠倍数
+    try { if (window.PBRKit && PBRKit.markSRGB) PBRKit.markSRGB(t); } catch (_) {}
+    t.needsUpdate = true;
+    SHUTTLE_TEX = t;
+    return t;
+  }
+
+  // 机号 decal：透明底 + 一行编号，贴在机身两侧（只出现一次的那种标记）
+  function shipDecalTex(label) {
+    const key = 'decal:' + label;
+    if (!SHIP_DECALS[key]) {
+      const W = 256, H = 64;
+      const cv = document.createElement('canvas');
+      cv.width = W; cv.height = H;
+      const x = cv.getContext('2d');
+      x.clearRect(0, 0, W, H);
+      x.fillStyle = 'rgba(38,44,54,0.92)';
+      x.font = 'bold 30px ui-monospace, Menlo, monospace';
+      x.textBaseline = 'middle';
+      x.fillText(label, 6, 26);
+      x.fillStyle = 'rgba(176,54,46,0.9)';
+      x.fillRect(6, 44, 96, 4);
+      const t = new THREE.CanvasTexture(cv);
+      try { if (window.PBRKit && PBRKit.markSRGB) PBRKit.markSRGB(t); } catch (_) {}
+      t.needsUpdate = true;
+      SHIP_DECALS[key] = t;
+    }
+    return SHIP_DECALS[key];
+  }
+  // 按"米"给几何 UV 定标：贴图一个循环代表 tileM 米。
+  // CylinderGeometry 的 uv 是 (周长 0..1, 轴向 0..1)，不缩放的话 L=13 的船体
+  // 一段 3.4 m 就把整张贴图铺满，板缝和文字全被拉开。
+  function uvTune(g, ru, rv) {
+    const uv = g.attributes && g.attributes.uv;
+    if (!uv) return g;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * ru, uv.getY(i) * rv);
+    uv.needsUpdate = true;
+    return g;
+  }
+
   function shuttleMesh() {
     const g = new THREE.Group();
     // R127 复审：R124 的塞斯纳换掉之后，第一版穿梭机是"一整块白色塑料"。
@@ -6645,6 +6831,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 于是所有面都落到同一个太阳高光值上。这一版按真机涂装拆：
     //   主蒙皮（灰白哑光）/ 上部蒙皮（略暗一档，读"上面板是另一块") / 抗热瓦（深灰，机腹+尾）/
     //   结构件（近黑）/ 强调色（蓝，只用在翼尖与舱框）。
+    // 主蒙皮带贴图（分块缝 / 检修口 / 编号 / 警示条 / 脏污），其余仍是纯色分档
+    const skin = new THREE.MeshStandardMaterial({ map: shuttlePaintTex(), color: 0xffffff,
+                                                  roughness: 0.56, metalness: 0.18 });
     const paint = new THREE.MeshStandardMaterial({ color: 0xccd3dc, roughness: 0.54, metalness: 0.20 });
     const paint2 = new THREE.MeshStandardMaterial({ color: 0xa9b2be, roughness: 0.58, metalness: 0.22 });
     const accent = new THREE.MeshStandardMaterial({ color: 0x2f6bff, roughness: 0.42, metalness: 0.2 });
@@ -6654,11 +6843,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
                                                    emissive: 0x18304a, emissiveIntensity: 0.5 });
     const glow = new THREE.MeshBasicMaterial({ color: 0x59f0ff, toneMapped: false, transparent: true, opacity: 0.85 });
     // 主机身（机头朝 -Z）：中段方体 + 前后椭球，接成一枚泪滴
-    const mid = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.86, 7.6), paint);
+    const mid = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.86, 7.6), skin);
     mid.position.set(0, 1.26, 0.2); g.add(mid);
     const nose = new THREE.Mesh(new THREE.SphereGeometry(1.45, 20, 14), tile);
     nose.scale.set(1.0, 0.30, 1.55); nose.position.set(0, 1.26, -4.2); g.add(nose);
-    const tail = new THREE.Mesh(new THREE.SphereGeometry(1.45, 20, 14), paint);
+    const tail = new THREE.Mesh(new THREE.SphereGeometry(1.45, 20, 14), skin);
     tail.scale.set(0.98, 0.30, 1.15); tail.position.set(0, 1.26, 3.9); g.add(tail);
     // R127：俯视要能读出"两块" —— 4.5 cm 的缝在 200 m 外只有 1 px，等于没做。
     // 真实航天飞机从上往下看最清楚的是**货舱门那一整块不同明度的板**，所以这里给一块 1.9 m 宽的上部舱门。
@@ -6704,7 +6893,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     }
     // 后掠三角翼：两片厚板各自绕 Y 转出后掠角（ExtrudeGeometry 的等厚三角翼在 R124 里出过问题）
     for (const sx of [-1, 1]) {
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.16, 3.3), paint);
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.16, 3.3), skin);
       wing.position.set(sx * 2.75, 1.14, 1.5); wing.rotation.y = sx * 0.30; wing.rotation.z = sx * 0.05; g.add(wing);
       // 翼前缘条：一条深色窄条压在翼前缘 —— 俯视时翼的边界靠这条暗边读出来，
       // 否则白翼压在灰白蒙皮上，天空一照就是一整片白。
@@ -9582,11 +9771,47 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       air.v = Math.min(900, air.v + 0.9);                     // 助推段抬到亚轨道量级（900 m/s）
       air.stall = 0; air.alpha = 0;                            // 助推段不该进失速判据
       if (surface.scene && surface.scene.fog) {
-        surface.scene.fog.density *= 0.986;                    // 空气变稀：能见度越来越远
+        // R127b：雾色必须跟着 uSpace 一起变暗。只改天球不改雾，地平线会留一圈**亮白霾带**
+        // （地面远景被亮雾糊成白环，天顶却已经全黑）—— 第一版取证就是这个毛病。
+        const fog = surface.scene.fog;
+        if (!launch.fog0) launch.fog0 = fog.color.clone();
+        const kf = Math.pow(clamp(p / 0.86, 0, 1), 1.2);
+        fog.color.setRGB(
+          THREE.MathUtils.lerp(launch.fog0.r, 0.008, kf),
+          THREE.MathUtils.lerp(launch.fog0.g, 0.012, kf),
+          THREE.MathUtils.lerp(launch.fog0.b, 0.024, kf),
+        );
+        fog.density *= 0.986;                                  // 空气变稀：能见度越来越远
       }
-      // 后半段用云/暗幕把天空压黑：天空球是程序着色器，不带淡出系数，
-      // 直接盖一层渐显的暗幕比改着色器稳，也正好遮住换场接缝。
-      if (veil && p > 0.34) veil.style.opacity = clamp((p - 0.34) / 0.34, 0, 1).toFixed(3);
+      // R127b：真正"穿出大气层"—— 天空球着色器带着 uSpace 走：
+      // 前 60% 天空由蓝压到深蓝（高空的真实观感），随后向近黑收敛、云量退掉、星点淡入。
+      // 这比在 p>0.34 盖一层暗幕真实得多：地平线一直是"看得见的天"，不是一块渐变遮罩。
+      const skyM = surface.sky && surface.sky.material && surface.sky.material.uniforms;
+      if (skyM && skyM.uSpace) {
+        const sp = Math.pow(clamp(p / 0.86, 0, 1), 1.35);
+        skyM.uSpace.value = sp;
+        if (skyM.uCloudOn) skyM.uCloudOn.value = Math.max(0, 0.9 * (1 - clamp((p - 0.06) / 0.5, 0, 1)));
+        if (skyM.top && skyM.horizon) {
+          // 逐帧把天顶/地平线从"当前主题的地表原色"往太空色推（改 uniform 值，不重建材质）
+          const k = sp;
+          const t0 = skyM.uTop0 ? skyM.uTop0.value : null;
+          const h0 = skyM.uHz0 ? skyM.uHz0.value : null;
+          const tr = t0 ? t0.r : 0.184, tg = t0 ? t0.g : 0.435, tb = t0 ? t0.b : 0.710;
+          const hr = h0 ? h0.r : 0.812, hg = h0 ? h0.g : 0.890, hb = h0 ? h0.b : 0.960;
+          skyM.top.value.setRGB(
+            THREE.MathUtils.lerp(tr, 0.006, k),
+            THREE.MathUtils.lerp(tg, 0.010, k),
+            THREE.MathUtils.lerp(tb, 0.022, k),
+          );
+          skyM.horizon.value.setRGB(
+            THREE.MathUtils.lerp(hr, 0.012, k),
+            THREE.MathUtils.lerp(hg, 0.020, k),
+            THREE.MathUtils.lerp(hb, 0.040, k),
+          );
+        }
+      }
+      // 暗幕只留最后一小段，用来盖住"地表场景 → 轨道场景"的替换接缝（不是用来假装天空变黑）
+      if (veil && p > 0.86) veil.style.opacity = clamp((p - 0.86) / 0.14, 0, 1).toFixed(3);
       if (p >= 1) { finishLaunch(); return; }
     };
     // 用 setInterval 而不是 rAF 推进：上行这 6 秒是"状态机"，不该被帧率绑架。
@@ -9604,7 +9829,16 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     exitSurface();
     if (veil) { veil.style.opacity = '0'; }
     addEvent('出太空', '已进入近地轨道');
-    toast('已进入轨道 · 按 M 打开星系航线选星球，或点星体锁定后 F 跃迁');
+    // R127b：第一次进轨道默认是"远远一颗小点"，先把镜头收到能看清船的距离，再走一段抵达环绕。
+    {
+      const L0 = (shipGroup && shipGroup.userData && shipGroup.userData.len) || 40;
+      // 出太空后不是"看船"而是"看船 + 脚下这颗星球"，dist 给船长 3.2 倍
+      // （2 倍时船占满屏、星球全被挤出画面；4 倍以上船只剩一个小点）。
+      cam.dist = clamp(L0 * 3.2, 40, 120);
+      arrive.on = true; arrive.t0 = performance.now(); arrive.dur = 2400;
+      arrive.yaw0 = cam.yaw; arrive.dist0 = cam.dist; arrive.dist1 = cam.dist * 1.25;
+    }
+    toast('已进入轨道 · 已换乘轨道船 · 按 M 打开星系航线选星球，或点星体锁定后 F 跃迁');
     // R127：出太空就把航线表打开一次 —— 用户要的是"飞出自己星球去别的星球"，
     // 不能让人到了轨道还找不到目的地入口。
     try { toggleRoute(true); } catch (_) {}
