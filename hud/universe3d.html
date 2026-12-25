@@ -11350,22 +11350,106 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     x.fillStyle = g; x.fillRect(0, 0, 128, 128);
     return new THREE.CanvasTexture(c);
   }
+  // R128d：用户从 R123 起反复讲「世界里的精灵是**实体**的」。
+  // 之前它是一个半径 0.34 的发光二十面体 + 线框壳 + 光环 —— 一个特效球，
+  // 站在街景里既没有身高参照、也没有影子、也不知道面朝哪边，拍近景就是个亮点。
+  // 这里换成有体积的低面角色（总三角 < 1200，SwiftShader 也扛得住）：
+  //   深蓝长袍 + 浅色兜帽 + 胸口灵核 + 脚下一圈地面光晕 + 两条飘带；
+  // 灵核仍由 spSetState 改色，所以状态机那套（待命/思考/等你确认/施工中/已完成）照旧能用。
+  // 朝向按位移算 yaw 平滑转过去 —— 它走路是面朝前面的，不是滑行。
   function spBuild() {
     const g = new THREE.Group();
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34, 1),
-      new THREE.MeshStandardMaterial({ color: 0x8fd4f5, emissive: 0x2f9bd6, emissiveIntensity: 0.55,
-        roughness: 0.28, metalness: 0.12, transparent: true, opacity: 0.94 }));
-    const shell = new THREE.Mesh(new THREE.IcosahedronGeometry(0.58, 1),
-      new THREE.MeshBasicMaterial({ color: 0xbfe9ff, wireframe: true, transparent: true, opacity: 0.5 }));
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.022, 8, 64),
-      new THREE.MeshBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0.65 }));
-    ring.rotation.x = Math.PI * 0.42;
+    const M = {
+      coat: new THREE.MeshStandardMaterial({ color: 0x24365c, roughness: 0.74, metalness: 0.06 }),
+      trim: new THREE.MeshStandardMaterial({ color: 0x2f6bff, roughness: 0.48, metalness: 0.14 }),
+      skin: new THREE.MeshStandardMaterial({ color: 0xefe4d4, roughness: 0.86 }),
+      robe: new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.36, metalness: 0.10,
+        transparent: true, opacity: 0.52, side: THREE.DoubleSide, depthWrite: false }),
+      glow: new THREE.MeshStandardMaterial({ color: 0x9ed8ff, emissive: 0x2f9bd6, emissiveIntensity: 0.80,
+        roughness: 0.32, metalness: 0.05 }),
+      rib: new THREE.MeshStandardMaterial({ color: 0x86c6f0, roughness: 0.45, metalness: 0.05,
+        transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false })
+    };
+    // grp 原点保持在"胸口高度"（地面 +1.62），所以角色所有件相对原点往下摆，
+    // 脚落在 y≈-1.62 —— 与 spStep 里的 groundY(px,pz)+1.62 对齐，换地不悬空。
+    const body = new THREE.Group(); body.position.y = 0; g.add(body);
+    // 长袍下摆（开口圆柱，越往下越宽）：既是实体轮廓，也遮住"没有腿"这件事
+    const robe = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.40, 0.80, 14, 1, true), M.robe);
+    robe.position.y = -1.20; robe.castShadow = false; body.add(robe);
+    // 下摆内衬：半透明的外袍里面如果直接是空气，逆光时整条裙子像一块塑料喇叭口。
+    // 垫一层暗内衬，轮廓立刻从"贴图筒"变成有厚度的衣服。
+    const liner = new THREE.Mesh(new THREE.CylinderGeometry(0.140, 0.330, 0.78, 14, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x121a2b, roughness: 0.9, metalness: 0.02,
+        transparent: true, opacity: 0.88, side: THREE.DoubleSide }));
+    liner.position.y = -1.205; body.add(liner);
+    // 袍身：腰要收、下摆放，不能做成一节等径的桶（第一版就是这样，像雪人）
+    const coat = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.205, 0.74, 12), M.coat);
+    coat.position.y = -0.55; coat.castShadow = true; body.add(coat);
+    // 斜挎带先撤掉：BoxGeometry 0.045×0.44 立在胸前，在 1.5 m 特写下就是一根蓝贴条，
+    // 不是背带。要带子得给真实弧度，留到有衣袖/褶皱的那一轮统一做。
+    const strap = null;
+    // 腰带（品牌蓝）
+    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.213, 0.225, 0.06, 12), M.trim);
+    belt.position.y = -0.86; body.add(belt);
+    // 肩（肩宽 0.42 m、头 0.26 m；肩一宽就有人的骨架，第一版 1.45 倍撑得像衣架）
+    const sh = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 8), M.coat);
+    sh.position.y = -0.185; sh.scale.set(1.25, 0.58, 0.88); sh.castShadow = true; body.add(sh);
+    // 脖子（0.09 高、比头细一半，特写里就是一根插头用的塞子；压到 0.05 才像脖子）
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.066, 0.05, 10), M.skin);
+    neck.position.y = -0.092; body.add(neck);
+    // 头
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.128, 16, 12), M.skin);
+    head.position.y = 0.052; head.scale.z = 1.04; head.castShadow = true; body.add(head);
+    // 兜帽：**不要再用开口圆筒**。Cylinder 的缺口在特写下会变成贴在脸两侧的两片布，
+    // 像两只蓝耳朵（第 4 版实测）。改成"后移的半球壳"：整球缩 0.86 再把球心往后推 45 mm，
+    // 前半球自然落在脸的后面，露出的就是一整张脸 + 一圈帽沿。
+    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.150, 16, 12), M.coat);
+    hood.position.set(0, 0.052, -0.045); hood.scale.set(1.04, 1.02, 0.92);
+    hood.castShadow = true; body.add(hood);
+    // 帽尖往后垂一点，兜帽才有"布"的方向感
+    const hoodTip = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.20, 10), M.coat);
+    hoodTip.position.set(0, 0.075, -0.155); hoodTip.rotation.x = -1.15; body.add(hoodTip);
+    // 脸朝 +z（grp.rotation.y=0 时朝屏幕里）：两只眼。0.016 的三毫米眼珠在
+    // 3–4 m 机位下等于没有 —— 角色"有没有脸"取决于这两颗灯，必须够大、够亮。
+    // 关键是 z：头球半径 0.128×1.04，表面在 z≈0.133，眼珠放到 0.118 / 0.109 都还在球里，
+    // 拍出来就是一张没有五官的白脸（第二、三版就是这样）。外凸到 0.134 才看得见。
+    const eyeM = new THREE.MeshBasicMaterial({ color: 0x2fc4ff });
+    [-0.050, 0.050].forEach(ex => {
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), eyeM);
+      e.position.set(ex, 0.062, 0.136); e.scale.z = 0.48; body.add(e);
+    });
+    // 帽沿滚边不要了：帽体改成后移球壳之后，那条开口细环既不对齐、又像耳朵上的箍。
+    // 胸口灵核（状态色由 spSetState 改 emissive）
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.062, 1), M.glow);
+    core.position.set(0, -0.40, 0.132); body.add(core);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.009, 6, 32),
+      new THREE.MeshBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0.42, depthWrite: false }));
+    ring.position.set(0, -0.40, 0.128); ring.rotation.x = 0.5; body.add(ring);
+    // 手臂：要贴住躯干。第 5 版放在 ±0.185 / y −0.225，上臂顶端高过肩、离身体 6 cm，
+    // 特写里就是两根悬空的柱子。改 ±0.163 / −0.19 并把上端塞进肩球，内收 0.16 让下臂贴身。
+    const arms = [];
+    [-1, 1].forEach(sgn => {
+      const a = new THREE.Group(); a.position.set(sgn * 0.163, -0.19, 0);
+      const up = new THREE.Mesh(new THREE.CylinderGeometry(0.050, 0.042, 0.30, 10), M.coat);
+      up.position.y = -0.150; up.castShadow = true;
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.044, 8, 6), M.skin);
+      hand.position.y = -0.315;
+      a.add(up, hand); a.rotation.z = sgn * 0.16; body.add(a); arms.push(a);
+    });
+    // 飘带（两条薄板，往后飘，随状态摆动）
+    const ribs = [];
+    [-1, 1].forEach(sgn => {
+      const r = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.62), M.rib);
+      r.position.set(sgn * 0.15, -0.34, -0.14);
+      r.rotation.set(-0.32, sgn * 0.22, sgn * 0.10); body.add(r); ribs.push(r);
+    });
+    // 地面光晕：实体也要有"落地感"。之前 halo 是跟着球飞的 3.4 m 光团，现在压到脚下成一圈。
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: spGlowTex(), transparent: true,
-      blending: THREE.AdditiveBlending, depthWrite: false, color: 0x9ad8ff, opacity: 0.8 }));
-    halo.scale.set(3.4, 3.4, 1);
+      blending: THREE.AdditiveBlending, depthWrite: false, color: 0x9ad8ff, opacity: 0.30 }));
+    halo.scale.set(0.92, 0.92, 1); halo.position.y = -1.58; g.add(halo);
     const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: spLabelTex('待命'), transparent: true,
       depthWrite: false, opacity: 0.96 }));
-    label.scale.set(2.5, 0.78, 1); label.position.y = 1.2;
+    label.scale.set(1.12, 0.345, 1); label.position.y = 0.58;
     // R114：用户要「也可以是精灵进入到某种状态然后就执行任务了」。
     // 执行态不能只改一行小字，得让实体自己变：一束向上打的光柱 + 地面一圈刻度环，只在 work 时亮。
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.25, 7.2, 28, 1, true),
@@ -11376,10 +11460,14 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.4,
         side: THREE.DoubleSide, depthWrite: false }));
     foot.rotation.x = -Math.PI / 2; foot.position.y = -1.55; foot.visible = false;
-    g.add(halo, core, shell, ring, label, beam, foot);
+    g.add(halo, label, beam, foot);
     SP.grp = g; SP.core = core; SP.ring = ring; SP.halo = halo; SP.label = label;
     SP.beam = beam; SP.foot = foot;
-    SP.hit = [core, shell, ring];
+    SP.arms = arms; SP.ribs = ribs; SP.body = body; SP.robeMesh = robe;
+    SP.head = head; SP.hood = hood;
+    // 点选命中区改成实体本体（原来点的是那个特效球，头像都不好点中）
+    SP.hit = [head, coat, robe, core];
+    SP.yaw = 0; SP.lastP = null;
     return g;
   }
   // R125：状态标签要能说具体在干什么（「施工中」「验收中」），不能只有「执行中」。
@@ -11490,6 +11578,35 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const pz = SP.post ? SP.post.z : SP_HOME.z;
     const gy = groundY(px, pz);
     SP.grp.position.set(px, gy + 1.62 + Math.sin(s * 1.35) * 0.09, pz);
+    // R128d：朝向 = 实际位移方向。之前是特效球，转不转没人看得出来；
+    // 换成实体角色后如果不给朝向，它会一直朝北往后退到工地，看着像被拖着走。
+    if (SP.body) {
+      const lp = SP.lastP;
+      if (lp) {
+        const dx = px - lp.x, dz = pz - lp.z, dd = Math.hypot(dx, dz);
+        if (dd > 0.012) SP.yawT = Math.atan2(dx, dz);
+        const dy = (SP.yawT != null ? SP.yawT : SP.yaw) - SP.yaw;
+        SP.yaw += Math.atan2(Math.sin(dy), Math.cos(dy)) * Math.min(1, dt * 4.0);
+        SP.grp.rotation.y = SP.yaw;
+        // 走路的起伏按真实位移量给，不是按时间：停着就不该有踏步
+        SP.walkPh = (SP.walkPh || 0) + dd * 2.6;
+      } else { SP.lastP = { x: px, z: pz }; }
+      SP.lastP = { x: px, z: pz };
+      const wp = SP.walkPh || 0;
+      const sw = Math.sin(wp);
+      if (SP.arms) {
+        SP.arms[0].rotation.x = sw * 0.55;
+        SP.arms[1].rotation.x = -sw * 0.55;
+      }
+      if (SP.ribs) {
+        SP.ribs.forEach((r, i) => { r.rotation.x = -0.30 + Math.sin(s * (1.7 + i * 0.3)) * 0.10; });
+      }
+      // 姿态：施工时俯身干活、思考时低头，其余站直（这是用户要的「精灵进入某种状态」的可视化）
+      const st2 = SP.state;
+      const lean = st2 === 'work' ? 0.16 : st2 === 'think' ? 0.06 : 0;
+      SP.body.rotation.x += (lean - SP.body.rotation.x) * Math.min(1, dt * 3.2);
+      if (SP.head) SP.head.rotation.x += ((st2 === 'think' ? 0.22 : st2 === 'done' ? -0.10 : 0) - SP.head.rotation.x) * Math.min(1, dt * 3.0);
+    }
     SP.core.rotation.y += dt * 0.6 * SP.spin; SP.core.rotation.x += dt * 0.22 * SP.spin;
     SP.ring.rotation.z += dt * 0.5 * SP.spin;
     if (SP.beam && SP.beam.visible) {
@@ -11498,7 +11615,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       SP.foot.rotation.z += dt * 1.6;
       SP.foot.material.opacity = 0.45 + Math.sin(s * 6.0) * 0.15;
     }
-    if (SP.halo) SP.halo.material.opacity = 0.62 + Math.sin(s * 2.2) * 0.16;
+    if (SP.halo) SP.halo.material.opacity = 0.34 + Math.sin(s * 2.2) * 0.08;
     if (!SP.booted) { SP.booted = true; SP.base = null; spBoot(); }
     // 跟拍镜头不能把人锁死：一按 WASD 就还给他；精灵干完了也再停 6 秒让他看结果
     if (SP.follow) {
@@ -11862,13 +11979,27 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         const KINDS = ['glass', 'stone', 'brick', 'metal'];
         const hx = Math.abs(Math.sin(h * 12.9898 + w * 78.233 + (parseInt((color || '#888888').slice(1, 3), 16) || 0) * 0.0173));
         const kind = KINDS[Math.floor(hx * KINDS.length) % KINDS.length];
-        const tx = PBRKit.facade(kind).clone();
-        tx.needsUpdate = true;
-        tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
-        try { tx.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); } catch (_) {}
-        // 一张立面贴图 = 3.4 m 开间 × 3.6 m 层高。重复次数 = 真实尺寸 / 这个基准。
-        tx.repeat.set(Math.max(1, w / 3.4), Math.max(1, h / 3.6));
-        mat.map = tx;
+        // R128d：一张立面图是 **6 开间 × rows 层**，不是"一格窗户"。
+        // 旧代码 repeat = w/3.4、h/3.6 把这张图当成 3.4 m 的一格用 ——
+        // 40 m 宽的楼重复 11.8 次 × 每张 6 开间 = 71 开间，窗户被压到 0.56 m 宽，
+        // 拍出来就是一整片密格窗（R128c 截图右侧那栋）。米制必须按主城口径来：
+        // glass 一张 20 m、stone 26 m、brick 17 m、metal 14 m；纵向按该节奏的 floorM*rows。
+        const FAC_M = { glass: [20, 28.8], stone: [26, 32.4], brick: [17, 22.4], metal: [14, 21.6] };
+        const VARS = (window.PBR_FAC_VARS && window.PBR_FAC_VARS.length) ? window.PBR_FAC_VARS
+                                                                        : [{ rows: 8, floorM: 3.6 }];
+        const vi = Math.floor(hx * 97) % VARS.length;
+        const tx = PBRKit.facade(kind, vi) || PBRKit.facade(kind);
+        const tx2 = tx.clone();
+        tx2.needsUpdate = true;
+        tx2.wrapS = tx2.wrapT = THREE.RepeatWrapping;
+        try { tx2.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); } catch (_) {}
+        const Wm = FAC_M[kind][0], Vm = (VARS[vi].floorM || 3.6) * (VARS[vi].rows || 8);
+        tx2.repeat.set(Math.max(1, w / Wm), Math.max(1, h / Vm));
+        mat.map = tx2;
+        // 主城立面都带 emissiveMap（夜里窗亮）；精灵楼原来没有，白天看着就是一块平贴图。
+        mat.emissiveMap = tx2;
+        mat.emissive = new THREE.Color(0x241d16);
+        mat.emissiveIntensity = 0.05;
         mat.color.setRGB(base.r * 0.55 + 0.28, base.g * 0.55 + 0.29, base.b * 0.55 + 0.30);
         mat.needsUpdate = true;
       } catch (_) {}
@@ -12392,6 +12523,37 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       c.getContext('2d').drawImage(src, 0, 0, cw, ch);
       renderer.render(surface.scene, surface.camera);
       return c.toDataURL('image/jpeg', 0.68);
+    } catch (_) { return null; }
+  }
+  // R128d：精灵换成实体角色后，"证明它是个实体"不能靠俯拍远景 —— spPickCam 给小件挑的是
+  // 高俯角搜遮挡，拍出来是个小人站在人行道上，看不出脸、兜帽、身高参照。
+  // 这里给一个角色展示机位：站在它正面 d 米、眼高平视，直渲一张 dataURL（和 followShot 同路的离线取证口）。
+  function spPortrait(d, w) {
+    try {
+      if (!SP.grp) return null;
+      const src = renderer.domElement;
+      const cw = w || 720, ch = Math.max(1, Math.round(cw * src.height / src.width));
+      const p = SP.grp.position, yaw = SP.yaw || 0;
+      const dd = Math.max(1.8, d || 3.4);
+      const fx = Math.sin(yaw), fz = Math.cos(yaw);          // 角色正面 = 本地 +z
+      const cam = new THREE.PerspectiveCamera(38, src.width / Math.max(1, src.height), 0.12, 9000);
+      // 略微偏 18° 侧面：正对会拍成证件照，侧一点能看出体积和飘带
+      const ang = 0.32;
+      const ax = fx * Math.cos(ang) + fz * Math.sin(ang);
+      const az = fz * Math.cos(ang) - fx * Math.sin(ang);
+      cam.position.set(p.x + ax * dd, p.y + 0.16 + dd * 0.10, p.z + az * dd);
+      cam.lookAt(new THREE.Vector3(p.x, p.y + 0.02, p.z));
+      cam.updateMatrixWorld();
+      const sky = surface.sky;
+      const keepPos = sky ? sky.position.clone() : null;
+      const keepScale = sky ? sky.scale.x : 1;
+      if (sky) { sky.position.copy(cam.position); sky.scale.setScalar(clamp((cam.far * 0.8) / 400000, 0.02, 12)); }
+      renderer.render(surface.scene, cam);
+      if (sky) { sky.position.copy(keepPos); sky.scale.setScalar(keepScale); }
+      const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+      c.getContext('2d').drawImage(src, 0, 0, cw, ch);
+      renderer.render(surface.scene, surface.camera);
+      return c.toDataURL('image/jpeg', 0.86);
     } catch (_) { return null; }
   }
   function spSay(text, who) {
@@ -13243,6 +13405,11 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                         apply: (k, v) => spSet(k, v, k, 'API'),
                         undo: () => spUndo('API'), del: (t) => spDel(t), redo: () => spRedo('API'),
                         home: SP_HOME,
+                        // R128d：精灵换成实体角色后，取证/机位都要它的真实世界坐标
+                        pos: () => (SP.grp ? { x: +SP.grp.position.x.toFixed(2), y: +SP.grp.position.y.toFixed(2),
+                                               z: +SP.grp.position.z.toFixed(2), yaw: +(SP.yaw || 0).toFixed(3),
+                                               walk: +(SP.walkPh || 0).toFixed(2), state: SP.state }
+                                          : null),
                         watch: (x, z) => { if (x == null) return SP.watch; SP.watch = { x, z }; return SP.watch; },
                         gotoWatch: () => spWatch(),
                         follow: () => !!SP.follow,
@@ -13250,6 +13417,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   // R126：把「结果帧机位」的拍摄函数暴露出来。俯视下的画质问题（白屋顶、贴图缺失）
   // 只有在精灵结果帧那个 38° 俯角下才看得见，玩家平视相机取证不到 —— 必须能直接拍。
   window.__wbShotAt = spShotAt;
+  window.__wbSpiritPortrait = spPortrait;
 
 })();
 </script>
