@@ -221,6 +221,15 @@ body.scene-open .hudctl{right:calc(330px + 12px)}
 #routePanel{z-index:39;top:0;bottom:0;max-height:none;width:min(348px,94vw);
   padding:52px 0 86px;overflow-y:auto}
 #routePanel.on{transform:translateX(0)}
+/* R128 星系图：俯视极坐标图。它不是装饰 —— 用户要的是"坐在船上选一颗星球飞过去"，
+   列表只能知道"有多远"，不知道自己朝哪、目标在左舷还是右舷。 */
+#routeMap{display:block;width:100%;height:auto;border:1px solid rgba(96,165,250,.22);
+  border-radius:8px;background:#050a14;cursor:crosshair;touch-action:manipulation}
+#routeMap:hover{border-color:rgba(96,165,250,.44)}
+#routeMapHint{margin-top:6px;white-space:normal;line-height:1.55;
+  font:400 10.5px "Noto Sans SC",system-ui;color:#7d8fae}
+#routeMapHint .lg{margin-top:3px;display:inline-block;color:#5d6f8c}
+#routeMapHint .lg b{color:#7dd3fc;font-weight:500}
 body.route-open .hudctl{right:calc(min(348px,94vw) + 12px)}
 /* 顶栏右侧的徽标也别被侧栏切一半：让出同样的宽度 */
 body.route-open .topbar{padding-right:calc(min(348px,94vw) + 12px)}
@@ -460,8 +469,14 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
 
 <div id="routePanel">
   <div class="sec">
-    <h5>星系航线</h5>
-    <p class="sub">飞出本星后由这里选目的地。点一行即锁定；能量够（25）就直接跃迁到它的近轨，然后靠近双击着陆。</p>
+    <h5>星系图</h5>
+    <p class="sub">俯视图：中心是你此刻的位置，一圈圈是等距环。点一颗就锁定，能量够按 F 跃迁到它近轨。</p>
+    <canvas id="routeMap" width="316" height="238"></canvas>
+    <div id="routeMapHint" class="cap">—</div>
+  </div>
+  <div class="sec">
+    <h5>由近到远</h5>
+    <p class="sub">同名星体会按航程加 ①②③ 圈码 —— 一串"我的图书馆"里得能分清是哪一颗。</p>
     <div id="routeList"></div>
   </div>
   <div class="sec">
@@ -2697,6 +2712,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     $('routeNow').textContent = cur
       ? `锁定：${cur.name} · 按 F 跃迁（25 能量，现有 ${Math.round(ship.energy)}）`
       : '未锁定：点上面任意一行，或直接点画面里的星体。';
+    drawRoute();
   }
   function toggleRoute(on) {
     routeOn = on === undefined ? !routeOn : !!on;
@@ -2704,9 +2720,122 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     $('btnRoute').classList.toggle('on', routeOn);
     document.body.classList.toggle('route-open', routeOn);
     if (routeOn) {
+      bindRouteMap();
       renderRoute();
       if (!routeTimer) routeTimer = setInterval(() => { if (routeOn) renderRoute(); }, 1400);
     } else if (routeTimer) { clearInterval(routeTimer); routeTimer = null; }
+  }
+
+  // ---------- R128 星系图 ----------
+  // 用户要的是"坐飞船飞出自己的星球、在星际间穿梭访问其他星球"。
+  // 航线列表能告诉你"有多远"，但说不清"目标在左舷还是右舷"，
+  // 于是每次跃迁都是盲跳。这里补一张俯视极坐标图：中心是我，圈是等距环。
+  let routeMapHits = [];
+  function routeMapTargets() {
+    return targets.filter(t => t.kind === 'world' || t.kind === 'node');
+  }
+  function drawRoute() {
+    const cv = $('routeMap');
+    if (!cv) return;
+    if (!routeKMU) refreshRouteScale();
+    const g = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    const cx = W / 2, cy = H / 2;
+    const list = routeMapTargets();
+    g.clearRect(0, 0, W, H);
+    // 底：极坐标网格（3 圈 + 十字）
+    g.strokeStyle = 'rgba(96,165,250,.14)';
+    g.lineWidth = 1;
+    for (let i = 1; i <= 3; i++) {
+      g.beginPath(); g.arc(cx, cy, Math.min(W, H) * 0.47 * i / 3, 0, Math.PI * 2); g.stroke();
+    }
+    g.beginPath(); g.moveTo(cx - W * 0.47, cy); g.lineTo(cx + W * 0.47, cy); g.stroke();
+    g.beginPath(); g.moveTo(cx, cy - H * 0.47); g.lineTo(cx, cy + H * 0.47); g.stroke();
+    // 距离标尺：最外圈 = 最远目标
+    const ds = list.map(t => Math.hypot(t.x - ship.x, t.z - ship.z));
+    const maxD = Math.max(1, Math.max.apply(null, ds.concat([1])));
+    // 0.40 而不是 0.47：最远那颗正好落在正下方时，小球 + 高亮圈会顶到画布边线
+    const RPIX = Math.min(W, H) * 0.40;
+    // 由近到远排序：近的画在上层，免得被远处的点盖住
+    const order = list.map((t, i) => ({ t, d: ds[i] })).sort((a, b) => b.d - a.d);
+    routeMapHits = [];
+    for (const { t, d } of order) {
+      // 半径按 sqrt 压缩：星系尺度差几十倍时，线性映射会把近处全挤在圆心
+      const rr = RPIX * Math.sqrt(d / maxD) * 0.96;
+      const ang = Math.atan2(t.z - ship.z, t.x - ship.x);
+      const px = cx + Math.cos(ang) * rr;
+      const py = cy + Math.sin(ang) * rr;
+      const on = lockId === t.id;
+      const isNode = t.kind === 'node';
+      g.strokeStyle = on ? 'rgba(125,211,252,.55)' : 'rgba(96,165,250,.16)';
+      g.beginPath(); g.moveTo(cx, cy); g.lineTo(px, py); g.stroke();
+      g.beginPath();
+      if (isNode) {
+        g.fillStyle = on ? '#f0b072' : '#b07a3e';
+        g.rect(px - 3, py - 3, 6, 6);
+      } else {
+        const rad = t.isDefault ? 6 : (t.planetKind === 'gas' ? 5 : 4);
+        g.fillStyle = on ? '#bfe9ff' : '#5aa8dc';
+        g.arc(px, py, rad, 0, Math.PI * 2);
+      }
+      g.fill();
+      if (on) {
+        g.strokeStyle = '#7dd3fc'; g.lineWidth = 1.6;
+        g.beginPath(); g.arc(px, py, 10, 0, Math.PI * 2); g.stroke();
+        g.lineWidth = 1;
+      }
+      routeMapHits.push({ x: px, y: py, t });
+      // 名字只给"锁定目标 + 最近三颗"，否则一片字压成一坨。
+      // 文字必须夹在画布内：上一版 8 个字直接顶出右边界被裁成「公共测试 (fo」。
+      const near = d <= (ds.slice().sort((a, b) => a - b)[Math.min(2, ds.length - 1)] || 0);
+      if (on || near) {
+        const nm = t.name.length > 6 ? t.name.slice(0, 6) + '…' : t.name;
+        g.fillStyle = on ? '#dff2ff' : 'rgba(180,205,235,.78)';
+        g.font = '10px "Noto Sans SC", system-ui';
+        g.textAlign = px > cx ? 'right' : 'left';
+        const lx = Math.max(4, Math.min(W - 4, px + (px > cx ? -9 : 9)));
+        const ly = Math.max(11, Math.min(H - 8, py + 3));
+        g.fillText(nm, lx, ly);
+      }
+    }
+    // 中心：我自己
+    g.fillStyle = '#7dd3fc';
+    g.beginPath();
+    g.moveTo(cx + 7, cy); g.lineTo(cx - 5, cy - 5); g.lineTo(cx - 2, cy); g.lineTo(cx - 5, cy + 5);
+    g.closePath(); g.fill();
+    g.strokeStyle = 'rgba(125,211,252,.5)';
+    g.beginPath(); g.arc(cx, cy, 13, 0, Math.PI * 2); g.stroke();
+    const hint = $('routeMapHint');
+    if (hint) {
+      const cur = lockId ? byId.get(lockId) : null;
+      // 两行：第一行是读数，第二行是符号图例（图例不画在画布上，会压到边缘星点）
+      const l1 = cur
+        ? ('已锁定 ' + cur.name + ' · ' + fmtKm(Math.hypot(cur.x - ship.x, cur.z - ship.z) * routeKMU) + ' · 外圈 ≈ ' + fmtKm(maxD * routeKMU))
+        : ('图上有 ' + list.length + ' 个目标 · 外圈 ≈ ' + fmtKm(maxD * routeKMU));
+      hint.innerHTML = '<span>' + l1 + '</span><br><span class="lg">'
+        + '<b>●</b> 行星 <b>◎</b> 我的星球 <b>■</b> 空间站</span>';
+    }
+  }
+  // 取证/调试出口：图上每个点的画布坐标（脚本据此派发真实点击，而不是绕过 UI 调 lock）
+  window.__wbRouteHits = () => routeMapHits;
+
+  // 点图锁定。canvas 用 CSS 宽度铺满面板，点击坐标要按 rect 换算回画布像素。
+  function bindRouteMap() {
+    const cv = $('routeMap');
+    if (!cv || cv.dataset.bound) return;
+    cv.dataset.bound = '1';
+    cv.addEventListener('click', (e) => {
+      const r = cv.getBoundingClientRect();
+      const px = (e.clientX - r.left) * (cv.width / r.width);
+      const py = (e.clientY - r.top) * (cv.height / r.height);
+      let best = null, bd = 16;
+      for (const h of routeMapHits) {
+        const dd = Math.hypot(h.x - px, h.y - py);
+        if (dd < bd) { bd = dd; best = h; }
+      }
+      if (best) { lockTarget(best.t); renderRoute(); }
+      else toast('点离星体太远，再点准一点');
+    });
   }
   function fire() {
     const t = lockId ? byId.get(lockId) : null;
