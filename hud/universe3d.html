@@ -217,8 +217,49 @@
   header .badge.warp{display:none;color:#bfe9ff;border-color:rgba(125,211,252,.55);background:rgba(12,74,110,.55)}
   header .badge.warp b{color:#eaf6ff;font-weight:600}
   body.warping header .badge.warp{display:inline-flex;align-items:center;gap:4px}
-  /* 顶栏一堆徽标在窄屏会被挤掉；曲速提示条固定在画面**下缘中央**而不是上缘 ——
-     上缘是 toast 的地盘（"已接入引擎数据库"这类通知就在那儿），两条会叠在一起看不清。 */
+  /* R130：曲速后半段"目标星迎面逼近"。纯合成层画一个受控的球（径向渐变 + 边缘光），
+     颜色按目标星类型给（地球青蓝 / 沙漠土黄 / 火山赤褐 / 冰白 / 气态橙），
+     50%→100% 从 .62 胀到 2.2 并淡出 —— 电影里的曲速结尾就是"星流尽头那颗星冲过来"。 */
+  .warpfx .tgt{position:absolute;left:50%;top:52%;width:44vmax;height:44vmax;margin:-22vmax 0 0 -22vmax;
+    border-radius:50%;background-position:center;background-size:cover;background-color:#061525;
+    /* 边缘要"硬"到 92%：R130 第二版给了 84%→100% 的全程渐隐，球直接糊成一片灰雾，
+       整个画面像被蒙了层纱，读不出"星球"两个字。星球的边界必须是清楚的。 */
+    background-image:radial-gradient(circle at 34% 30%,
+      var(--tgA,#cfeaff) 0%, var(--tgB,#2a6ea8) 40%, var(--tgC,#061525) 76%, var(--tgC,#061525) 92%, rgba(0,0,0,0) 100%);
+    box-shadow:inset -6vmax -5vmax 9vmax rgba(0,0,0,.72), inset 2vmax 2vmax 6vmax rgba(255,255,255,.10),
+      0 0 7vmax var(--tgG,rgba(96,180,255,.30));
+    opacity:0;will-change:transform,opacity}
+  .warpfx.on .tgt{animation:wtgt 1.7s cubic-bezier(.55,0,.92,.42) forwards}
+  @keyframes wtgt{
+    0%{transform:scale(.10);opacity:0}
+    28%{transform:scale(.24);opacity:.55}
+    55%{transform:scale(.46);opacity:.78}
+    68%{transform:scale(.62);opacity:.50}
+    100%{transform:scale(.82);opacity:0}
+  }
+  /* R130：抵达横幅。跃迁的"结果"要有一次明确落地，而不是只弹一条 toast：
+     名字 + 类型 + 世界半径 + 剩余距离 + 下一步按键。3.6 s 后自己淡出。 */
+  .arrive{position:fixed;left:50%;top:16%;transform:translate(-50%,-8px);z-index:26;text-align:center;
+    opacity:0;pointer-events:none;padding:12px 44px 18px;border-radius:22px;
+    /* 横幅不能"裸字压在星空上"：星球名字标签会从下面穿过去（实测 r130-arrive.png 里
+       "我的图书馆" 标签和横幅标题叠成一团）。给一层极淡的暗底把字托起来。 */
+    background:radial-gradient(ellipse at 50% 42%,rgba(3,10,22,.74),rgba(3,10,22,.34) 62%,rgba(3,10,22,0) 88%)}
+  /* 不用 transition 淡入：headless 的合成器不推进 transition，取证时读到 opacity 还是 0，
+     拍出来横幅整块不见（实测 r130-arrive.png 就是这样）。HUD 横幅瞬时出现完全可接受。 */
+  .arrive.on{opacity:1;transform:translate(-50%,0)}
+  .arrive:before{content:"";display:block;width:1px;height:34px;margin:0 auto 10px;
+    background:linear-gradient(to bottom,rgba(125,211,252,0),rgba(125,211,252,.85))}
+  .arrive h4{margin:0 0 7px;font:600 26px/1.15 "Noto Sans SC",system-ui,sans-serif;color:#eaf6ff;
+    letter-spacing:.05em;text-shadow:0 2px 26px rgba(56,189,248,.55),0 0 2px rgba(0,20,40,.9)}
+  .arrive p{margin:0;font:400 12.5px/1.7 "Noto Sans SC",system-ui,sans-serif;color:#9fd6f5;letter-spacing:.07em}
+  .arrive p b{color:#dff3ff;font-weight:600}
+  .arrive p.arriveKeys{margin-top:9px;color:#8fc9ea;font-size:11.5px;letter-spacing:.05em}
+  .arrive p.arriveKeys .warn{color:#f4b58a}
+  .arrive kbd{display:inline-block;margin-left:8px;padding:2px 7px;border-radius:5px;
+    border:1px solid rgba(125,211,252,.5);background:rgba(12,74,110,.5);color:#cdeeff;
+    font:600 11px/1.4 ui-monospace,Consolas,monospace}
+  /* 曲速提示条固定在画面**下缘中央**而不是上缘 —— 上缘是 toast 的地盘
+     （"已接入引擎数据库"这类通知就在那儿），两条会叠在一起看不清。 */
   .warpTip{position:fixed;left:50%;bottom:88px;transform:translate(-50%,8px);z-index:29;
     display:none;align-items:center;gap:8px;padding:7px 16px;border-radius:999px;
     font:600 12.5px/1 "Noto Sans SC",system-ui,sans-serif;letter-spacing:.10em;color:#dff3ff;
@@ -810,8 +851,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     <div class="gnote" id="geoNote">—</div>
   </div>
 </div>
-<div class="warpfx" id="warpFx" aria-hidden="true"><div class="wave w3"></div><div class="wave w2"></div><div class="wave w1"></div><div class="core"></div><div class="hot"></div><div class="vig"></div></div>
+<div class="warpfx" id="warpFx" aria-hidden="true"><div class="wave w3"></div><div class="wave w2"></div><div class="wave w1"></div><div class="tgt" id="warpTgtBall"></div><div class="core"></div><div class="hot"></div><div class="vig"></div></div>
 <div class="warpTip" id="warpTip"><i></i>曲速航行中<em id="warpTipTgt">—</em></div>
+<div class="arrive" id="arriveBanner"><h4 id="arriveName">—</h4><p id="arriveSub">—</p><p class="arriveKeys" id="arriveKeys"></p></div>
 <div class="flash" id="flash"></div>
 <div class="dmg" id="dmg"></div>
 <div id="toast" class="toast"></div>
@@ -2363,7 +2405,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     if (arrive.on) {
       const p = clamp((performance.now() - arrive.t0) / arrive.dur, 0, 1);
       const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-      cam.yaw = arrive.yaw0 + e * Math.PI * 0.85;
+      cam.yaw = arrive.yaw0 + e * (arrive.turn || Math.PI * 0.85);
       cam.pitch = 0.30 + 0.20 * Math.sin(p * Math.PI);
       cam.dist = arrive.dist0 + (arrive.dist1 - arrive.dist0) * e;
       if (p >= 1) arrive.on = false;
@@ -2820,6 +2862,63 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     return url;
   }
   let _warpTexReady = false;
+  // R130：曲速后半段迎面逼近的那颗球，颜色跟着目标星走。
+  // 不用真星球贴图（曲面细节在全屏星流里根本看不见，还多一次 draw call），
+  // 只要"这颗星是蓝的 / 是土黄的 / 是赤褐的"这个信息对得上就不会出戏。
+  const TG_COL = {
+    earth:    ['#cfeaff', '#2a6ea8', '#061525', 'rgba(96,180,255,.30)'],
+    ocean:    ['#bfe0ff', '#1f5f9c', '#04121f', 'rgba(70,160,245,.30)'],
+    desert:   ['#ffe8c2', '#a8803f', '#241605', 'rgba(230,185,110,.28)'],
+    ice:      ['#f2fdff', '#6f9fbd', '#0a1c28', 'rgba(160,225,255,.30)'],
+    volcanic: ['#ffd0b4', '#95372a', '#260706', 'rgba(255,120,80,.30)'],
+    gas:      ['#ffeec4', '#a97c3e', '#291a06', 'rgba(255,200,120,.30)'],
+    mars:     ['#ffd9bb', '#9b4b2b', '#2a0d06', 'rgba(255,145,85,.30)']
+  };
+  function warpPaintTgt(t) {
+    const el = document.getElementById('warpTgtBall');
+    if (!el) return;
+    const k = (t && t.kind === 'node') ? 'ice' : ((t && t.planetKind) || 'earth');
+    const c = TG_COL[k] || TG_COL.earth;
+    el.style.setProperty('--tgA', c[0]);
+    el.style.setProperty('--tgB', c[1]);
+    el.style.setProperty('--tgC', c[2]);
+    el.style.setProperty('--tgG', c[3]);
+    // 类地行星用**真地球贴图**做表面：纯色渐变球摆在真星球旁边，一眼就是塑料球
+    // （实测 r130-approach-b 里左边真地球有大陆、中间那颗是大蓝球，对比很扎眼）。
+    if (k === 'earth' || k === 'ocean') {
+      const tex = EARTH_HI ? '/hud/tex/earth_day_8k.jpg' : '/hud/tex/earth_atmos_2048.jpg';
+      el.style.backgroundImage =
+        'radial-gradient(circle at 34% 30%, rgba(255,255,255,.20) 0%, rgba(255,255,255,.02) 38%, rgba(6,14,26,.62) 74%, rgba(4,8,16,.90) 92%, rgba(0,0,0,0) 100%), url("' + tex + '")';
+    } else {
+      el.style.backgroundImage = '';
+    }
+    // 空间站没有星球，曲速逼近的"球"就没有意义 —— 直接撤掉
+    el.style.display = (t && t.kind === 'node') ? 'none' : 'block';
+  }
+  // R130：抵达横幅 —— 跃迁的结果要有一次明确落地。
+  let _arriveTimer = null;
+  function arriveBanner(t, dist) {
+    const box = document.getElementById('arriveBanner');
+    if (!box || !t) return;
+    const kind = t.kind === 'node' ? '空间站'
+      : (t.isDefault ? '我的星球' : (t.planetKind === 'gas' ? '气态行星' : (t.planetKind === 'ice' ? '冰封行星' : (t.planetKind === 'desert' ? '荒漠行星' : (t.planetKind === 'volcanic' ? '火山行星' : '类地行星')))));
+    const rk = t.kind === 'world' ? `半径 ${(t.radiusKm || 0).toLocaleString('en-US')} km` : '';
+    const dk = dist ? `距目标 ${fmtDist(dist * KM_PER_U)}` : '';
+    document.getElementById('arriveName').textContent = '抵达 · ' + t.name;
+    document.getElementById('arriveSub').textContent = [kind, rk, dk].filter(Boolean).join(' · ');
+    document.getElementById('arriveKeys').innerHTML = t.kind === 'node'
+      ? '<kbd>E</kbd> 握手 <kbd>M</kbd> 航线 <kbd>F</kbd> 再跃迁'
+      : (t.planetKind === 'gas'
+        ? '<kbd>M</kbd> 航线 <kbd>F</kbd> 再跃迁 <span class="warn">气态星体不可着陆</span>'
+        : '<kbd>E</kbd> 下潜着陆 <kbd>M</kbd> 航线 <kbd>F</kbd> 再跃迁');
+    box.classList.add('on');
+    if (_arriveTimer) clearTimeout(_arriveTimer);
+    _arriveTimer = setTimeout(() => {
+      // 取证钩子：SwiftShader 拍一张图要 2–4 s，横幅 3.6 s 就自己走了，
+      // 截图永远拍空（实测 r130-arrive.png 画面里没有横幅）。__arriveHold 只是取证用。
+      if (!window.__arriveHold) box.classList.remove('on');
+    }, 3600);
+  }
   function warpPaintWaves() {
     if (_warpTexReady) return;
     const el = document.getElementById('warpFx');
@@ -2839,7 +2938,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     warpPaintWaves();
     // 取证用的 __warpPose 会写死内联 animation/transform，真跑一次曲速前必须把它们清掉，
     // 否则进入游戏后星流永远停在那张定帧上。
-    el.querySelectorAll('.wave,.core,.hot').forEach((x) => {
+    el.querySelectorAll('.wave,.core,.hot,.tgt').forEach((x) => {
       x.style.animation = ''; x.style.transform = ''; x.style.opacity = '';
     });
     el.classList.remove('on');
@@ -2866,6 +2965,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const ang = Math.random() * TAU;
     const nx = t.x + Math.cos(ang) * (t.r + 90), nz = t.z + Math.sin(ang) * (t.r + 90);
     addEvent('曲速', `起航：${t.name} · 曲速场展开`);
+    // R130：逼近球按目标星上色（在开类之前设好，首帧就是对的颜色）
+    warpPaintTgt(t);
     // R129：位置切换推到星流最亮的一帧（p=0.5），不再是"点了就到位"。
     warpFx(1700, () => {
       $('flash').style.opacity = '0.9';
@@ -2873,7 +2974,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       ship.x = nx; ship.z = nz; ship.vx = ship.vz = 0;
       // 抵达镜头：拉一段缓动环绕（见 updateCamera 里的 arrive 分支）
       arrive.on = true; arrive.t0 = performance.now(); arrive.dur = 2600;
-      arrive.yaw0 = cam.yaw;
+      // R130：抵达第一帧就要**正对目标星**。之前 arrive.yaw0 直接沿用当前 yaw，
+      // 跃迁完经常是"我到了，星球在画面边上/身后"（实测 r130-arrive.png 目标球被右边缘切掉）。
+      // 相机的 orbit 位置是 ship + (sin yaw, cos yaw)*d，看向船，所以视线方向是 −(sin yaw, cos yaw)；
+      // 让视线对准目标 → yaw = atan2(−dx, −dz)。
+      arrive.yaw0 = Math.atan2(-(t.x - nx), -(t.z - nz));
+      // 环绕幅度也收小：0.85π 会转到背对目标，抵达要的是"绕着目标星转半圈"，不是"转一大圈"。
+      arrive.turn = Math.PI * 0.42;
       arrive.dist0 = Math.max(48, cam.dist * 0.66);
       // 抵达后要"船 + 目标星同框"：95 起步时 13 m 的船只有一个点，
       // 压到 62（船长 3.2 倍附近）才有"我刚飞到这颗星球面前"的体量关系。
@@ -2882,7 +2989,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       t.discovered = true; t.label.visible = true;
       addEvent('曲速', `跃迁至 ${t.name}`);
       toast(`已跃迁：${t.name} · 再靠近可着陆`);
+      arriveBanner(t, Math.hypot(ship.x - t.x, ship.z - t.z));
       if (routeOn) renderRoute();
+      // 跃迁后"距我"变了，但详情面板是锁定时渲染的一次性快照 —— 不刷新就一直是旧距离
+      // （实测横幅写 1.1 万 km，左边面板还写着 4.2 万 km）。
+      if (lockId === t.id) renderDetail(t);
       dirty = true;
     }, t.name);
     // 曲速场收在 1.7 s，锁再留 0.35 s 余量，防止连按 F 叠一次跃迁
@@ -13664,6 +13775,19 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       h.style.animation = 'none';
       h.style.transform = 'scale(' + (0.18 + (1.5 - 0.18) * Ph).toFixed(4) + ')';
       h.style.opacity = (Ph < 0.5 ? 0.10 + (0.92 - 0.10) * (Ph / 0.5) : Math.max(0, 0.92 * (1 - (Ph - 0.5) / 0.5))).toFixed(3);
+    }
+    // 逼近球：三档 keyframes（0/34%/62%/100%）的线性插值
+    const g = el.querySelector('.tgt');
+    if (g) {
+      const Pg = Math.min(1, P);
+      let s3, o3;
+      if (Pg < 0.28) { s3 = 0.10 + 0.14 * (Pg / 0.28); o3 = 0.55 * (Pg / 0.28); }
+      else if (Pg < 0.55) { s3 = 0.24 + 0.22 * ((Pg - 0.28) / 0.27); o3 = 0.55 + 0.23 * ((Pg - 0.28) / 0.27); }
+      else if (Pg < 0.68) { s3 = 0.46 + 0.16 * ((Pg - 0.55) / 0.13); o3 = 0.78 - 0.28 * ((Pg - 0.55) / 0.13); }
+      else { s3 = 0.62 + 0.20 * ((Pg - 0.68) / 0.32); o3 = 0.50 * (1 - (Pg - 0.68) / 0.32); }
+      g.style.animation = 'none';
+      g.style.transform = 'scale(' + s3.toFixed(3) + ')';
+      g.style.opacity = Math.max(0, o3).toFixed(3);
     }
     return 'posed:' + ts + ' scale=' + sc.toFixed(3) + ' op=' + op.toFixed(3)
       + ' tex=' + (_warpTex[1] ? _warpTex[1].length : 0)

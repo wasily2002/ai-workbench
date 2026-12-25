@@ -1,0 +1,44 @@
+R130：曲速抵达收口（目标星逼近 + 抵达横幅 + 正对目标机位）
+
+R129 让穿梭"有过程"，但跃迁完只有一句 toast：画面里一堆星球，不知道到的是哪颗、
+能不能下去、下一步按什么。R130 把收尾补成一次可读的抵达。
+
+一、改动
+1) 曲速中段"目标星迎面逼近"：.warpfx .tgt 合成层球体，颜色/贴图跟目标星走
+   （类地行星直接用仓库真贴图 /hud/tex/earth_day_8k.jpg，配亮部渐变 + 暗侧内阴影）。
+2) 抵达横幅 #arriveBanner：名字 + 类型 + 世界半径 + 剩余距离 + 三行按键
+   （E 下潜着陆 / M 航线 / F 再跃迁），带极淡暗底避免星球标签穿透。
+3) 抵达机位改为正对目标星：相机 orbit 位置是 ship+(sin yaw,cos yaw)*d、视线是
+   −(sin yaw,cos yaw)，所以 yaw = atan2(−dx,−dz)；环绕幅度 0.85π → 0.42π。
+4) 跃迁后刷新目标详情面板（"距我"不再停留在锁定时的旧值，实测 4.2 万 vs 1.1 万）。
+5) 曲速提示条移到画面下缘中央（上缘是 toast 的地盘，两条叠在一起看不清）。
+6) 取证脚本 scripts/r130_arrive.py。
+
+二、逼近球改了四版
+- v1 56vmax 纯色球 + 84%→100% 全程渐隐 + screen 混合 → 整屏一层灰雾，像镜头光斑。
+- v2 硬边(92%) + 内阴影 → 球读出来了，但纯色大蓝球摆在真地球旁边，一眼塑料。
+- v3 类地行星换真地球贴图 → 有大陆/云/明暗交界，和旁边真星球同一套语言。
+- v4 球最大只到 scale 0.82（≈450px）、68% 后快速淡出 → 不与真星球打架。
+配色表 TG_COL 覆盖 earth/ocean/desert/ice/volcanic/gas/mars，空间站不显示球。
+
+三、两个坑
+- transition 淡入在 headless 不推进：.arrive 原本 transition:opacity .55s，
+  取证读到 op:0、截图里横幅整块不见。改成不带 transition 的类切换。
+- 横幅 3.6 s 自动收起 vs SwiftShader 截图 2–4 s：加 __arriveHold 取证钩子（仅取证置位）。
+  另外 __warpPose 定帧会让横幅和曲速帧叠在一张图，脚本定帧前显式移除 on 类。
+
+四、实测（D:\wbshots\r130i.log）
+banner: on=true op=1，name「抵达 · 我的图书馆」，
+sub「类地行星 · 半径 2,100 km · 距目标 1.1 万 km」，keys「E 下潜着陆 M 航线 F 再跃迁」，h=163
+fx-a tgOp .672/scale .357 → fx-b .634/.543 → fx-c .257/.717（逼近在演进）
+hudOp 1 → 0.14（曲速期间右侧功能键让位）
+详情面板"距我"1.1 万 km 与横幅一致
+exceptions: []   blocks: 1 / bad blocks: 0
+
+五、产物
+docs/R130_REPORT.md、docs/screenshots/r130-approach-a/b/c.png、r130-arrive.png、
+scripts/r130_arrive.py
+
+六、仍缺（下一轮候选）
+非类地行星没有对应贴图仍是纯色；无音效；arrive 环绕 2.6 s 期间没有"跳过"入口；
+星球轨道线仍不存在；世界档精灵缺眼帘/布纹/肘关节，数据集仍只写 localStorage。
