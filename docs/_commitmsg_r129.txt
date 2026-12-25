@@ -1,0 +1,50 @@
+R129：曲速航行有过程（星痕位图 + 合成层动画 + 曲速态 HUD）
+
+用户：「可以实现坐飞船飞出自己的星球到太空飞行访问其他的星球，飞行器参考现科幻
+电影中的飞行器，可以在自己的星球飞，也可以飞出自己的星球在星际间穿梭。」
+
+R128d 的跃迁是"瞬移 + 白闪"—— 换了个坐标，不是穿梭。R129 把这一段补成一段
+看得见的航行：加速 → 全速星流 → 减速抵达，1.7 s，位置切换发生在星流最亮的中点。
+
+一、本轮改动
+1) 曲速全屏合成层 .warpfx：星流 / 热核 / 核心辉光 / 舷窗暗角。
+2) 预渲染星痕位图 warpStreakTex()：canvas 一次性画 1050 条锥形渐变线（三档
+   band：近层短亮、中层次之、远层长淡），转 dataURL 当背景。**不在动画期间碰
+   canvas**，只画一次。
+3) warpFx(dur, onJump, tgtName)：开类 / 按绝对时刻切位 / 关类 / 挂曲速态。
+4) warpToLocked() 改为「起航 → 中点切位 → 抵达环绕」，ship.warping 上锁。
+5) stepPhysics 顶部曲速锁：曲速期间键盘不再推动船（防止玩家把船推出星域）。
+6) 曲速是"航状态"不是转场：body.warping 让右侧功能键/状态面板淡到几乎不可见，
+   画面下缘中央显示「曲速航行中 · 目标名」。
+7) 取证接口 __warpTest / __warpPose(t) + scripts/r129_warp.py。
+
+二、为什么是 CSS 合成层
+第一版 canvas 2D + rAF 逐帧完全失败（画布全程 opacity=0）：本机只有 SwiftShader，
+主线程一帧 2–3 s，rAF 首帧 p 已经 =1。最终形态 = 纹理一次性预渲染 + CSS
+keyframes 跑在合成器线程。与 launchToOrbit 用 setInterval 不用 rAF 同一个坑。
+
+三、美工翻车四次（错因）
+- v1 canvas 逐帧 → 只有白闪。
+- v2 纯 conic-gradient 三层 → 旭日测试图/烟花（等角等宽等长）。
+- v3 加 mask 空洞 + 暗角 → 仍是太阳光芒插画。
+- v4 canvas 位图三层叠加 → 画面中央一个巨大 X 形暗带：每层 canvas 填了不透明
+  黑底，三层黑方块叠起来的边界就是那两道斜线。
+- v5 透明底 + 只留一层（三档 band 全画进同一张图）→ 真实星痕。
+
+四、两个定帧坑（写进报告，避免重犯）
+- 负 animation-delay + paused 在 headless 里会被算成 100% 帧（wTr 恒 1.3、
+  wOp 恒 0）。正确做法：__warpPose 直接写内联 transform/opacity。
+- DOM 顺序是 w3,w2,w1，而延迟映射按 w1,w2,w3 写的：唯一显示的 w1 被当成
+  0.86 s 延迟，定帧永远拍在结尾帧（opacity 0.32），星流"看不见"查了两轮。
+
+五、实测（D:\wbshots\r129l.log）
+before e:100 → mid e:75（扣 25）→ 位置切到目标近轨 → warping 自动放开；
+pose-a/b/c scale 0.691/0.888/1.142、op 0.831/0.894/0.391（三帧各异，说明在演进）；
+纹理 1.53 MB、1050 条线；exceptions: []；blocks: 1 / bad blocks: 0。
+
+六、产物
+docs/R129_REPORT.md、docs/screenshots/r129-warp-a/b/c.png、scripts/r129_warp.py。
+
+七、未做（下一轮）
+星痕配色偏灰白缺空气散射；曲速期间正前方目标星球没有"逼近"变化；无音效；
+抵达无横幅；星球轨道线仍不存在（targets 无轨道参数）。
