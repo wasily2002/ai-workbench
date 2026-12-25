@@ -213,6 +213,9 @@ body.scene-shell .actionbar{left:calc(50% - 34px)}
   background:#070d1b;border-left:1px solid rgba(96,165,250,.26);z-index:38;
   transform:translateX(100%);transition:transform .18s ease}
 #sceneDrawer.on{transform:translateX(0)}
+/* 抽屉展开时右下 HUD 让位（否则 330px 的抽屉正好压在精灵/航线/场景/工作台上） */
+body.scene-open .hudctl{right:calc(330px + 12px)}
+@media (max-width: 720px){ body.scene-open .hudctl{opacity:0;pointer-events:none} }
 /* R127：星系航线面板 —— 游戏式右侧栏：贴右边、占满高度、顶到 topbar 下面，
    打开时把右下那组 HUD 按钮整体让开（移动端放不下就直接淡出，别一半压一半露）。 */
 #routePanel{z-index:39;top:0;bottom:0;max-height:none;width:min(348px,94vw);
@@ -237,6 +240,8 @@ body.route-open .topbar{padding-right:calc(min(348px,94vw) + 12px)}
   body.route-open .hudctl{opacity:.14;pointer-events:none}
 }
 #sceneDrawer .sec{padding:12px 14px;border-bottom:1px solid rgba(96,165,250,.14)}
+/* 最后一段（物品）贴底会被裁掉一半，垫一层底 */
+#sceneDrawer{padding-bottom:26px}
 #sceneDrawer h5{margin:0 0 8px;font:600 12.5px "Noto Sans SC",system-ui;color:#eaf1ff;letter-spacing:.2px}
 #sceneDrawer .sub{font:400 11px "Noto Sans SC",system-ui;color:#7d8fae;margin:0 0 9px;line-height:1.5}
 .srow{display:flex;align-items:center;gap:8px;margin:7px 0}
@@ -261,6 +266,19 @@ body.route-open .topbar{padding-right:calc(min(348px,94vw) + 12px)}
   border-radius:10px;z-index:44;opacity:0;pointer-events:none;transition:opacity .16s ease,transform .16s ease}
 #spiritPanel.on{opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0)}
 #spiritPanel .hd{display:flex;align-items:center;gap:9px;padding:9px 12px;border-bottom:1px solid rgba(96,165,250,.18)}
+/* 精灵的形象：不是"灵"字方块。世界里的它是一颗悬在半空、带环带和光晕的光质核，
+   对话框里的它必须是同一个东西的缩略 —— 否则用户会觉得"和我说话的"和"地上那个"是两个对象。 */
+#spiritPanel .spav{flex:0 0 26px;width:26px;height:26px;border-radius:50%;position:relative;
+  background:radial-gradient(circle at 38% 34%,#eaf6ff 0%,#7fd0ff 34%,#2f6bff 62%,#0b1c3a 100%);
+  box-shadow:0 0 10px rgba(90,190,255,.55),inset 0 0 6px rgba(255,255,255,.5)}
+#spiritPanel .spav:after{content:"";position:absolute;inset:-4px;border-radius:50%;
+  border:1px solid rgba(125,211,252,.55);border-top-color:transparent;border-bottom-color:transparent;
+  animation:spavspin 3.4s linear infinite}
+@keyframes spavspin{to{transform:rotate(360deg)}}
+#spWorld{display:flex;align-items:center;gap:8px;padding:6px 12px;border-top:1px solid rgba(96,165,250,.14);
+  background:rgba(11,21,38,.6)}
+#spWorld .k{font:500 10.5px "Noto Sans SC",system-ui;color:#6f83a4;letter-spacing:.3px}
+#spWorld .v{font:500 11.5px "Noto Sans SC",system-ui;color:#cfe0ff}
 #spiritPanel .dot{width:9px;height:9px;border-radius:50%;background:#7dd3fc}
 #spiritPanel .nm{font:600 12.5px "Noto Sans SC",system-ui;color:#eaf1ff}
 #spiritPanel .st{margin-left:auto;font:500 11px "Noto Sans SC",system-ui;color:#7dd3fc;
@@ -275,9 +293,12 @@ body.route-open .topbar{padding-right:calc(min(348px,94vw) + 12px)}
 body.spirit-open .actionbar,body.spirit-open .lockbar{opacity:.18;pointer-events:none}
 body.spirit-open #sceneDrawer{transform:translateX(100%)}
 .sm{display:flex;gap:8px;margin:0 0 9px}
-.sm .av{flex:0 0 22px;height:22px;border-radius:6px;background:#12325c;border:1px solid rgba(125,211,252,.35);
-  color:#9ad8ff;font:600 11px/20px "Noto Sans SC",system-ui;text-align:center}
-.sm.me .av{background:#1d2b46;border-color:rgba(147,164,196,.4);color:#c7d3e8}
+.sm .av{flex:0 0 22px;height:22px;border-radius:50%;
+  /* 气泡里的小头像必须和面板头部那颗光球是同一样东西，否则读成"两个角色" */
+  background:radial-gradient(circle at 38% 34%,#eaf6ff 0%,#7fd0ff 36%,#2f6bff 64%,#0b1c3a 100%);
+  box-shadow:0 0 7px rgba(90,190,255,.5);border:none;color:transparent;font-size:0;overflow:hidden}
+.sm.me .av{background:#1d2b46;border:1px solid rgba(147,164,196,.4);color:#c7d3e8;font-size:11px;
+  line-height:20px;text-align:center;box-shadow:none;border-radius:6px}
 .sm .bd{flex:1;min-width:0;font:400 12.5px/1.62 "Noto Sans SC",system-ui;color:#d7e2f5}
 .sm .bd .who{display:block;font:500 10.5px "Noto Sans SC",system-ui;color:#7d8fae;margin-bottom:2px}
 .plan{margin:8px 0 0;border:1px solid rgba(96,165,250,.26);border-radius:8px;background:#0b1526;overflow:hidden}
@@ -451,9 +472,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
 </div>
 
 <div id="spiritPanel">
-  <div class="hd"><span class="dot" id="spDot"></span><span class="nm">精灵 · 世界意志</span>
+  <div class="hd"><span class="spav" id="spAv"></span><span class="dot" id="spDot"></span><span class="nm">精灵 · 世界意志</span>
     <span class="st" id="spState">待命</span><button class="x" id="spClose">×</button></div>
   <div id="spiritFeed"></div>
+  <!-- R127c：用户反复说的是"精灵进入某种状态然后就执行任务了，最后交给我结果"。
+       这句话必须有一个常驻的、看得到的东西：世界里的那个我此刻在做什么、走到第几步。
+       它读的是同一份 SP.state / SP.stage，不是另编一份状态。 -->
+  <div id="spWorld"><span class="k">世界里的我</span><span class="v" id="spWorldTxt">待命中 · 站在家门口</span></div>
   <div id="spiritQuick"></div>
   <div id="spiritBar"><input id="spiritIn" placeholder="跟精灵说：亮一点 / 雾大一点 / 树少一点 / 给我一辆红色的车"><button id="spiritSend">说</button></div>
 </div>
@@ -11127,6 +11152,20 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     if (SP.core) { SP.core.material.emissive = new THREE.Color(spStateColor(st)); }
     if (SP.beam) { SP.beam.visible = st === 'work'; SP.foot.visible = st === 'work'; }
     SP.spin = st === 'work' ? 3.4 : st === 'think' ? 2.0 : 1;
+    spWorldLine(st, txt);
+  }
+  // 面板上那行"世界里的我"：和状态机共用一份数据，绝不另编。
+  // 阶段名由 spSetState('work', name + '中') 直接传进来（选址中/材料中/施工中/验收中）。
+  function spWorldLine(st, txt) {
+    const el = document.getElementById('spWorldTxt');
+    if (!el) return;
+    el.textContent =
+      st === 'work' ? ('正在动手 · ' + (txt || '执行中') + ' · 光柱已亮，你去世界里能看见我')
+      : st === 'wait' ? '在你面前等着，点头我就开工'
+      : st === 'think' ? '在算怎么改最合适'
+      : st === 'done' ? '做完了，结果已经交给你'
+      : '待命中 · 站在家门口';
+    el.style.color = st === 'idle' ? '#a9bbd8' : spStateColor(st);
   }
   function spStep(dt, t) {
     if (!surface.active || !surface.detail) { SP.booted = false; return; }
@@ -12559,6 +12598,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     if (btnSc && drawer) btnSc.addEventListener('click', () => {
       const on = !drawer.classList.contains('on');
       drawer.classList.toggle('on', on); btnSc.classList.toggle('on', on);
+      // 抽屉从右侧展开时会压住右下那组 HUD 圆钮（精灵/航线/场景/工作台），
+      // 用户下一眼找不到出口。和 routePanel 同一套做法：让 HUD 整体让位。
+      document.body.classList.toggle('scene-open', on);
       if (on) toggleRoute(false);
     });
     // R127：星系航线（轨道档用）。地表档点它不报错，只提示先出太空。

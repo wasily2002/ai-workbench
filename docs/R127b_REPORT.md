@@ -93,7 +93,35 @@ $env:TEMP='D:\wbshots\tmp'; $env:TMP='D:\wbshots\tmp'; $env:WB_SHOT_DIR='D:\wbsh
 
 ---
 
-## 五、已知问题 / 下一轮
+## 五、R127c：外壳自检（用户第 7 点）
+
+用户反复讲的是「世界点开后顶部有一大堆菜单，逻辑不正确；我要游戏那种方式，菜单/不同场景/自定义都在页面里改；世界里有个实体精灵，通过和它对话改自己的世界」。这一节是把这件事**拍下来核对**，不是新增功能。
+
+脚本：`scripts/r127c_ui.py`（CDP 9432+，探测视口顶部 120 px 内所有可见按钮）。
+
+```
+topbar: {"vw":1280,"top":[{"t":"地表","x":1295,...},{"t":"驾驶舱","x":1346},{"t":"飞行","x":1409},{"t":"星图","x":1460}],"drawer":"block"}
+exceptions: []
+```
+
+**结论**：顶栏只剩「标题 + 3 个状态徽标」，没有功能菜单（探测到的四个按钮 x=1295~1505 全部在 1280 视口之外，是抽屉里的元素，被 `translateX(100%)` 推出屏幕）。菜单确实在页面内右抽屉里。
+
+但自检发现两个真实缺陷，已修：
+
+1. **抽屉打开时把右下 HUD 整组压住**（精灵/航线/场景/工作台）。用户点开场景面板后，四个出口全被盖掉，等于"进得去出不来"。
+   修法：抽屉开关时给 `body` 挂 `scene-open`，`.hudctl` 右移 `330px + 12px`（与 `routePanel` 的 `route-open` 同一套做法，≤720 px 时直接淡出）。顺带给抽屉补 `padding-bottom:26px`，最后一段「物品」不再贴底被裁。
+2. **精灵在面板里没有"实体感"**。世界里它是一颗带环带与光晕的光质核（`SP.core/ring/halo/beam/foot`），对话框里却是「灵」字方块，读成两个不同角色。
+   - 面板头部新增 `.spav` 光球（径向渐变 + 反向自转的环），气泡头像 `.sm .av` 改成同一颗球（我方仍用「我」字方块区分）。
+   - 新增常驻一行 **「世界里的我」**，由 `spWorldLine(st, txt)` 渲染，和状态机共用同一份 `spSetState` 数据：
+     `work` → 「正在动手 · 施工中 · 光柱已亮，你去世界里能看见我」／`wait` → 「在你面前等着，点头我就开工」／`done` → 「做完了，结果已经交给你」。
+
+截图：`docs/screenshots/r127c-world-sky.png`（顶栏只有标题+徽标）、`r127c-scene-drawer.png`（场景抽屉，HUD 已让位）、`r127c-spirit-panel.png`（精灵头像 + 世界里的我）。
+
+**仍未做到（下一轮）**：用户要的「精灵预演可以是视频展示」在当前环境不成立 —— 本机只有 SwiftShader，high 档 0.2–2 fps，实时录一段预演视频等于不可用；现在给的是「现状 → 预演」同机位双帧静图 + 文字计划卡 + 四阶段状态机，这是这个环境能做到的上限。
+
+---
+
+## 六、已知问题 / 下一轮
 
 1. **机号 decal 在截图里仍读不清**（1.95 m 宽、字高 0.8 m，追尾机位侧面只占十几像素）。要么在 decal 用更大的字重，要么接受"近看才读得出"。→ 待判。
 2. **进气口黑盘只做了短舱正面**，`noz` 端面在侧后方视角仍露出"空心管子"内壁。
@@ -104,7 +132,7 @@ $env:TEMP='D:\wbshots\tmp'; $env:TMP='D:\wbshots\tmp'; $env:WB_SHOT_DIR='D:\wbsh
 
 ---
 
-## 六、回滚
+## 七、回滚
 
 ```powershell
 git revert --no-edit <R127b commit>
@@ -115,3 +143,4 @@ git revert --no-edit <R127b commit>
 - 船模：`buildShip` 的 `hullMat`/`hullMat2`/`hullMatW` 去掉 `map`，`hullColor` lerp 改回 `0xdbeafe`@0.30 → 回到 R127 的纯色版。
 - 镜头：删掉 `arrive` 对象与 `updateCamera` 里的缓动分支，滚轮下限改回 45。
 - 贴图：`shuttleMesh` 的 `skin` 材质去掉 `map` → 回到纯色穿梭机；`planeMesh()` 一直保留未用，可整体切回塞斯纳。
+- R127c：删掉 `body.scene-open` 相关 CSS 与 `spBind` 里那行 `classList.toggle`；删掉 `#spWorld` 与 `spWorldLine` 调用即可，不影响状态机。
