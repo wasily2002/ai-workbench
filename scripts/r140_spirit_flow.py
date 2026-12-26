@@ -126,8 +126,13 @@ SP_STATE = ("(()=>{try{const s=window.__wbSpirit;if(!s)return 'no-spirit';"
             "stg:(s.stages?s.stages().slice(-8).map(x=>x.text):[]),"
             "feed:f?f.innerText.replace(/\\s+/g,' ').slice(-600):''})}"
             "catch(e){return 'ERR:'+e.message}})()")
-HANDLE = ("(()=>{try{const r=window.__wbSpirit.handle('\\u5728\\u8fd9\\u6761\\u8857\\u8fb9\\u5efa\\u4e00\\u680b\\u4e09\\u5c42\\u5c0f\\u697c');"
-          "return JSON.stringify(r)}catch(e){return 'ERR:'+e.message}})()")
+def mk_handle(say):
+    """R142：句子可由 --say 传入，便于用同一套流程验收解析/归属改动。"""
+    return ("(()=>{try{const r=window.__wbSpirit.handle(%s);"
+            "return JSON.stringify(r)}catch(e){return 'ERR:'+e.message}})()" % json.dumps(say, ensure_ascii=True))
+
+
+HANDLE = mk_handle("在这条街边建一栋三层小楼")
 PENDING = ("(()=>{try{const s=window.__wbSpirit;return s?String(!!s.pending):'no-spirit'}catch(e){return 'ERR:'+e.message}})()")
 CLICK_OK = ("(()=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='\\u5c31\\u8fd9\\u4e48\\u505a');"
             "if(!b)return 'no-btn';b.click();return 'clicked'})()")
@@ -140,7 +145,9 @@ async def main():
     ap.add_argument("--w", type=int, default=1280)
     ap.add_argument("--h", type=int, default=800)
     ap.add_argument("--tier", default="high")
+    ap.add_argument("--say", default=None, help="R142：要用哪句话让精灵干活（默认三层小楼）")
     args = ap.parse_args()
+    handle_js = mk_handle(args.say) if args.say else HANDLE
 
     tok = api("POST", "/api/auth/login", {"username": "r89demo", "password": "r89-demo-pass"})["token"]
     glflags = ["--use-gl=angle", "--use-angle=d3d11", "--enable-gpu-rasterization", "--ignore-gpu-blocklist"]
@@ -192,7 +199,9 @@ async def main():
 
             n = 0
             for attempt in range(3):
-                await c.send("Page.navigate", {"url": BASE + "/hud/universe3d.html?tier=" + args.tier + "&land=1"})
+                # R142：带 cache-buster —— 同一个 URL 反复跑时 headless 会拿磁盘缓存里的旧 html，
+                # 改完材质再跑常看到"没生效"（本轮踩了一次）。
+                await c.send("Page.navigate", {"url": BASE + "/hud/universe3d.html?tier=" + args.tier + "&land=1&_=" + str(int(time.time()))})
                 await c.drain(18)
                 for _ in range(35):
                     n = await c.js(NT)
@@ -224,7 +233,7 @@ async def main():
             print("open:", await c.js(OPEN))
             await c.drain(1.2)
             print("state0:", await c.js(SP_STATE))
-            print("handle:", await c.js(HANDLE))
+            print("handle:", await c.js(handle_js))
             await c.drain(2.2)
             print("pending:", await c.js(PENDING))
             print("state1:", await c.js(SP_STATE))
@@ -254,6 +263,29 @@ async def main():
             await c.drain(1.5)
             await snap(c, "done")
             print("final:", await c.js(SP_STATE))
+            # R142：结果帧之外再拍一张精灵机位的近景 —— 立面贴图/尺寸比例只有近看才能判。
+            print("pbr:", await c.js("(()=>({kit: !!window.PBRKit, fac: !!(window.PBRKit&&window.PBRKit.facade), vars: (window.PBR_FAC_VARS||[]).length}))()"))
+            print("blds:", await c.js("(()=>{try{return JSON.stringify(window.__wbSpirit.blds())}catch(e){return 'ERR:'+e.message}})()"))
+            print("mats:", await c.js("(()=>{try{return JSON.stringify(window.__wbSpirit.mats())}catch(e){return 'ERR:'+e.message}})()"))
+            # R142：楼立面近景（__wbShotAt 直渲 dataURL）—— 判定"外墙到底有没有窗"的唯一证据。
+            try:
+                du = await c.js("(()=>{try{const b=window.__wbSpirit.blds();if(!b.length)return null;"
+                                "const o=b[b.length-1];return window.__wbShotAt(o.x,o.h*0.55,o.z,Math.max(52,o.w*2.2),900)}catch(e){return 'ERR:'+e.message}})()")
+                if isinstance(du, str) and du.startswith("data:image"):
+                    raw = base64.b64decode(du.split(",", 1)[1])
+                    (OUTDIR / "r140-bld-near.jpg").write_bytes(raw)
+                    print("[bld-near] ->", OUTDIR / "r140-bld-near.jpg", len(raw), "bytes")
+                else:
+                    print("bld-near:", du)
+            except Exception as e:
+                print("bld-near err", e)
+            try:
+                fs = await c.js("(()=>{try{const s=window.__uni3d.followShot();return s?'ok':String(s)}catch(e){return 'ERR:'+e.message}})()")
+                print("followShot:", fs)
+            except Exception as e:
+                print("followShot err", e)
+            await c.drain(2.5)
+            await snap(c, "done-near")
             print("exceptions:", c.events[:6])
             print("RESULT", "FLOW-OK" if len(seen) >= 4 else "FLOW-PARTIAL")
     finally:

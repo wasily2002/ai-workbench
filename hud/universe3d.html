@@ -13083,12 +13083,15 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, w * 0.82), spBldMat(h, w, spec.color));
     m.position.set(pos.x, gy + h / 2, pos.z);
     m.castShadow = true; m.receiveShadow = true;
+    // R142：屋面板原来是 0x6e747d 中灰 —— 本场景 1.6~1.8× 曝光 + ACES 会把它抬成"白石膏板"，
+    // 新盖的楼在一片深灰屋面的街区里像贴了张白纸（近景实测）。改按主城屋面口径压到
+    // 0x1c1f24–0x2b2f35 这一档，女儿墙/机组同步压暗，屋面的层次靠明度差而不是亮。
     const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.55, w * 0.82 + 0.6),
-      new THREE.MeshStandardMaterial({ color: 0x6e747d, roughness: 0.82, metalness: 0.08 }));
+      new THREE.MeshStandardMaterial({ color: 0x2b3038, roughness: 0.86, metalness: 0.06 }));
     cap.position.set(pos.x, gy + h + 0.26, pos.z);
     cap.castShadow = true;
     // 女儿墙 + 屋顶机组：让天际线不是一块干净方盖
-    const pm = new THREE.MeshStandardMaterial({ color: 0x757b84, roughness: 0.85, metalness: 0.06 });
+    const pm = new THREE.MeshStandardMaterial({ color: 0x343a42, roughness: 0.88, metalness: 0.05 });
     const wd = w * 0.82;
     const par = [
       [w + 0.9, 0.62, 0.32, pos.x, gy + h + 0.72, pos.z + wd / 2 + 0.16],
@@ -13104,7 +13107,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       b.position.set(pp[3], pp[4], pp[5]); b.castShadow = true; grp.add(b);
     });
     const unit = new THREE.Mesh(new THREE.BoxGeometry(w * 0.30, 1.35, w * 0.24),
-      new THREE.MeshStandardMaterial({ color: 0xb4bac0, roughness: 0.7, metalness: 0.18 }));
+      new THREE.MeshStandardMaterial({ color: 0x4a5057, roughness: 0.74, metalness: 0.16 }));
     unit.position.set(pos.x + w * 0.12, gy + h + 1.23, pos.z - w * 0.10);
     unit.castShadow = true; grp.add(unit);
     const foot = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.55, wd * 1.55),
@@ -13644,6 +13647,16 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       if (i0 < 0) return seg;
       const others = Object.keys(ENT_RE).filter(k => k !== kind);
       const out = [parts[i0]];
+      // R142：属性也会写在实体**前面**的小句里 ——「占地 30 米，高 40 米的楼」。
+      // 原来只往后看，30 米被丢在作用域外，楼按默认 16 m 占地盖（实测 w=16）。
+      // 向前只吸收"不含任何实体、但含属性词"的小句，遇到别的实体立刻停。
+      const ATTR_RE = /[0-9]|[红蓝白黑银黄绿灰橙紫棕褐金]|高|宽|占地|底边|见方|别人送|送我|送的|赠|买|自己做|自建|自盖|系统自带|现成/;
+      for (let k = i0 - 1; k >= 0; k--) {
+        const p = parts[k];
+        if (Object.keys(ENT_RE).some(o => ENT_RE[o].test(p))) break;
+        if (!ATTR_RE.test(p)) break;
+        out.unshift(p);
+      }
       for (let k = i0 + 1; k < parts.length; k++) {
         const p = parts[k];
         // 提到别的实体，且没同时提到本类 → 这一段属于另一件事，停
@@ -13651,6 +13664,13 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         out.push(p);
       }
       return out.join('，');
+    };
+    // R142：颜色必须"长词优先"。三个色表里都有单字「蓝」，而用户会说「天蓝」「深蓝」「浅灰」「米白」——
+    // 按 for-in 顺序取第一个命中的单字，会把「天蓝的车」解析成普通蓝（肉眼看不出，但取色错了）。
+    const pickColor = (scope, map) => {
+      const keys = Object.keys(map).sort((a, b) => b.length - a.length);
+      for (const k of keys) if (scope.indexOf(k) >= 0) return k;
+      return null;
     };
     // 「来路」词表。用来区分「这一句明说了自己做」和「这一句根本没提来路」——
     // 光看 srcOf 返回 self 分不出这两种，R125 实测就错在这里：
@@ -13664,16 +13684,24 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const seg = SEG.find(s => re.test(s)) || t;
       const parts = seg.split(/[，,]/);
       const i0 = parts.findIndex(s => re.test(s));
-      if (i0 > 0) { const p = srcOf(parts[i0 - 1]); if (p !== 'self') return p; }
+      if (i0 > 0) {
+        // R142：前一小句如果提到的是别的实体，就不是在说这一件 ——「别人送我一辆蓝色的车，一栋楼」
+        // 里那句"别人送"属于车，不能顺下来把楼记成别人送的（实测 from=gift）。
+        const prev = parts[i0 - 1];
+        const otherHit = Object.keys(ENT_RE).some(o => ENT_RE[o].test(prev));
+        if (!otherHit) { const p = srcOf(prev); if (p !== 'self') return p; }
+      }
       const kinds = Object.keys(ENT_RE).filter(k => ENT_RE[k].test(t)).length;
       return kinds <= 1 ? srcOf(t) : 'self';
     };
     if (/箱|柜|柱|球|物品/.test(t)) {
       const ct = attrScope('item', ENT_RE.item);
       const cmap2 = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530',
-                      银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f', 灰: '#c8ccd2' };
-      let color = CM2_DEF, cn = '灰';
-      for (const k in cmap2) { if (ct.indexOf(k) >= 0) { color = cmap2[k]; cn = k; break; } }
+                      银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f', 灰: '#c8ccd2',
+                      橙: '#b06a30', 紫: '#6a4f8a', 棕: '#6b4b34', 褐: '#6b4b34',
+                      金: '#b59440', 米白: '#cdc3ac', 米色: '#cdc3ac', 天蓝: '#4a8dc0', 深蓝: '#24365e', 墨绿: '#2f4a3c' };
+      const ck2 = pickColor(ct, cmap2);
+      let color = ck2 ? cmap2[ck2] : CM2_DEF, cn = ck2 || '灰';
       const shape = /柱/.test(ct) ? 'cyl' : (/球/.test(ct) ? 'sphere' : 'box');
       const sm = ct.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)/);
       const size = sm ? Math.max(0.3, Math.min(3, parseFloat(sm[1]))) : 1;
@@ -13686,13 +13714,33 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     if (/楼|塔|建筑|盖|建一栋|建房/.test(t)) {
       const ct = attrScope('bld', ENT_RE.bld);
       const cmap3 = { 红: '#8d3b34', 蓝: '#3b5f8d', 白: '#c9c9c2', 黑: '#2b3038',
-                      银: '#9aa3ac', 黄: '#b79a45', 绿: '#3f6a52', 灰: '#8f99a6' };
-      let color = '#8f99a6', cn = '灰';
-      for (const k in cmap3) { if (ct.indexOf(k) >= 0) { color = cmap3[k]; cn = k; break; } }
-      const hm = ct.match(/(?:高|高度)?\s*([0-9]+)\s*(?:米|m|M)/);
-      const h = hm ? Math.max(6, Math.min(160, parseInt(hm[1], 10))) : 36;
-      const wm = ct.match(/(?:占地|宽|底边)?\s*([0-9]+)\s*(?:米宽|米×|米x)/);
-      const w = wm ? Math.max(6, Math.min(48, parseInt(wm[1], 10))) : 16;
+                      银: '#9aa3ac', 黄: '#b79a45', 绿: '#3f6a52', 灰: '#8f99a6',
+                      橙: '#8a5a30', 紫: '#5a4a72', 棕: '#6b4b34', 褐: '#6b4b34',
+                      金: '#9a8340', 米白: '#c8bda6', 米色: '#cdc3ac', 天蓝: '#4a7fb0', 深蓝: '#243a5e', 墨绿: '#2f4a3c' };
+      const ck3 = pickColor(ct, cmap3);
+      let color = ck3 ? cmap3[ck3] : '#8f99a6', cn = ck3 || '灰';
+      // R142：尺寸解析原来只有一个 `(?:高|高度)?\s*(\d+)\s*(?:米|m|M)` ——
+      // 「占地 16 米，高 40 米」会先吃到 16 当楼高（20 m 的楼被盖成 16 m 的"矮胖楼"，实测）。
+      // 现在先认带"高"的，再退回"第一个米"，但排除前面是占地/宽/底边/见方的那种。
+      const hMeters = (() => {
+        let m = ct.match(/(?:高|高度)\s*([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)/);
+        if (!m) m = ct.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)\s*(?:高|高度)/);
+        if (m) return parseFloat(m[1]);
+        const all = ct.matchAll(/([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)/g);
+        for (const x of all) {
+          const pre = ct.slice(Math.max(0, (x.index || 0) - 4), x.index || 0);
+          if (!/占地|宽|底边|见方/.test(pre)) return parseFloat(x[1]);
+        }
+        return null;
+      })();
+      const wMeters = (() => {
+        let m = ct.match(/(?:占地|底边|宽)\s*([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)?/);
+        if (!m) m = ct.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)?\s*(?:宽|见方)/);
+        if (!m) m = ct.match(/([0-9]+(?:\.[0-9]+)?)\s*[×xX*]\s*[0-9]+(?:\.[0-9]+)?/);  // 30×20 米
+        return m ? parseFloat(m[1]) : null;
+      })();
+      const h = hMeters != null ? Math.max(6, Math.min(160, Math.round(hMeters))) : 36;
+      const w = wMeters != null ? Math.max(6, Math.min(48, Math.round(wMeters))) : 16;
       const from = srcFor('bld', ENT_RE.bld);
       // R125：选址在"出计划卡"这一步就算好，并把结论写进 spec —— 用户看到的那句话
       // 和真正落地的坐标必须是同一个点，不能预览拍一个位置、执行时又换一个。
@@ -13705,9 +13753,11 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     }
     if (/车|跑车|轿车|越野|载具/.test(t)) {
       const ct = attrScope('car', ENT_RE.car);
-      const cmap = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530', 银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f' };
-      let color = '#c0392b', cn = '红';
-      for (const k in cmap) { if (ct.indexOf(k) >= 0) { color = cmap[k]; cn = k; break; } }
+      const cmap = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530', 银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f',
+                     灰: '#8b929a', 橙: '#c46a22', 紫: '#5b4a8a', 棕: '#6a4a34', 褐: '#6a4a34',
+                     金: '#b08a30', 米白: '#cfc6b0', 米色: '#cfc6b0', 天蓝: '#4a8dc0', 深蓝: '#1f3f7a', 墨绿: '#2f4a3c' };
+      const ck = pickColor(ct, cmap);
+      let color = ck ? cmap[ck] : '#c0392b', cn = ck || '红';
       const from = srcFor('car', ENT_RE.car);
       items.push({ kind: 'car', value: { color: color, cn: cn, from: from }, label: '新增载具（' + cn + ' / ' + (SRC_CN[from]) + '）', unit: '', from: null });
     }
@@ -14337,12 +14387,28 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', spBind);
   else spBind();
   window.__wbSpirit = { open: spOpen, say: (t) => { spSay(t, 'sp'); }, handle: spHandle,
-                        delta: () => JSON.parse(JSON.stringify(SP.delta)), log: () => SP.log.slice(),
+                        // R142：解析结果单独开一个口。属性归属（颜色/尺寸/来路各属哪一件）
+                        // 只有把 parse 的真结果打出来才能判断，靠"读代码觉得对"已经翻过车两次。
+                        parse: (t) => spParse(String(t || '')).map(it => ({
+                          kind: it.kind, label: it.label,
+                          color: it.value && it.value.color, cn: it.value && it.value.cn,
+                          from: it.value && it.value.from, h: it.value && it.value.h,
+                          w: it.value && it.value.w, size: it.value && it.value.size,
+                          shape: it.value && it.value.shape })),
                         // R141：只追加的阶段文案日志（选址/材料/施工/验收逐条），专给取证与回放读。
                         stages: () => (SP.stageLog || []).slice(),
                         state: () => SP.state, cars: () => SP.cars.map(c => c.spec),
                         items: () => SP.items.map(o => o.spec),
                         blds: () => SP.blds.map(o => ({ x: o.x, z: o.z, w: o.w, h: o.h, spec: o.spec })),
+                        // R143：屋面/外墙的材质实况。判「截图里那块白顶是谁」必须读材质，
+                        // 靠看截图猜已经错过一次（把邻楼屋顶当成了新楼的 cap）。
+                        mats: () => {
+                          const o = SP.blds[SP.blds.length - 1];
+                          if (!o) return null;
+                          const rd = (m) => m ? { color: '#' + (m.color ? m.color.getHexString() : '??'),
+                                                  map: !!m.map, rough: m.roughness } : null;
+                          return { cap: rd(o.cap && o.cap.material), wall: rd(o.mesh && o.mesh.material) };
+                        },
                         apply: (k, v) => spSet(k, v, k, 'API'),
                         undo: () => spUndo('API'), del: (t) => spDel(t), redo: () => spRedo('API'),
                         home: SP_HOME,
