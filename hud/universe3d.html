@@ -2959,6 +2959,14 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const t = lockId ? byId.get(lockId) : null;
     if (!t) { toast('先锁定目标'); return; }
     if (ship.warping) return;
+    // R137：端到端实测发现「锁定的正好是自己脚下这颗星」也能跃迁 —— 扣 25 能量、
+    // 播一遍曲速、弹一张「抵达 · 我的星球 · 距目标 1.1 万 km」的横幅，等于什么也没干。
+    // 航线面板第一行就是「我的星球」，误点概率很高。这里按"在它轨道上"判定并拒绝。
+    // 阈值取 r+160：跃迁后的落点是 r+90，正常目标都在上万单位外，不会误伤。
+    if (Math.hypot(ship.x - t.x, ship.z - t.z) < t.r + 160) {
+      toast(`已在${t.name}轨道上 · 换一颗星球再跃迁`);
+      return;
+    }
     if (ship.energy < 25) { toast('能量不足'); return; }
     ship.energy -= 25;
     ship.warping = true;
