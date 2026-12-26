@@ -1,0 +1,19 @@
+R145: 窄屏胶囊避让 + 分段进度条 + 车/物品落点
+
+1. 胶囊窄屏避让
+   .spmini #spMiniTxt 加省略号防撑开；@media(max-width:520px) 下 max-width 190→132、隐藏段名
+   左端从 ~220 退到 ~285，不再被左侧「地表高档」仪表盘压住
+2. 圆点改分段条（更容易读数）
+   4 个 6 px 圆点 → 4 条 3 px 短横：完成绿 #5fbf87 / 当前蓝 #8fd0ff 且加长到 12 px / 未到灰
+   宽度差本身就是"第几格"，段位仍取 SP_STEP_ALIAS
+3. 计划卡加「落点」行（车/物品）
+   查代码发现二者没有选址打分（spAddCar 固定 x=3.6 每辆隔 8 m；spAddItem 从 x=6.4 起每件隔 1.9 m），
+   所以不是补短句，而是把"放哪儿"本身报出来，文案与实际坐标同一套数字
+
+取证（420×860，"来一辆天蓝色的车，再做一栋 30 米高的楼"）：
+  mini@t0 {"on":true,"st":"work","stage":"选址中","dots":4,"disp":"none"}
+  mini@work {"on":true,"stage":"材料中","dots":4,"disp":"flex"}   states 四阶段齐全 RESULT FLOW-OK
+截图：docs/screenshots/r145-narrow-plan.png、r145-mini-bar.png
+
+踩坑：headless 进地表后断 CDP 连续两次（line 226 SURF），需固定三次重试 + 换端口
+限制：窄屏计划卡里表格在预演图上方、要滚回去看，阅读顺序待重排
