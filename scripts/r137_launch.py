@@ -100,16 +100,18 @@ PRESS_Y = """(()=>{try{
 }catch(e){return String(e)}})()"""
 
 # 太空档选一颗「不是当前这颗」的岩石行星，留引用给后面 lock / enterSurface。
-# R137 第一跑踩到的坑：ws[0] 就是"我的星球"本体（13 颗里好几颗同名"我的图书馆"），
-# 于是曲速变成了"从自己脚下跃迁到自己脚下"，还照样扣能量、弹抵达横幅。
+# R137/R139 各踩一次的坑：按 ship 到目标的距离猜"哪颗是自己脚下这颗"不可靠
+# （船起始位置离自己星球中心 410 单位，而 r 只有 21），两次都白跃迁回了我的星球。
+# 现在直接用页面给的 planetInfo().id 比对；并优先挑 desert（= 火星）以便同时验建筑分档。
 PICK = """(()=>{try{
   const u=window.__uni3d, a=u.targets()||[], sh=u.ship;
-  const ws=a.filter(t=>t.kind==='world'&&t.planetKind!=='gas');
-  // 排除自己所在的那颗：轨道落点是 r+90，留 r+160 的余量
-  const far=ws.filter(t=>Math.hypot(sh.x-t.x,sh.z-t.z) > (t.r||0)+160);
-  window.__r137ts=far;
-  return JSON.stringify({all:ws.length, far:far.length,
-    list:far.slice(0,6).map(t=>({id:t.id,name:t.name,km:t.radiusKm,r:Math.round(t.r||0),
+  const pi=(u.planetInfo?u.planetInfo():{})||{};
+  const ws=a.filter(t=>t.kind==='world'&&t.planetKind!=='gas'&&t.id!==pi.id);
+  const pref=ws.filter(t=>t.planetKind==='desert');
+  const pick=pref.length?pref:ws;
+  window.__r137ts=pick;
+  return JSON.stringify({here:pi, all:ws.length+1, far:ws.length, desert:pref.length,
+    list:pick.slice(0,5).map(t=>({id:t.id,name:t.name,kind:t.planetKind,km:t.radiusKm,
       d:Math.round(Math.hypot(sh.x-t.x,sh.z-t.z))}))});
 }catch(e){return 'ERR:'+e.message}})()"""
 

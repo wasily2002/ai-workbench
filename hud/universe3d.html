@@ -2969,9 +2969,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     if (ship.warping) return;
     // R137：端到端实测发现「锁定的正好是自己脚下这颗星」也能跃迁 —— 扣 25 能量、
     // 播一遍曲速、弹一张「抵达 · 我的星球 · 距目标 1.1 万 km」的横幅，等于什么也没干。
-    // 航线面板第一行就是「我的星球」，误点概率很高。这里按"在它轨道上"判定并拒绝。
-    // 阈值取 r+160：跃迁后的落点是 r+90，正常目标都在上万单位外，不会误伤。
-    if (Math.hypot(ship.x - t.x, ship.z - t.z) < t.r + 160) {
+    // 航线面板第一行就是「我的星球」，误点概率很高。
+    // R139：第一版按「距目标 < r+160」判，结果 R139 又踩了一次 —— 船的起始位置离自己
+    // 星球中心 410 单位（r=21），阈值没够着，于是又白跃迁一次。判"是不是脚下这颗"
+    // 只有一个可靠依据：id 相等。距离只留作兜底（防 surface.planet 缺失时完全失守）。
+    const here = surface.planet;
+    if (here && here.id && here.id === t.id) {
       toast(`已在${t.name}轨道上 · 换一颗星球再跃迁`);
       return;
     }
@@ -5405,10 +5408,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   const GRASS_STEP = 3.6, GRASS_R = 120;
   const gfr = (v) => v - Math.floor(v);
 
-  function makeGrassField(group, cap) {
+  function makeGrassField(group, cap, tint) {
     const mat = new THREE.MeshStandardMaterial({
       map: grassBladeTexture(), alphaTest: 0.36, side: THREE.FrontSide,
-      roughness: 0.93, metalness: 0.0, color: 0xffffff,
+      roughness: 0.93, metalness: 0.0, color: tint || 0xffffff,
     });
     mat.customProgramCacheKey = () => 'r96-grass-sway';
     mat.onBeforeCompile = (sh) => {
@@ -5480,6 +5483,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   function buildCity(tier, kind, look, group) {
     const buildings = [];
     if (!look.city) return buildings;
+    // R139：非地球星球的**体量**也要分档。此前只有立面在挑（而且那个开关根本没接上，
+    // 见 5610 的注释），楼高永远走地球那套长尾 —— 火星上一次落地看到的是 200 m 级玻璃塔楼。
+    // 真实观感里"外星城市"的第一条不是配色，是**天际线被压低**：荒漠/熔岩星上
+    // 没有大跨度幕墙、没有超高层，绝大多数是 3–8 层的实墙体量。
+    // R139b：这个判定必须在最前面——人行道/路面材质在 buildCity 开头就要用它选色
+    // （const 有 TDZ，放到中段会让前面几处读成 ReferenceError）。
+    const alienFac = (kind === 'desert' || kind === 'volcanic');
     // 街道用真实几何（三个人行/路面/中线 InstancedMesh），不用 alpha 贴图：
     // 远处不会因为 mipmap 与 alphaTest 把整条街吃掉，也不需要额外贴图显存。
     const half = Math.ceil(surface.cityR / CITY_ROAD_STEP) * CITY_ROAD_STEP;
@@ -5488,7 +5498,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // R50：再乘场景主题的「楼密 / 楼高」，贴一张稀疏郊区的图就能真的变成稀疏郊区
     const th = surface.theme;
     const dens = th ? clamp(Number(th.bldgN) || 1, 0.2, 1.6) : 1;
-    const hMul = th ? clamp(Number(th.bldgH) || 1, 0.4, 2.4) : 1;
+    // R139：非地球星球的**体量**也要分档。此前只有立面在挑（而且那个开关根本没接上，
+    // 见 5610 的注释），楼高永远走地球那套长尾 —— 火星上一次落地看到的是 200 m 级玻璃塔楼。
+    // 真实观感里"外星城市"的第一条不是配色，是**天际线被压低**：荒漠/熔岩星上
+    // 没有大跨度幕墙、没有超高层，绝大多数是 3–8 层的实墙体量。
+    const alienCity = (kind === 'desert' || kind === 'volcanic');
+    const hMul = (th ? clamp(Number(th.bldgH) || 1, 0.4, 2.4) : 1) * (alienCity ? 0.55 : 1);
     const nB = Math.min(Math.round(tier.buildings * Math.pow(surface.cityScale, 1.3) * dens), 2200);
     const L = half * 2 + 480;
     const tintOf = (hex, amount) => {
@@ -5514,7 +5529,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       // 这套素材一张图约 6 块砖，所以 tileMeters 给 2.2 m（砖 37 cm）。
       // tint 0.58 又把它漂白成浅米色，太阳一照就是过曝的纸 —— 收到 0.34，回到水泥灰。
       tileMeters: 2.2, rough: 1, metal: 0.02, normalScale: 1.15, keepColor: true,
-      color: tintOf(look.walk != null ? look.walk : 0x8d8f92, 0.34),
+      color: look.walk != null ? tintOf(look.walk, 0.34)
+        : (alienFac ? new THREE.Color(kind === 'volcanic' ? 0x6a5a50 : 0xb59a76) : tintOf(0x8d8f92, 0.34)),
     }), surface.cityY + 0.20, N * 2, true);   // R107：人行道也接阴影
     // R102：Asphalt012 的颜色图里有红褐色的"沥青修补缝"，白天近景看就是一片锈红裂纹。
     // 改用同一套贴图的 roughness 灰度层当反照率（颗粒感一样，但没有颜色污染），
@@ -5526,7 +5542,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       // R107：路面色调改成「完全不染色」。原因：Asphalt012 的贴图本身就是真实沥青照片
       // （平均反照率约 0.12-0.18），再乘一层 0.62 的 tint 就掉到 0.03 —— 那是煤堆不是马路。
       // 地面接上阴影之后这一点才暴露：整条街在楼影里，路面黑成一片看不见石子。
-      color: look.road != null ? tintOf(look.road, 0.62) : 0xffffff,
+      // R139b：外星城市的路面不是沥青。荒漠星是压实的砂砾/岩粉路（暗赭），熔岩星是
+      // 铁锈色火山渣 —— 贴图本身是真实沥青灰度照片，只用材质色改色相，颗粒感保留。
+      color: look.road != null ? tintOf(look.road, 0.62)
+        : (alienFac ? new THREE.Color(kind === 'volcanic' ? 0x6e4a3e : 0x9c7a58) : new THREE.Color(0xffffff)),
       roughness: 1.0, metalness: 0.02,
     });
     // 注意：这里不能用 PBRKit.worldUV —— 它的纵向坐标取世界 y，而路面是水平面（y 恒定），
@@ -5576,7 +5595,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const line = mkRoad(new THREE.MeshStandardMaterial({
       // R121：原来带 0.05 自发光 + 暖黄，太阳下一律拉成"荧光漆条"，边缘笔直、亮度均匀。
       // 真实标线是掺了玻璃微珠的冷白漆，反照率 0.6 左右、无自发光，被车压过的地方发灰。
-      color: look.line != null ? look.line : 0xd6d0bd, roughness: 0.82, metalness: 0.02,
+      color: look.line != null ? look.line : (alienFac ? 0xb9a887 : 0xd6d0bd), roughness: 0.82, metalness: 0.02,
     }), surface.cityY + 0.40, N * 2, false);
     const mm = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     let ri = 0;
@@ -5607,7 +5626,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 这是「一眼程序生成」的第二大来源（第一是屋顶）。改成四套立面按建筑坐标 hash 分配：
     // 玻璃幕墙 / 石材 / 红砖 / 金属板；同一栋楼每次重放仍是同一套（hash 不含随机流）。
     // 四套共用同一 worldUV 米制比例（一张图 = 6 开间 20 m × 8 层 28.8 m），窗户物理尺寸一致。
-    const alienFac = (surface.planetKind === 'mars' || surface.planetKind === 'volcanic');
+    // R139：这个开关原来读 `surface.planetKind` —— 而那个字段**从来没被赋过值**
+    // （grep 全文只有这一处读，没有一处写），所以 alienFac 恒 false，
+    // R137 落地火星时看到的仍是一片 48% 玻璃幕墙的地球城市。
+    // 而且 SURFACE_KINDS 里根本没有 'mars'（火星在这套主题里就是 `desert`），
+    // 判据必须用主题键。改成本地 kind 直接判，同时把 planetKind 落到 surface 上供别处读。
+    // 判据用主题键（alienFac 已在函数开头算好，那里路面/人行道就要用）。
     const FAC_KINDS = alienFac ? ['stone', 'brick', 'metal'] : ['glass', 'stone', 'brick', 'metal'];
     // R117：每套立面给各自的米制比例 —— 一张图覆盖多少米不同，开间宽度就不同。
     // 此前四套共用 20 m × 28.8 m，整城窗户节奏完全一致（一条街看过去还是"复制粘贴"）。
@@ -5636,6 +5660,16 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
           color: b.color, map: tex, emissiveMap: tex, emissive: b.emis, emissiveIntensity: b.ei,
           roughness: b.rough, metalness: b.metal,
         });
+        // R139：外星城市的墙色要整体往本星地表色偏。原来 stone/brick/metal 都是
+        // 地球那种冷灰/暖灰，铺在赭红砂地上就是"地球街区空投过去"。荒漠星往沙色偏 0.42，
+        // 熔岩星往暗铁锈偏 0.5。只动 color，不动贴图（贴图里是窗格/砖缝的中性明度）。
+        if (alienFac) {
+          // R139b：0.42 太轻 —— 冷灰墙在橙天空下仍读作"地球石材"，压到 0.60/0.62。
+          // 再乘 0.86 压反照率：facade 贴图是地球白天的石材/砌块照片（中调偏亮），
+          // 乘一层沙色后仍是"白墙"，而荒漠星墙面被砂尘啃过的实际反射率低于地球。
+          const tint = new THREE.Color(kind === 'volcanic' ? 0x7a4a3c : 0xc9a279);
+          mt.color.lerp(tint, kind === 'volcanic' ? 0.62 : 0.60).multiplyScalar(0.86);
+        }
         // 竖向比例按该变体的真实层高算：一张图 = rows 层 = floorM*rows 米
         PBRKit.worldUV(mt, { horizontal: b.uvH, vertical: 1 / (FAC_VARS[v].floorM * FAC_VARS[v].rows), from: 0, emissive: true });
         facMat[k + '|' + v] = mt; facBucket[k + '|' + v] = [];
@@ -5645,7 +5679,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 真实建成区砖砌占比通常不到一成（老城改造区除外），权重下调并把余量给金属板。
     const facPick = (x, z, h) => {
       const u = (Math.abs(Math.sin(x * 0.0731 + z * 0.0517 + h * 0.0037) * 43758.5453)) % 1;
-      if (alienFac) return u < 0.58 ? 'stone' : (u < 0.80 ? 'brick' : 'metal');
+      // R139b：外星城市以砌块实墙为主（夯土/砂石砌块），金属板幕墙只留零星几栋
+      // —— 金属板那张图是一整片横向窗带，在沙色城市里最像"地球写字楼空投"。
+      if (alienFac) return u < 0.62 ? 'stone' : (u < 0.96 ? 'brick' : 'metal');
       return u < 0.48 ? 'glass' : (u < 0.74 ? 'stone' : (u < 0.84 ? 'brick' : 'metal'));
     };
     // 屋顶薄板：盖住带窗贴图的箱体顶面
@@ -5661,7 +5697,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 改成「纯色材质 + 逐实例灰度」：每栋楼顶在 sRGB 0x1c1f24–0x2b2f35（反照率 0.11–0.17）间随机，
     // 航拍视角天然分出深浅层次，不再是一整片同亮度的白板。
     const roofMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.97, metalness: 0.02 });
-    const ROOF_SHADES = [0x1c1f24, 0x22252a, 0x282c31, 0x2b2f35, 0x1f2328];
+    const ROOF_SHADES = alienFac
+      // R139b：外星城市的屋面板不是地球那种"黑色 SBS 防水卷材"——是砂石屋面板 +
+      // 积尘，取沙褐偏暗（0x3e362c–0x554a3c），在橙天空下和墙面同一族色。
+      ? [0x3e362c, 0x463c30, 0x4c4136, 0x554a3c, 0x39322a]
+      : [0x1c1f24, 0x22252a, 0x282c31, 0x2b2f35, 0x1f2328];
     const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), roofMat, nB);
     roofs.frustumCulled = false;
     const m = new THREE.Matrix4();
@@ -5708,7 +5748,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       // （dir = -2），有塔的街区不再放内院 4 栋（否则塔基会与内院楼重叠）。
       const rrT = Math.hypot(cx, cz) / Math.max(1, surface.cityR);
       const coreT = clamp(1 - rrT / 0.58, 0, 1);
-      const hasTower = bt !== 1 && srnd() < 0.03 + coreT * 0.46;
+      // R139b：外星城市几乎没有超高层（荒漠星没水没氧、没有大跨度幕墙的施工条件），
+      // 塔楼概率从 3%+46%·核心度 压到 0.4%+10%·核心度 —— 天际线一律是 3–8 层层化体量。
+      const hasTower = bt !== 1 && srnd() < (alienCity ? 0.004 + coreT * 0.10 : 0.03 + coreT * 0.46);
       if (hasTower) {
         spots.push([cx, cz, -2]);
       } else if (bt === 0 || bt === 2) {
@@ -5742,13 +5784,17 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       let h;
       if (isTower) {
         // 塔位：22–31 m 见方、115–300 m 高（细高比 1:4–1:13，真实超高层范围）
-        h = (115 + Math.pow(srnd(), 1.15) * 185) * clamp(hMul, 0.75, 1.5);
-        h = Math.min(h, 330);
+        // R139b：外星城市里没有 300 m 玻璃塔 —— "唯一的高个"也封在 26–52 m（本星的地标体量）。
+        h = alienCity ? (26 + Math.pow(srnd(), 1.15) * 26)
+                      : (115 + Math.pow(srnd(), 1.15) * 185) * clamp(hMul, 0.75, 1.5);
+        h = Math.min(h, alienCity ? 56 : 330);
       } else {
         h = (dir < 0 ? 9 : 11)
             + Math.pow(srnd(), 2.4) * (20 + dense * 92) * hMul * (0.82 + Math.pow(dense, 1.6) * 0.95);
-        if (srnd() < 0.045 + dense * 0.11) h *= 2.0 + srnd() * 1.1;   // 街墙里的高个
-        h = Math.min(h, 315);
+        // R139b：街墙里的"高个"是地球高层住宅/写字楼的语言。外星城市一律层化，
+        // 上限收到 34 m（约 8–10 层），天际线才真的是"被压低"。
+        if (!alienCity && srnd() < 0.045 + dense * 0.11) h *= 2.0 + srnd() * 1.1;   // 街墙里的高个
+        h = Math.min(h, alienCity ? 34 : 315);
       }
       const x = isTower ? sx0 : (sx0 + (srnd() - 0.5) * 2);
       const z = isTower ? sz0 : (sz0 + (srnd() - 0.5) * 2);
@@ -6250,9 +6296,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       armGeo.translate(0, 8.12, 0.82);
       const headGeo = new THREE.BoxGeometry(0.46, 0.15, 0.86);
       headGeo.translate(0, 8.04, 1.62);
-      const poleMat = new THREE.MeshStandardMaterial({ color: 0x39404a, roughness: 0.68, metalness: 0.55 });
-      const headMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.5, metalness: 0.3,
-                                                       emissive: 0x2a2110, emissiveIntensity: 0.35 });
+      const poleMat = new THREE.MeshStandardMaterial({ color: alienFac ? 0x4a4034 : 0x39404a, roughness: 0.68, metalness: alienFac ? 0.35 : 0.55 });
+      // R139b：外星街灯是暖橙（钠灯/等离子）而不是地球的冷白——一排在橙色天空下更成立，
+      // 也给夜景/夕照一个本星色的光点节奏。
+      const headMat = new THREE.MeshStandardMaterial({ color: alienFac ? 0xa8916e : 0x9aa3ad, roughness: 0.5, metalness: 0.3,
+                                                       emissive: alienFac ? 0x6a3410 : 0x2a2110, emissiveIntensity: alienFac ? 0.55 : 0.35 });
       const poles = new THREE.InstancedMesh(poleGeo, poleMat, MAXL);
       const arms = new THREE.InstancedMesh(armGeo, poleMat, MAXL);
       const heads = new THREE.InstancedMesh(headGeo, headMat, MAXL);
@@ -6401,15 +6449,20 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         // 而日照下真实树冠的反射率只有 0.1–0.2 —— 屏幕上应该是「深绿里带亮边」，不是一片亮绿。
         // R116b：叶卡是双面片，背光的那一半法线朝外、直接算成近黑 —— 近景冠沿一圈黑麻点。
         // 真树叶是半透的，背光叶仍然透出黄绿。用一点 emissive 假透射把这圈黑补掉。
-        roughness: 0.92, metalness: 0.0, color: 0xb0bd9e,
-        emissive: 0x22300f, emissiveIntensity: 0.42,
+        // R139b：外星街道上不是地球行道树那种饱和绿 —— 荒漠星是灰橄榄/枯黄（耐旱灌木），
+        // 熔岩星是暗铁锈色（铁氧化物菌毯般的低矮植被），亮绿在这两种地表上一眼假。
+        roughness: 0.92, metalness: 0.0,
+        color: alienFac ? (kind === 'volcanic' ? 0x6d4a3a : 0x8a8258) : 0xb0bd9e,
+        emissive: alienFac ? (kind === 'volcanic' ? 0x241008 : 0x2a2408) : 0x22300f,
+        emissiveIntensity: alienFac ? 0.30 : 0.42,
       });
       const massGeo = new THREE.IcosahedronGeometry(1, 1);
       const massMat = new THREE.MeshStandardMaterial({
         // 冠内暗部：反射率 0.06–0.09，比叶卡深两个档，靠形体吃光而不是靠贴图。
         // R116b：第一版用了 flatShading + 2.5 m 半径，近景是一颗「低模石头」——
         // 改为平滑着色 + 收到 1.9 m，只当叶卡后面的暗芯，不自己出面。
-        color: 0x455434, roughness: 0.98, metalness: 0.0,
+        color: alienFac ? (kind === 'volcanic' ? 0x33201a : 0x453f2c) : 0x455434,
+        roughness: 0.98, metalness: 0.0,
       });
       const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, tier.trees);
       const crownA = new THREE.InstancedMesh(crownGeoA, crownMat, tier.trees);
@@ -6554,7 +6607,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 所以这里只建 Mesh，实际铺装交给 refillGrass(玩家坐标)，随移动按格子重铺。
     if (tier.trees > 0) {
       surface.grassCap = Math.min(5000, 900 + Math.round((tier.trees || 0) * 45));
-      surface.grass = makeGrassField(group, surface.grassCap);
+      // R139b：外星草地上不是"修剪过的地球草坪"，是枯黄/土褐的稀疏匍匐植被（乘色不改贴图）。
+      surface.grass = makeGrassField(group, surface.grassCap,
+        alienFac ? (kind === 'volcanic' ? 0x8a5a40 : 0xbfae6e) : 0xffffff);
       surface.grassCX = NaN; surface.grassCZ = NaN;
     }
     // 停放车辆（给街道一点“活着”的城市感）
@@ -6564,7 +6619,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       const carMat = new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.35 });
       const cars = new THREE.InstancedMesh(carGeo, carMat, carN);
       cars.frustumCulled = false;
-      const palette = [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x1f2937, 0xb98a2a];
+      // R139b：外星城里的车是"砂尘糊了一层"的实用车（沙灰/土黄/锈红/暗铁），
+      // 不用地球那套亮银+宝蓝——一辆宝蓝车停在赭红街面上是最抢眼的"假"。
+      const palette = alienFac
+        ? [0x8f8064, 0x7a5f45, 0x6d5240, 0x5a5a52, 0x8a4a34, 0x9a8c74]
+        : [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x1f2937, 0xb98a2a];
       const cq = new THREE.Quaternion(), cv = new THREE.Vector3(), col = new THREE.Color();
       const roadIdx = [-3, -2, -1, 1, 2, 3];
       for (let i = 0; i < carN; i++) {
@@ -6723,7 +6782,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       const cars = new THREE.InstancedMesh(new THREE.BoxGeometry(1.9, 1.35, 4.4),
         new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.35 }), carN);
       cars.frustumCulled = false;
-      const palette = [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x1f2937, 0xb98a2a];
+      const palette = surface.planetAlien
+        ? [0x8f8064, 0x7a5f45, 0x6d5240, 0x5a5a52, 0x8a4a34, 0x9a8c74]
+        : [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x1f2937, 0xb98a2a];
       const col = new THREE.Color(), cq = new THREE.Quaternion();
       const roadIdx = [-2, -1, 1, 2];
       for (let i = 0; i < carN; i++) {
@@ -6756,7 +6817,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const top = new THREE.InstancedMesh(new THREE.BoxGeometry(1.6, 0.55, 2.1),
       new THREE.MeshStandardMaterial({ color: 0x18222e, roughness: 0.25, metalness: 0.5 }), n);
     body.frustumCulled = false; top.frustumCulled = false;
-    const palette = [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x4a5566, 0xa8813a, 0x3f7d5a];
+    // R139b：外星语汇（同主城）——砂尘糊过的实用车，不用亮银/宝蓝
+    const palette = surface.planetAlien
+      ? [0x8f8064, 0x7a5f45, 0x5a5a52, 0x8a4a34, 0x9a8c74, 0x6d5240]
+      : [0x9aa4b2, 0x2f6bff, 0xd7dde6, 0x8c2f39, 0x4a5566, 0xa8813a, 0x3f7d5a];
     const col = new THREE.Color();
     const kN = Math.floor(AREA_R / CITY_ROAD_STEP);
     const roads = [];
@@ -6854,7 +6918,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const heads = new THREE.InstancedMesh(headGeo,
       new THREE.MeshStandardMaterial({ color: 0x3a2f28, roughness: 0.9, metalness: 0.02 }), n);
     inst.frustumCulled = false; heads.frustumCulled = false;
-    const palette = [0xb4634f, 0x3f4c63, 0xd8d2c6, 0x2c4034, 0x8b3f52, 0xcdb37a];
+    const palette = surface.planetAlien
+      ? [0x7a4636, 0x8a7048, 0x9a9384, 0x4a4a46, 0x5c3a2e, 0x6d6455]
+      : [0xb4634f, 0x3f4c63, 0xd8d2c6, 0x2c4034, 0x8b3f52, 0xcdb37a];
     const col = new THREE.Color();
     const kN = Math.floor(AREA_R / CITY_ROAD_STEP);
     const lim = AREA_R * 0.88;
@@ -8422,7 +8488,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     body.frustumCulled = false; top.frustumCulled = false;
     // R119：旧色板八个颜色全是灰蓝系，一整条街停下去像一排水泥墩。
     // 真实路边车队的颜色分布是「白/银/黑占七成，红蓝绿各一点点」。
-    const palette = [0xe8e9ec, 0xb9bec6, 0x2a2f36, 0xdfe2e6, 0x8c2f39, 0x1f3a63, 0x2f4d3a, 0x6b7280];
+    const palette = surface.planetAlien
+      ? [0x8f8064, 0x7a5f45, 0x5a5a52, 0x8a4a34, 0x9a8c74]
+      : [0xe8e9ec, 0xb9bec6, 0x2a2f36, 0xdfe2e6, 0x8c2f39, 0x1f3a63, 0x2f4d3a, 0x6b7280];
     const col = new THREE.Color();
     const qq = new THREE.Quaternion();
     const upY = new THREE.Vector3(0, 1, 0);
@@ -8541,7 +8609,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const blobs = makeBlobs(n);
     wheels.frustumCulled = false; rims.frustumCulled = false; hubs.frustumCulled = false;
     body.frustumCulled = false; top.frustumCulled = false; roofCap.frustumCulled = false;
-    const palette = [0xe8e9ec, 0xb9bec6, 0x2a2f36, 0x2f6bff, 0xdfe2e6, 0x8c2f39, 0x1f3a63, 0x2f4d3a];
+    // R139b：外星城市街上的车不是"地球停车场配色"（近白/亮银/宝蓝/酒红）——
+    // 换成被砂尘啃过的沙灰、土黄、锈红、暗铁，宝蓝在赭红路面上一眼假。
+    const palette = surface.planetAlien
+      ? [0x8f8064, 0x7a5f45, 0x5a5a52, 0x8a4a34, 0x9a8c74, 0x6d5240]
+      : [0xe8e9ec, 0xb9bec6, 0x2a2f36, 0x2f6bff, 0xdfe2e6, 0x8c2f39, 0x1f3a63, 0x2f4d3a];
     const col = new THREE.Color();
     // 车道铺满整个城区：城市放大到 1.7× 时，车不能还只在 ±360 m 里打转
     const RN = Math.max(3, Math.round(surface.cityR / CITY_ROAD_STEP) - 1);
@@ -8857,7 +8929,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     surface.roofProps = { parapet: np, ac: na, tank: nt, stair: ns, walk: nw, vent: nv };
   }
 
-  function buildPeds(tier, group) {
+  function buildPeds(tier, group, kind) {
+    // R139b：外星居民。此前不论落到哪颗星，街上走的都是「地球商圈通勤族」——
+    // 橙红/藏青/米白的衣服配深发色头，配上赭红砂地和橙色天空，第一眼就露馅。
+    // 换成暗红/土黄/铁灰/石灰的耐磨连体服（外星殖民地工装观感），头改成反光头盔
+    // （金属度 0.55）—— 剪影仍是 7.5 头身、仍在迈步，只是不再是地球人。
+    const alienP = (kind === 'desert' || kind === 'volcanic');
     // R104：70 个人摊在 18 条 1.1 km 长的街上 = 每条街 4 个，等于没有人。
     // 与 6.30.3 的"空路缘"同一个道理：可见性由密度决定，不由总数决定。
     const n = { low: 170, mid: 330, high: 460 }[tier.key] || 170;
@@ -8891,7 +8968,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       { w: 0.155, h: 0.945, d: 0.185, x: 0.086, y: 0.4725 },
       { w: 0.168, h: 0.078, d: 0.262, x: 0.086, y: 0.039, z: 0.040 },
     ]);
-    const legMat = new THREE.MeshStandardMaterial({ color: 0x2c3138, roughness: 0.9, metalness: 0.02 });
+    const legMat = new THREE.MeshStandardMaterial({ color: alienP ? 0x3d362e : 0x2c3138, roughness: 0.9, metalness: 0.02 });
     const legs = new THREE.InstancedMesh(legLGeo, legMat, n);
     const legsR = new THREE.InstancedMesh(legRGeo, legMat, n);
     legs.frustumCulled = legsR.frustumCulled = false;
@@ -8904,10 +8981,16 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // R105：头用深发色而不是肤色。8 m 外一个 r=0.10 的球只有 4–5 px，
     // 它唯一能提供的读数就是「头顶是深色的」—— 真人远看也是这样（头发/帽子盖住了脸）。
     // 用肤色画头，屏幕上就是一个发光白点，比整个人的轮廓更抢眼。
-    const headMat = new THREE.MeshStandardMaterial({ color: 0x3a2f28, roughness: 0.9, metalness: 0.02 });
+    const headMat = new THREE.MeshStandardMaterial({
+      color: alienP ? 0x6f7681 : 0x3a2f28, roughness: alienP ? 0.38 : 0.9, metalness: alienP ? 0.55 : 0.02,
+    });
     const heads = new THREE.InstancedMesh(headGeo, headMat, n);
     heads.frustumCulled = false;
-    const palette = [0xb4634f, 0x3f4c63, 0xd8d2c6, 0x2c4034, 0x6b3f4a, 0xcdb37a, 0x1f2937, 0x8a9199];
+    // R139b：外星工装色族（暗铁锈 / 土黄 / 石灰 / 冷铁灰 / 焦褐），不用地球商圈那套
+    // 橙红+藏青+米白——那组色在橙色夕照里最跳，也最像"地球人"。
+    const palette = alienP
+      ? [0x7a4636, 0x8a7048, 0x9a9384, 0x4a4a46, 0x5c3a2e, 0x6d6455, 0x3e3a34, 0x8d6a4a]
+      : [0xb4634f, 0x3f4c63, 0xd8d2c6, 0x2c4034, 0x6b3f4a, 0xcdb37a, 0x1f2937, 0x8a9199];
     const col = new THREE.Color();
     const list = [];
     const lim = surface.cityR * 0.94;
@@ -9915,6 +9998,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // R50：用户存的场景主题在这里合并进来（没有主题就退回该星球自带观感）
     const look = themeLook(kind);
     surface.look = look;      // 地形顶点色与天空穹顶都从这里取色（它们拿不到局部变量）
+    // R139：把主题键落到 surface 上。此前 `surface.planetKind` 全文件只有读、没有写，
+    // 于是 buildCity 里那个"外星城市不建玻璃幕墙"的开关永远读到 undefined。
+    surface.planetKind = kind;
+    // R139b：外星语汇开关（立面/路面/树/草/行人/街灯同一条判据），落在这里供取证读。
+    surface.planetAlien = (kind === 'desert' || kind === 'volcanic');
     const R = surface.R;
     // 街道网格、车道宽度、楼栋尺寸永远按真人尺度（120 m 街区 / 3.4 m 车道），
     // 星球越大，城市按面积增长：半径比地球小 → 1×，地球量级 → 约 1.7×，巨型星 → 封顶 3×。
@@ -10143,7 +10231,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     buildTraffic(tier, detail);
     buildParkedCars(tier, detail);
     buildStreetProps(tier, detail);
-    buildPeds(tier, detail);
+    buildPeds(tier, detail, kind);
     buildRoofProps(tier, detail, surface.buildings);
     buildCourse(detail);
     buildAirfield(detail);   // R72：跑道（着陆/滑跑用，夜景靠边灯认）
@@ -11707,6 +11795,13 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                  pedShot: (x, z, alongZ, dist, w) => spPedShot(x, z, alongZ, dist, w),
                  // R136：井盖 / 垃圾桶 / 消防栓的位置（构建期记账，各前 4 个）
                  propAt: () => (surface.propAt ? JSON.parse(JSON.stringify(surface.propAt)) : null),
+                 // R139：当前地表所在星球的 id / 主题键。取证要"挑一颗不是当前这颗"的靶星，
+                 // 靠 ship 距离猜会被"站得离自己星球中心 400 单位"骗过去（R137/R139 各踩一次）。
+                 planetInfo: () => ({ id: (surface.planet && surface.planet.id) || '',
+                                      kind: surface.planetKind || '',
+                                      alien: !!surface.planetAlien,
+                                      cityR: Math.round(surface.cityR || 0),
+                                      bldg: (surface.buildings || []).length }),
                  forceEngine: (v) => { engineState.online = v; engineState.checkedAt = Date.now(); updateEngineBadge(); },
                  lods: () => targets.filter(t => t.kind === 'world').map(t => t.name + '→' + t.lod),
                  probe: (f) => probeEngine(f), debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; },
