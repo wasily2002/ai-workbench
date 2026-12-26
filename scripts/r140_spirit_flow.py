@@ -123,6 +123,7 @@ PICK = """(()=>{try{
 SP_STATE = ("(()=>{try{const s=window.__wbSpirit;if(!s)return 'no-spirit';"
             "const f=document.getElementById('spiritFeed');"
             "return JSON.stringify({st:s.state(),blds:s.blds().length,"
+            "stg:(s.stages?s.stages().slice(-8).map(x=>x.text):[]),"
             "feed:f?f.innerText.replace(/\\s+/g,' ').slice(-600):''})}"
             "catch(e){return 'ERR:'+e.message}})()")
 HANDLE = ("(()=>{try{const r=window.__wbSpirit.handle('\\u5728\\u8fd9\\u6761\\u8857\\u8fb9\\u5efa\\u4e00\\u680b\\u4e09\\u5c42\\u5c0f\\u697c');"

@@ -645,6 +645,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
 <div id="spiritPanel">
   <div class="hd"><span class="spav" id="spAv"></span><span class="dot" id="spDot"></span><span class="nm">精灵 · 世界意志</span>
     <span class="st" id="spState">待命</span><button class="x" id="spClose">×</button></div>
+  <!-- R141：四阶段步骤条。R140 端到端验收暴露的问题：四条阶段文案确实逐条写进了气泡，
+       但面板上只有一个「材料中」的胶囊，滚过去就没了 —— 用户看不出"现在走到第几步、还剩几步"。
+       这里给一条常驻 4 节点进度条，节点由 spRenderSteps() 按当前阶段渲染。 -->
+  <div id="spSteps"></div>
   <div id="spiritFeed"></div>
   <!-- R127c：用户反复说的是"精灵进入某种状态然后就执行任务了，最后交给我结果"。
        这句话必须有一个常驻的、看得到的东西：世界里的那个我此刻在做什么、走到第几步。
@@ -12265,6 +12269,30 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   }
   // R125：状态标签要能说具体在干什么（「施工中」「验收中」），不能只有「执行中」。
   // 第二个参数是可选的阶段文字，状态色仍按 st 取，所以调用方只传 st + 文案即可。
+  // R141：四阶段步骤条（选址 → 材料 → 施工 → 验收）。
+  // 楼/车/物品的工序名不同（选址·选位 / 材料·备件 / 施工·装配·摆放 / 验收），
+  // 但都落在同样的 4 个"段位"上，所以用别名表映射到位号，条本身永远 4 段。
+  const SP_STEP_NAMES = ['选址', '材料', '施工', '验收'];
+  const SP_STEP_ALIAS = { 选址: 0, 选位: 0, 材料: 1, 备件: 1, 施工: 2, 装配: 2, 摆放: 2, 验收: 3 };
+  function spRenderSteps(idx) {
+    const box = document.getElementById('spSteps');
+    if (!box) return;
+    if (idx == null) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    const chip = (k) => {
+      const done = k < idx, on = k === idx;
+      const c = on ? '#8fd0ff' : done ? '#5fbf87' : '#63707f';
+      const bg = on ? 'rgba(47,107,255,.22)' : done ? 'rgba(95,191,135,.14)' : 'rgba(255,255,255,.03)';
+      const bd = on ? 'rgba(143,208,255,.55)' : done ? 'rgba(95,191,135,.40)' : 'rgba(255,255,255,.10)';
+      return '<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;'
+           + 'border:1px solid ' + bd + ';background:' + bg + ';color:' + c + ';'
+           + "font:500 11px/1 'Noto Sans SC',sans-serif;white-space:nowrap\">"
+           + '<b style="font-weight:600">' + (done ? '✓' : (k + 1)) + '</b>' + SP_STEP_NAMES[k] + '</span>';
+    };
+    const sep = '<i style="flex:1 1 8px;height:1px;background:rgba(255,255,255,.10);min-width:6px"></i>';
+    box.style.cssText = 'display:flex;align-items:center;gap:6px;padding:10px 14px 0';
+    box.innerHTML = [0, 1, 2, 3].map(chip).join(sep);
+  }
+
   function spSetState(st, txt) {
     SP.state = st;
     const txt2 = st === 'think' ? '思考中' : st === 'wait' ? '等你确认'
@@ -12281,6 +12309,13 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     if (SP.core) { SP.core.material.emissive = new THREE.Color(spStateColor(st)); }
     if (SP.beam) { SP.beam.visible = st === 'work'; SP.foot.visible = st === 'work'; if (SP.beam2) SP.beam2.visible = st === 'work'; }
     SP.spin = st === 'work' ? 3.4 : st === 'think' ? 2.0 : 1;
+    // R141：步骤条跟着阶段走。work 的 txt 就是「材料中 / 施工中」这类阶段名；
+    // done 时四段全打勾（停 1.6 s 后再变 idle 自动收起），其余状态收起。
+    if (st === 'work' && txt) {
+      const nm = String(txt).replace(/中$/, '');
+      spRenderSteps(SP_STEP_ALIAS[nm] != null ? SP_STEP_ALIAS[nm] : 2);
+    } else if (st === 'done') spRenderSteps(3);
+    else spRenderSteps(null);
     spWorldLine(st, txt);
     // R128b：面板收起后精灵也得有"存在感"。右下角挂一枚胶囊说它在干什么，点它回面板。
     const mini = document.getElementById('spMini');
@@ -13904,6 +13939,12 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const lines = document.createElement('div'); lines.className = 'steps';
     if (bd) bd.appendChild(lines);
     const addLine = (txt) => {
+      // R141：文案同时进一份可读的阶段日志。R140 取证时发现 SP.log 里全是 {t:时间戳,...}
+      // 这种"以时间为主键"的记录，程序读不出"走到第几步"；而 SP.log 又被 undo/redo 依赖，
+      // 不能往里塞非变更记录 —— 所以另开一份只追加的 SP.stageLog，专给自检与回放读。
+      SP.stageLog = SP.stageLog || [];
+      SP.stageLog.push({ t: Date.now(), text: String(txt) });
+      if (SP.stageLog.length > 240) SP.stageLog.splice(0, 120);
       if (!bd) return;
       const ln = document.createElement('div'); ln.className = 'sln';
       ln.textContent = '· ' + txt; lines.appendChild(ln);
@@ -14037,7 +14078,10 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
             SP.post = { x: qx, z: qz };
           }
           k++;
-          setTimeout(adv, 1100);
+          // R141：1100 → 1400 ms。R140 实测 headless 只有 10–34 fps，1.1 s 的驻留在截图里
+          // 常常已经跳到下一段（stage-3/4 都拍到结果帧）。真机 60 fps 下 1.4 s 一段、四段全程 5.6 s，
+          // 是"施工队按工序走"的正常节奏，不会拖慢体感。
+          setTimeout(adv, 1400);
         };
         adv();
         return;
@@ -14294,6 +14338,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   else spBind();
   window.__wbSpirit = { open: spOpen, say: (t) => { spSay(t, 'sp'); }, handle: spHandle,
                         delta: () => JSON.parse(JSON.stringify(SP.delta)), log: () => SP.log.slice(),
+                        // R141：只追加的阶段文案日志（选址/材料/施工/验收逐条），专给取证与回放读。
+                        stages: () => (SP.stageLog || []).slice(),
                         state: () => SP.state, cars: () => SP.cars.map(c => c.spec),
                         items: () => SP.items.map(o => o.spec),
                         blds: () => SP.blds.map(o => ({ x: o.x, z: o.z, w: o.w, h: o.h, spec: o.spec })),

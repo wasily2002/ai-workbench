@@ -1,0 +1,12 @@
+R141: 四阶段步骤条 + 可读阶段日志
+
+1. 常驻四阶段步骤条 #spSteps（状态行与 spiritFeed 之间）
+   - spRenderSteps(idx)：已完成绿底✓ / 当前蓝底数字 / 未到灰底，细线连接
+   - SP_STEP_ALIAS：楼(选址/材料/施工/验收)、车(选位/备件/装配/验收)、物品(选位/备件/摆放/验收) 共用 4 段位
+   - spSetState('work','材料中') 按名取位；done 四段全勾；其余收起
+2. SP.stageLog + __wbSpirit.stages()：addLine 同步追加 {t,text}，最多 240 条
+   - 不动 SP.log（变更流水，undo/redo 依据，塞非变更记录会导致回滚错乱）
+3. 阶段驻留 1100 → 1400 ms（headless 10–34 fps 下 1.1 s 常已跳到下一段）
+
+取证：stg 四条完整文案；states seen 选址/材料/施工/验收；RESULT FLOW-OK
+截图：docs/screenshots/r141-spirit-steps.png
