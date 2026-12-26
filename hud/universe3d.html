@@ -11662,123 +11662,199 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     x.fillStyle = g; x.fillRect(0, 0, 128, 128);
     return new THREE.CanvasTexture(c);
   }
-  // R128d：用户从 R123 起反复讲「世界里的精灵是**实体**的」。
-  // 之前它是一个半径 0.34 的发光二十面体 + 线框壳 + 光环 —— 一个特效球，
-  // 站在街景里既没有身高参照、也没有影子、也不知道面朝哪边，拍近景就是个亮点。
-  // 这里换成有体积的低面角色（总三角 < 1200，SwiftShader 也扛得住）：
-  //   深蓝长袍 + 浅色兜帽 + 胸口灵核 + 脚下一圈地面光晕 + 两条飘带；
-  // 灵核仍由 spSetState 改色，所以状态机那套（待命/思考/等你确认/施工中/已完成）照旧能用。
-  // 朝向按位移算 yaw 平滑转过去 —— 它走路是面朝前面的，不是滑行。
+  // R131：用户："精灵的形象要卡通的"。
+  // R128d 做的是"写实低面人"：深蓝长袍 + 兜帽 + 细长身形 + 没有五官（只有两颗青点），
+  // 站在卡通街景里像一块会飘的布。卡通形象有三条硬指标，缺一条就会读成"写实小人被压扁"：
+  //   ① 头身比 2.4 —— 头直径 0.68 m 对身高 1.67 m（真实人是 7.5 头身）；
+  //   ② 五官齐全且**凸出表面** —— 白眼球 + 大瞳孔 + 高光点 + 腮红 + 微笑弧；
+  //      之前眼睛 z=0.136 埋在头表面 0.133 里面，拍出来就是一张白脸。
+  //   ③ 着色是 toon 不是 PBR —— MeshToonMaterial + 3 阶 gradientMap，再加一圈 BackSide 黑描边。
+  // 保留的接口（spStep / spSetState 依赖）：SP.body / head / arms[2] / ribs[2] / core / ring / halo / label / hit。
+  //   SP.head 现在是**一个 Group**（球 + 帽 + 耳 + 五官），低头时五官跟着走，不是只有一颗球在转。
+  function spToonGrad() {
+    const c = document.createElement('canvas'); c.width = 4; c.height = 1;
+    const x = c.getContext('2d');
+    // 三阶明暗：暗面 / 受光 / 高光。NearestFilter 保证台阶是硬的（这就是卡通着色）
+    x.fillStyle = '#8e9aab'; x.fillRect(0, 0, 1, 1);
+    x.fillStyle = '#d3dbe6'; x.fillRect(1, 0, 1, 1);
+    x.fillStyle = '#ffffff'; x.fillRect(2, 0, 2, 1);
+    const t = new THREE.CanvasTexture(c);
+    t.minFilter = THREE.NearestFilter; t.magFilter = THREE.NearestFilter;
+    return t;
+  }
   function spBuild() {
     const g = new THREE.Group();
+    // 第一版用了 MeshToonMaterial + 三阶 gradientMap，实测在这套光照下整只被曝成白色：
+    // 场景多盏灯叠加后 irradiance 远超 1，卡通台阶直接饱和到最高阶，蓝斗篷/橙围巾/米色脸全成一片白，
+    // 只剩嘴和腮红（basic 材质）还看得见 —— 也就是"白瓷娃娃"。
+    // 所以卡通感交给**造型**（大头大眼短手短脚 + 描边），着色沿用全城同一套 Standard，
+    // 颜色才不会和旁边的楼、车脱节。
+    // 颜色全部按实测过曝系数（约 1.6~1.8×）预压一档：这条街的方向光 + 环境光叠加后，
+    // 任何 ≥0xdddddd 的浅色都会饱和成纯白，第一版皮肤 0xffd9ae 拍出来就是一张白纸。
+    const toon = (col, extra) => new THREE.MeshStandardMaterial(Object.assign(
+      { color: col, roughness: 0.82, metalness: 0.0, flatShading: false }, extra || {}));
     const M = {
-      coat: new THREE.MeshStandardMaterial({ color: 0x24365c, roughness: 0.74, metalness: 0.06 }),
-      trim: new THREE.MeshStandardMaterial({ color: 0x2f6bff, roughness: 0.48, metalness: 0.14 }),
-      skin: new THREE.MeshStandardMaterial({ color: 0xefe4d4, roughness: 0.86 }),
-      robe: new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.36, metalness: 0.10,
-        transparent: true, opacity: 0.52, side: THREE.DoubleSide, depthWrite: false }),
-      glow: new THREE.MeshStandardMaterial({ color: 0x9ed8ff, emissive: 0x2f9bd6, emissiveIntensity: 0.80,
-        roughness: 0.32, metalness: 0.05 }),
-      rib: new THREE.MeshStandardMaterial({ color: 0x86c6f0, roughness: 0.45, metalness: 0.05,
-        transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false })
+      cape: toon(0x1c4fa8),          // 主色：深蓝斗篷（压到 0x1c4fa8 才在屏幕上还是蓝）
+      capeLt: toon(0x2e78c8),        // 帽 / 手：亮一档，仍能读成蓝
+      skin: toon(0xc9a583),          // 暖肤（不是米白，白会饱和）
+      scarf: toon(0xd8641f),         // 围巾：暖橙
+      pupil: new THREE.MeshBasicMaterial({ color: 0x121c33 }),
+      eyeW: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      spec: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      blush: new THREE.MeshBasicMaterial({ color: 0xff8fa3, transparent: true, opacity: 0.52, depthWrite: false }),
+      mouth: new THREE.MeshBasicMaterial({ color: 0x35171d }),
+      glow: new THREE.MeshStandardMaterial({ color: 0x9ed8ff, emissive: 0x2f9bd6, emissiveIntensity: 0.85,
+        roughness: 0.30, metalness: 0.05 }),
+      rib: toon(0x86c6f0, { transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
     };
-    // grp 原点保持在"胸口高度"（地面 +1.62），所以角色所有件相对原点往下摆，
-    // 脚落在 y≈-1.62 —— 与 spStep 里的 groundY(px,pz)+1.62 对齐，换地不悬空。
-    const body = new THREE.Group(); body.position.y = 0; g.add(body);
-    // 长袍下摆（开口圆柱，越往下越宽）：既是实体轮廓，也遮住"没有腿"这件事
-    const robe = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.40, 0.80, 14, 1, true), M.robe);
-    robe.position.y = -1.20; robe.castShadow = false; body.add(robe);
-    // 下摆内衬：半透明的外袍里面如果直接是空气，逆光时整条裙子像一块塑料喇叭口。
-    // 垫一层暗内衬，轮廓立刻从"贴图筒"变成有厚度的衣服。
-    const liner = new THREE.Mesh(new THREE.CylinderGeometry(0.140, 0.330, 0.78, 14, 1, true),
-      new THREE.MeshStandardMaterial({ color: 0x121a2b, roughness: 0.9, metalness: 0.02,
-        transparent: true, opacity: 0.88, side: THREE.DoubleSide }));
-    liner.position.y = -1.205; body.add(liner);
-    // 袍身：腰要收、下摆放，不能做成一节等径的桶（第一版就是这样，像雪人）
-    const coat = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.205, 0.74, 12), M.coat);
-    coat.position.y = -0.55; coat.castShadow = true; body.add(coat);
-    // 斜挎带先撤掉：BoxGeometry 0.045×0.44 立在胸前，在 1.5 m 特写下就是一根蓝贴条，
-    // 不是背带。要带子得给真实弧度，留到有衣袖/褶皱的那一轮统一做。
-    const strap = null;
-    // 腰带（品牌蓝）
-    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.213, 0.225, 0.06, 12), M.trim);
-    belt.position.y = -0.86; body.add(belt);
-    // 肩（肩宽 0.42 m、头 0.26 m；肩一宽就有人的骨架，第一版 1.45 倍撑得像衣架）
-    const sh = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 8), M.coat);
-    sh.position.y = -0.185; sh.scale.set(1.25, 0.58, 0.88); sh.castShadow = true; body.add(sh);
-    // 脖子（0.09 高、比头细一半，特写里就是一根插头用的塞子；压到 0.05 才像脖子）
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.066, 0.05, 10), M.skin);
-    neck.position.y = -0.092; body.add(neck);
-    // 头
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.128, 16, 12), M.skin);
-    head.position.y = 0.052; head.scale.z = 1.04; head.castShadow = true; body.add(head);
-    // 兜帽：**不要再用开口圆筒**。Cylinder 的缺口在特写下会变成贴在脸两侧的两片布，
-    // 像两只蓝耳朵（第 4 版实测）。改成"后移的半球壳"：整球缩 0.86 再把球心往后推 45 mm，
-    // 前半球自然落在脸的后面，露出的就是一整张脸 + 一圈帽沿。
-    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.150, 16, 12), M.coat);
-    hood.position.set(0, 0.052, -0.045); hood.scale.set(1.04, 1.02, 0.92);
-    hood.castShadow = true; body.add(hood);
-    // 帽尖往后垂一点，兜帽才有"布"的方向感
-    const hoodTip = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.20, 10), M.coat);
-    hoodTip.position.set(0, 0.075, -0.155); hoodTip.rotation.x = -1.15; body.add(hoodTip);
-    // 脸朝 +z（grp.rotation.y=0 时朝屏幕里）：两只眼。0.016 的三毫米眼珠在
-    // 3–4 m 机位下等于没有 —— 角色"有没有脸"取决于这两颗灯，必须够大、够亮。
-    // 关键是 z：头球半径 0.128×1.04，表面在 z≈0.133，眼珠放到 0.118 / 0.109 都还在球里，
-    // 拍出来就是一张没有五官的白脸（第二、三版就是这样）。外凸到 0.134 才看得见。
-    const eyeM = new THREE.MeshBasicMaterial({ color: 0x2fc4ff });
-    [-0.050, 0.050].forEach(ex => {
-      const e = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), eyeM);
-      e.position.set(ex, 0.062, 0.136); e.scale.z = 0.48; body.add(e);
+    const OUT = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide });
+    // 描边：同一个几何体套一层 BackSide 黑壳，放大 5.5%。卡通感一半来自这条线。
+    function addOutline(mesh, k) {
+      const o = new THREE.Mesh(mesh.geometry, OUT);
+      o.position.copy(mesh.position); o.rotation.copy(mesh.rotation);
+      o.scale.copy(mesh.scale).multiplyScalar(k || 1.055);
+      mesh.parent.add(o);
+      return o;
+    }
+    // grp 原点 = 地面 +1.62（spStep 里 groundY + 1.62），脚必须落在 y ≈ −1.62
+    const body = new THREE.Group(); g.add(body);
+
+    // ---- 脚：两只圆头扁脚（卡通角色的脚一定要"圆"，不能是方块） ----
+    [-1, 1].forEach(sgn => {
+      const f = new THREE.Mesh(new THREE.SphereGeometry(0.120, 12, 10), toon(0x1a4a9e));
+      f.position.set(sgn * 0.152, -1.520, 0.055);
+      f.scale.set(1.02, 0.58, 1.45);
+      f.castShadow = true;
+      body.add(f);
     });
-    // 帽沿滚边不要了：帽体改成后移球壳之后，那条开口细环既不对齐、又像耳朵上的箍。
-    // 胸口灵核（状态色由 spSetState 改 emissive）
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.062, 1), M.glow);
-    core.position.set(0, -0.40, 0.132); body.add(core);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.009, 6, 32),
-      new THREE.MeshBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0.42, depthWrite: false }));
-    ring.position.set(0, -0.40, 0.128); ring.rotation.x = 0.5; body.add(ring);
-    // 手臂：要贴住躯干。第 5 版放在 ±0.185 / y −0.225，上臂顶端高过肩、离身体 6 cm，
-    // 特写里就是两根悬空的柱子。改 ±0.163 / −0.19 并把上端塞进肩球，内收 0.16 让下臂贴身。
+    // ---- 腿：短（卡通里腿只负责"支住"，长度交给头） ----
+    [-1, 1].forEach(sgn => {
+      const l = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.086, 0.32, 10), toon(0x163f88));
+      l.position.set(sgn * 0.152, -1.38, 0.03);
+      body.add(l);
+    });
+    // ---- 身体：一颗豆子（球压扁拉长），胸口要有肚子弧度 ----
+    const coat = new THREE.Mesh(new THREE.SphereGeometry(0.30, 18, 14), M.cape);
+    coat.position.y = -0.95; coat.scale.set(1.0, 1.06, 0.96);
+    coat.castShadow = true; body.add(coat); addOutline(coat, 1.05);
+    // 腰带：卡通的"上下分界"，没有它整只就是一颗蓝蛋
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.212, 0.023, 8, 22), toon(0x163f88));
+    belt.position.set(0, -1.185, 0); belt.rotation.x = Math.PI / 2; body.add(belt);
+    // 肚皮浅色片：卡通角色的"亮色肚子"。第一版 r0.235 太大，正面几乎把蓝斗篷盖满，
+    // 远看就是一只白蛋；收到 0.19 并往后贴，斗篷在两侧仍能露出蓝边。
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.155, 16, 12), toon(0x9dc4e2));
+    belly.position.set(0, -0.99, 0.145); belly.scale.set(0.92, 0.86, 0.52); body.add(belly);
+    // ---- 围巾（暖橙，同时把头和身体在视觉上分开）----
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.195, 0.058, 8, 22), M.scarf);
+    scarf.position.y = -0.63; scarf.rotation.x = Math.PI / 2; scarf.castShadow = true; body.add(scarf);
+    const tail = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.26), M.scarf);
+    tail.position.set(0.10, -0.74, 0.16); tail.rotation.set(0.22, 0.10, 0.16); body.add(tail);
+
+    // ---- 头（Group）：球 + 帽 + 耳 + 五官，低头时整颗头连着五官一起动 ----
+    const head = new THREE.Group();
+    head.position.y = -0.34; body.add(head);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 16), M.skin);
+    ball.scale.set(1.0, 0.97, 0.99); ball.castShadow = true; head.add(ball); addOutline(ball, 1.03);
+    // 帽：一顶**看得见的高尖帽**。第一版 cone r0.315 h0.32 全埋在 r0.34 的头球里，
+    // 只在头顶露出一个蓝尖，整颗头读成"光头戴发箍"。改成 h0.46、坐上头顶，帽体露 0.20 m。
+    // 帽子位置必须按"底沿高度"算：ConeGeometry 的 position.y 是**几何中心**，不是底沿。
+    // 上一版 h0.52 写到 y0.245，底沿落在 y=-0.015 —— 正横穿脸上部，拍出来成了一条白色发带。
+    // 现在底沿 y≈0.22（头球该高度截面 r0.253，帽底 r0.34，整圈离面 87 mm），帽尖到 0.74。
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.340, 0.52, 18, 1, true), M.capeLt);
+    cap.position.set(0.02, 0.480, -0.015); cap.rotation.z = -0.10; cap.castShadow = true;
+    head.add(cap);
+    const capBall = new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), M.scarf);
+    capBall.position.set(0.06, 0.775, -0.02); head.add(capBall);
+    // 帽檐去掉：第一版那圈 torus 半径刚好压在头球轮廓上，渲染出来是帽子底下一条白毛巾。
+    // 尖帽本身会把"戴在头上"读清楚，多这一圈只会和脸抢边界。
+    // 耳：两只尖耳朝斜上外（精灵的身份标识，比兜帽好用得多）
+    [-1, 1].forEach(sgn => {
+      const e = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.20, 8), M.skin);
+      e.position.set(sgn * 0.315, 0.045, -0.01);
+      e.rotation.z = sgn * -1.05; e.castShadow = true; head.add(e);
+    });
+    // 眼：白眼球要**凸出球面**。头球 z 表面 = 0.34×0.99 ≈ 0.337；
+    // 眼球心 z=0.275、半径 0.105 → 前沿 0.380（凸出 43 mm）。
+    // 位置抬到 y=0.045：第一版 y=0.025 太低，被帽檐压成"眯眼"。
+    [-1, 1].forEach(sgn => {
+      const w = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 12), M.eyeW);
+      w.position.set(sgn * 0.128, 0.030, 0.270); w.scale.set(0.90, 1.0, 0.72); head.add(w);
+      const p = new THREE.Mesh(new THREE.SphereGeometry(0.066, 14, 12), M.pupil);
+      p.position.set(sgn * 0.128, 0.028, 0.350); p.scale.z = 0.58; head.add(p);
+      const s = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 6), M.spec);
+      s.position.set(sgn * 0.150, 0.072, 0.380); head.add(s);
+    });
+    // 小圆鼻：卡通脸的识别度一半在鼻子，没有鼻子只剩两个眼睛漂在球上
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.030, 10, 8), toon(0xb08a68));
+    nose.position.set(0, -0.058, 0.334); nose.scale.z = 0.7; head.add(nose);
+    // 腮红：两片极扁的球（不能是圆片贴在脸上，侧面看会飞出脸外）
+    [-1, 1].forEach(sgn => {
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), M.blush);
+      b.position.set(sgn * 0.248, -0.132, 0.206);
+      b.scale.set(1.0, 0.72, 0.30); head.add(b);
+    });
+    // 嘴：一段圆环弧当微笑（Torus 取 0.85π，转成下半弧）
+    const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.076, 0.0115, 6, 18, Math.PI * 0.95), M.mouth);
+    mouth.position.set(0, -0.150, 0.284);
+    mouth.rotation.z = Math.PI * 1.07; mouth.rotation.x = -0.16; head.add(mouth);
+
+    // ---- 手：两个圆球 + 短粗小臂（卡通角色的手是"手套"）----
     const arms = [];
     [-1, 1].forEach(sgn => {
-      const a = new THREE.Group(); a.position.set(sgn * 0.163, -0.19, 0);
-      const up = new THREE.Mesh(new THREE.CylinderGeometry(0.050, 0.042, 0.30, 10), M.coat);
-      up.position.y = -0.150; up.castShadow = true;
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.044, 8, 6), M.skin);
-      hand.position.y = -0.315;
-      a.add(up, hand); a.rotation.z = sgn * 0.16; body.add(a); arms.push(a);
+      const a = new THREE.Group();
+      a.position.set(sgn * 0.315, -0.72, 0.02);
+      const up = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.052, 0.22, 10), M.cape);
+      up.position.y = -0.09; up.castShadow = true;
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.086, 12, 10), M.capeLt);
+      hand.position.y = -0.222; hand.castShadow = true;
+      a.add(up, hand); a.rotation.z = sgn * 0.28;
+      body.add(a); arms.push(a);
     });
-    // 飘带（两条薄板，往后飘，随状态摆动）
+    // ---- 胸口灵核（状态色由 spSetState 改 emissive）----
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.062, 1), M.glow);
+    core.position.set(0, -0.90, 0.285); body.add(core);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.010, 6, 28),
+      new THREE.MeshBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0.42, depthWrite: false }));
+    ring.position.set(0, -0.90, 0.282); ring.rotation.x = 0.5; body.add(ring);
+    // ---- 背后两条小尾巾（spStep 会让它们摆；卡通里这是"飘"的来源，不是写实飘带）----
     const ribs = [];
     [-1, 1].forEach(sgn => {
-      const r = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.62), M.rib);
-      r.position.set(sgn * 0.15, -0.34, -0.14);
-      r.rotation.set(-0.32, sgn * 0.22, sgn * 0.10); body.add(r); ribs.push(r);
+      const r = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.34), M.rib);
+      r.position.set(sgn * 0.10, -0.62, -0.20);
+      r.rotation.set(-0.30, sgn * 0.20, sgn * 0.10); body.add(r); ribs.push(r);
     });
-    // 地面光晕：实体也要有"落地感"。之前 halo 是跟着球飞的 3.4 m 光团，现在压到脚下成一圈。
+    // 接地阴影：卡通角色最忌讳"脚下没影子"，会读成贴图飘在路面上
+    const csh = new THREE.Mesh(new THREE.CircleGeometry(0.44, 22),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.26, depthWrite: false }));
+    csh.rotation.x = -Math.PI / 2; csh.position.y = -1.615; g.add(csh);
+    // 地面光晕（实体也要有落地感）
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: spGlowTex(), transparent: true,
       blending: THREE.AdditiveBlending, depthWrite: false, color: 0x9ad8ff, opacity: 0.30 }));
     halo.scale.set(0.92, 0.92, 1); halo.position.y = -1.58; g.add(halo);
     const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: spLabelTex('待命'), transparent: true,
       depthWrite: false, opacity: 0.96 }));
-    label.scale.set(1.12, 0.345, 1); label.position.y = 0.58;
-    // R114：用户要「也可以是精灵进入到某种状态然后就执行任务了」。
-    // 执行态不能只改一行小字，得让实体自己变：一束向上打的光柱 + 地面一圈刻度环，只在 work 时亮。
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.25, 7.2, 28, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.30,
-        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
-    beam.position.y = 3.2; beam.visible = false;
-    const foot = new THREE.Mesh(new THREE.RingGeometry(1.55, 2.05, 48),
-      new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.4,
+    label.scale.set(1.12, 0.345, 1); label.position.y = 0.80;
+    // 执行态：一束向上打的光柱 + 地面一圈刻度环，只在 work 时亮
+    // 执行态标识：原来是一根 7.2 m 高的圆柱光柱，实测两头都超出画面、只剩中间一段被洗成黄板，
+    // 收窄变淡后又几乎看不见 —— 圆柱侧面在这套光照里既当不了体积光也当不了光带。
+    // 改成**头顶旋转的魔法环**（有厚度的实体几何，additive 一定看得见）+ 脚下淡刻度环。
+    // 环放地面会和地面 z-fighting、还大半被身体挡住（只露一段白弧像地表裂缝）。
+    // 改成**绕过腰部的斜光环**：离地 0.7 m，倾斜 24°，从任何机位都完整可见。
+    const beam = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.026, 8, 44),
+      new THREE.MeshBasicMaterial({ color: 0x8fe0ff, transparent: true, opacity: 0.55,
+        blending: THREE.AdditiveBlending, depthWrite: false }));
+    beam.position.y = -0.92; beam.rotation.x = 0.42; beam.visible = false;
+    const foot = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.86, 44),
+      new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.16,
         side: THREE.DoubleSide, depthWrite: false }));
     foot.rotation.x = -Math.PI / 2; foot.position.y = -1.55; foot.visible = false;
     g.add(halo, label, beam, foot);
     SP.grp = g; SP.core = core; SP.ring = ring; SP.halo = halo; SP.label = label;
     SP.beam = beam; SP.foot = foot;
-    SP.arms = arms; SP.ribs = ribs; SP.body = body; SP.robeMesh = robe;
-    SP.head = head; SP.hood = hood;
-    // 点选命中区改成实体本体（原来点的是那个特效球，头像都不好点中）
-    SP.hit = [head, coat, robe, core];
+    SP.arms = arms; SP.ribs = ribs; SP.body = body;
+    SP.head = head; SP.hood = cap; SP.face = ball;
+    SP.eyes = null;
+    SP.hit = [ball, coat];
     SP.yaw = 0; SP.lastP = null;
     return g;
   }
@@ -11923,9 +11999,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     SP.ring.rotation.z += dt * 0.5 * SP.spin;
     if (SP.beam && SP.beam.visible) {
       SP.beam.rotation.y += dt * 0.9;
-      SP.beam.material.opacity = 0.24 + Math.sin(s * 6.0) * 0.10;
+      SP.beam.material.opacity = 0.48 + Math.sin(s * 6.0) * 0.12;
       SP.foot.rotation.z += dt * 1.6;
-      SP.foot.material.opacity = 0.45 + Math.sin(s * 6.0) * 0.15;
+      SP.foot.material.opacity = 0.22 + Math.sin(s * 6.0) * 0.07;
     }
     if (SP.halo) SP.halo.material.opacity = 0.34 + Math.sin(s * 2.2) * 0.08;
     if (!SP.booted) { SP.booted = true; SP.base = null; spBoot(); }
@@ -12853,8 +12929,11 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const ang = 0.32;
       const ax = fx * Math.cos(ang) + fz * Math.sin(ang);
       const az = fz * Math.cos(ang) - fx * Math.sin(ang);
-      cam.position.set(p.x + ax * dd, p.y + 0.16 + dd * 0.10, p.z + az * dd);
-      cam.lookAt(new THREE.Vector3(p.x, p.y + 0.02, p.z));
+      // R131：视线中心必须对着**头心**（grp 原点在地面+1.62，卡通头心在它下面 0.34），
+      // 原来对着 1.62+0.02 拍，卡通化的头往下掉了 0.34，特写只拍到上半张脸、嘴全被裁掉。
+      const bh = p.y - 0.34;
+      cam.position.set(p.x + ax * dd, bh + 0.05 + dd * 0.10, p.z + az * dd);
+      cam.lookAt(new THREE.Vector3(p.x, bh, p.z));
       cam.updateMatrixWorld();
       const sky = surface.sky;
       const keepPos = sky ? sky.position.clone() : null;
