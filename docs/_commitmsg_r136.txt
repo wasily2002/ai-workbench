@@ -1,0 +1,21 @@
+R136 街面小构件近景收口：井盖/垃圾桶/消防栓
+
+井盖 12 段灰饼 -> 20 段铸铁盘（盘高 0.02、底径 0.36 座圈）+ 512 canvas 盘面
+（沥青接缝圈 / 外环 / 方格网 / 格心凸点 / 8 条放射筋 / 盘沿高光弧）。
+垃圾桶 10 段锥台 -> Lathe 16 段（底部收口-桶身-外翻桶沿-内凹桶口）+ 竖肋贴图。
+消防栓 8 段红柱 -> Lathe 主体 + 双侧出水口短管与法兰 + 顶部六角操作螺母，
+新增 mergeGeos() 通用几何合并（three 无 BufferGeometryUtils）。
+
+关键 bug：井盖 y 一直是 cy+0.07，而车行道面在 cy+0.34、人行道砖面 cy+0.20、
+标线 cy+0.40 —— 三个基准高度没文档化，井盖十几轮里整体埋在柏油下 27 cm，
+从未被看见。改按 mkRoad 实参定到 cy+0.332。
+
+颜色标定：曝光 1.6~1.8x + tone mapping 双重抬升，0xb03024 -> 0x8f2018 ->
+0x6a1a15 -> 0x4e0d09 四步实拍收敛，不能线性反推。
+
+记账：buildStreetProps 新增 propAt（man/bin/hyd 各前 4 个），
+surface.propAt + __uni3d.propAt()；取证脚本加 --phase prop。
+
+验收：jscheck blocks:1 / bad blocks:0；三张近景已入库
+docs/screenshots/r136-{manhole,bin,hydrant}.png。
+已知限制：消防栓仍偏亮砖红、构件无污渍掉漆、井盖花纹 3 m 外偏细。

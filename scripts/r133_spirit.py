@@ -93,7 +93,7 @@ PLAN_GO = """(()=>{try{
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=9600)
-    ap.add_argument("--phase", default="all", choices=["all", "portrait", "tail", "face", "sign", "ped"])
+    ap.add_argument("--phase", default="all", choices=["all", "portrait", "tail", "face", "sign", "ped", "prop"])
     ap.add_argument("--w", type=int, default=1280)
     ap.add_argument("--h", type=int, default=800)
     # A/B 用：追加到宇宙页 URL 的查询串（如 "&abrail=0" 关摆臂渲染）
@@ -246,6 +246,32 @@ async def main():
                                    "return window.__uni3d.pedShot(p.x,p.z,p.alongZ,9.0,760)}"
                                    "catch(e){return 'ERR:'+e.message}})()",
                               "ped-far")
+            elif args.phase == "prop":
+                # R136：井盖 / 垃圾桶 / 消防栓近景。位置由构建期记账（surface.propAt），
+                # 不从场景里搜 —— 按几何找会命中路面标线和草地块（R134 踩过两轮）。
+                pp = ("(()=>{try{const a=window.__uni3d.propAt();if(!a)return 'no-prop';"
+                      "window.__r136p=a;"
+                      "return JSON.stringify(a).slice(0,300)"
+                      "}catch(e){return 'ERR:'+e.message}})()")
+                print("prop:", await c.js(pp))
+                # 井盖：0.06 m 高的盘子，贴在车行道面（cityY+0.34）上。
+                # 机位 2.2 m 只贴着路面看柏油；5 m 能让整块盘面进画但花纹读不出。
+                # 2.9 m、目标抬 0.10 m 兼顾「盘沿落面」与「盘面纹样」。
+                await takepic(c, "(()=>{try{const a=window.__r136p;if(!a||!a.man.length)return 'no-man';"
+                                   "const p=a.man[0];"
+                                   "return window.__wbShotAt(p.x,p.y+0.10,p.z,2.9,760)}"
+                                   "catch(e){return 'ERR:'+e.message}})()",
+                              "manhole")
+                await takepic(c, "(()=>{try{const a=window.__r136p;if(!a||!a.bin.length)return 'no-bin';"
+                                   "const p=a.bin[0];"
+                                   "return window.__wbShotAt(p.x,p.y+0.55,p.z,3.2,760)}"
+                                   "catch(e){return 'ERR:'+e.message}})()",
+                              "bin")
+                await takepic(c, "(()=>{try{const a=window.__r136p;if(!a||!a.hyd.length)return 'no-hyd';"
+                                   "const p=a.hyd[0];"
+                                   "return window.__wbShotAt(p.x,p.y+0.42,p.z,2.6,760)}"
+                                   "catch(e){return 'ERR:'+e.message}})()",
+                              "hydrant")
             elif args.phase == "face":
                 # 只拍全身定帧一张：CDP 常在第 4 张崩，face 单独跑才拍得到
                 print("pose-bend:", await c.js(POSE % "{blink:1,mouth:1,bend:-0.62}"))
@@ -268,7 +294,7 @@ async def main():
             # ---- 2) 盖楼，施工态拍双层光环 ----
             # --phase portrait 时跳过：本机 headless 长跑常在第 5 张前后断 CDP，
             # 把"人像 4 张"和"施工/完工 2 张"分成两次跑，避免每次都白拍。
-            if args.phase != "portrait" and args.phase != "face" and args.phase != "sign" and args.phase != "ped":
+            if args.phase != "portrait" and args.phase != "face" and args.phase != "sign" and args.phase != "ped" and args.phase != "prop":
                 await c.js("(()=>{try{window.__wbSpirit.open(true);return 1}catch(e){return String(e)}})()")
                 await c.drain(1.4)
                 await c.js("(()=>{try{window.__wbSpirit.handle('在街上盖一栋 40 米的楼');return 1}"
