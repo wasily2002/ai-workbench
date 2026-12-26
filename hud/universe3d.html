@@ -9117,6 +9117,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   // 它们的总面数远小于一栋楼，但「这条街有没有被市政管过」的读数全靠它们。
   // 判据：街面的可信度 ≈ 每 30 m 能看到 1 件不属于车/人的东西。
   function buildStreetProps(tier, group) {
+    // R139c：街面小件（井盖/垃圾桶/消防栓/路牌）此前是地球市政语言，原样铺到赭红砂街上。
+    // 不换几何（它们本身立得住），只换材质色：铸铁件吃砂尘变暖灰褐，红漆消防栓
+    // 在沙色街面上是最跳的一处，压成铜褐/暗铁；杆件改暖铁。
+    const alienP = !!surface.planetAlien;
     // R105：24 m 一个点位，点位**必定**放一件东西（不再按概率跳过）。
     // 按概率跳过时，2.4 km 的街上真正放下的不到一半，而且不需要任何经验就能看出「这条街很空」。
     const STEP = 24;
@@ -9179,7 +9183,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       if (PBRKit.markSRGB) PBRKit.markSRGB(t);
       return t;
     })();
-    const manMat = new THREE.MeshStandardMaterial({ map: manTex, color: 0xffffff, roughness: 0.78, metalness: 0.28 });
+    const manMat = new THREE.MeshStandardMaterial({ map: manTex, color: alienP ? 0xa89070 : 0xffffff,
+                                                   roughness: 0.78, metalness: 0.28 });
     // 垃圾桶：人行道内侧，立式，深绿
     // R136：10 段纯锥台 = 一只绿色的桶形块。改 Lathe 旋转体：底部收口 → 桶身 → 外翻桶沿 →
     // 内凹的桶口。近景靠「外翻的沿」认它是垃圾桶，靠竖肋贴图认它是市政桶。
@@ -9207,7 +9212,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       if (PBRKit.markSRGB) PBRKit.markSRGB(t);
       return t;
     })();
-    const binMat = new THREE.MeshStandardMaterial({ map: binTex, color: 0xffffff, roughness: 0.82, metalness: 0.12 });
+    const binMat = new THREE.MeshStandardMaterial({ map: binTex, color: alienP ? 0x9a8c74 : 0xffffff,
+                                                   roughness: 0.82, metalness: 0.12 });
     // 消防栓：人行道靠路缘，红色，顶上一个小帽
     // R136：8 段圆柱 + 顶部平头 = 一根红柱子。改 Lathe：底座外扩 → 栓身 → 颈部收细 →
     // 顶帽（比栓身宽）。16 段。近景认消防栓靠「红 + 一截细颈 + 宽顶帽」这三段轮廓。
@@ -9234,11 +9240,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // R136：0xb03024 在本场景（曝光约 1.6~1.8×）里被冲成肉粉色；0x8f2018 仍然偏粉；
     // 0x6a1a15 出来是「砖红珊瑚」。说明不只是曝光——色调映射把暗通道也抬了起来，
     // 红漆只能在底色上直接压到近似「暗血」，成片才回到消防栓那种深红。
-    const hydMat = new THREE.MeshStandardMaterial({ color: 0x4e0d09, roughness: 0.80, metalness: 0.04 });
+    // R136 为地球街景标定到 0x4e0d09（1.6~1.8× 曝光下红漆最饱和的读数），
+    // 外星换铜褐 0x6b4a30 —— 沙色街面上红漆是全场最抢眼的一处。
+    const hydMat = new THREE.MeshStandardMaterial({ color: alienP ? 0x6b4a30 : 0x4e0d09, roughness: 0.80, metalness: 0.04 });
     // 路牌：杆 + 牌面（牌面朝向来车方向）
     const poleGeo = new THREE.CylinderGeometry(0.045, 0.05, 2.6, 6);
     poleGeo.translate(0, 1.3, 0);
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x8d949c, roughness: 0.5, metalness: 0.2 });
+    const poleMat = new THREE.MeshStandardMaterial({ color: alienP ? 0x8a7a62 : 0x8d949c, roughness: 0.5, metalness: 0.2 });
     // R134：牌面原来是纯色 Box —— 3 m 外就是一块「空白蓝板」，一眼就露。
     // 市政指路牌在这个距离上唯一可读的三件事是：白框、白箭头、路名。
     // InstancedMesh 只能单材质，所以牌面从 Box 改平面（真实牌板也只有 3 mm 厚），

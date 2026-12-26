@@ -1,0 +1,17 @@
+R140: 精灵执行链端到端验收 + 街面小件外星语汇
+
+一、精灵执行链（新脚本 scripts/r140_spirit_flow.py）
+进地表 → open() → 输入「在这条街边建一栋三层小楼」→ 预演卡（同机位现状/预演对照 + 选址四项理由）
+→ 点「就这么做」→ 四阶段（选址/材料/施工/验收）→ 结果帧 + 蓝色标记光柱
+实测：states seen = ['选址','材料','施工','验收']，blds 0→1，RESULT FLOW-OK
+
+踩坑：
+- __wbSpirit.handle() 返回 undefined，判据只能读 state()==='wait' 或 #spiritFeed 文本
+- SP.log 是 {t:时间戳,...}，四阶段名只在 DOM 气泡里
+- 四阶段在 SP.state 上全是 'work'，按 state 去重只会抓到一张
+
+二、街面小件外星语汇（buildStreetProps 加 alienP）
+井盖 0xa89070 / 垃圾桶 0x9a8c74 / 消防栓 0x4e0d09→0x6b4a30 铜褐 / 杆件 0x8a7a62
+
+截图：docs/screenshots/r140-spirit-{pre,site,done}.png
+已知限制：阶段画面驻留过短（文案齐、画面跟不上）；SP.log 结构建议改 {t,kind,text}
