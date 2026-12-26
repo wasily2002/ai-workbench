@@ -93,14 +93,27 @@ PLAN_GO = """(()=>{try{
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=9600)
-    ap.add_argument("--phase", default="all", choices=["all", "portrait", "tail", "face", "sign"])
+    ap.add_argument("--phase", default="all", choices=["all", "portrait", "tail", "face", "sign", "ped"])
     ap.add_argument("--w", type=int, default=1280)
     ap.add_argument("--h", type=int, default=800)
+    # A/B 用：追加到宇宙页 URL 的查询串（如 "&abrail=0" 关摆臂渲染）
+    ap.add_argument("--extra", default="")
+    # 档位：high 460 行人 × 6 个 InstancedMesh，本机 SwiftShader 下 CDP 极易断；
+    # 取证行人改 mid（330）能稳定拍完，形态与 high 完全同码。
+    ap.add_argument("--tier", default="high")
+    ap.add_argument("--gpu", action="store_true")
     args = ap.parse_args()
+    globals()["QEXTRA"] = args.extra
 
     tok = api("POST", "/api/auth/login", {"username": "r89demo", "password": "r89-demo-pass"})["token"]
-    proc = subprocess.Popen([CHROME, "--headless=new", "--use-gl=angle", "--use-angle=swiftshader",
-                             "--enable-unsafe-swiftshader", "--hide-scrollbars",
+    # R135：本机有 Intel Iris Xe / MX450，headless 下试真 GPU（ANGLE D3D11）能显著加速；
+    # SwiftShader 在 460 行人 × 6 个 InstancedMesh 时几乎每次都在进 ground 后崩。
+    if args.gpu:
+        glflags = ["--use-gl=angle", "--use-angle=d3d11", "--enable-gpu-rasterization", "--ignore-gpu-blocklist"]
+    else:
+        glflags = ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+    proc = subprocess.Popen([CHROME, "--headless=new"] + glflags +
+                             ["--hide-scrollbars",
                              # 连跑几轮后 headless Chrome 会直接崩（CDP 无 close frame）：
                              # SwiftShader + 渲染进程的内存太紧。关 dev-shm、限渲染进程、压 V8 老生代。
                              "--disable-dev-shm-usage", "--renderer-process-limit=1",
@@ -150,7 +163,7 @@ async def main():
             NT = "(()=>{try{return (window.__uni3d.targets()||[]).length}catch(e){return -1}})()"
             n = 0
             for attempt in range(3):
-                await c.send("Page.navigate", {"url": BASE + "/hud/universe3d.html?tier=high&land=1"})
+                await c.send("Page.navigate", {"url": BASE + "/hud/universe3d.html?tier=" + args.tier + "&land=1" + (QEXTRA)})
                 await c.drain(18)
                 for _ in range(35):
                     n = await c.js(NT)
@@ -201,6 +214,38 @@ async def main():
                 await takepic(c, "(()=>{try{const p=window.__r134sign;if(!p)return 'no-sign';"
                                    "return window.__wbShotAt(p.x,p.y+2.00,p.z,18,760)}catch(e){return 'ERR:'+e.message}})()",
                               "street")
+            elif args.phase == "ped":
+                # R135：行人近景 —— 验证两条腿交替（左前右后）。
+                # 行人没有独立 mesh，坐标从 __uni3d.surface().pedAt() 拿前 8 个，
+                # 取离精灵最近的一个，4.5 m 平拍。
+                ps = ("(()=>{try{const u=window.__uni3d;const a=u.pedAt()||[];"
+                      "if(!a.length)return 'no-ped';"
+                      "const s=u.surface();"
+                      # 只挑「沿街直走、没在过街、没在等灯」的人 —— 过街时朝向转 90°，
+                      # 侧面机位会变成正面，两条腿被躯干吃掉（一度以为是腿没生效）。
+                      "const ok=a.filter(p=>!p.crossing&&p.wait<0.01);"
+                      "const cand=ok.length?ok:a;let best=null,bd=1e9;"
+                      "for(const p of cand){const d=Math.hypot(p.x-s.px,p.z-s.pz);"
+                      "if(d<bd){bd=d;best=p}}"
+                      "window.__r135ped=best;"
+                      "return JSON.stringify(best)+' d='+bd.toFixed(1)+' ok='+ok.length+' n='+a.length"
+                      "}catch(e){return 'ERR:'+e.message}})()")
+                print("ped:", await c.js(ps))
+                # 侧面平视：腿的交替只有从侧面看得见（正面被躯干遮住）
+                await takepic(c, "(()=>{try{const p=window.__r135ped;if(!p)return 'no-ped';"
+                                   "return window.__uni3d.pedShot(p.x,p.z,p.alongZ,5.0,760)}"
+                                   "catch(e){return 'ERR:'+e.message}})()",
+                              "ped")
+                # 隔一小段相位再拍一张：两帧腿上位置互换才算真交替
+                await c.drain(0.9)
+                await takepic(c, "(()=>{try{const p=window.__r135ped;if(!p)return 'no-ped';"
+                                   "return window.__uni3d.pedShot(p.x,p.z,p.alongZ,5.0,760)}"
+                                   "catch(e){return 'ERR:'+e.message}})()",
+                              "ped2")
+                await takepic(c, "(()=>{try{const p=window.__r135ped;if(!p)return 'no-ped';"
+                                   "return window.__uni3d.pedShot(p.x,p.z,p.alongZ,9.0,760)}"
+                                   "catch(e){return 'ERR:'+e.message}})()",
+                              "ped-far")
             elif args.phase == "face":
                 # 只拍全身定帧一张：CDP 常在第 4 张崩，face 单独跑才拍得到
                 print("pose-bend:", await c.js(POSE % "{blink:1,mouth:1,bend:-0.62}"))
@@ -223,7 +268,7 @@ async def main():
             # ---- 2) 盖楼，施工态拍双层光环 ----
             # --phase portrait 时跳过：本机 headless 长跑常在第 5 张前后断 CDP，
             # 把"人像 4 张"和"施工/完工 2 张"分成两次跑，避免每次都白拍。
-            if args.phase != "portrait" and args.phase != "face" and args.phase != "sign":
+            if args.phase != "portrait" and args.phase != "face" and args.phase != "sign" and args.phase != "ped":
                 await c.js("(()=>{try{window.__wbSpirit.open(true);return 1}catch(e){return String(e)}})()")
                 await c.drain(1.4)
                 await c.js("(()=>{try{window.__wbSpirit.handle('在街上盖一栋 40 米的楼');return 1}"

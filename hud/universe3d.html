@@ -3602,7 +3602,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     buildings: [], globe: null, globeAtmo: null, globeClouds: null, local: null,
     sky: null, water: null, clouds: [], sunLight: null, tierNote: '', frameMs: 0,
     walk: 4.2, run: 9.2, eye: 1.7, cityY: 9, cityR: 560,
-    driving: false, car: null, carMesh: null, traffic: [], trafficBody: null, trafficTop: null, trafficWheels: null, pedLegs: null,
+    driving: false, car: null, carMesh: null, traffic: [], trafficBody: null, trafficTop: null, trafficWheels: null, pedLegs: null, pedLegsR: null,
     camMode: 0, lookYaw: 0,
   };
   const CITY_ROAD_STEP = 120;
@@ -4628,7 +4628,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     surface.plain = null; surface.detail = null; surface.outerRoads = null; surface.sprawl = null;
     surface.clouds = []; surface.buildings = []; surface.traffic = []; surface.peds = null;
     surface.areas = null; surface.areaBuildings = []; surface.areaNear = null;
-    surface.carMesh = null; surface.trafficBody = null; surface.trafficTop = null; surface.trafficWheels = null; surface.pedLegs = null;
+    surface.carMesh = null; surface.trafficBody = null; surface.trafficTop = null; surface.trafficWheels = null; surface.pedLegs = null; surface.pedLegsR = null;
   }
 
   function applySceneTheme(theme) {
@@ -8832,22 +8832,35 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       { w: 0.10, h: 0.56, d: 0.12, x: -0.25, y: 1.10 },        // 左臂
       { w: 0.10, h: 0.56, d: 0.12, x: 0.25, y: 1.10 },         // 右臂
     ]);
+    // R135 试过把手臂拆成两个 InstancedMesh 绕肩摆动（静态双臂确实是「滑步感」的另一半），
+    // 但同一副躯干几何的实例色走 setColorAt、臂的实例色要靠「躯干色 × 0.8」另算，
+    // 结果臂在近景里读成一块比躯干更亮的斜板，反而比不动更假。回退为静态双臂：
+    // 近景的「在走路」现在由腿的交替 + 抬脚承担，这是可靠的那一半。
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.04 });
     const inst = new THREE.InstancedMesh(geo, mat, n);
     inst.frustumCulled = false;
     // R134：腿原来是一块 0.32 宽的整板 —— 8 m 外读成「穿了条裙子」，两条腿的分缝是
     // 行人剪影里仅次于手臂的特征。拆成两条 0.135 的腿，中间留 0.038 的缝。
-    const legGeo = mergeBoxGeos([
-      { w: 0.135, h: 0.88, d: 0.185, x: -0.086, y: 0.44 },
-      { w: 0.135, h: 0.88, d: 0.185, x: 0.086, y: 0.44 },
+    // R135：再拆成左右两个 InstancedMesh —— 一条几何只能整体摆，两条腿永远同步起伏，
+    // 近景就是「滑步」。分开之后各自按相位前后错开，才有交替迈步。
+    const legLGeo = mergeBoxGeos([
+      { w: 0.155, h: 0.945, d: 0.185, x: -0.086, y: 0.4725 },
+      { w: 0.168, h: 0.078, d: 0.262, x: -0.086, y: 0.039, z: 0.040 },
+    ]);
+    const legRGeo = mergeBoxGeos([
+      { w: 0.155, h: 0.945, d: 0.185, x: 0.086, y: 0.4725 },
+      { w: 0.168, h: 0.078, d: 0.262, x: 0.086, y: 0.039, z: 0.040 },
     ]);
     const legMat = new THREE.MeshStandardMaterial({ color: 0x2c3138, roughness: 0.9, metalness: 0.02 });
-    const legs = new THREE.InstancedMesh(legGeo, legMat, n);
-    legs.frustumCulled = false;
+    const legs = new THREE.InstancedMesh(legLGeo, legMat, n);
+    const legsR = new THREE.InstancedMesh(legRGeo, legMat, n);
+    legs.frustumCulled = legsR.frustumCulled = false;
     // R105：头从 r=0.105 收到 0.10，肤色从近白 0xd8b393 压到 0xc9a184 ——
     // 日照下的白球在 8 m 外就是一个发光点，比人的轮廓更抢眼。
-    const headGeo = new THREE.SphereGeometry(0.10, 8, 6);
-    headGeo.translate(0, 1.575, 0);
+    // R135：5 m 近景里 r=0.10（Ø0.20 / 身高 1.68）= 8.4 头身，读成「细杆顶小球」。
+    // 真人 7~7.5 头身，取 Ø0.235（r=0.1175）；远看仍是深色顶，不回到「白球」。
+    const headGeo = new THREE.SphereGeometry(0.1175, 9, 7);
+    headGeo.translate(0, 1.5625, 0);
     // R105：头用深发色而不是肤色。8 m 外一个 r=0.10 的球只有 4–5 px，
     // 它唯一能提供的读数就是「头顶是深色的」—— 真人远看也是这样（头发/帽子盖住了脸）。
     // 用肤色画头，屏幕上就是一个发光白点，比整个人的轮廓更抢眼。
@@ -8872,16 +8885,19 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         v: 1.1 + srnd() * 0.6,
         wait: 0,
       });
-      inst.setColorAt(i, col.setHex(palette[Math.floor(srnd() * palette.length)]));
+      const hex = palette[Math.floor(srnd() * palette.length)];
+      inst.setColorAt(i, col.setHex(hex));
     }
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    if (tier.shadow) { inst.castShadow = true; legs.castShadow = true; }
+    if (tier.shadow) { inst.castShadow = true; legs.castShadow = true; legsR.castShadow = true; }
     group.add(inst);
     group.add(legs);
+    group.add(legsR);
     group.add(heads);
     surface.peds = list;
     surface.pedMesh = inst;
     surface.pedLegs = legs;
+    surface.pedLegsR = legsR;
     surface.pedHead = heads;
   }
 
@@ -8898,12 +8914,27 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // R104：行人的 y 原来用 groundY()（地形高度），而人行道面在其上方 0.20 m。
     // 结果 170 个人全部埋在人行道板下 —— 这就是「HUD 显示 68/70 人但屏幕上一个都没有」。
     const pedY = (x, z) => Math.max(groundY(x, z) + 0.02, surface.cityY + 0.23);
-    const put = (i, x, y, z, yaw, bob) => {
+    // R135：swing = 单腿前后错位量（沿行进方向正负）。左腿 +swing、右腿 -swing，
+    // 一个迈出另一个在后，才有「交替迈步」；站在原地等灯时传 0，不许原地滑步。
+    const put = (i, x, y, z, yaw, bob, swing) => {
       q.setFromAxisAngle(up, yaw);
       m.compose(v3.set(x, y + (bob || 0), z), q, one);
       mesh.setMatrixAt(i, m);
       if (heads) heads.setMatrixAt(i, m);
-      if (surface.pedLegs) surface.pedLegs.setMatrixAt(i, m);
+      const sw = swing || 0;
+      // 局部 +z 经 yaw 旋转后是世界 (sin yaw, 0, cos yaw)
+      const fx = Math.sin(yaw) * sw, fz = Math.cos(yaw) * sw;
+      // 迈到前面的那条腿要离地（否则脚贴着地面平移，还是滑步）。抬升取摆幅的 0.34 倍：
+      // 步幅 0.13 m → 抬脚 4.4 cm，和真人走路的抬脚量同量级。
+      if (surface.pedLegs) {
+        m.compose(v3.set(x + fx, y + (bob || 0) + Math.max(0, sw) * 0.34, z + fz), q, one);
+        surface.pedLegs.setMatrixAt(i, m);
+      }
+      if (surface.pedLegsR) {
+        m.compose(v3.set(x - fx, y + (bob || 0) + Math.max(0, -sw) * 0.34, z - fz), q, one);
+        surface.pedLegsR.setMatrixAt(i, m);
+      }
+      // 摆臂随手臂一起回退（见 buildPeds 注释）
     };
     for (let i = 0; i < surface.peds.length; i++) {
       const p = surface.peds[i];
@@ -8915,7 +8946,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         const a = p.alongZ ? { x: p.road + off, z: p.cross.at } : { x: p.cross.at, z: p.road + off };
         if (p.cross.prog >= 16.4) { p.side = -p.side; p.lane = p.side * 8.2; p.t = p.cross.at; p.cross = null; }
         const yawC = p.alongZ ? (p.side > 0 ? -Math.PI / 2 : Math.PI / 2) : (p.side > 0 ? 0 : Math.PI);
-        put(i, a.x, pedY(a.x, a.z), a.z, yawC, Math.abs(Math.sin(clock * 5.2 + i)) * 0.035);
+        put(i, a.x, pedY(a.x, a.z), a.z, yawC, Math.abs(Math.sin(clock * 5.2 + i)) * 0.035,
+            Math.sin(clock * 5.2 + i) * 0.13);
         continue;
       }
       // 到路口：约 45% 的人想过街。自己这条路的车停着（本向红灯）才敢下路缘，
@@ -8947,11 +8979,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       const x = p.alongZ ? p.road + p.lane : p.t;
       const z = p.alongZ ? p.t : p.road + p.lane;
       const yaw = p.alongZ ? (p.dir > 0 ? 0 : Math.PI) : (p.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
-      put(i, x, pedY(x, z), z, yaw, Math.abs(Math.sin(clock * 5.2 + i)) * 0.035);
+      put(i, x, pedY(x, z), z, yaw, Math.abs(Math.sin(clock * 5.2 + i)) * 0.035,
+          Math.sin(clock * 5.2 + i) * 0.13);
     }
     mesh.instanceMatrix.needsUpdate = true;
     if (heads) heads.instanceMatrix.needsUpdate = true;
     if (surface.pedLegs) surface.pedLegs.instanceMatrix.needsUpdate = true;
+    if (surface.pedLegsR) surface.pedLegsR.instanceMatrix.needsUpdate = true;
   }
 
   // ---------- 街面物件：让街道「有人住过」 ----------
@@ -9173,10 +9207,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         pm.setMatrixAt(i, m);
         if (ph) ph.setMatrixAt(i, m);
         if (surface.pedLegs) surface.pedLegs.setMatrixAt(i, m);
+        if (surface.pedLegsR) surface.pedLegsR.setMatrixAt(i, m);
       }
       pm.instanceMatrix.needsUpdate = true;
       if (ph) ph.instanceMatrix.needsUpdate = true;
       if (surface.pedLegs) surface.pedLegs.instanceMatrix.needsUpdate = true;
+      if (surface.pedLegsR) surface.pedLegsR.instanceMatrix.needsUpdate = true;
     }
   }
   function ensureReplayAvatar() {
@@ -11508,6 +11544,16 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                  scenePanelOpen: () => !!($('scenePanel') && $('scenePanel').classList.contains('on')),
                  drive: (on) => { if (on && surface.car) { surface.px = surface.car.x; surface.pz = surface.car.z; } toggleDrive(on); },
                  car: () => (surface.car ? { x: +surface.car.x.toFixed(1), z: +surface.car.z.toFixed(1), yaw: +surface.car.yaw.toFixed(2), v: +surface.car.v.toFixed(2), driving: surface.driving, traffic: surface.traffic.length } : null), surface: () => ({ active: surface.active, mode: surface.mode, tier: surface.tier && surface.tier.key, alt: surface.alt, px: surface.px, py: surface.py, pz: surface.pz, yaw: surface.yaw, pitch: surface.pitch, eye: surface.eye, grounded: surface.grounded, buildings: surface.buildings.length, deviceTier: deviceTier(), planetTier: surface.planet ? planetTier(surface.planet) : null, signAt: surface.signAt || null }),
+                 // R135：行人的世界坐标（前 8 个）。取证要拍「腿在交替」的近景，
+                 // 没有这个口只能靠场景遍历猜，而行人没有独立 mesh 可认。
+                 pedAt: () => (surface.peds || []).slice(0, 8).map(p => {
+                   const wx = p.alongZ ? p.road + p.lane : p.t;
+                   const wz = p.alongZ ? p.t : p.road + p.lane;
+                   // crossing：正在过街时朝向会转 90°，侧面机位就变正面，腿会被躯干吃掉
+                   return { x: wx, z: wz, alongZ: p.alongZ, dir: p.dir, crossing: !!p.cross, wait: +(p.wait || 0).toFixed(1) };
+                 }),
+                 // R135：侧面平视拍行人（腿的交替只有侧面看得见）
+                 pedShot: (x, z, alongZ, dist, w) => spPedShot(x, z, alongZ, dist, w),
                  forceEngine: (v) => { engineState.online = v; engineState.checkedAt = Date.now(); updateEngineBadge(); },
                  lods: () => targets.filter(t => t.kind === 'world').map(t => t.name + '→' + t.lod),
                  probe: (f) => probeEngine(f), debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; },
@@ -12315,6 +12361,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       surface.peds = SP.pedList.slice(0, n);
       if (surface.pedMesh) surface.pedMesh.count = n;
       if (surface.pedLegs) surface.pedLegs.count = n;
+      if (surface.pedLegsR) surface.pedLegsR.count = n;
       if (surface.pedHead) surface.pedHead.count = n;
       out.ped = n;
     }
@@ -13082,6 +13129,36 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   // R128d：精灵换成实体角色后，"证明它是个实体"不能靠俯拍远景 —— spPickCam 给小件挑的是
   // 高俯角搜遮挡，拍出来是个小人站在人行道上，看不出脸、兜帽、身高参照。
   // 这里给一个角色展示机位：站在它正面 d 米、眼高平视，直渲一张 dataURL（和 followShot 同路的离线取证口）。
+  // R135：行人「腿在交替」只能从侧面看。spShotAt 的机位由 spPickCam 按遮挡自主挑，
+  // 拍到行人常是正面 —— 两条腿前后错位在正面完全被躯干遮住，等于拍不到证据。
+  // 这里固定一个垂直于行进方向的侧面平视机位，直渲一张 dataURL。
+  function spPedShot(px, pz, alongZ, dist, w) {
+    try {
+      const src = renderer.domElement;
+      const cw = w || 760, ch = Math.max(1, Math.round(cw * src.height / src.width));
+      const cam = new THREE.PerspectiveCamera(40, src.width / Math.max(1, src.height), 0.1, 9000);
+      const gy = Math.max(groundY(px, pz) + 0.02, surface.cityY + 0.23);
+      const d = Math.max(1.5, dist || 5);
+      const ox = alongZ ? d : 0, oz = alongZ ? 0 : d;
+      cam.position.set(px + ox, gy + 1.10, pz + oz);
+      cam.lookAt(new THREE.Vector3(px, gy + 0.92, pz));
+      cam.updateMatrixWorld();
+      const sky = surface.sky;
+      const keepPos = sky ? sky.position.clone() : null;
+      const keepScale = sky ? sky.scale.x : 1;
+      if (sky) {
+        sky.position.copy(cam.position);
+        sky.scale.setScalar(clamp((cam.far * 0.8) / 400000, 0.02, 12));
+      }
+      renderer.render(surface.scene, cam);
+      if (sky) { sky.position.copy(keepPos); sky.scale.setScalar(keepScale); }
+      const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+      c.getContext('2d').drawImage(src, 0, 0, cw, ch);
+      renderer.render(surface.scene, surface.camera);
+      return c.toDataURL('image/jpeg', 0.7);
+    } catch (_) { return null; }
+  }
+
   function spPortrait(d, w) {
     try {
       if (!SP.grp) return null;
