@@ -1,0 +1,25 @@
+R134: 街面存量画质收口——市政路牌 / 行人腿 / 近景取证口
+
+三处「一眼看出是假的」：
+
+1) 市政路牌
+- 牌面原来是纯色 Box（0.05×0.52×0.72 + 0x2a6fb8），3 m 外就是一块空白蓝板；
+  改 1.15×0.72 平面 + canvas 贴图：白框 + 直行箭头 + 「致远大道 / ZHIYUAN AVE.」。
+  InstancedMesh 不支持材质数组，所以牌面从 Box 改 Plane（真实牌板也只有 3 mm）。
+- 朝向 bug：yaw 恒为 0，牌面永远朝 ±x，沿 x 走的街只能看见 5 cm 板边；
+  改 yaw = axis === 0 ? 0 : PI/2。
+- 牌面中心原来落在杆轴上，正面看杆把路名劈成两半；沿法线前移 0.05 m 贴到杆侧。
+
+2) 行人腿
+- 一块 0.32 m 宽的整板，8 m 外读成「穿了条裙子」；拆成两条 0.135 m，中间留 0.038 的缝。
+
+3) 工程口
+- spShotAt 最小距离 18 m → 3 m（原来只能拍楼，路牌/井盖这类构件拍不到，错了很久没发现）。
+- buildStreetProps 记 surface.signAt（前 12 块牌），__uni3d.surface() 快照带出来。
+  起因：取证靠遍历场景找牌，连续两轮拍到的是路面标线和草地块（都是 PlaneGeometry）。
+
+坑：__uni3d.surface() 返回的是快照对象不是 surface 本身（一度误判 buildStreetProps 没执行）；
+headless CDP 断连要先杀残留 chrome + 关 WS 心跳 + 取证分段；D:\wbshots 下 196 个 cdp-* 临时 profile 要清。
+
+jscheck: blocks 1 / bad blocks 0。取证：docs/screenshots/r134-sign.png（6 m）、r134-sign-far.png（18 m）。
+报告 docs/R134_REPORT.md。

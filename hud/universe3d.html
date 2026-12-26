@@ -8835,8 +8835,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.04 });
     const inst = new THREE.InstancedMesh(geo, mat, n);
     inst.frustumCulled = false;
-    const legGeo = new THREE.BoxGeometry(0.32, 0.86, 0.20);
-    legGeo.translate(0, 0.44, 0);
+    // R134：腿原来是一块 0.32 宽的整板 —— 8 m 外读成「穿了条裙子」，两条腿的分缝是
+    // 行人剪影里仅次于手臂的特征。拆成两条 0.135 的腿，中间留 0.038 的缝。
+    const legGeo = mergeBoxGeos([
+      { w: 0.135, h: 0.88, d: 0.185, x: -0.086, y: 0.44 },
+      { w: 0.135, h: 0.88, d: 0.185, x: 0.086, y: 0.44 },
+    ]);
     const legMat = new THREE.MeshStandardMaterial({ color: 0x2c3138, roughness: 0.9, metalness: 0.02 });
     const legs = new THREE.InstancedMesh(legGeo, legMat, n);
     legs.frustumCulled = false;
@@ -8981,9 +8985,44 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const poleGeo = new THREE.CylinderGeometry(0.045, 0.05, 2.6, 6);
     poleGeo.translate(0, 1.3, 0);
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x8d949c, roughness: 0.5, metalness: 0.2 });
-    const signGeo = new THREE.BoxGeometry(0.05, 0.52, 0.72);
-    signGeo.translate(0, 2.25, 0);
-    const signMat = new THREE.MeshStandardMaterial({ color: 0x2a6fb8, roughness: 0.55, metalness: 0.1 });
+    // R134：牌面原来是纯色 Box —— 3 m 外就是一块「空白蓝板」，一眼就露。
+    // 市政指路牌在这个距离上唯一可读的三件事是：白框、白箭头、路名。
+    // InstancedMesh 只能单材质，所以牌面从 Box 改平面（真实牌板也只有 3 mm 厚），
+    // 贴图全牌共用一张 canvas，几何一次性生成。
+    // R134：牌面从 0.86×0.58 放到 1.15×0.72（真实市政指路牌就是这个量级），
+    // 0.86 m 宽的牌在 4 m 外路名只有几像素，等于没字。
+    const signGeo = new THREE.PlaneGeometry(1.15, 0.72);
+    signGeo.rotateY(Math.PI / 2);          // 法线朝 ±x，与杆的朝向对齐
+    // R134：牌面中心原来正好在杆轴上，正面看杆把路名劈成两半（真实指路牌是板贴在杆侧）。
+    // 沿法线方向前移 0.05 m，板面就不再被杆穿过。
+    signGeo.translate(0.05, 2.30, 0);
+    const signTex = (() => {
+      const W = 512, H = 320;
+      const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      const g = cv.getContext('2d');
+      g.fillStyle = '#1f5f9e'; g.fillRect(0, 0, W, H);
+      g.strokeStyle = '#e9f3ff'; g.lineWidth = 10;
+      g.strokeRect(12, 12, W - 24, H - 24);
+      g.fillStyle = '#e9f3ff';
+      // 直行箭头（左侧 30%）
+      g.beginPath();
+      g.moveTo(46, 150); g.lineTo(112, 150); g.lineTo(112, 116);
+      g.lineTo(166, 160); g.lineTo(112, 204); g.lineTo(112, 170); g.lineTo(46, 170);
+      g.closePath(); g.fill();
+      g.textAlign = 'left'; g.textBaseline = 'middle';
+      g.font = 'bold 64px "Microsoft YaHei","Noto Sans SC",sans-serif';
+      g.fillText('致远大道', 186, 128);
+      g.font = '30px "Microsoft YaHei","Noto Sans SC",sans-serif';
+      g.fillStyle = '#c9e0f7';
+      g.fillText('ZHIYUAN AVE.', 188, 196);
+      const t = new THREE.CanvasTexture(cv);
+      t.anisotropy = 4;
+      if (typeof PBRKit !== 'undefined' && PBRKit.markSRGB) PBRKit.markSRGB(t);
+      return t;
+    })();
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex, roughness: 0.62, metalness: 0.08, side: THREE.DoubleSide,
+    });
 
     // 容量按"每条街每 24 m 一个点"配齐：街数 ≈ 2 × (2·RN+1)，每街 2·rLim/STEP 个点。
     const nRoad = Math.max(3, Math.round(surface.cityR / CITY_ROAD_STEP) - 1);
@@ -9002,6 +9041,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const sign = new THREE.InstancedMesh(signGeo, signMat, caps.sign);
     for (const mm of [man, bin, hyd, pole, sign]) mm.frustumCulled = false;
     let iMan = 0, iBin = 0, iHyd = 0, iSign = 0;
+    const signAt = [];
 
     const roads = [];
     for (let i = -RN; i <= RN; i++) roads.push(i * CITY_ROAD_STEP);
@@ -9026,7 +9066,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
             y = cy + 0.22; yaw = 0;
           } else if (iSign < caps.sign) {
             mesh = pole; idx = iSign++; off = side * (9.0 + srnd() * 0.3);
-            y = cy + 0.22; yaw = 0;
+            // R134：yaw 原来恒为 0 = 牌面永远朝 ±x。沿 x 走的那些街，牌面就侧对着车道，
+            // 3 m 外只能看见 5 cm 的板边。按 axis 转 90°，让每块牌子都正面朝来车。
+            y = cy + 0.22; yaw = axis === 0 ? 0 : Math.PI / 2;
           }
           if (!mesh) continue;
           const x = axis === 0 ? g + off : t;
@@ -9040,6 +9082,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
             m.compose(new THREE.Vector3(x, y, z), q, one);
             sign.setMatrixAt(idx, m);
             pole.setColorAt(idx, col.setHex(0x8d949c));
+            // R134：路牌位置留一份（前 12 块够了）。原先位置只在实例矩阵里，
+            // 取证要遍历整棵场景去猜，还会误命中路面标线和草地块。
+            if (signAt.length < 12) signAt.push({ x, y, z, yaw });
           }
         }
       }
@@ -9053,6 +9098,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       group.add(mm);
     }
     surface.propCount = iMan + iBin + iHyd + iSign;
+    surface.signAt = signAt;
   }
 
   // ---------- 时间轴：命名空间 = 空间 × 时间 ----------
@@ -11461,7 +11507,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                  toggleScene: (on) => toggleScenePanel(on),
                  scenePanelOpen: () => !!($('scenePanel') && $('scenePanel').classList.contains('on')),
                  drive: (on) => { if (on && surface.car) { surface.px = surface.car.x; surface.pz = surface.car.z; } toggleDrive(on); },
-                 car: () => (surface.car ? { x: +surface.car.x.toFixed(1), z: +surface.car.z.toFixed(1), yaw: +surface.car.yaw.toFixed(2), v: +surface.car.v.toFixed(2), driving: surface.driving, traffic: surface.traffic.length } : null), surface: () => ({ active: surface.active, mode: surface.mode, tier: surface.tier && surface.tier.key, alt: surface.alt, px: surface.px, py: surface.py, pz: surface.pz, yaw: surface.yaw, pitch: surface.pitch, eye: surface.eye, grounded: surface.grounded, buildings: surface.buildings.length, deviceTier: deviceTier(), planetTier: surface.planet ? planetTier(surface.planet) : null }),
+                 car: () => (surface.car ? { x: +surface.car.x.toFixed(1), z: +surface.car.z.toFixed(1), yaw: +surface.car.yaw.toFixed(2), v: +surface.car.v.toFixed(2), driving: surface.driving, traffic: surface.traffic.length } : null), surface: () => ({ active: surface.active, mode: surface.mode, tier: surface.tier && surface.tier.key, alt: surface.alt, px: surface.px, py: surface.py, pz: surface.pz, yaw: surface.yaw, pitch: surface.pitch, eye: surface.eye, grounded: surface.grounded, buildings: surface.buildings.length, deviceTier: deviceTier(), planetTier: surface.planet ? planetTier(surface.planet) : null, signAt: surface.signAt || null }),
                  forceEngine: (v) => { engineState.online = v; engineState.checkedAt = Date.now(); updateEngineBadge(); },
                  lods: () => targets.filter(t => t.kind === 'world').map(t => t.name + '→' + t.lod),
                  probe: (f) => probeEngine(f), debugStep: (d) => { stepPhysics(d); return [ship.vx, ship.vz, ship.x, ship.z]; },
@@ -13008,7 +13054,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const src = renderer.domElement;
       const cw = w || 760, ch = Math.max(1, Math.round(cw * src.height / src.width));
       const cam = new THREE.PerspectiveCamera(52, src.width / Math.max(1, src.height), 0.6, 9000);
-      const d = Math.max(18, dist || 60);
+      // R134：下限从 18 m 放到 3 m —— 拍路牌/井盖这类 2~3 m 的构件需要近景机位，
+      // 原来的 18 m 只能拍楼。原有调用方传的都 ≥18 m，行为不变。
+      const d = Math.max(3, dist || 60);
       // R126：机位由 spPickCam 按「不被楼挡」挑选（见上），不再固定抬 0.62 / 退 0.78。
       const pick = spPickCam(tx, ty, tz, d);
       cam.position.set(pick.x, pick.y, pick.z);

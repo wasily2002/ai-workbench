@@ -93,7 +93,7 @@ PLAN_GO = """(()=>{try{
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=9600)
-    ap.add_argument("--phase", default="all", choices=["all", "portrait", "tail", "face"])
+    ap.add_argument("--phase", default="all", choices=["all", "portrait", "tail", "face", "sign"])
     ap.add_argument("--w", type=int, default=1280)
     ap.add_argument("--h", type=int, default=800)
     args = ap.parse_args()
@@ -135,7 +135,8 @@ async def main():
         if not ws_url:
             print("chrome CDP 没起来")
             return 2
-        async with websockets.connect(ws_url, max_size=None) as ws:
+        async with websockets.connect(ws_url, max_size=None,
+                                      ping_interval=None, ping_timeout=None) as ws:
             c = CDP(ws)
             for m in ("Page.enable", "Runtime.enable", "Log.enable"):
                 await c.send(m)
@@ -183,7 +184,24 @@ async def main():
             # ---- 1) 待命 + 眨眼定帧 + 说话定帧 ----
             # --phase tail 时跳过：CDP 常在拍到第 4~5 张时断（Chrome 崩），
             # 所以把「人像 4 张」和「施工/完工 2 张」拆成两次跑。
-            if args.phase == "face":
+            if args.phase == "sign":
+                # R134：市政路牌近景。位置由页面在 buildStreetProps 时记进 surface.signAt，
+                # 不再遍历场景猜 —— 那会误命中路面标线和草地块（试过两轮，全拍到草地）。
+                fs = ("(()=>{try{const s=window.__uni3d.surface();"
+                      "const a=(s.signAt||[]).filter(p=>p&&Math.abs(p.y)>1);"
+                      "if(!a.length)return 'no-sign n0='+((s.signAt||[]).length);"
+                      "window.__r134sign=a[0];"
+                      "return JSON.stringify(a[0])+' n='+a.length"
+                      "}catch(e){return 'ERR:'+e.message}})()")
+                print("sign:", await c.js(fs))
+                # 实例矩阵的平移是杆底（地表基准），牌面在 +2.24 m
+                await takepic(c, "(()=>{try{const p=window.__r134sign;if(!p)return 'no-sign';"
+                                   "return window.__wbShotAt(p.x,p.y+2.24,p.z,6.0,760)}catch(e){return 'ERR:'+e.message}})()",
+                              "sign")
+                await takepic(c, "(()=>{try{const p=window.__r134sign;if(!p)return 'no-sign';"
+                                   "return window.__wbShotAt(p.x,p.y+2.00,p.z,18,760)}catch(e){return 'ERR:'+e.message}})()",
+                              "street")
+            elif args.phase == "face":
                 # 只拍全身定帧一张：CDP 常在第 4 张崩，face 单独跑才拍得到
                 print("pose-bend:", await c.js(POSE % "{blink:1,mouth:1,bend:-0.62}"))
                 await takepic(c, PIC34 % "3.4", "face")
@@ -205,7 +223,7 @@ async def main():
             # ---- 2) 盖楼，施工态拍双层光环 ----
             # --phase portrait 时跳过：本机 headless 长跑常在第 5 张前后断 CDP，
             # 把"人像 4 张"和"施工/完工 2 张"分成两次跑，避免每次都白拍。
-            if args.phase != "portrait" and args.phase != "face":
+            if args.phase != "portrait" and args.phase != "face" and args.phase != "sign":
                 await c.js("(()=>{try{window.__wbSpirit.open(true);return 1}catch(e){return String(e)}})()")
                 await c.drain(1.4)
                 await c.js("(()=>{try{window.__wbSpirit.handle('在街上盖一栋 40 米的楼');return 1}"
