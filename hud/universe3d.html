@@ -680,7 +680,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
 <div class="hudctl" id="hudCtl">
   <!-- R128b：面板收起后「精灵在干什么」不能消失。挂在圆钮上方，点它回面板 -->
   <button class="spmini" id="spMini" title="展开精灵面板">
-    <i class="dot"></i><span id="spMiniTxt">正在施工</span><em id="spMiniStage">选址中</em>
+    <i class="dot"></i><span id="spMiniTxt">正在施工</span><span id="spMiniDots"></span><em id="spMiniStage">选址中</em>
   </button>
   <!-- R128b：工地方位指示。街两侧都是 40 m 的楼，站到 90 m 外光靠眼睛找不到"哪一栋是它刚盖的" -->
   <div class="spTgt" id="spTgt"><i></i><span>工地</span><em id="spTgtD">0 m</em></div>  <button class="hb" id="btnSpirit" title="和世界里的精灵对话，让它改你的世界（G）">
@@ -12327,6 +12327,27 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         if (t1) t1.textContent = st === 'work' ? (SP.follow ? '镜头在工地' : '正在施工')
                     : st === 'wait' ? '等你点头' : '结果已交';
         if (t2) t2.textContent = st === 'work' ? (txt || '') : '';
+        // R144：胶囊收起时也要能看出"走到第几步"——面板里那条 #spSteps 此时是看不见的。
+        // 4 个段位点：已完成绿 / 当前蓝（带一圈光晕）/ 未到灰；done 全绿。
+        const dots = document.getElementById('spMiniDots');
+        if (dots) {
+          let idx = null;
+          if (st === 'work' && txt) {
+            const nm = String(txt).replace(/中$/, '');
+            idx = SP_STEP_ALIAS[nm] != null ? SP_STEP_ALIAS[nm] : 2;
+          } else if (st === 'done') idx = 4;
+          if (idx == null) { dots.innerHTML = ''; }
+          else {
+            dots.style.cssText = 'display:inline-flex;align-items:center;gap:4px;margin:0 3px';
+            let h = '';
+            for (let k = 0; k < 4; k++) {
+              const c = k < idx ? '#5fbf87' : k === idx ? '#8fd0ff' : 'rgba(255,255,255,.26)';
+              const halo = k === idx ? 'box-shadow:0 0 0 2px rgba(143,208,255,.24);' : '';
+              h += '<i style="width:6px;height:6px;border-radius:50%;background:' + c + ';' + halo + '"></i>';
+            }
+            dots.innerHTML = h;
+          }
+        }
       }
     }
   }
@@ -13019,13 +13040,16 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         if (!busy(tx, SP_HOME.z)) { bx = tx; break; }
       }
       return { x: bx, z: bz, why: ['这一片已经排满了，我先在街区外沿临时落一个位'],
-               moved: 0, score: 0, open: 0 };
+               whyShort: ['这一片排满了，先落街区外沿'], moved: 0, score: 0, open: 0 };
     }
     cands.sort((a, b) => b.score - a.score);
     const best = cands[0];
     try { window.__wbSiteDbg = { cands: cands.length, wallDepth: wallDepth, hw: hw, rows: rows,
                                  best: { x: best.x, z: best.z, edge: best.edge, junc: best.junc, shd: best.shd } }; } catch (e) {}
     const why = [];
+    // R144：同一套判据还要出一份「短句版」——手机宽度下长句要折 4 行，把卡片撑成一屏字。
+    // 短句只在窄屏用，长句保留在宽屏（理由要完整），两者一一对应、同一阈值同一次计算。
+    const whyS = [];
     const moved = naive && naive !== best ? Math.hypot(best.x - naive.x, best.z - naive.z) : 0;
     // 说"为什么没放那块"时，原因必须是 naive 相对 best 真正差的那一项。
     // 不能套固定台词：实测有一版所有候选都被楼影压着，它却一边说"为了躲阴影"、
@@ -13036,30 +13060,40 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     if (moved > 2) {
       if (naive && dShadow >= 0.25 && dShadow >= dNoise) {
         why.push('我最近那块正午被 ' + naive.shd.toFixed(0) + '° 的楼影压住，挪到 ' + moved.toFixed(0) + ' 米外这块只被挡 ' + best.shd.toFixed(0) + '°');
+        whyS.push('最近那块被 ' + naive.shd.toFixed(0) + '° 楼影，挪 ' + moved.toFixed(0) + ' 米');
       } else if (naive && dNoise >= 0.15) {
         why.push('我最近那块贴着路口 ' + naive.junc.toFixed(0) + ' m，过车噪声大，就挪到 ' + moved.toFixed(0) + ' 米外的这块');
+        whyS.push('最近那块离路口 ' + naive.junc.toFixed(0) + ' m，挪 ' + moved.toFixed(0) + ' 米');
       } else if (naive && dAccess >= 0.15) {
         why.push('我最近那块进出货要绕 ' + naive.edge.toFixed(0) + ' m，挪到 ' + moved.toFixed(0) + ' 米外离路沿 ' + best.edge.toFixed(0) + ' m 的这块');
+        whyS.push('那块进出货要绕 ' + naive.edge.toFixed(0) + ' m，挪 ' + moved.toFixed(0) + ' 米');
       } else {
         why.push('离我最近那块综合分更低（噪声/日照/退界），我挪到 ' + moved.toFixed(0) + ' 米外的这块');
+        whyS.push('最近那块综合分低，挪 ' + moved.toFixed(0) + ' 米');
       }
     }
     why.push('离路沿 ' + best.edge.toFixed(0) + ' m，进出货方便又不压路');
+    whyS.push('离路沿 ' + best.edge.toFixed(0) + ' m，不压路');
     why.push(best.junc >= 45 ? '离路口 ' + best.junc.toFixed(0) + ' m，过车噪声小'
                              : '离路口 ' + best.junc.toFixed(0) + ' m，噪声偏大，但候选里这块最好');
+    whyS.push(best.junc >= 45 ? '离路口 ' + best.junc.toFixed(0) + ' m，噪声小'
+                              : '离路口 ' + best.junc.toFixed(0) + ' m，噪声偏大');
     why.push(best.shd > sun.alt - 4
       ? ('这块正午会被挡约 ' + best.shd.toFixed(0) + '°（太阳高度 ' + sun.alt + '°），这一带没有更开阔的地块，我如实报')
       : ('太阳方位（' + Math.round(sun.az) + '° / 高度 ' + sun.alt + '°）上没有更高的遮挡，正午不被压阴影'));
+    whyS.push(best.shd > sun.alt - 4 ? ('正午被挡 ' + best.shd.toFixed(0) + '°，如实报')
+                                     : '正午不被楼影压');
     // R128c：净空也要报。夹在两栋楼之间的天井地，压不到楼也不能用 ——
     // 站在里面没人看得见，跟拍镜头也只会拍到对面楼面。
     const openN = Math.round((best.open != null ? best.open : 1) * 8);
     why.push(openN >= 7 ? ('四周 ' + openN + '/8 个方向 26 m 内没有楼挡，站在这里谁都看得见')
                         : ('四周 ' + openN + '/8 个方向通透，已经是这一片最开阔的地块'));
-    return { x: best.x, z: best.z, why: why, moved: moved, score: best.score };
+    whyS.push(openN >= 7 ? ('8/8 向 26 m 内无楼挡') : ('8/8 向通透，已是最开阔'));
+    return { x: best.x, z: best.z, why: why, whyShort: whyS, moved: moved, score: best.score };
   }
   function spSlot(w) {
     const s = spSite(w, 40);
-    return { x: s.x, z: s.z, why: s.why, moved: s.moved };
+    return { x: s.x, z: s.z, why: s.why, whyShort: s.whyShort, moved: s.moved };
   }
   // 楼脚接触阴影：一块径向渐变的暗贴片。没有它，新楼看着像浮在地面上（这是「像摆件」的直接原因之一）。
   let SP_SHADOW_TEX = null;
@@ -13746,7 +13780,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       // 和真正落地的坐标必须是同一个点，不能预览拍一个位置、执行时又换一个。
       const site = spSite(w, h);
       items.push({ kind: 'bld', value: { h: h, w: w, color: color, cn: cn, from: from,
-                                        x: site.x, z: site.z, site: { x: site.x, z: site.z, why: site.why, moved: site.moved } },
+                                        x: site.x, z: site.z, site: { x: site.x, z: site.z, why: site.why, whyShort: site.whyShort, moved: site.moved } },
                    label: '新建建筑（' + h + ' m 高 / 占地 ' + w + ' m / ' + cn + ' / ' +
                           (SRC_CN[from]) + '）',
                    unit: '', from: null });
@@ -13885,11 +13919,17 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     // R125：选址理由必须上卡。用户原话是「这块在路口、噪声大，我往后挪 8 米」——
     // 这句话就是精灵的"专业判断"，藏在日志里等于没有。
     const withSite = items.filter(it => it.kind === 'bld' && it.value.site);
+    // R144：窄屏（面板实际宽度 < 470）改说短句版。手机上原来的理由每句 60+ 字，
+    // 四条拼起来折成 12 行，把「现状→预演」对照图和按钮全挤到屏幕外。
+    const panelW = (document.getElementById('spiritPanel') || {}).clientWidth || window.innerWidth || 999;
+    const narrow = panelW < 470;
     withSite.forEach(it => {
       const d = document.createElement('div'); d.className = 'cap';
       d.style.cssText = 'margin-top:6px;white-space:normal;line-height:1.6';
+      const src = (narrow && it.value.site.whyShort && it.value.site.whyShort.length)
+                ? it.value.site.whyShort : it.value.site.why;
       d.innerHTML = '<b>选址</b> x=' + it.value.site.x.toFixed(0) + ' m / z=' + it.value.site.z.toFixed(0) +
-                    ' m<br>' + it.value.site.why.map(s => '· ' + s).join('<br>');
+                    ' m<br>' + src.map(s => '· ' + s).join('<br>');
       card.appendChild(d);
     });
     const act = document.createElement('div'); act.className = 'act';

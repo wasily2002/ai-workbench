@@ -1,0 +1,19 @@
+R144: 窄屏短句选址理由 + 迷你胶囊段位点
+
+1. 选址理由两套文案
+   - spSite() 同一次计算同时产出 why（长句，宽屏）与 whyShort（≤22 字，窄屏），一一对应同阈值
+   - 短句：「最近那块综合分低，挪 8 米 / 离路沿 19 m，不压路 / 离路口 76 m，噪声小 /
+     正午被挡 63°，如实报 / 8/8 向 26 m 内无楼挡」
+   - 判据是 #spiritPanel 的实际宽度 < 470（不是 window.innerWidth）——桌面端把面板拖窄也走短句
+2. 迷你胶囊加 4 个段位点 #spMiniDots
+   - 已完成绿 #5fbf87 / 当前蓝 #8fd0ff（2 px 光晕）/ 未到 rgba(255,255,255,.26)；done 全绿
+   - 段位复用 SP_STEP_ALIAS，楼/车/物品三套工序名落到同一位置
+
+取证（420×860）：
+  mini@t0  {"on":true,"st":"work","stage":"选址中","dots":4,"disp":"none"}   ← 面板开着不显示，正确
+  mini@work{"on":true,"stage":"材料中","dots":4,"disp":"flex"}
+  states seen 四阶段齐全 RESULT FLOW-OK
+截图：docs/screenshots/r144-narrow-reason.png、r144-mini-dots.png
+
+踩坑：先在施工段 close 再等 900 ms 才读，阶段已走到验收，读到 stage:""/on:false 像"没生效"；
+每段只驻留 1.4 s，取证窗口是 120 ms 级，把 close 挪到第一段才稳。on 类与面板开合是两件事。

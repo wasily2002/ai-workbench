@@ -241,6 +241,13 @@ async def main():
 
             # ---- 2) 确认 → 四阶段状态机（选址/材料/施工/验收） ----
             print("click:", await c.js(CLICK_OK))
+            # R144：确认后立刻读一次迷你胶囊（此时必然在 work/选址阶段），
+            # 循环里那几次都太晚 —— 读完时已经走到下一段甚至 done，等于测不到 work 态。
+            await c.drain(0.5)
+            print("mini@t0:", await c.js("(()=>{const m=document.getElementById('spMini');const d=document.getElementById('spMiniDots');"
+                                        "return JSON.stringify({on:!!(m&&m.classList.contains('on')),st:(window.__wbSpirit.state()||{}),"
+                                        "stage:(document.getElementById('spMiniStage')||{}).textContent,dots:d?d.children.length:0,"
+                                        "disp:m?getComputedStyle(m).display:null})})()"))
             STAGES = ["选址", "材料", "施工", "验收"]
             seen = []
             for i in range(44):
@@ -257,10 +264,31 @@ async def main():
                     if name in feed and name not in seen:
                         seen.append(name)
                         await snap(c, "stage-%d-%s" % (len(seen), name))
+                        # R144：施工阶段收起面板，验证迷你胶囊自带的段位点（此时步骤条看不见）
+                        if name == "选址":
+                            try:
+                                print("close@work:", await c.js("(()=>{const b=document.getElementById('spClose');if(!b)return 'no-btn';b.click();return 'closed'})()"))
+                                # R144：只等 120 ms —— 等 900 ms 时阶段已经走到验收，胶囊显示的是"结果已交"，
+                                # 等于什么也没验到（本轮踩过）。work 每段只驻留 1.4 s。
+                                await c.drain(0.12)
+                                print("mini@work:", await c.js("(()=>{const m=document.getElementById('spMini');const d=document.getElementById('spMiniDots');"
+                                                              "return JSON.stringify({on:!!(m&&m.classList.contains('on')),st:(window.__wbSpirit.state()||{}).st,"
+                                                              "stage:(document.getElementById('spMiniStage')||{}).textContent,dots:d?d.children.length:0,"
+                                                              "disp:m?getComputedStyle(m).display:null})})()"))
+                                await snap(c, "mini-work")
+                                print("reopen:", await c.js("(()=>{const b=document.getElementById('spMini');if(!b)return 'no-btn';b.click();return 'reopened'})()"))
+                                await c.drain(0.4)
+                            except Exception as e:
+                                print("mini@work err", e)
                 if j.get("st") in ("done", "idle") and j.get("blds", 0) > 0 and len(seen) >= 3:
                     break
             print("states seen:", seen, "four_stage_ok:", len(seen) >= 4)
-            await c.drain(1.5)
+            # R144：紧贴 done 抓一次迷你胶囊状态（1.6 s 后就回 idle 收起了）
+            try:
+                print("mini@done:", await c.js("(()=>{const m=document.getElementById('spMini');const d=document.getElementById('spMiniDots');return JSON.stringify({on:!!(m&&m.classList.contains('on')),txt:(document.getElementById('spMiniTxt')||{}).textContent,dots:d?d.children.length:0})})()"))
+            except Exception as e:
+                print("mini@done err", e)
+            await c.drain(1.6)
             await snap(c, "done")
             print("final:", await c.js(SP_STATE))
             # R142：结果帧之外再拍一张精灵机位的近景 —— 立面贴图/尺寸比例只有近看才能判。
