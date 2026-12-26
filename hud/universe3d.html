@@ -158,18 +158,24 @@
      任何 requestAnimationFrame / setInterval 驱动的动画都会在第一帧就直接跑到 p=1 ——
      实测第一版就是这样：位置切了、画布却从头到尾 opacity=0（星流一帧都没显示）。
      CSS 动画跑在合成器线程，主线程卡成幻灯片它照样 60 fps。 */
+  /* R138：曲速层原来"整屏洗白" —— 峰值帧里星线宽 0.32°、alpha .88、wave 峰值 .95，
+     热核再叠 .92 白，三层加起来把深空底完全盖住，截图就是一张白纸（r137-warp.png）。
+     商用观感要的是「深空 + 细冷蓝白星线 + 只在一瞬间闪白」，所以这一轮把
+     线做细（0.32°→0.22°）、alpha 压到 .62、wave 峰值 .95→.66、
+     core .42→.22、hot .92→.30 且直径 40→30vmax，同时把暗底再压黑一档。 */
   .warpfx{position:fixed;inset:0;pointer-events:none;z-index:28;display:none;overflow:hidden;
-    background:radial-gradient(ellipse at 50% 52%,rgba(2,8,20,.35),rgba(1,3,10,.86) 82%)}
+    background:radial-gradient(ellipse at 50% 52%,rgba(1,4,12,.55),rgba(0,1,6,.94) 82%)}
   .warpfx.on{display:block}
   .warpfx .wave{position:absolute;left:50%;top:52%;width:170vmax;height:170vmax;margin:-85vmax 0 0 -85vmax;
     background:repeating-conic-gradient(from 0deg,
-      rgba(140,195,255,0) 0deg 0.86deg,
-      rgba(214,238,255,.88) 0.86deg 1.18deg,
-      rgba(140,195,255,0) 1.18deg 2.85deg);
+      rgba(150,200,255,0) 0deg 1.02deg,
+      rgba(186,224,255,.62) 1.02deg 1.24deg,
+      rgba(150,200,255,0) 1.24deg 2.95deg);
     /* 第一版是全屏贯通的白线：等角密布、粗细一致，读出来像旭日测试图/烟花。
-       星流必须是"中段可见"的 —— 中心留空洞（不然汇成一个点），外圈淡出（不然顶到屏幕边）。*/
-    -webkit-mask-image:radial-gradient(closest-side,rgba(0,0,0,0) 6%,rgba(0,0,0,1) 22%,rgba(0,0,0,1) 62%,rgba(0,0,0,0) 98%);
-    mask-image:radial-gradient(closest-side,rgba(0,0,0,0) 6%,rgba(0,0,0,1) 22%,rgba(0,0,0,1) 62%,rgba(0,0,0,0) 98%);
+       星流必须是"中段可见"的 —— 中心留空洞（不然汇成一个点），外圈淡出（不然顶到屏幕边）。
+       R138：中心空洞放到 10%~30%、外圈提前到 92% 收干净，峰值帧才不会被中心白核吃掉主体。*/
+    -webkit-mask-image:radial-gradient(closest-side,rgba(0,0,0,0) 10%,rgba(0,0,0,1) 30%,rgba(0,0,0,1) 58%,rgba(0,0,0,0) 92%);
+    mask-image:radial-gradient(closest-side,rgba(0,0,0,0) 10%,rgba(0,0,0,1) 30%,rgba(0,0,0,1) 58%,rgba(0,0,0,0) 92%);
     filter:blur(.5px);
     background-size:cover;background-position:center;background-repeat:no-repeat;
     opacity:0;will-change:transform,opacity;transform-origin:50% 50%}
@@ -183,34 +189,36 @@
   .warpfx.on .wave.w3{animation-delay:-.86s}
   @keyframes wstream{
     0%{transform:scale(.38);opacity:0}
-    16%{opacity:.72}
-    50%{opacity:.95}
+    16%{opacity:.50}
+    50%{opacity:.66}
     100%{transform:scale(1.34);opacity:0}
   }
   .warpfx .core{position:absolute;left:50%;top:52%;width:110vmax;height:110vmax;margin:-55vmax 0 0 -55vmax;
-    background:radial-gradient(closest-side,rgba(226,242,255,.42),rgba(110,185,255,.16) 42%,rgba(20,50,110,0) 72%);
+    background:radial-gradient(closest-side,rgba(200,228,255,.22),rgba(90,160,255,.10) 42%,rgba(20,50,110,0) 72%);
     opacity:0;will-change:transform,opacity}
   .warpfx.on .core{animation:wcore 1.7s ease-out forwards}
   @keyframes wcore{
     0%{transform:scale(.28);opacity:0}
-    50%{transform:scale(1);opacity:.42}
+    50%{transform:scale(1);opacity:.22}
     100%{transform:scale(1.7);opacity:0}
   }
   /* 曲速核心：一颗有体积的热核，不是一个小白点。
      R129 复审：40vmax/峰值 .62 —— 之前 56vmax/.92 过曝成一团白雾，把正前方的目标星球糊掉，
-     曲速反而像爆炸；星流线条才是主角，热核只负责给中心一个"速度汇聚点"。 */
-  .warpfx .hot{position:absolute;left:50%;top:52%;width:40vmax;height:40vmax;margin:-20vmax 0 0 -20vmax;
-    background:radial-gradient(closest-side,rgba(255,255,255,.92),rgba(196,228,255,.40) 16%,rgba(90,150,255,.10) 36%,rgba(20,50,110,0) 62%);
+     曲速反而像爆炸；星流线条才是主角，热核只负责给中心一个"速度汇聚点"。
+     R138：.62 仍然只是一团白雾（峰值帧里它把中心 1/3 屏压成白）。收到 30vmax / 峰值 .30，
+     并把最内层的纯白降到 .70 —— 现在中心是一个"亮核"，不再是一块白纸。*/
+  .warpfx .hot{position:absolute;left:50%;top:52%;width:30vmax;height:30vmax;margin:-15vmax 0 0 -15vmax;
+    background:radial-gradient(closest-side,rgba(255,255,255,.70),rgba(196,228,255,.26) 16%,rgba(90,150,255,.08) 36%,rgba(20,50,110,0) 62%);
     opacity:0;will-change:transform,opacity}
   .warpfx.on .hot{animation:whot 1.7s ease-in-out forwards}
   @keyframes whot{
-    0%{transform:scale(.18);opacity:.08}
-    50%{transform:scale(1);opacity:.62}
+    0%{transform:scale(.18);opacity:.06}
+    50%{transform:scale(1);opacity:.30}
     100%{transform:scale(1.5);opacity:0}
   }
   /* 舷窗暗角：曲速里画面四角该压黑，不然星流会"浮"在 HUD 上面 */
   .warpfx .vig{position:absolute;inset:0;
-    background:radial-gradient(closest-side at 50% 52%,rgba(0,0,0,0) 30%,rgba(3,8,20,.30) 72%,rgba(2,5,14,.68) 100%)}
+    background:radial-gradient(closest-side at 50% 52%,rgba(0,0,0,0) 26%,rgba(3,8,20,.38) 70%,rgba(2,5,14,.80) 100%)}
   /* R129：曲速是一段"航行状态"，进入时 HUD 让位（右侧功能键、状态面板淡到几乎不可见），
      出来以后恢复 —— 和游戏里进曲速时战舰 HUD 收缩是同一种语言。
      顶栏那条"曲速航行中 · 目标名"是全屏特效期间唯一保留的常驻信息。 */
@@ -14252,9 +14260,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     document.body.classList.add('warping');
     const P = ts / 1.7;
     const sc = 0.38 + (1.34 - 0.38) * P;
-    const op = P < 0.16 ? 0.72 * (P / 0.16)
-             : P < 0.5 ? 0.72 + (0.95 - 0.72) * ((P - 0.16) / 0.34)
-             : Math.max(0, 0.95 * (1 - (P - 0.5) / 0.5));
+    const op = P < 0.16 ? 0.50 * (P / 0.16)
+             : P < 0.5 ? 0.50 + (0.66 - 0.50) * ((P - 0.16) / 0.34)
+             : Math.max(0, 0.66 * (1 - (P - 0.5) / 0.5));
     el.querySelectorAll('.wave').forEach((w, i) => {
       // 三层各自的 delay 等价于把播放头往前挪 0.42 / 0.86 s
       // DOM 顺序是 w3,w2,w1 —— w1 是真正显示的那层，它没有 delay；
@@ -14262,9 +14270,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const lag = i === 0 ? 0.86 : i === 1 ? 0.42 : 0;
       const Pi = Math.max(0, Math.min(1, (ts + lag) / 1.7));
       const s2 = 0.38 + (1.34 - 0.38) * Pi;
-      const o2 = Pi < 0.16 ? 0.72 * (Pi / 0.16)
-               : Pi < 0.5 ? 0.72 + (0.95 - 0.72) * ((Pi - 0.16) / 0.34)
-               : Math.max(0, 0.95 * (1 - (Pi - 0.5) / 0.5));
+      const o2 = Pi < 0.16 ? 0.50 * (Pi / 0.16)
+               : Pi < 0.5 ? 0.50 + (0.66 - 0.50) * ((Pi - 0.16) / 0.34)
+               : Math.max(0, 0.66 * (1 - (Pi - 0.5) / 0.5));
       w.style.animation = 'none';
       w.style.transform = 'scale(' + s2.toFixed(4) + ')';
       w.style.opacity = o2.toFixed(3);
@@ -14274,14 +14282,14 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const Pc = Math.min(1, P);
       c.style.animation = 'none';
       c.style.transform = 'scale(' + (0.28 + (1.7 - 0.28) * Pc).toFixed(4) + ')';
-      c.style.opacity = (Pc < 0.5 ? 0.62 * (Pc / 0.5) : Math.max(0, 0.62 * (1 - (Pc - 0.5) / 0.5))).toFixed(3);
+      c.style.opacity = (Pc < 0.5 ? 0.22 * (Pc / 0.5) : Math.max(0, 0.22 * (1 - (Pc - 0.5) / 0.5))).toFixed(3);
     }
     const h = el.querySelector('.hot');
     if (h) {
       const Ph = Math.min(1, P);
       h.style.animation = 'none';
       h.style.transform = 'scale(' + (0.18 + (1.5 - 0.18) * Ph).toFixed(4) + ')';
-      h.style.opacity = (Ph < 0.5 ? 0.10 + (0.92 - 0.10) * (Ph / 0.5) : Math.max(0, 0.92 * (1 - (Ph - 0.5) / 0.5))).toFixed(3);
+      h.style.opacity = (Ph < 0.5 ? 0.06 + (0.30 - 0.06) * (Ph / 0.5) : Math.max(0, 0.30 * (1 - (Ph - 0.5) / 0.5))).toFixed(3);
     }
     // 逼近球：三档 keyframes（0/34%/62%/100%）的线性插值
     const g = el.querySelector('.tgt');
