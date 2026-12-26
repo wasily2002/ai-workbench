@@ -1,0 +1,27 @@
+R132：精灵生命力 + 商用细节收口（眨眼/口型/肘关节/腰带/灵核/构图）
+
+R131 把精灵做成 2.4 头身卡通角色，R132 补"活起来"和"经得起看"：
+
+角色生命力
+- 眨眼：眼白/瞳孔/高光装进 eyeGroup；闭眼改为隐藏眼组 + 显示一条扁深色眼线
+  （压眼球会剩一条白横带，读成眯眼——这是本轮第二个坑）
+- 说话张口：新增口腔体 mouthO，与微笑弧二选一，按 13 Hz 开合
+- 肘关节：手臂拆上臂 + fore group（袖口 + 手球），外旋 0.20 / 前弯 0.30
+- 肩球堵住上臂平切面；呼吸 body.scale.y ±1.2%；idle 时视线环视
+- 施工态双层光环：beam 0.60 青 + beam2 0.82 金反向转
+
+商用细节收口
+- 腰带半径 0.212 → 0.268：原来整圈埋在 r0.30 斗篷球里，一张图都没露过
+- 脚 r0.12 → 0.132 并前伸，两只圆脚能落地
+- 胸口灵核基色压深 0x18617e、emissive 0.55，另加托座：从"白扣子"变"青色晶体"
+- spPortrait 取景按距离分段：特写对头心、中远对胸口偏上，全身帧不再裁脚
+
+取证基建
+- window.__spPose({blink,mouth,bend,look,lean})：直接写 mesh 定帧
+  （headless 0.2~4 fps，只写锁交给 spStep 会拍不到——本轮最大的坑）
+- scripts/r132_spirit.py：轮询 targets 并整页重载重试 3 次
+  （写死 drain(22) 会拿到 targets=[] 一路 no-world 假失败）
+
+jscheck: blocks 1 / 619407 / bad blocks 0；exceptions []
+新增 docs/R132_REPORT.md（8 条坑错因表 + 接口保持清单 + 已知限制）
+新增 docs/screenshots/r132-idle|blink|talk|face|work|done.png

@@ -11703,7 +11703,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       spec: new THREE.MeshBasicMaterial({ color: 0xffffff }),
       blush: new THREE.MeshBasicMaterial({ color: 0xff8fa3, transparent: true, opacity: 0.52, depthWrite: false }),
       mouth: new THREE.MeshBasicMaterial({ color: 0x35171d }),
-      glow: new THREE.MeshStandardMaterial({ color: 0x9ed8ff, emissive: 0x2f9bd6, emissiveIntensity: 0.85,
+      // R132b：原 color 0x9ed8ff + emissive 0.85 在 1.6~1.8× 曝光下整颗饱和成白，
+      // 胸口那颗"灵核"读成衣服上一粒白扣子。压深基色、降自发光，让它读成发光的青色晶体。
+      glow: new THREE.MeshStandardMaterial({ color: 0x18617e, emissive: 0x38a8dd, emissiveIntensity: 0.55,
         roughness: 0.30, metalness: 0.05 }),
       rib: toon(0x86c6f0, { transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
     };
@@ -11720,10 +11722,12 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const body = new THREE.Group(); g.add(body);
 
     // ---- 脚：两只圆头扁脚（卡通角色的脚一定要"圆"，不能是方块） ----
+    // R132b：脚原来 r0.12 压到 0.07 高，1.67 m 身高下只露两个白点，读成"没脚"。
+    // 放大到 r0.132、往前伸（z0.075）并加脚掌厚度，正面能看到脚的宽度和方向。
     [-1, 1].forEach(sgn => {
-      const f = new THREE.Mesh(new THREE.SphereGeometry(0.120, 12, 10), toon(0x1a4a9e));
-      f.position.set(sgn * 0.152, -1.520, 0.055);
-      f.scale.set(1.02, 0.58, 1.45);
+      const f = new THREE.Mesh(new THREE.SphereGeometry(0.132, 12, 10), toon(0x1a4a9e));
+      f.position.set(sgn * 0.150, -1.512, 0.075);
+      f.scale.set(1.06, 0.64, 1.62);
       f.castShadow = true;
       body.add(f);
     });
@@ -11737,9 +11741,11 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const coat = new THREE.Mesh(new THREE.SphereGeometry(0.30, 18, 14), M.cape);
     coat.position.y = -0.95; coat.scale.set(1.0, 1.06, 0.96);
     coat.castShadow = true; body.add(coat); addOutline(coat, 1.05);
-    // 腰带：卡通的"上下分界"，没有它整只就是一颗蓝蛋
-    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.212, 0.023, 8, 22), toon(0x163f88));
-    belt.position.set(0, -1.185, 0); belt.rotation.x = Math.PI / 2; body.add(belt);
+    // 腰带：卡通的"上下分界"，没有它整只就是一颗蓝蛋。
+    // R132b：原 r0.212 整圈埋进 r0.30 的斗篷球里，一张图都没露过（报告里写着"腰带"其实看不见）。
+    // 按斗篷在 y=-1.10 处的截面半径 0.264 取值：r0.268 + tube0.026，露 30 mm 的一圈深蓝。
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.268, 0.026, 8, 26), toon(0x163f88));
+    belt.position.set(0, -1.10, 0); belt.rotation.x = Math.PI / 2; body.add(belt);
     // 肚皮浅色片：卡通角色的"亮色肚子"。第一版 r0.235 太大，正面几乎把蓝斗篷盖满，
     // 远看就是一只白蛋；收到 0.19 并往后贴，斗篷在两侧仍能露出蓝边。
     const belly = new THREE.Mesh(new THREE.SphereGeometry(0.155, 16, 12), toon(0x9dc4e2));
@@ -11775,14 +11781,26 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     });
     // 眼：白眼球要**凸出球面**。头球 z 表面 = 0.34×0.99 ≈ 0.337；
     // 眼球心 z=0.275、半径 0.105 → 前沿 0.380（凸出 43 mm）。
-    // 位置抬到 y=0.045：第一版 y=0.025 太低，被帽檐压成"眯眼"。
+    // R132：白球/瞳孔/高光装进一个 eyeGroup（原点在眼心），眨眼时压 scale.y 就是"合眼"，
+    // 不是把整颗头压扁 —— 这是卡通角色有没有生命力的分水岭。
+    const eyes = [];
+    const lids = [];
     [-1, 1].forEach(sgn => {
+      const eg = new THREE.Group();
+      eg.position.set(sgn * 0.128, 0.030, 0);
       const w = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 12), M.eyeW);
-      w.position.set(sgn * 0.128, 0.030, 0.270); w.scale.set(0.90, 1.0, 0.72); head.add(w);
+      w.position.set(0, 0, 0.270); w.scale.set(0.90, 1.0, 0.72); eg.add(w);
       const p = new THREE.Mesh(new THREE.SphereGeometry(0.066, 14, 12), M.pupil);
-      p.position.set(sgn * 0.128, 0.028, 0.350); p.scale.z = 0.58; head.add(p);
+      p.position.set(0, -0.002, 0.350); p.scale.z = 0.58; eg.add(p);
       const s = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 6), M.spec);
-      s.position.set(sgn * 0.150, 0.072, 0.380); head.add(s);
+      s.position.set(sgn * 0.022, 0.042, 0.380); eg.add(s);
+      head.add(eg); eyes.push(eg);
+      // R132b：闭眼不能靠"把眼球压扁" —— 白球比瞳孔高，压到 0.08 剩一条**白带**，读成眯眼。
+      // 真正的闭眼是换一条扁深色眼线：眨眼时整只眼组隐藏、眼线显示。
+      const lid = new THREE.Mesh(new THREE.SphereGeometry(0.098, 14, 8), M.pupil);
+      lid.position.set(sgn * 0.128, 0.030, 0.300);
+      lid.scale.set(1.0, 0.115, 0.42); lid.visible = false;
+      head.add(lid); lids.push(lid);
     });
     // 小圆鼻：卡通脸的识别度一半在鼻子，没有鼻子只剩两个眼睛漂在球上
     const nose = new THREE.Mesh(new THREE.SphereGeometry(0.030, 10, 8), toon(0xb08a68));
@@ -11797,25 +11815,49 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.076, 0.0115, 6, 18, Math.PI * 0.95), M.mouth);
     mouth.position.set(0, -0.150, 0.284);
     mouth.rotation.z = Math.PI * 1.07; mouth.rotation.x = -0.16; head.add(mouth);
+    // 说话的"张口"：单靠把微笑弧压扁只能读成"抿嘴"。真正的张嘴是换一个暗色口腔体积，
+    // 说话时微笑弧隐藏、口腔按 13 Hz 开合。
+    // 尺寸按"看得到"定：口腔球 r0.075、压扁后纵向仍留 0.30~1.05 倍，横向 1.0，比微笑弧大一圈。
+    const mouthO = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0x2a1015 }));
+    mouthO.position.set(0, -0.152, 0.286);
+    mouthO.scale.set(1.0, 0.30, 0.60); mouthO.visible = false; head.add(mouthO);
 
     // ---- 手：两个圆球 + 短粗小臂（卡通角色的手是"手套"）----
+    // R132：加肘关节。原来整条胳膊是一根圆柱，摆手时像一根硬杆在转；
+    // 现在上臂（袖）固定、前臂在手肘处可弯，走路时前臂反相轻摆，干活时前后扒拉。
     const arms = [];
+    const fores = [];
     [-1, 1].forEach(sgn => {
       const a = new THREE.Group();
       a.position.set(sgn * 0.315, -0.72, 0.02);
       const up = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.052, 0.22, 10), M.cape);
       up.position.y = -0.09; up.castShadow = true;
+      // 肩球：没有它，上臂圆柱从身体里"插"出来，两个平切面读成两根蓝棍
+      const sh = new THREE.Mesh(new THREE.SphereGeometry(0.074, 10, 8), M.cape);
+      sh.position.y = 0.005; sh.castShadow = true;
+      const fore = new THREE.Group();
+      // 前臂在肘处外旋 0.20 + 前弯 0.30：只弯不张时从正面看整条胳膊仍是一条直线，
+      // 特写里读成"两根直立蓝棍"。外旋让肘部有个折角，轮廓才像手臂。
+      fore.position.y = -0.196; fore.rotation.x = -0.30; fore.rotation.z = sgn * 0.20;
+      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.013, 6, 14), M.capeLt);
+      cuff.rotation.x = Math.PI / 2; cuff.castShadow = true;
       const hand = new THREE.Mesh(new THREE.SphereGeometry(0.086, 12, 10), M.capeLt);
-      hand.position.y = -0.222; hand.castShadow = true;
-      a.add(up, hand); a.rotation.z = sgn * 0.28;
-      body.add(a); arms.push(a);
+      hand.position.y = -0.052; hand.castShadow = true;
+      fore.add(cuff, hand);
+      a.add(sh, up, fore);
+      a.rotation.z = sgn * 0.40; a.rotation.x = 0.10;
+      body.add(a); arms.push(a); fores.push(fore);
     });
     // ---- 胸口灵核（状态色由 spSetState 改 emissive）----
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.062, 1), M.glow);
-    core.position.set(0, -0.90, 0.285); body.add(core);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.010, 6, 28),
-      new THREE.MeshBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0.42, depthWrite: false }));
-    ring.position.set(0, -0.90, 0.282); ring.rotation.x = 0.5; body.add(ring);
+    // R132b：灵核要"镶"在胸上而不是"贴"一粒白点 —— 加一圈深色托座 + 放大光环。
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.058, 1), M.glow);
+    core.position.set(0, -0.90, 0.290); body.add(core);
+    const coreBase = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.017, 6, 22), toon(0x163f88));
+    coreBase.position.set(0, -0.90, 0.250); body.add(coreBase);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.108, 0.012, 6, 30),
+      new THREE.MeshBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0.55, depthWrite: false }));
+    ring.position.set(0, -0.90, 0.286); ring.rotation.x = 0.5; body.add(ring);
     // ---- 背后两条小尾巾（spStep 会让它们摆；卡通里这是"飘"的来源，不是写实飘带）----
     const ribs = [];
     [-1, 1].forEach(sgn => {
@@ -11840,20 +11882,26 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     // 改成**头顶旋转的魔法环**（有厚度的实体几何，additive 一定看得见）+ 脚下淡刻度环。
     // 环放地面会和地面 z-fighting、还大半被身体挡住（只露一段白弧像地表裂缝）。
     // 改成**绕过腰部的斜光环**：离地 0.7 m，倾斜 24°，从任何机位都完整可见。
-    const beam = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.026, 8, 44),
-      new THREE.MeshBasicMaterial({ color: 0x8fe0ff, transparent: true, opacity: 0.55,
+    const beam = new THREE.Mesh(new THREE.TorusGeometry(0.60, 0.022, 8, 48),
+      new THREE.MeshBasicMaterial({ color: 0x4fb8e0, transparent: true, opacity: 0.42,
         blending: THREE.AdditiveBlending, depthWrite: false }));
     beam.position.y = -0.92; beam.rotation.x = 0.42; beam.visible = false;
+    // 第二圈：反向旋转、半径更大、更淡，两环交错才不像"呼啦圈"
+    // R132b：两环原 0.55/0.68 只差 0.13 m，正面叠成一片白线；拉开到 0.60/0.82，色也压深（亮天空下
+    // additive 青/金一律饱和成白，必须降基色亮度并减淡）。
+    const beam2 = new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.014, 8, 44),
+      new THREE.MeshBasicMaterial({ color: 0xb08a3c, transparent: true, opacity: 0.30,
+        blending: THREE.AdditiveBlending, depthWrite: false }));
+    beam2.position.y = -0.86; beam2.rotation.x = -0.52; beam2.visible = false;
     const foot = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.86, 44),
       new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.16,
         side: THREE.DoubleSide, depthWrite: false }));
     foot.rotation.x = -Math.PI / 2; foot.position.y = -1.55; foot.visible = false;
-    g.add(halo, label, beam, foot);
+    g.add(halo, label, beam, beam2, foot);
     SP.grp = g; SP.core = core; SP.ring = ring; SP.halo = halo; SP.label = label;
-    SP.beam = beam; SP.foot = foot;
-    SP.arms = arms; SP.ribs = ribs; SP.body = body;
-    SP.head = head; SP.hood = cap; SP.face = ball;
-    SP.eyes = null;
+    SP.beam = beam; SP.beam2 = beam2; SP.foot = foot;
+    SP.arms = arms; SP.fore = fores; SP.ribs = ribs; SP.body = body;
+    SP.head = head; SP.hood = cap; SP.face = ball; SP.eyes = eyes; SP.lids = lids; SP.mouth = mouth; SP.mouthO = mouthO;
     SP.hit = [ball, coat];
     SP.yaw = 0; SP.lastP = null;
     return g;
@@ -11874,7 +11922,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       SP.label.material.map = nt; SP.label.material.needsUpdate = true;
     }
     if (SP.core) { SP.core.material.emissive = new THREE.Color(spStateColor(st)); }
-    if (SP.beam) { SP.beam.visible = st === 'work'; SP.foot.visible = st === 'work'; }
+    if (SP.beam) { SP.beam.visible = st === 'work'; SP.foot.visible = st === 'work'; if (SP.beam2) SP.beam2.visible = st === 'work'; }
     SP.spin = st === 'work' ? 3.4 : st === 'think' ? 2.0 : 1;
     spWorldLine(st, txt);
     // R128b：面板收起后精灵也得有"存在感"。右下角挂一枚胶囊说它在干什么，点它回面板。
@@ -11983,8 +12031,15 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const wp = SP.walkPh || 0;
       const sw = Math.sin(wp);
       if (SP.arms) {
-        SP.arms[0].rotation.x = sw * 0.55;
-        SP.arms[1].rotation.x = -sw * 0.55;
+        // 基准前倾 0.10 与 spBuild 里一致（这里每帧覆写，写死 0 会把前倾吃掉）
+        SP.arms[0].rotation.x = 0.10 + sw * 0.55;
+        SP.arms[1].rotation.x = 0.10 - sw * 0.55;
+      }
+      // R132：肘关节。前臂绕手肘弯，走路时与上臂反相（-sw 一侧先到），干活时前后扒拉。
+      if (SP.fore) {
+        const bend = SP.state === 'work' ? -0.55 + Math.sin(s * 7.0) * 0.28 : -0.30 + sw * -0.18;
+        SP.fore[0].rotation.x += (bend - SP.fore[0].rotation.x) * Math.min(1, dt * 7);
+        SP.fore[1].rotation.x += (bend - SP.fore[1].rotation.x) * Math.min(1, dt * 7);
       }
       if (SP.ribs) {
         SP.ribs.forEach((r, i) => { r.rotation.x = -0.30 + Math.sin(s * (1.7 + i * 0.3)) * 0.10; });
@@ -11994,14 +12049,68 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const lean = st2 === 'work' ? 0.16 : st2 === 'think' ? 0.06 : 0;
       SP.body.rotation.x += (lean - SP.body.rotation.x) * Math.min(1, dt * 3.2);
       if (SP.head) SP.head.rotation.x += ((st2 === 'think' ? 0.22 : st2 === 'done' ? -0.10 : 0) - SP.head.rotation.x) * Math.min(1, dt * 3.0);
+      // R132：视线。待命时头缓慢环视（不是死盯一个方向），其余状态回正。
+      if (SP.head) {
+        const look = (st2 === 'idle' || st2 === 'wait') ? Math.sin(s * 0.47) * 0.20 + Math.sin(s * 0.19) * 0.10 : 0;
+        SP.head.rotation.y += (look - (SP.head.rotation.y || 0)) * Math.min(1, dt * 1.6);
+      }
+      // R132：呼吸。身体纵向 1.2% 起伏，静止时也有"在活"的感觉。
+      if (SP.body) SP.body.scale.y = 1 + Math.sin(s * 1.85) * 0.012;
+    }
+    // R132：眨眼。闭合 60 ms、张开 90 ms，间隔 2.4~5.0 s 随机（固定节奏会读成机器）。
+    // 放在 body 分支之外：贴墙/未初始化 body 时也要眨。
+    if (SP.eyes) {
+      const nowMs = performance.now();
+      const applyBlink = (k) => {
+        const closed = k < 0.45;
+        SP.eyes[0].visible = !closed; SP.eyes[1].visible = !closed;
+        if (SP.lids) { SP.lids[0].visible = closed; SP.lids[1].visible = closed; }
+        const s2 = closed ? 1 : k;
+        SP.eyes[0].scale.y = s2; SP.eyes[1].scale.y = s2;
+      };
+      if (SP.blinkLock != null) {
+        // 取证钩子 __spPose 用它定帧（headless 帧率 0.2~4 fps，抓不到 150 ms 的眨眼）
+        applyBlink(SP.blinkLock);
+      } else {
+        if (!SP.blinkAt) SP.blinkAt = nowMs + 1800 + Math.random() * 1600;
+        const bd = nowMs - SP.blinkAt;
+        let k = 1;
+        if (bd >= 0) {
+          if (bd < 60) k = 1 - (bd / 60) * 0.92;
+          else if (bd < 150) k = 0.08 + ((bd - 60) / 90) * 0.92;
+          else { SP.blinkAt = nowMs + 2400 + Math.random() * 2600; k = 1; }
+        }
+        applyBlink(k);
+      }
+    }
+    // R132：说话时嘴动（spSay 会写 SP.talkUntil）。微笑弧与口腔二选一显示。
+    if (SP.mouth) {
+      if (SP.talkLock != null) {
+        // 取证锁定张嘴量
+        SP.mouth.visible = false;
+        if (SP.mouthO) { SP.mouthO.visible = SP.talkLock > 0.12; SP.mouthO.scale.y = Math.max(0.12, SP.talkLock); }
+      } else {
+        const talking = !!(SP.talkUntil && performance.now() < SP.talkUntil);
+        SP.mouth.visible = !talking;
+        if (SP.mouthO) {
+          SP.mouthO.visible = talking;
+          if (talking) SP.mouthO.scale.y = 0.28 + Math.abs(Math.sin(s * 13.0)) * 0.95;
+        }
+      }
     }
     SP.core.rotation.y += dt * 0.6 * SP.spin; SP.core.rotation.x += dt * 0.22 * SP.spin;
     SP.ring.rotation.z += dt * 0.5 * SP.spin;
     if (SP.beam && SP.beam.visible) {
       SP.beam.rotation.y += dt * 0.9;
-      SP.beam.material.opacity = 0.48 + Math.sin(s * 6.0) * 0.12;
+      SP.beam.material.opacity = 0.36 + Math.sin(s * 6.0) * 0.09;
       SP.foot.rotation.z += dt * 1.6;
       SP.foot.material.opacity = 0.22 + Math.sin(s * 6.0) * 0.07;
+    }
+    // R132：第二圈反向转、相位错开，两环交错才不像一只呼啦圈
+    if (SP.beam2 && SP.beam2.visible) {
+      SP.beam2.rotation.z -= dt * 0.75;
+      SP.beam2.rotation.y += dt * 0.42;
+      SP.beam2.material.opacity = 0.24 + Math.sin(s * 5.2 + 1.6) * 0.07;
     }
     if (SP.halo) SP.halo.material.opacity = 0.34 + Math.sin(s * 2.2) * 0.08;
     if (!SP.booted) { SP.booted = true; SP.base = null; spBoot(); }
@@ -12931,7 +13040,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const az = fz * Math.cos(ang) - fx * Math.sin(ang);
       // R131：视线中心必须对着**头心**（grp 原点在地面+1.62，卡通头心在它下面 0.34），
       // 原来对着 1.62+0.02 拍，卡通化的头往下掉了 0.34，特写只拍到上半张脸、嘴全被裁掉。
-      const bh = p.y - 0.34;
+      // R132b：构图按机位距离分段 —— 特写（<2.2 m）对头心，胸前/全身帧（≥2.2 m）降到胸口偏上，
+      // 否则 3.4 m 全身帧也会把画面中心顶在头上、脚被画面下沿裁掉（"没脚"的锅一半在取景）。
+      const bh = p.y - (dd < 2.2 ? 0.34 : 0.52);
       cam.position.set(p.x + ax * dd, bh + 0.05 + dd * 0.10, p.z + az * dd);
       cam.lookAt(new THREE.Vector3(p.x, bh, p.z));
       cam.updateMatrixWorld();
@@ -12957,6 +13068,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const tx = document.createElement('span'); tx.textContent = text; bd.appendChild(tx);
     row.appendChild(av); row.appendChild(bd); feed.appendChild(row);
     feed.scrollTop = feed.scrollHeight;
+    // R132：精灵说话时嘴要动（用户视角里"它在跟我说话"和"它脸上贴了一句话"是两件事）。
+    // 时长按字数估：每字 ~70 ms，下限 600 ms、上限 6 s。
+    if (who !== 'me') SP.talkUntil = performance.now() + Math.min(6000, 600 + (text || '').length * 70);
     return bd;
   }
   function spOpen(on) {
@@ -13809,6 +13923,41 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   // 只有在精灵结果帧那个 38° 俯角下才看得见，玩家平视相机取证不到 —— 必须能直接拍。
   window.__wbShotAt = spShotAt;
   window.__wbSpiritPortrait = spPortrait;
+  // R132：脸部表情定帧口。headless 帧率 0.2~4 fps，眨眼只有 150 ms、说话嘴动 13 Hz，
+  // 靠"跑起来再截"永远抓不到中间态（和 R129 曲速层同一个坑）。
+  // 这里直接写 scale/rotation，并给 blink 上锁（spStep 会看 SP.blinkLock）。
+  window.__spPose = (o) => {
+    o = o || {};
+    if (SP.eyes) {
+      SP.blinkLock = (o.blink != null) ? o.blink : null;
+      const k = (o.blink != null) ? o.blink : 1;
+      const closed = k < 0.45;
+      SP.eyes[0].visible = !closed; SP.eyes[1].visible = !closed;
+      if (SP.lids) { SP.lids[0].visible = closed; SP.lids[1].visible = closed; }
+      const sy = closed ? 1 : k;
+      SP.eyes[0].scale.y = sy; SP.eyes[1].scale.y = sy;
+    }
+    if (SP.mouth && o.mouth != null) {
+      SP.talkLock = (o.mouth < 0.99) ? o.mouth : null;
+      if (o.mouth >= 0.99) { SP.mouth.visible = true; if (SP.mouthO) SP.mouthO.visible = false; }
+      // 张嘴必须在这里直接写 mesh：本机 headless 只有 0.2~4 fps，drain 0.9 s 都可能一帧没跑，
+      // 只写 talkLock 交给 spStep 会拍不到（R132 前两轮就卡在这）。
+      else if (SP.mouthO) {
+        SP.mouth.visible = false;
+        SP.mouthO.visible = o.mouth > 0.12;
+        SP.mouthO.scale.y = Math.max(0.12, o.mouth);
+      }
+    }
+    if (SP.fore && o.bend != null) { SP.fore[0].rotation.x = o.bend; SP.fore[1].rotation.x = o.bend; }
+    if (SP.head && o.look != null) SP.head.rotation.y = o.look;
+    if (SP.body && o.lean != null) SP.body.rotation.x = o.lean;
+    var mouthV = (SP.mouthO && SP.mouthO.visible) ? +SP.mouthO.scale.y.toFixed(3) : null;
+    return { blink: SP.eyes ? (SP.eyes[0].visible ? +SP.eyes[0].scale.y.toFixed(3) : 0.08) : null,
+             mouth: mouthV, talkLock: SP.talkLock != null ? SP.talkLock : null,
+             bend: SP.fore ? +SP.fore[0].rotation.x.toFixed(3) : null,
+             look: SP.head ? +SP.head.rotation.y.toFixed(3) : null,
+             beam2: !!(SP.beam2 && SP.beam2.visible) };
+  };
   // R129：曲速层的取证口。真实跃迁只给 1.7 s，而本机 SwiftShader 抓一帧要 2–3 s，
   // 永远拍不到星流中间态；这里允许用任意时长单跑一次曲速场（只放动画，不切位置）。
   window.__warpTest = (ms) => { warpFx(Math.max(400, +ms || 6000), null); return 'ok'; };
