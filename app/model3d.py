@@ -36,7 +36,7 @@ import re
 # ---------------------------------------------------------------- 材质与颜色
 
 MATS = {
-    "wood":    {"color": "#9c6b3a", "roughness": 0.72, "metalness": 0.02},
+    "wood":    {"color": "#7a5230", "roughness": 0.78, "metalness": 0.02},
     "metal":   {"color": "#b9c0c8", "roughness": 0.34, "metalness": 0.86},
     "glass":   {"color": "#8fa7b8", "roughness": 0.10, "metalness": 0.00, "opacity": 0.42},
     "fabric":  {"color": "#6f7f96", "roughness": 0.94, "metalness": 0.00},
@@ -357,21 +357,33 @@ def b_tower(P):
 
 
 def b_robot(P):
+    """人形机器人：躯干 + 肩板 + 球头 + 双臂（肩/上臂/肘/前臂/手）+ 双腿（大腿/膝/小腿/脚）。
+
+    R172 那版的问题都在这儿修掉了：
+    - 肩板 0.90s 宽，是躯干的 2.1 倍，看着像挂衣架 → 收到 0.58s，宽度只比躯干多一个肩膀；
+    - 上臂在 x=0.30s、前臂在 x=0.34s，两段对不齐，侧面看有 4 cm 台阶 → 统一 0.27s；
+    - 上臂顶 1.26s 接不到肩 1.34s、前臂底 0.43s 接不上手，全是断开的悬空段 → 补肩/肘/膝三个球，
+      并把每段的中心与长度按「上段的底 = 下段的顶」重排；
+    - 球头半径 0.15s 中心 1.60s，顶到 1.75s，比标称 1.70s 高出去 5 cm → 中心 1.545s、半径 0.145s。
+    """
     h = P["h"]; s = h / 1.7
     m = P.get("mat", "metal")
-    out = [B(0.42 * s, 0.52 * s, 0.26 * s, 0, 1.10 * s, 0, m),          # 躯干
-           B(0.90 * s, 0.10 * s, 0.22 * s, 0, 1.34 * s, 0, m),          # 肩
-           SP(0.15 * s, 0, 1.60 * s, 0, "plastic"),                     # 头
-           B(0.22 * s, 0.06 * s, 0.02 * s, 0, 1.62 * s, 0.14 * s, "emit"),  # 眼
-           CY(0.045 * s, 0.06 * s, 0, 1.44 * s, 0, m),                  # 颈
-           ]
+    out = [B(0.40 * s, 0.52 * s, 0.25 * s, 0, 1.10 * s, 0, m),                 # 躯干
+           B(0.58 * s, 0.09 * s, 0.24 * s, 0, 1.35 * s, 0, m),                 # 肩板
+           SP(0.145 * s, 0, 1.545 * s, 0, "plastic"),                          # 头
+           B(0.20 * s, 0.05 * s, 0.02 * s, 0, 1.56 * s, 0.137 * s, "emit"),    # 眼带
+           CY(0.05 * s, 0.10 * s, 0, 1.42 * s, 0, m)]                          # 颈
     for sx in (-1, 1):
-        out.append(CY(0.05 * s, 0.40 * s, sx * 0.30 * s, 1.06 * s, 0, m))     # 上臂
-        out.append(CY(0.045 * s, 0.38 * s, sx * 0.34 * s, 0.62 * s, 0, m))    # 前臂
-        out.append(SP(0.06 * s, sx * 0.36 * s, 0.40 * s, 0, "plastic"))       # 手
-        out.append(CY(0.07 * s, 0.44 * s, sx * 0.12 * s, 0.62 * s, 0, m))     # 大腿
-        out.append(CY(0.06 * s, 0.40 * s, sx * 0.12 * s, 0.20 * s, 0, m))     # 小腿
-        out.append(B(0.14 * s, 0.06 * s, 0.24 * s, sx * 0.12 * s, 0.03 * s, 0.04 * s, "rubber"))
+        x = sx * 0.27 * s
+        out += [SP(0.062 * s, x, 1.31 * s, 0, m),                              # 肩关节
+                CY(0.048 * s, 0.42 * s, x, 1.12 * s, 0, m),                    # 上臂
+                SP(0.052 * s, x, 0.90 * s, 0, m),                              # 肘
+                CY(0.042 * s, 0.40 * s, x, 0.68 * s, 0, m),                    # 前臂
+                SP(0.058 * s, x, 0.46 * s, 0, "plastic"),                      # 手
+                CY(0.068 * s, 0.42 * s, sx * 0.115 * s, 0.63 * s, 0, m),       # 大腿
+                SP(0.072 * s, sx * 0.115 * s, 0.42 * s, 0, m),                 # 膝
+                CY(0.055 * s, 0.40 * s, sx * 0.115 * s, 0.21 * s, 0, m),       # 小腿
+                B(0.15 * s, 0.06 * s, 0.25 * s, sx * 0.115 * s, 0.03 * s, 0.035 * s, "rubber")]
     return out
 
 
@@ -448,9 +460,10 @@ def b_billboard(P):
 
 
 CATALOG = {
-    "table":   {"names": ["餐桌", "饭桌", "书桌", "桌子", "桌"], "build": b_table,
+    "table":   {"names": ["餐桌", "饭桌", "茶几", "咖啡桌", "圆桌", "方桌", "长桌", "矮桌",
+                         "边几", "角几", "桌子", "桌"], "build": b_table,
                 "d": {"h": 0.75, "w": 1.20, "d": 0.70}, "mat": "wood"},
-    "desk":    {"names": ["办公桌", "电脑桌", "写字台", "工作台"], "build": b_desk,
+    "desk":    {"names": ["办公桌", "电脑桌", "书桌", "写字台", "工作台"], "build": b_desk,
                 "d": {"h": 0.75, "w": 1.40, "d": 0.70}, "mat": "wood"},
     "chair":   {"names": ["餐椅", "椅子", "靠背椅", "椅"], "build": b_chair,
                 "d": {"h": 0.90, "w": 0.46, "d": 0.48}, "mat": "wood"},
@@ -593,6 +606,28 @@ def detect_kind(text):
 
 # ---------------------------------------------------------------- 组装
 
+
+# 程度词：说「超大」不该让模型自己猜米数，直接在默认尺寸上乘
+_DEG = [("超大", 1.45), ("巨大", 1.45), ("特大", 1.40), ("大号", 1.30), ("大型", 1.30),
+        ("迷你", 0.62), ("小巧", 0.70), ("小号", 0.72), ("小型", 0.72), ("微型", 0.55)]
+_LOW = [("低矮", 0.72), ("矮", 0.74), ("低", 0.80)]
+
+
+def parse_degree(text):
+    """{整体倍数, 高度倍数}：没说的维度返回 1.0。"""
+    k_all = 1.0
+    for w, k in _DEG:
+        if w in text:
+            k_all = k
+            break
+    k_h = 1.0
+    for w, k in _LOW:
+        if w in text:
+            k_h = k
+            break
+    return k_all, k_h
+
+
 def _params(kind, text):
     spec = CATALOG[kind]
     P = dict(spec["d"])
@@ -619,6 +654,16 @@ def _params(kind, text):
     if cm:
         P["color"] = cm
     P["count"] = parse_count(text)
+    # 程度词：只压没被显式写数字的维度
+    k_all, k_h = parse_degree(text)
+    if k_all != 1.0 or k_h != 1.0:
+        for key in ("w", "d"):
+            if key in P and key not in sized:
+                P[key] = round(P[key] * k_all, 3)
+        if "h" in P and "h" not in sized:
+            P["h"] = round(P["h"] * k_all * k_h, 3)
+        if "r" in P and "r" not in sized:
+            P["r"] = round(P["r"] * max(0.6, k_all ** 0.6), 3)
     # 沙发人数是尺寸语义，不是数量：“双人沙发”= 一张 1.6 m 的沙发
     if kind == "sofa":
         if "单人" in text:

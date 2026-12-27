@@ -62,6 +62,7 @@ canvas{display:block;width:100%;height:100%}
 #hud .v{font-weight:600;font-size:12.5px}
 #hud .v.mono{font-variant-numeric:tabular-nums}
 #tools{display:flex;gap:6px;margin-left:auto}
+.tag.ai { color: #7ee0a0; border-color: rgba(126,224,160,.34); background: rgba(126,224,160,.08); }
 #tools button{background:rgba(9,17,32,.82);border:1px solid var(--line);color:#a9c2ea;
   border-radius:8px;padding:7px 10px;font:inherit;font-size:12px;cursor:pointer;pointer-events:auto}
 #tools button.on{background:rgba(47,107,255,.24);border-color:rgba(47,107,255,.6);color:#eaf1ff}
@@ -117,6 +118,7 @@ canvas{display:block;width:100%;height:100%}
         <button id="t-orbit">自动转</button>
         <button id="t-wire">线框</button>
         <button id="t-json">导出 JSON</button>
+        <button id="t-smart" class="on" title="规则认不出构件时，交给本机 1.5B 解析">智能解析</button>
       </div>
     </div>
     <div id="dock">
@@ -449,9 +451,9 @@ function apply(model, bb, src, refit) {
 
 // ---------------------------------------------------------------- 接口
 async function compose(prompt, model) {
-  // llm:false —— 本地 1.5B 要 4–10 s 才出一句，对话建模不能用它当前置；
-  // 需要它兜底时手动改成 true（后端只在规则认不出构件时才问它）。
-  const body = {prompt: prompt, model: model || null, llm: false};
+  // 规则永远先跑、秒回；llm 只是「规则认不出构件」时的兜底，后端不会把它当前置。
+  // timeout 给到 30 s：只有第一次要现加载权重（实测 3.5 s），之后一句 2 s。
+  const body = {prompt: prompt, model: model || null, llm: smartOn, timeout: 30};
   const r = await fetch('/api/model3d/compose', {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token()},
@@ -471,14 +473,19 @@ async function ask(prompt) {
   $('send').disabled = true;
   bubble('u', prompt);
   $('q').value = '';
-  const typing = bubble('a', '正在建模…', '');
+  const hasBase = !!curModel;
+  const typing = bubble('a', smartOn && !hasBase ? '正在建模…（规则优先，认不出才问本机模型）' : '正在建模…', '');
+  const t0 = performance.now();
   try {
     const j = await compose(prompt, curModel);
     typing.remove();
-    bubble('a', j.reply || '好了', '来源 ' + (j.source === 'llm' ? '本地模型解析' :
-      (j.source === 'revise' ? '对话修订' : '构件编译器')));
+    const ms = Math.round(performance.now() - t0);
+    const SRC_TXT = {llm: '本机模型解析', revise: '对话修订', switch: '换构件', rules: '构件编译器'};
+    let tail = '来源 ' + (SRC_TXT[j.source] || j.source) + ' · ' + ms + ' ms';
+    if (j.llm && !j.llm.ok && j.llm.err) tail += ' · 本机模型未命中（' + j.llm.err + '）';
+    bubble('a', j.reply || '好了', tail);
     apply(j.model, j.bb, j.source);
-    $('engine').textContent = '引擎 · ' + (j.source === 'llm' ? 'LLM' : '规则');
+    if (j.source === 'llm') { $('engine').textContent = '引擎 · 本机 AI'; }
   } catch (e) {
     typing.remove();
     bubble('a', String(e.message || e), '', 'err');
@@ -487,6 +494,42 @@ async function ask(prompt) {
     $('send').disabled = false;
     $('q').focus();
   }
+}
+
+// ---------------------------------------------------------------- 智能解析 / 引擎
+let smartOn = true;
+let engineInfo = null;
+$('t-smart').onclick = (e) => {
+  smartOn = !smartOn;
+  e.currentTarget.classList.toggle('on', smartOn);
+  toast(smartOn ? '智能解析：开（规则认不出构件时问本机模型）' : '智能解析：关（只用规则，最快）');
+};
+
+function paintEngine() {
+  const el = $('engine');
+  if (!engineInfo) { el.textContent = '引擎 · 规则'; return; }
+  const ok = !!engineInfo.usable;
+  const w = (engineInfo.warm || {}).state || 'idle';
+  el.textContent = ok ? ('引擎 · 规则 + 本机 AI' + (w === 'ready' || engineInfo.loaded ? '（已就绪）' : '（预热中）'))
+                      : '引擎 · 仅规则';
+  el.classList.toggle('ai', ok && (w === 'ready' || engineInfo.loaded));
+  el.title = ok ? ('权重 ' + (engineInfo.model || '未选') + '；运行时 ' + engineInfo.runtime +
+                   '；可用权重 ' + engineInfo.models + ' 个')
+                : ('本机模型不可用：' + (engineInfo.error || '没有权重或缺少 llama-cpp 运行时') +
+                   '。以下全部走规则引擎。');
+}
+
+async function engineSync(warm) {
+  try {
+    const r = await fetch('/api/model3d/engine', {headers: {'Authorization': 'Bearer ' + token()}});
+    engineInfo = await r.json();
+    paintEngine();
+    if (warm && engineInfo.usable && (engineInfo.warm || {}).state !== 'ready') {
+      await fetch('/api/model3d/warm', {method: 'POST',
+        headers: {'Authorization': 'Bearer ' + token()}});
+      setTimeout(() => engineSync(false), 6000);
+    }
+  } catch (e) { /* 引擎探测失败不影响建模 */ }
 }
 
 // ---------------------------------------------------------------- 快捷短语
@@ -542,6 +585,10 @@ $('t-json').onclick = () => {
          '支持 ' + (CHIPS.length ? '25 类常用构件' : '') + ' · 对话式修订');
   ask('画一张 1.2 米长的原木餐桌');
 })();
+
+// 引擎探测必须放在 restore 之外：有本地存档时 restore 会提前 return，
+// 放在里面就永远不执行，徽标一直停在 HTML 里写死的「就绪」。
+engineSync(true);
 
 })();
 </script>
