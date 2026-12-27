@@ -79,6 +79,21 @@ def browse(dir: str = "", q: str = "", want: str = "", limit: int = 200, offset:
         raise HTTPException(500, f"{type(e).__name__}: {e}")
 
 
+@router.get("/corpus")
+def corpus():
+    """R188：库里有多少可检索的文字——给「搜不到」一个可核对的数字。"""
+    return ai_copilot.corpus_stats()
+
+
+@router.post("/corpus/seed")
+def corpus_seed(body: dict | None = None):
+    """R188：一键把工作区文档导进文件库（幂等）。搜索空白的根因多半在这里。"""
+    b = body or {}
+    return ai_copilot.seed_corpus(max_files=int(b.get("max_files") or 200),
+                                  max_bytes=int(b.get("max_bytes") or 1536 * 1024),
+                                  dirs=b.get("dirs") or None)
+
+
 @router.post("/sessions")
 def create_session(body: dict | None = None):
     return ai_copilot.create_session((body or {}).get("title", ""),

@@ -1738,6 +1738,138 @@ def _mirror_from_blob(file_id, title: str, sha: str, mime: str) -> str:
         return ""
 
 
+SEED_DIRS = [p for p in (os.environ.get("AI_SEED_DIRS") or "").split(";") if p.strip()] or [
+    r"D:\wasily-work\ai-workbench\docs"]
+SEED_EXT = {".md", ".txt", ".csv", ".json", ".log"}
+
+
+def corpus_stats() -> dict:
+    """库里到底有多少「可检索的文字」——0 命中时得能说清是词的问题还是库存的问题。"""
+    with get_conn() as conn:
+        files = conn.execute("SELECT COUNT(*) n FROM files WHERE deleted_at IS NULL").fetchone()["n"]
+        chunks = conn.execute("SELECT COUNT(*) n FROM chunks").fetchone()["n"]
+    return {"files": files, "chunks": chunks}
+
+
+def _relax_terms(q: str) -> list:
+    """中文长词拆成相邻二字片段：搜「激光雷达导航」0 命中时，退一步搜「激光/光雷/雷达/达导/导航」。
+
+    注意 FTS 侧本来就是逐词 OR，长句只要有一个片段在库里就不会 0 命中——这条只在
+    jieba 把整句切成一个库里没有的长词时才救场，属于兜底而不是主力。
+    """
+    t = re.sub(r"\s+", "", q or "")
+    if len(t) < 3 or not re.search(r"[\u4e00-\u9fa5]", t):
+        return []
+    out = []
+    for i in range(len(t) - 1):
+        bg = t[i:i + 2]
+        if bg not in out:
+            out.append(bg)
+    return out[:6]
+
+
+_VOCAB_CACHE = {"at": 0.0, "words": []}
+VOCAB_TTL = 600.0
+
+
+def suggest_terms(q: str, limit: int = 4, with_kind: bool = False):
+    """R188：0 命中时给「你可能想搜」——素材取**文件标题 + 分块小标题**，不扫正文。
+
+    为什么不扫正文：958 个分块 jieba 全量分词要 4.5 s，为了一个空态让用户等 4 秒不值；
+    标题与分块小标题只有几 KB，冷 10 ms / 热 0 ms，而且天然就是「这份文件讲什么」的词。
+
+    `with_kind=True` 时返回 `(words, matched)`：`matched=False` 说明 q 与库里任何词都没有
+    字面交集，这批词只是「库里最常见的」，措辞必须跟着变，不能硬说「你可能想搜」。
+    """
+    import time as _t
+    if _t.time() - _VOCAB_CACHE["at"] > VOCAB_TTL or not _VOCAB_CACHE["words"]:
+        from collections import Counter
+        try:
+            import jieba
+            with get_conn() as conn:
+                texts = [r["title"] or "" for r in conn.execute(
+                    "SELECT title FROM files WHERE deleted_at IS NULL").fetchall()]
+                texts += [r["heading_path"] or "" for r in conn.execute(
+                    "SELECT heading_path FROM chunks WHERE heading_path<>'' LIMIT 4000").fetchall()]
+            cnt = Counter()
+            for t in texts:
+                for w in jieba.cut(t):
+                    if 2 <= len(w) <= 4 and all("\u4e00" <= ch <= "\u9fa5" for ch in w):
+                        cnt[w] += 1
+            _VOCAB_CACHE["words"] = cnt.most_common(400)
+            _VOCAB_CACHE["at"] = _t.time()
+        except Exception:
+            return ([], False) if with_kind else []
+    qs = {ch for ch in (q or "") if "\u4e00" <= ch <= "\u9fa5"}
+    scored = []
+    for w, n in _VOCAB_CACHE["words"]:
+        if w == q:
+            continue
+        scored.append((len(qs & set(w)), n, w))
+    scored.sort(key=lambda x: (-x[0], -x[1]))
+    matched = [w for hit, _n, w in scored if hit][:max(limit, 1)]
+    out = (matched or [w for _h, _n, w in scored[:max(limit, 1)]])[:limit]
+    return (out, bool(matched)) if with_kind else out
+
+
+def invalidate_vocab():
+    _VOCAB_CACHE["at"] = 0.0
+    _VOCAB_CACHE["words"] = []
+
+
+def seed_corpus(max_files: int = 200, max_bytes: int = 1536 * 1024, dirs=None) -> dict:
+    """把一批真实的本地文档导进文件库（幂等）。R188：给「搜不到」一条一键消除的路径。
+
+    为什么长在服务端：用户不该为了「让搜索有东西可搜」去手跑一段 python。目录默认取仓库
+    docs/，可用环境变量 `AI_SEED_DIRS`（分号分隔）覆盖。
+    """
+    from app.importer import import_file
+
+    root_dirs = [d for d in (dirs or SEED_DIRS) if os.path.isdir(d)]
+    max_files = max(0, min(2000, int(max_files or 0)))
+    cands = []
+    for d in root_dirs:
+        for dirpath, dirnames, filenames in os.walk(d):
+            dirnames[:] = [x for x in dirnames if not x.startswith(".") and x not in _SKIP_DIRS]
+            for fn in filenames:
+                if os.path.splitext(fn)[1].lower() not in SEED_EXT:
+                    continue
+                p = os.path.join(dirpath, fn)
+                try:
+                    sz = os.path.getsize(p)
+                except OSError:
+                    continue
+                if 0 < sz <= max_bytes:
+                    cands.append((sz, p))
+    cands.sort()                                     # 先导小文件：同等预算下覆盖面最大
+    with get_conn() as conn:
+        have = {r["original_path"] for r in conn.execute(
+            "SELECT original_path FROM files WHERE original_path IS NOT NULL").fetchall()}
+    imported, chunks, skipped = 0, 0, 0
+    for _sz, p in cands:
+        if imported >= max_files:
+            break
+        if p in have:
+            skipped += 1
+            continue
+        try:
+            r = import_file(p, source_type="manual")
+        except Exception:
+            skipped += 1
+            continue
+        if r.get("ok"):
+            imported += 1
+            chunks += int(r.get("chunks") or 0)
+            have.add(p)
+        else:
+            skipped += 1
+    st = corpus_stats()
+    if imported:
+        invalidate_vocab()                           # 新词进来了，建议词表要重建
+    return {"scanned": len(cands), "imported": imported, "skipped": skipped,
+            "chunks": chunks, "dirs": root_dirs, **st}
+
+
 def search_content(q: str, want: str = "", limit: int = 30, offset: int = 0) -> dict:
     """R186：按**内容**找文件（不是文件名）。接已有的 chunks_fts 索引。
 
@@ -1763,6 +1895,14 @@ def search_content(q: str, want: str = "", limit: int = 30, offset: int = 0) -> 
                 "roots": [str(r) for r in fs_edit.roots()]}
 
     hits = search_fts(q, limit=max(limit * 4, 40)) or []
+    relaxed = []
+    if not hits:
+        # R188：一次没直中就退一步放宽，而不是甩一句「没有匹配」让人自己猜
+        relaxed = _relax_terms(q)
+        if relaxed:
+            hits = search_fts(" ".join(relaxed), limit=max(limit * 4, 40)) or []
+    else:
+        relaxed = []
     # 一次把所有命中的 file_id 的路径 + 版本副本查出来，别在循环里查库
     ids = sorted({h.get("file_id") for h in hits if h.get("file_id")})
     paths: dict = {}
@@ -1810,9 +1950,26 @@ def search_content(q: str, want: str = "", limit: int = 30, offset: int = 0) -> 
 
     total = len(files)
     items = files[offset:offset + limit]
+    st = corpus_stats()
+    suggest, sug_matched = [], False
+    if total:
+        hint = (f"「{q}」没直中，放宽成 {' / '.join(relaxed[:4])} 后命中 {total} 个文件"
+                if relaxed else "")
+    elif hits:
+        # 有命中但一个可读路径都给不出来：这不是「搜不到」，是原件没了
+        hint = (f"索引里有 {len(hits)} 段匹配，但对应文件的原件已不在盘上、"
+                f"副本也落不下来（跳过 {skipped} 个）")
+    else:
+        suggest, sug_matched = suggest_terms(q, 4, with_kind=True)
+        # 词列表不塞进 hint：界面上它是可点的 chip，写进文字里会出现两遍
+        hint = (f"库里 {st['files']} 个文件 / {st['chunks']} 个分块，没有一段含「{q}」"
+                "；也可能是这份文件还没入库——点「补齐语料」把工作区文档导进来再搜。")
     return {"mode": "content", "path": "", "parent": None, "crumbs": [], "items": items,
             "total": total, "has_more": offset + limit < total, "offset": offset,
             "cached": False, "q": q, "note": "", "skipped": skipped, "mirrored": mirrored,
+            "relaxed": relaxed, "suggest": suggest, "suggest_matched": sug_matched,
+            "corpus": st, "hint": hint,
+            "can_seed": bool(SEED_DIRS and any(os.path.isdir(d) for d in SEED_DIRS)),
             "roots": [str(r) for r in fs_edit.roots()]}
 
 
