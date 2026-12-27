@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app.db import get_conn  # noqa: E402
 
 TITLES = ["R179 自检", "R180 反问自检", "R180 看图自检", "R181 缺参数自检",
+          "R182 规格自检", "R182 候选取证", "看看文件",
           "这台机器今天表现怎么样啊哈哈"]
 n = 0
 with get_conn() as c:

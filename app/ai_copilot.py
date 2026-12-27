@@ -47,61 +47,153 @@ def _list(title: str, items: list[dict]) -> dict:
     return {"type": "list", "title": title, "items": items}
 
 
-# ---------------- 参数规格（R181） ----------------
-# 以前「点了候选但技能缺参数」会先空跑一次，技能自己回一句「给我一个路径」——
-# 用户看到的就是「点了没反应 / 假干活」。这里把每个技能的必填项声明清楚，
-# 缺参数时**在执行前**就弹一张表单，填完再跑。只读技能没有必填项就不进这张表。
+# ---------------- 参数规格（R181 起，R182 改为声明串驱动） ----------------
+# R181 的 PARAM_SPEC 是手写的：新技能忘了登记，就退回「执行后自己回一句要参数」的老行为。
+# R182 起改成**声明串驱动**：技能装饰器的 params（"path, content" / "path?, question?" /
+# "start[3], goal[3]"）才是字段集合与必填性的唯一权威，这张表只做中文标签/示例/控件类型的润色。
+# 这样新增技能只要写了 params 就自动有表单；两者冲突时以声明串为准（手写层不可能改判必填）。
 PARAM_SPEC: dict[str, list[dict]] = {
     "file.read": [
-        {"key": "path", "label": "文件路径", "required": True, "kind": "path",
+        {"key": "path", "label": "文件路径", "kind": "path",
          "ph": r"D:\wasily-work\ai-workbench\README.md"},
     ],
     "doc.read": [
         {"key": "path", "label": "文档路径（PDF / docx / 图片，留空=取最近拖进来的那张）",
-         "required": False, "kind": "path", "ph": r"D:\wasily-work\a.pdf"},
+         "kind": "path", "ph": r"D:\wasily-work\a.pdf"},
     ],
     "image.see": [
-        {"key": "path", "label": "图片路径（留空=最近上传的那张）", "required": False, "kind": "path", "ph": ""},
-        {"key": "question", "label": "想问画面什么（可空）", "required": False, "kind": "text",
+        {"key": "path", "label": "图片路径（留空=最近上传的那张）", "kind": "path", "ph": ""},
+        {"key": "question", "label": "想问画面什么（可空）", "kind": "text",
          "ph": "这是什么界面"},
     ],
     "file.write": [
-        {"key": "path", "label": "文件路径", "required": True, "kind": "path", "ph": r"D:\wasily-work\notes.md"},
-        {"key": "content", "label": "新内容", "required": True, "kind": "textarea", "ph": ""},
+        {"key": "path", "label": "文件路径", "kind": "path", "ph": r"D:\wasily-work\notes.md"},
+        {"key": "content", "label": "新内容", "kind": "textarea", "ph": ""},
     ],
     "code.edit": [
-        {"key": "path", "label": "仓库内文件", "required": True, "kind": "path", "ph": "app/ai_copilot.py"},
-        {"key": "find", "label": "要替换的原文", "required": True, "kind": "textarea", "ph": ""},
-        {"key": "replace", "label": "换成什么", "required": True, "kind": "textarea", "ph": ""},
+        {"key": "path", "label": "仓库内文件", "kind": "path", "ph": "app/ai_copilot.py"},
+        {"key": "find", "label": "要替换的原文", "kind": "textarea", "ph": ""},
+        {"key": "replace", "label": "换成什么", "kind": "textarea", "ph": ""},
     ],
     "shell.run": [
         {"key": "cmd", "label": "命令（白名单：git / python / node / npm / pytest）",
-         "required": True, "kind": "text", "ph": "git status"},
+         "kind": "text", "ph": "git status"},
     ],
     "files.search": [
-        {"key": "query", "label": "关键词", "required": True, "kind": "text", "ph": "报价"},
+        {"key": "query", "label": "关键词", "kind": "text", "ph": "报价"},
     ],
     "room.route": [
-        {"key": "room", "label": "房间（名字里的一段就行）", "required": True, "kind": "text", "ph": "会议室"},
-        {"key": "floor", "label": "楼层（可空=1 层）", "required": False, "kind": "number", "ph": "1"},
+        {"key": "room", "label": "房间（名字里的一段就行）", "kind": "text", "ph": "会议室"},
+        {"key": "floor", "label": "楼层（可空=1 层）", "kind": "number", "ph": "1"},
     ],
     "bench.pin": [
-        {"key": "room", "label": "房间", "required": True, "kind": "text", "ph": "会议室"},
+        {"key": "room", "label": "房间", "kind": "text", "ph": "会议室"},
+        {"key": "floor", "label": "楼层（可空=1 层）", "kind": "number", "ph": "1"},
     ],
     "bldg.enter": [
-        {"key": "building", "label": "楼号", "required": True, "kind": "text", "ph": "main:17"},
+        {"key": "world_id", "label": "世界 ID（可空=最近那个世界）", "kind": "text", "ph": ""},
+        {"key": "building", "label": "楼号", "kind": "text", "ph": "main:17"},
+        {"key": "x_m", "label": "楼中心 x（米，可空）", "kind": "number", "ph": "0"},
+        {"key": "z_m", "label": "楼中心 z（米，可空）", "kind": "number", "ph": "0"},
+        {"key": "kind", "label": "建筑类型（可空=tower）", "kind": "text", "ph": "tower"},
+    ],
+    "compute.publish": [
+        {"key": "cx", "label": "瓦片中心 x", "kind": "number", "ph": "0"},
+        {"key": "cz", "label": "瓦片中心 z", "kind": "number", "ph": "0"},
+        {"key": "res", "label": "分辨率（可空）", "kind": "number", "ph": ""},
+        {"key": "span", "label": "跨度（可空）", "kind": "number", "ph": ""},
+    ],
+    "world.locate": [
+        {"key": "lat", "label": "纬度", "kind": "number", "ph": "22.5431"},
+        {"key": "lon", "label": "经度", "kind": "number", "ph": "114.0579"},
     ],
     "arm.pick": [
-        {"key": "start", "label": "起点 x y z（米，空格分开）", "required": True, "kind": "text",
+        {"key": "start", "label": "起点 x y z（米，空格分开）", "kind": "text",
          "ph": "0.35 0 0.02"},
-        {"key": "goal", "label": "终点 x y z（米，空格分开）", "required": True, "kind": "text",
+        {"key": "goal", "label": "终点 x y z（米，空格分开）", "kind": "text",
          "ph": "0.15 0.25 0.02"},
     ],
 }
 
+# 没润色过的字段用这张默认表起名——中文界面里不能给用户看 "content" 这种 key。
+_PARAM_ALIAS: dict[str, tuple[str, str]] = {
+    "path": ("路径", "path"), "file": ("文件路径", "path"),
+    "content": ("内容", "textarea"), "text": ("正文", "textarea"),
+    "find": ("要替换的原文", "textarea"), "replace": ("换成什么", "textarea"),
+    "query": ("关键词", "text"), "q": ("关键词", "text"),
+    "cmd": ("命令", "text"), "room": ("房间", "text"), "floor": ("楼层", "number"),
+    "building": ("楼号", "text"), "building_key": ("楼号", "text"),
+    "world_id": ("世界 ID", "text"), "kind": ("类型", "text"), "label": ("名称", "text"),
+    "page": ("页码", "number"), "pages": ("页范围", "text"), "ocr": ("是否 OCR", "text"),
+    "limit": ("条数", "number"), "question": ("问题", "text"),
+    "start": ("起点", "text"), "goal": ("终点", "text"),
+    "x_m": ("x（米）", "number"), "z_m": ("z（米）", "number"),
+    "lat": ("纬度", "number"), "lon": ("经度", "number"),
+}
+
+
+def derive_spec(params: str) -> list[dict]:
+    """把技能声明串解析成字段表：`key?` = 可选，`key[n]` = n 个值。
+
+    必填性只由这里的 `?` 决定，是唯一权威；手写 PARAM_SPEC 只提供措辞。
+    """
+    out: list[dict] = []
+    for raw in (params or "").split(","):
+        tok = raw.strip()
+        if not tok:
+            continue
+        optional = tok.endswith("?")
+        tok = tok.rstrip("?").strip()
+        arity = None
+        m = re.match(r"^(\w+)\[(\d+)\]$", tok)
+        if m:
+            tok, arity = m.group(1), int(m.group(2))
+        out.append({"key": tok, "required": not optional, "arity": arity})
+    return out
+
 
 def param_spec(tool: str) -> list[dict]:
-    return PARAM_SPEC.get(tool) or []
+    """生效规格 = 声明串的字段与必填 + 手写层的中文标签/示例/控件类型。"""
+    base = derive_spec((SKILLS.get(tool) or {}).get("params") or "")
+    manual = {str(f.get("key")): f for f in (PARAM_SPEC.get(tool) or []) if f.get("key")}
+    out: list[dict] = []
+    for f in base:
+        k = f["key"]
+        m = manual.get(k) or {}
+        alias_label, alias_kind = _PARAM_ALIAS.get(k, (k, "text"))
+        kind = m.get("kind") or alias_kind
+        if f["arity"]:
+            kind = "text"
+        item = {"key": k,
+                "label": m.get("label") or alias_label,
+                "required": f["required"],
+                "kind": kind,
+                "ph": m.get("ph") or (f"{f['arity']} 个数，空格分开" if f["arity"] else "")}
+        if f["arity"]:
+            item["arity"] = f["arity"]
+        out.append(item)
+    return out
+
+
+def spec_audit() -> dict:
+    """规格审计：哪些声明串字段还没润色、哪些手写项其实被忽略、哪些技能根本没声明参数。
+
+    这是给「新技能漏登记」兜底的自检——漏登记的后果只是差个中文标签，不再会漏掉表单。
+    """
+    unpolished, ignored, undeclared = [], [], []
+    for t, s in sorted(SKILLS.items()):
+        base = [f["key"] for f in derive_spec(s.get("params") or "")]
+        keys = {str(f.get("key")) for f in (PARAM_SPEC.get(t) or [])}
+        miss = [k for k in base if k not in keys]
+        if miss:
+            unpolished.append({"tool": t, "keys": miss})
+        extra = [k for k in keys if k and k not in base]
+        if extra:
+            ignored.append({"tool": t, "keys": extra})
+        if not base:
+            undeclared.append(t)
+    return {"skills": len(SKILLS), "with_params": len(SKILLS) - len(undeclared),
+            "unpolished": unpolished, "ignored": ignored, "no_params": undeclared}
 
 
 def _blank(v) -> bool:
@@ -291,6 +383,12 @@ def s_file_read(args: dict):
     try:
         d = fs_edit.read_text(str(fs_edit.resolve_lenient(p)))
     except fs_edit.FsError as e:
+        # R182：从「最近文件」里挑到图片/PDF 时，只回一句「二进制文件不支持」等于白跑一趟。
+        # 这类文件本来就该走 doc.read（PDF/docx 抽正文，扫描件与图片走 OCR），直接改道。
+        if ("二进制" in (e.message or "") or e.code == "binary") and p.lower().endswith(_DOC_EXT):
+            out = s_doc_read({"path": p})
+            out["text"] = "这份是 PDF / 图片，我改用读文档的路子：\n\n" + (out.get("text") or "")
+            return out
         return {"text": f"读不了：{e.message}", "card": None}
     head = d["text"][:600]
     return {"text": f"{d['path']}：{d['bytes']} 字节、{len(d['text'].splitlines())} 行、摘要 {d['digest']}。",
@@ -302,7 +400,7 @@ def s_file_read(args: dict):
             "refs": [{"kind": "path", "path": d["path"], "title": os.path.basename(d["path"])}]}
 
 
-@skill("doc.read", "读 PDF / docx / 图片的正文（扫描件与图片自动 OCR）", "path", "▤")
+@skill("doc.read", "读 PDF / docx / 图片的正文（扫描件与图片自动 OCR）", "path?", "▤")
 def s_doc_read(args: dict):
     from app import doc_read, fs_edit
     raw = (args.get("path") or "").strip()
@@ -859,7 +957,10 @@ def plan_any(message: str) -> tuple[list[dict], str]:
     # 强意图（新技能 + 写库动作）先走规则：进化路由还没有「进楼」这类样本，
     # 交给它只会被当成 files.search，用户看到「没有检索到进 main:17」。
     strong = plan(message)
-    if any(c.get("tool") in ("bldg.enter", "bench.pin", "file.write", "image.see") for c in strong):
+    # R182：读文件 / 读文档也是明确指令——交给进化路由只会被改成 files.search，
+    # 用户说「看看文件」结果得到一堆检索结果，那就是答非所问。
+    if any(c.get("tool") in ("bldg.enter", "bench.pin", "file.write", "image.see",
+                             "file.read", "doc.read") for c in strong):
         return strong, "rules:strong"
     try:
         from app import evolve
@@ -1516,6 +1617,100 @@ def save_upload(session_id: int, filename: str, data: bytes) -> dict:
     target = d / f"{stamp}_{name}"
     target.write_bytes(data)
     return {"name": name, "path": str(target), "size": len(data)}
+
+
+def _ago(ts: float) -> str:
+    d = max(0.0, time.time() - float(ts or 0))
+    if d < 60:
+        return "刚刚"
+    if d < 3600:
+        return f"{int(d // 60)} 分钟前"
+    if d < 86400:
+        return f"{int(d // 3600)} 小时前"
+    return f"{int(d // 86400)} 天前"
+
+
+_TEXT_EXT = (".md", ".txt", ".json", ".py", ".html", ".js", ".css", ".csv",
+             ".yml", ".yaml", ".sql", ".toml", ".ini", ".bat", ".ps1", ".sh")
+
+
+def recent_paths(limit: int = 10, q: str = "", want: str = "") -> list[dict]:
+    """表单里「路径」字段的候选（R182）：最近拖进来的附件 + 文件库原件 + 工作区顶层文件。
+
+    两条硬规则：
+    1. **只列此刻真实存在的文件**——列出已删除/已搬走的路径，用户点进去就是 not_found；
+    2. `want` 按用途筛：`text` 只给能当文本读的（file.read / code.edit 用），
+       `doc` 只给 PDF/docx/图片（doc.read / image.see 用）。选错类型等于白跑一趟。
+    """
+    limit = max(1, min(30, int(limit or 10)))
+    q = (q or "").strip().lower()
+    want = (want or "").strip().lower()
+
+    def fits(p: str) -> bool:
+        low = p.lower()
+        if want == "text":
+            return low.endswith(_TEXT_EXT)
+        if want == "doc":
+            return low.endswith(_DOC_EXT)
+        return True
+
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(path, label, kind, sub):
+        p = str(path or "").strip()
+        if not p or p in seen or not os.path.exists(p) or not os.path.isfile(p) or not fits(p):
+            return
+        seen.add(p)
+        out.append({"path": p, "label": label or os.path.basename(p), "kind": kind, "sub": sub})
+
+    try:
+        ups = sorted((p for p in UPLOAD_DIR.glob("*/*") if p.is_file()),
+                     key=lambda p: p.stat().st_mtime, reverse=True)
+    except Exception:
+        ups = []
+    for p in ups:
+        ext = p.suffix.lower()
+        kind = "图片" if ext in _IMG_EXT else ("文档" if ext in _DOC_EXT else "附件")
+        try:
+            sub = "AI 上传 · " + _ago(p.stat().st_mtime)
+        except Exception:
+            sub = "AI 上传"
+        add(p, p.name, kind, sub)
+        if len(out) >= limit:
+            break
+
+    if len(out) < limit:
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT title, original_path FROM files WHERE deleted_at IS NULL "
+                "ORDER BY created_at DESC LIMIT 24").fetchall()
+        for r in rows:
+            add(r["original_path"], r["title"], "文件库", "文件库 · 原件")
+            if len(out) >= limit:
+                break
+
+    if len(out) < limit:                      # 兜底：工作区根目录里现成的文本文件
+        try:
+            from app import fs_edit
+            for root in fs_edit.roots()[:2]:
+                try:
+                    flat = sorted((p for p in Path(root).iterdir() if p.is_file()),
+                                  key=lambda p: p.name.lower())
+                except Exception:
+                    continue
+                for p in flat:
+                    add(p, p.name, "工作区", "工作区 · " + str(root))
+                    if len(out) >= limit:
+                        break
+                if len(out) >= limit:
+                    break
+        except Exception:
+            pass
+
+    if q:
+        out = [x for x in out if q in (x["label"] + " " + x["path"]).lower()]
+    return out[:limit]
 
 
 def rename_session(session_id: int, title: str) -> dict:

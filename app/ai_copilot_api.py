@@ -45,6 +45,23 @@ def skills():
     return {"count": len(ai_copilot.SKILLS), "skills": ai_copilot.skills_catalog()}
 
 
+@router.get("/param-spec")
+def param_spec(tool: str = ""):
+    """R182 参数规格审计：声明串驱动后，新技能漏登记只会差个中文标签，不会再漏掉表单。"""
+    if tool:
+        return {"tool": tool, "spec": ai_copilot.param_spec(tool)}
+    return ai_copilot.spec_audit()
+
+
+@router.get("/recent-files")
+def recent_files(limit: int = 10, q: str = "", want: str = ""):
+    """表单「路径」字段的候选：最近附件 + 文件库原件 + 工作区顶层文件（只列真实存在的）。
+
+    want=text 只给文本文件（file.read / code.edit），want=doc 只给 PDF/docx/图片（doc.read / image.see）。
+    """
+    return {"files": ai_copilot.recent_paths(limit=limit, q=q, want=want)}
+
+
 @router.post("/sessions")
 def create_session(body: dict | None = None):
     return ai_copilot.create_session((body or {}).get("title", ""),

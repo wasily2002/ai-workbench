@@ -132,6 +132,23 @@
         background:#0b1220;color:#cdd9ef;cursor:pointer;font-family:inherit}
   .need .na button.primary{background:var(--wb-blue,#2f6bff);border-color:transparent;color:#fff}
   .need .na button.primary:hover{filter:brightness(1.1)}
+  /* R182：路径字段的「最近」挑选器 */
+  .need .wrap{display:flex;gap:6px;align-items:center;width:100%}
+  .need .wrap input{flex:1 1 auto;width:auto;min-width:0}
+  .need .pick{flex:none;padding:6px 10px;font-size:11.5px;border-radius:7px;border:1px solid var(--line2);
+        background:#0b1220;color:#cdd9ef;cursor:pointer;font-family:inherit;white-space:nowrap}
+  .need .pick:hover{border-color:var(--wb-blue,#2f6bff);color:#eaf1ff}
+  .need .plist{max-height:190px;overflow:auto;border:1px solid var(--line2);border-radius:7px;
+        background:#0a1322}
+  .need .plist[hidden]{display:none}
+  .need .pi{display:flex;flex-direction:column;gap:2px;padding:6px 9px;cursor:pointer;
+        border-bottom:1px solid rgba(30,41,59,.8);font-size:11.5px}
+  .need .pi:last-child{border-bottom:none}
+  .need .pi:hover{background:rgba(47,107,255,.14)}
+  .need .pi b{font-weight:500;color:#e6eefc;font-size:12px}
+  .need .pi span{color:var(--muted);font-size:11px}
+  .need .pi.dim{cursor:default;color:var(--muted)}
+  .need .pi.dim:hover{background:none}
   .tool{margin-top:10px;border:1px solid var(--line2);border-radius:10px;overflow:hidden;
          background:rgba(8,16,30,.8)}
   .tool .th{display:flex;align-items:center;gap:8px;padding:8px 11px;font-size:12px;cursor:pointer;white-space:nowrap}
@@ -806,6 +823,7 @@
   }
 
   // R181：缺参数表单。技能在执行前先说「我要哪几项」，而不是空跑一次再回一句「给我路径」。
+  // R182：路径字段带「最近」——从最近附件/文件库里挑，省得手打长路径。
   function needHtml(it) {
     const fs = (it.spec || []).map(f => {
       const v = (it.args || {})[f.key];
@@ -814,11 +832,44 @@
       const inp = f.kind === 'textarea'
         ? `<textarea data-k="${esc(f.key)}" rows="2" placeholder="${esc(f.ph || '')}">${esc(val)}</textarea>`
         : `<input data-k="${esc(f.key)}" value="${esc(val)}" placeholder="${esc(f.ph || '')}">`;
-      return `<div class="nf">${lab}${inp}</div>`;
+      if (f.kind !== 'path') return `<div class="nf">${lab}${inp}</div>`;
+      const want = ({ 'file.read': 'text', 'file.write': 'text', 'code.edit': 'text',
+                      'doc.read': 'doc', 'image.see': 'doc' })[it.tool] || '';
+      return `<div class="nf">${lab}<div class="wrap">${inp}` +
+        `<button type="button" class="pick" data-pick data-want="${esc(want)}">最近</button></div>` +
+        `<div class="plist" hidden></div></div>`;
     }).join('');
     const miss = (it.missing || []).length;
     return `<div class="nb" data-tool="${esc(it.tool)}"><div class="nh">要执行：<b>${esc(it.label || it.name || it.tool)}</b>` +
       `${miss ? `<span>还差 ${miss} 项</span>` : ''}</div>${fs}</div>`;
+  }
+
+  function bindPicker(box) {
+    box.querySelectorAll('[data-pick]').forEach(btn => {
+      btn.onclick = async () => {
+        const nf = btn.closest('.nf');
+        const list = nf.querySelector('.plist');
+        const inp = nf.querySelector('[data-k]');
+        if (!list.hidden) { list.hidden = true; return; }
+        list.hidden = false;
+        list.innerHTML = '<div class="pi dim">读取中…</div>';
+        try {
+          const want = btn.dataset.want || '';
+          const r = await api('/api/ai/recent-files?limit=12' + (want ? '&want=' + encodeURIComponent(want) : ''));
+          const files = r.files || [];
+          list.innerHTML = files.length
+            ? files.map((f, i) => `<div class="pi" data-i="${i}"><b>${esc(f.label)}</b>` +
+                `<span>${esc(f.kind)} · ${esc(f.sub || '')}</span></div>`).join('')
+            : '<div class="pi dim">没有可用的文件（先把文件拖进对话）</div>';
+          list.querySelectorAll('.pi[data-i]').forEach(row => row.onclick = () => {
+            inp.value = files[Number(row.dataset.i)].path;
+            list.hidden = true;
+          });
+        } catch (e) {
+          list.innerHTML = `<div class="pi dim">读不到候选：${esc(e.message)}</div>`;
+        }
+      };
+    });
   }
 
   function renderNeed(host, items, onRun) {
@@ -827,6 +878,7 @@
     box.innerHTML = items.map(needHtml).join('') +
       '<div class="na"><button data-cancel>取消</button><button class="primary" data-run>执行</button></div>';
     host.appendChild(box);
+    bindPicker(box);
     box.querySelector('[data-cancel]').onclick = () => box.remove();
     box.querySelector('[data-run]').onclick = () => {
       const calls = [];
