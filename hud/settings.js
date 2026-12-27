@@ -30,6 +30,19 @@ document.querySelectorAll('#seg button').forEach(b => {
 });
 
 (async () => {
+  // 邮件账号状态（R176）：只显示账号数与连接状态，凭据永远不回传
+  const mc = await j('/api/mail/config');
+  if (mc && $('mailStat')) {
+    const accs = mc.accounts || [];
+    $('mailStat').innerHTML = accs.length
+      ? accs.map((a) => `${a.email}　${a.last_error ? '<span style="color:#ff5c5c">连接失败</span>'
+          : '<span style="color:#3ddc97">正常</span>'}`
+          + (a.last_sync_at ? `　上次收信 ${a.last_sync_at.replace('T', ' ').slice(0, 16)}` : '')).join('<br>')
+      : '还没有邮箱账号。点「打开邮件」进去添加——填对了授权码，收件箱里就是你真实邮箱的信。';
+  }
+})();
+
+(async () => {
   const s = await j('/api/site/home');
   if (s && s.ok !== false) {
     $('url').value = s.url || '';

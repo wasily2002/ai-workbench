@@ -16,7 +16,7 @@
   const MAIN = [
     ['home.html', '首页', 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z'],
     ['files.html', '文件', 'M3 6h6l2 2h10v11H3z'],
-    ['inbox.html', '收件箱', 'M3 5h18v10H3zM3 15l3 4h12l3-4'],
+    ['mail.html', '邮件', 'M3 5h18v10H3zM3 15l3 4h12l3-4'],
     ['settings.html', '设置', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 12h2m12 0h2M12 4v2m0 12v2'],
   ];
   // 旧入口：不占主菜单，全部折进「更多」，按原分组保留
@@ -25,6 +25,7 @@
     ['planet.html', '我的星球'], ['world.html', '图书馆'], ['copilot.html', '副驾'],
     ['group.html', '群聊'], ['indoor.html', '室内'], ['micro.html', '微观'],
     ['model3d.html', '建模'], ['machining.html', '加工仿真'], ['entity.html', '意识体'], ['evolve.html', '进化'],
+    ['inbox.html', '网页收藏'],
     ['plugins.html', '插件'], ['market.html', '市场'], ['control.html', 'PC 控制'],
     ['/static/app.html', '工作台概览'],
   ];

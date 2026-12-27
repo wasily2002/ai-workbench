@@ -1,0 +1,577 @@
+"""R176 真实邮箱：IMAP 收信 + SMTP 发信 + 联系人与好友。
+
+这一层和 /api/inbox（网页抓取暂存的 captures）是两件事：
+- captures 是"把网页/链接存进工作台"，不是邮件，所以看起来总是空的；
+- 这里是用户真正的邮箱：登录自己的 IMAP/SMTP，收件箱里出现的就是他邮箱里的信。
+
+凭据只存在本机：授权码用 Fernet 加密落在 ~/.ai-workbench/mail.key + SQLite，
+接口永远不把明文或密文回给前端，只回 secret_set 布尔。
+"""
+
+import base64
+import email
+import email.header
+import email.policy as email_policy
+import email.utils
+import imaplib
+import os
+import re
+import smtplib
+import sqlite3
+import ssl
+import time
+from datetime import datetime, timezone
+from email.message import EmailMessage
+from pathlib import Path
+
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import APIRouter
+
+from app.db import get_conn
+
+router = APIRouter()
+
+HOME = Path(os.path.expanduser(os.getenv("WORKBENCH_WORKSPACE", "~/.ai-workbench")))
+KEY_PATH = HOME / "mail.key"
+
+
+# ---------------------------------------------------------------- 凭据加密
+def _fernet() -> Fernet:
+    HOME.mkdir(parents=True, exist_ok=True)
+    if not KEY_PATH.exists():
+        KEY_PATH.write_bytes(Fernet.generate_key())
+        try:
+            os.chmod(KEY_PATH, 0o600)
+        except OSError:
+            pass
+    return Fernet(KEY_PATH.read_bytes())
+
+
+def _enc(s: str) -> str:
+    return _fernet().encrypt(s.encode("utf-8")).decode("ascii") if s else ""
+
+
+def _dec(s: str) -> str:
+    if not s:
+        return ""
+    try:
+        return _fernet().decrypt(s.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError):
+        return ""
+
+
+# ---------------------------------------------------------------- 建表
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS mail_accounts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  label TEXT, email TEXT, provider TEXT,
+  imap_host TEXT, imap_port INTEGER, imap_ssl INTEGER DEFAULT 1,
+  smtp_host TEXT, smtp_port INTEGER, smtp_mode TEXT DEFAULT 'ssl',
+  username TEXT, secret_enc TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  last_sync_at TEXT, last_error TEXT);
+
+CREATE TABLE IF NOT EXISTS mail_msgs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id INTEGER, folder TEXT DEFAULT 'inbox', uid TEXT,
+  msgid TEXT, from_addr TEXT, from_name TEXT, to_addrs TEXT, subject TEXT,
+  sent_at TEXT, snippet TEXT, body_text TEXT, body_html TEXT,
+  seen INTEGER DEFAULT 0, flagged INTEGER DEFAULT 0, has_att INTEGER DEFAULT 0,
+  size INTEGER, fetched_at TEXT DEFAULT (datetime('now')),
+  UNIQUE(account_id, folder, uid));
+
+CREATE TABLE IF NOT EXISTS mail_contacts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT UNIQUE, name TEXT, note TEXT, is_friend INTEGER DEFAULT 0,
+  friend_user_id INTEGER, created_at TEXT DEFAULT (datetime('now')));
+
+CREATE TABLE IF NOT EXISTS mail_friend_req(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  from_user INTEGER, to_user INTEGER, status TEXT DEFAULT 'pending',
+  created_at TEXT DEFAULT (datetime('now')), decided_at TEXT);
+"""
+
+
+def _ensure():
+    with get_conn() as c:
+        for stmt in [s.strip() for s in _SCHEMA.split(";") if s.strip()]:
+            c.execute(stmt)
+        c.commit()
+
+
+_ensure()
+
+
+# ---------------------------------------------------------------- 服务商预设
+PROVIDERS = {
+    "qq": {"name": "QQ 邮箱", "imap_host": "imap.qq.com", "imap_port": 993, "imap_ssl": 1,
+           "smtp_host": "smtp.qq.com", "smtp_port": 465, "smtp_mode": "ssl",
+           "hint": "设置 → 账户 → 开启 IMAP/SMTP 服务，拿「授权码」（不是登录密码）"},
+    "163": {"name": "网易 163", "imap_host": "imap.163.com", "imap_port": 993, "imap_ssl": 1,
+            "smtp_host": "smtp.163.com", "smtp_port": 465, "smtp_mode": "ssl",
+            "hint": "设置 → POP3/SMTP/IMAP → 开启 IMAP，拿「客户端授权密码」"},
+    "126": {"name": "网易 126", "imap_host": "imap.126.com", "imap_port": 993, "imap_ssl": 1,
+            "smtp_host": "smtp.126.com", "smtp_port": 465, "smtp_mode": "ssl",
+            "hint": "同 163：开启 IMAP 后用客户端授权密码"},
+    "gmail": {"name": "Gmail", "imap_host": "imap.gmail.com", "imap_port": 993, "imap_ssl": 1,
+              "smtp_host": "smtp.gmail.com", "smtp_port": 465, "smtp_mode": "ssl",
+              "hint": "Google 账号 → 安全性 → 两步验证后生成「应用专用密码」"},
+    "outlook": {"name": "Outlook / Office365", "imap_host": "outlook.office365.com", "imap_port": 993,
+                "imap_ssl": 1, "smtp_host": "smtp.office365.com", "smtp_port": 587,
+                "smtp_mode": "starttls", "hint": "若开了双重验证，需要「应用密码」"},
+    "aliyun": {"name": "阿里云企业邮", "imap_host": "imap.aliyun.com", "imap_port": 993,
+               "imap_ssl": 1, "smtp_host": "smtp.aliyun.com", "smtp_port": 465,
+               "smtp_mode": "ssl", "hint": "个人版直接填邮箱密码；企业版填登录密码"},
+    "exmail": {"name": "腾讯企业邮", "imap_host": "imap.exmail.qq.com", "imap_port": 993,
+               "imap_ssl": 1, "smtp_host": "smtp.exmail.qq.com", "smtp_port": 465,
+               "smtp_mode": "ssl", "hint": "管理后台开启 IMAP/SMTP，用客户端专用密码"},
+    "custom": {"name": "其他（手填服务器）", "imap_host": "", "imap_port": 993, "imap_ssl": 1,
+               "smtp_host": "", "smtp_port": 465, "smtp_mode": "ssl",
+               "hint": "填服务商给的 IMAP / SMTP 主机与端口"},
+}
+
+
+# ---------------------------------------------------------------- IMAP
+def _imap_open(acc, timeout=20):
+    host, port = acc["imap_host"], int(acc["imap_port"] or 993)
+    if int(acc["imap_ssl"] or 1):
+        conn = imaplib.IMAP4_SSL(host, port, ssl_context=ssl.create_default_context(),
+                                 timeout=timeout)
+    else:
+        conn = imaplib.IMAP4(host, port, timeout=timeout)
+        try:
+            conn.starttls(ssl_context=ssl.create_default_context())
+        except imaplib.IMAP4.error:
+            pass
+    conn.login(acc["username"] or acc["email"], _dec(acc["secret_enc"]))
+    return conn
+
+
+def _dh(v):
+    """解 RFC2047 头（=?utf-8?B?..?=），顺带把 \r\n 折叠的空格并回去。"""
+    if not v:
+        return ""
+    try:
+        parts = email.header.decode_header(str(v))
+        out = []
+        for raw, enc in parts:
+            if isinstance(raw, bytes):
+                out.append(raw.decode(enc or "utf-8", "replace"))
+            else:
+                out.append(raw)
+        return re.sub(r"\s+", " ", "".join(out)).strip()
+    except Exception:
+        return str(v)
+
+
+def _addr_list(v):
+    try:
+        return ", ".join(a.addr_spec for a in email.utils.getaddresses([str(v or "")]) if a.addr_spec)
+    except Exception:
+        return str(v or "")
+
+
+def _first_addr(v):
+    for a in email.utils.getaddresses([str(v or "")]):
+        if a.addr_spec:
+            return a.addr_spec
+    return ""
+
+
+def _body_of(msg):
+    """取纯文本优先，没有就退回 HTML 去标签。附件不落盘，只标 has_att。"""
+    text, html = "", ""
+    has_att = False
+    for part in msg.walk():
+        ctype = part.get_content_type()
+        disp = str(part.get("Content-Disposition") or "")
+        if "attachment" in disp:
+            has_att = True
+            continue
+        if ctype == "text/plain" and not text:
+            try:
+                text = part.get_content()
+            except Exception:
+                payload = part.get_payload(decode=True) or b""
+                text = payload.decode(part.get_content_charset() or "utf-8", "replace")
+        elif ctype == "text/html" and not html:
+            try:
+                html = part.get_content()
+            except Exception:
+                payload = part.get_payload(decode=True) or b""
+                html = payload.decode(part.get_content_charset() or "utf-8", "replace")
+    if not text and html:
+        text = re.sub(r"<(script|style)[\s\S]*?</\1>", "", html, flags=re.I)
+        text = re.sub(r"<br\s*/?>|</p>", "\n", text, flags=re.I)
+        text = re.sub(r"<[^>]+>", "", text)
+        text = re.sub(r"&nbsp;", " ", text)
+        text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text, html, has_att
+
+
+def _sync_account(acc, limit=30, folder="INBOX"):
+    conn = _imap_open(acc)
+    added = 0
+    try:
+        typ, _ = conn.select(folder, readonly=True)
+        if typ != "OK":
+            raise RuntimeError(f"打不开文件夹 {folder}")
+        typ, data = conn.uid("search", None, "ALL")
+        uids = (data[0] or b"").split() if typ == "OK" else []
+        uids = uids[-int(limit):]
+        with get_conn() as c:
+            for uid in reversed(uids):
+                u = uid.decode()
+                if c.execute("SELECT id FROM mail_msgs WHERE account_id=? AND folder=? AND uid=?",
+                             (acc["id"], "inbox", u)).fetchone():
+                    continue
+                typ, raw = conn.uid("fetch", uid, "(RFC822)")
+                if typ != "OK" or not raw or not isinstance(raw[0], tuple):
+                    continue
+                msg = email.message_from_bytes(raw[0][1], policy=email_policy.default)
+                text, html, has_att = _body_of(msg)
+                try:
+                    dt = email.utils.parsedate_to_datetime(msg.get("Date"))
+                    sent = dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+                except Exception:
+                    sent = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                c.execute(
+                    """INSERT OR IGNORE INTO mail_msgs(account_id, folder, uid, msgid, from_addr,
+                       from_name, to_addrs, subject, sent_at, snippet, body_text, body_html,
+                       seen, flagged, has_att, size)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (acc["id"], "inbox", u, str(msg.get("Message-ID") or ""),
+                     _first_addr(msg.get("From")),
+                     _dh(email.utils.parseaddr(str(msg.get("From") or ""))[0]),
+                     _addr_list(msg.get("To")), _dh(msg.get("Subject")), sent,
+                     re.sub(r"\s+", " ", text)[:240], text, html,
+                     0, 0, 1 if has_att else 0, len(raw[0][1])))
+                added += 1
+            c.execute("UPDATE mail_accounts SET last_sync_at=?, last_error=NULL WHERE id=?",
+                      (datetime.now(timezone.utc).isoformat(timespec="seconds"), acc["id"]))
+            c.commit()
+    finally:
+        try:
+            conn.logout()
+        except Exception:
+            pass
+    return added
+
+
+# ---------------------------------------------------------------- SMTP
+def _smtp_send(acc, to, cc, subject, body, in_reply_to=""):
+    msg = EmailMessage()
+    msg["From"] = f"{acc['label'] or acc['email']} <{acc['email']}>" if acc["label"] else acc["email"]
+    msg["To"] = to
+    if cc:
+        msg["Cc"] = cc
+    msg["Subject"] = subject
+    msg["Date"] = email.utils.formatdate(localtime=False)
+    if in_reply_to:
+        msg["In-Reply-To"] = in_reply_to
+    msg.set_content(body or "")
+
+    host, port = acc["smtp_host"], int(acc["smtp_port"] or 465)
+    user, pw = acc["username"] or acc["email"], _dec(acc["secret_enc"])
+    rcpts = [a.addr_spec for a in email.utils.getaddresses([to, cc]) if a.addr_spec]
+    if not rcpts:
+        raise RuntimeError("收件人地址为空")
+    if (acc["smtp_mode"] or "ssl") == "starttls":
+        s = smtplib.SMTP(host, port, timeout=25)
+        s.ehlo()
+        s.starttls(context=ssl.create_default_context())
+        s.ehlo()
+    else:
+        s = smtplib.SMTP_SSL(host, port, timeout=25, context=ssl.create_default_context())
+    try:
+        s.login(user, pw)
+        s.send_message(msg, to_addrs=rcpts)
+    finally:
+        try:
+            s.quit()
+        except Exception:
+            pass
+    return msg.get("Message-ID") or ""
+
+
+# ---------------------------------------------------------------- 接口
+def _acct(account_id=None):
+    with get_conn() as c:
+        if account_id:
+            r = c.execute("SELECT * FROM mail_accounts WHERE id=?", (account_id,)).fetchone()
+        else:
+            r = c.execute("SELECT * FROM mail_accounts ORDER BY id LIMIT 1").fetchone()
+    return dict(r) if r else None
+
+
+@router.get("/api/mail/config")
+def mail_config():
+    with get_conn() as c:
+        accs = [dict(r) for r in c.execute(
+            """SELECT id,label,email,provider,imap_host,imap_port,smtp_host,smtp_port,
+                      smtp_mode,username,created_at,last_sync_at,last_error
+               FROM mail_accounts ORDER BY id""").fetchall()]
+        facts = [dict(r) for r in c.execute(
+            "SELECT id,email,name,note,is_friend,friend_user_id FROM mail_contacts ORDER BY name,email")]
+    for a in accs:
+        a["secret_set"] = True
+    return {"accounts": accs, "contacts": facts, "providers": PROVIDERS}
+
+
+@router.post("/api/mail/accounts")
+def mail_add_account(body: dict):
+    provider = body.get("provider") or "custom"
+    p = PROVIDERS.get(provider, PROVIDERS["custom"])
+    host_imap = body.get("imap_host") or p["imap_host"]
+    host_smtp = body.get("smtp_host") or p["smtp_host"]
+    if not (host_imap and host_smtp):
+        return {"ok": False, "error": "IMAP / SMTP 主机不能为空"}
+    with get_conn() as c:
+        cur = c.execute(
+            """INSERT INTO mail_accounts(label,email,provider,imap_host,imap_port,imap_ssl,
+                 smtp_host,smtp_port,smtp_mode,username,secret_enc)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (body.get("label") or "", body.get("email") or "", provider, host_imap,
+             int(body.get("imap_port") or p["imap_port"]), 1 if body.get("imap_ssl", p["imap_ssl"]) else 0,
+             host_smtp, int(body.get("smtp_port") or p["smtp_port"]),
+             body.get("smtp_mode") or p["smtp_mode"],
+             body.get("username") or body.get("email") or "", _enc(body.get("secret") or "")))
+        acct_id = cur.lastrowid
+        c.commit()
+    t = mail_test(acct_id)
+    return {"ok": True, "id": acct_id, "test": t}
+
+
+@router.delete("/api/mail/accounts/{acct_id}")
+def mail_del_account(acct_id: int):
+    with get_conn() as c:
+        c.execute("DELETE FROM mail_accounts WHERE id=?", (acct_id,))
+        c.execute("DELETE FROM mail_msgs WHERE account_id=?", (acct_id,))
+        c.commit()
+    return {"ok": True}
+
+
+@router.post("/api/mail/accounts/{acct_id}/test")
+def mail_test(acct_id: int):
+    acc = _acct(acct_id)
+    if not acc:
+        return {"ok": False, "error": "账号不存在"}
+    return _probe(acc)
+
+
+def _probe(acc):
+    out = {"imap": "", "smtp": ""}
+    ok = True
+    t0 = time.time()
+    try:
+        conn = _imap_open(acc)
+        typ, _ = conn.select("INBOX", readonly=True)
+        conn.logout()
+        out["imap"] = f"OK（{int((time.time() - t0) * 1000)} ms）"
+    except Exception as e:
+        ok = False
+        out["imap"] = f"失败：{type(e).__name__}: {e}"
+    t0 = time.time()
+    try:
+        host, port = acc["smtp_host"], int(acc["smtp_port"] or 465)
+        if (acc["smtp_mode"] or "ssl") == "starttls":
+            s = smtplib.SMTP(host, port, timeout=20)
+            s.ehlo(); s.starttls(context=ssl.create_default_context()); s.ehlo()
+        else:
+            s = smtplib.SMTP_SSL(host, port, timeout=20, context=ssl.create_default_context())
+        s.login(acc["username"] or acc["email"], _dec(acc["secret_enc"]))
+        s.quit()
+        out["smtp"] = f"OK（{int((time.time() - t0) * 1000)} ms）"
+    except Exception as e:
+        ok = False
+        out["smtp"] = f"失败：{type(e).__name__}: {e}"
+    with get_conn() as c:
+        c.execute("UPDATE mail_accounts SET last_error=? WHERE id=?",
+                  ("" if ok else f"IMAP {out['imap']} / SMTP {out['smtp']}", acc["id"]))
+        c.commit()
+    return {"ok": ok, **out}
+
+
+@router.post("/api/mail/{acct_id}/sync")
+def mail_sync(acct_id: int, limit: int = 30):
+    acc = _acct(acct_id)
+    if not acc:
+        return {"ok": False, "error": "未配置邮箱账号，先到设置里加一个"}
+    try:
+        n = _sync_account(acc, limit=limit)
+        return {"ok": True, "added": n, "total": mail_count(acct_id)}
+    except Exception as e:
+        with get_conn() as c:
+            c.execute("UPDATE mail_accounts SET last_error=? WHERE id=?",
+                      (f"{type(e).__name__}: {e}", acct_id))
+            c.commit()
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def mail_count(acct_id):
+    with get_conn() as c:
+        r = c.execute("SELECT COUNT(*) FROM mail_msgs WHERE account_id=? AND folder='inbox'",
+                      (acct_id,)).fetchone()
+    return r[0] if r else 0
+
+
+@router.get("/api/mail/list")
+def mail_list(q: str = "", account_id: int = 0, limit: int = 80, folder: str = "inbox"):
+    folder = "sent" if folder == "sent" else "inbox"
+    sql = ("SELECT id,account_id,from_addr,from_name,to_addrs,subject,sent_at,snippet,"
+           "seen,flagged,has_att FROM mail_msgs WHERE folder=?")
+    args = [folder]
+    if account_id:
+        sql += " AND account_id=?"
+        args.append(account_id)
+    if q:
+        sql += " AND (subject LIKE ? OR from_addr LIKE ? OR from_name LIKE ? OR snippet LIKE ?)"
+        args += [f"%{q}%"] * 4
+    sql += " ORDER BY sent_at DESC, id DESC LIMIT ?"
+    args.append(int(limit))
+    with get_conn() as c:
+        rows = [dict(r) for r in c.execute(sql, args).fetchall()]
+    unread = sum(1 for r in rows if not r["seen"])
+    return {"items": rows, "unread": unread}
+
+
+@router.get("/api/mail/msg/{msg_id}")
+def mail_msg(msg_id: int):
+    with get_conn() as c:
+        r = c.execute("SELECT * FROM mail_msgs WHERE id=?", (msg_id,)).fetchone()
+        if not r:
+            return {"ok": False, "error": "not_found"}
+        c.execute("UPDATE mail_msgs SET seen=1 WHERE id=?", (msg_id,))
+        c.commit()
+    return {"ok": True, **dict(r)}
+
+
+@router.delete("/api/mail/msg/{msg_id}")
+def mail_msg_delete(msg_id: int):
+    with get_conn() as c:
+        c.execute("DELETE FROM mail_msgs WHERE id=?", (msg_id,))
+        c.commit()
+    return {"ok": True}
+
+
+@router.post("/api/mail/send")
+def mail_send(body: dict):
+    acct = _acct(body.get("account_id"))
+    if not acct:
+        return {"ok": False, "error": "未配置邮箱账号"}
+    to = body.get("to") or ""
+    subject = body.get("subject") or "(无主题)"
+    text = body.get("body") or ""
+    cc = body.get("cc") or ""
+    if not to.strip():
+        return {"ok": False, "error": "收件人不能为空"}
+    try:
+        mid = _smtp_send(acct, to, cc, subject, text, body.get("in_reply_to") or "")
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with get_conn() as c:
+        c.execute(
+            """INSERT INTO mail_msgs(account_id, folder, uid, msgid, from_addr, from_name,
+                 to_addrs, subject, sent_at, snippet, body_text, seen)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,1)""",
+            (acct["id"], "sent", f"local-{int(time.time()*1000)}", mid,
+             acct["email"], acct["label"] or acct["email"], to, subject, now,
+             re.sub(r"\s+", " ", text)[:240], text))
+        c.commit()
+    return {"ok": True, "smtp_message_id": mid}
+
+
+# ---------------------------------------------------------------- 联系人 / 好友
+@router.get("/api/mail/contacts")
+def contacts_list():
+    with get_conn() as c:
+        rows = [dict(r) for r in c.execute(
+            "SELECT * FROM mail_contacts ORDER BY is_friend DESC, name, email").fetchall()]
+    return {"items": rows}
+
+
+@router.post("/api/mail/contacts")
+def contact_add(body: dict):
+    em = (body.get("email") or "").strip().lower()
+    if not em:
+        return {"ok": False, "error": "邮箱不能为空"}
+    with get_conn() as c:
+        c.execute("INSERT OR IGNORE INTO mail_contacts(email,name,note) VALUES (?,?,?)",
+                  (em, body.get("name") or "", body.get("note") or ""))
+        c.execute("UPDATE mail_contacts SET name=COALESCE(NULLIF(?,''),name), note=COALESCE(NULLIF(?,''),note) WHERE email=?",
+                  (body.get("name") or "", body.get("note") or "", em))
+        c.commit()
+    return {"ok": True}
+
+
+@router.delete("/api/mail/contacts/{cid}")
+def contact_del(cid: int):
+    with get_conn() as c:
+        c.execute("DELETE FROM mail_contacts WHERE id=?", (cid,))
+        c.commit()
+    return {"ok": True}
+
+
+@router.post("/api/mail/friends/request")
+def friend_request(body: dict):
+    """按工作台用户的邮箱加好友：对方在自己的收件箱里能看到这条请求。"""
+    em = (body.get("email") or "").strip().lower()
+    me = int(body.get("me") or 0)
+    if not em:
+        return {"ok": False, "error": "邮箱不能为空"}
+    with get_conn() as c:
+        u = c.execute("SELECT id, username, display_name, email FROM users WHERE lower(email)=?",
+                      (em,)).fetchone()
+        if not u:
+            # 对方还不是工作台用户：只存联系人，好友关系等他也注册后再建
+            c.execute("INSERT OR IGNORE INTO mail_contacts(email,name) VALUES (?,?)", (em, ""))
+            c.commit()
+            return {"ok": False, "error": "这个邮箱还不是工作台用户，已存为联系人；等他注册后可以再加好友",
+                    "saved_contact": True}
+        if int(u["id"]) == me:
+            return {"ok": False, "error": "不能加自己"}
+        if c.execute("SELECT id FROM mail_friend_req WHERE from_user=? AND to_user=? AND status='pending'",
+                     (me, u["id"])).fetchone():
+            return {"ok": False, "error": "已经发过请求，等对方确认"}
+        c.execute("INSERT INTO mail_friend_req(from_user,to_user) VALUES (?,?)", (me, u["id"]))
+        c.commit()
+    return {"ok": True, "to": u["display_name"] or u["username"]}
+
+
+@router.get("/api/mail/friends")
+def friends_list(me: int = 0):
+    with get_conn() as c:
+        reqs = [dict(r) for r in c.execute(
+            """SELECT r.id, r.from_user, r.created_at, u.display_name, u.username, u.email
+               FROM mail_friend_req r JOIN users u ON u.id=r.from_user
+               WHERE r.to_user=? AND r.status='pending'""", (me,)).fetchall()]
+        frids = [dict(r) for r in c.execute(
+            """SELECT c.id, c.email, c.name, c.friend_user_id, u.display_name
+               FROM mail_contacts c LEFT JOIN users u ON u.id=c.friend_user_id
+               WHERE c.is_friend=1""").fetchall()]
+    return {"pending": reqs, "friends": frids}
+
+
+@router.post("/api/mail/friends/reply")
+def friend_reply(body: dict):
+    rid = int(body.get("req_id") or 0)
+    accept = bool(body.get("accept"))
+    with get_conn() as c:
+        r = c.execute("SELECT * FROM mail_friend_req WHERE id=?", (rid,)).fetchone()
+        if not r:
+            return {"ok": False, "error": "请求不存在"}
+        c.execute("UPDATE mail_friend_req SET status=?, decided_at=datetime('now') WHERE id=?",
+                  ("accepted" if accept else "declined", rid))
+        if accept:
+            for uid, other in ((r["to_user"], r["from_user"]), (r["from_user"], r["to_user"])):
+                u = c.execute("SELECT email, display_name, username FROM users WHERE id=?",
+                              (other,)).fetchone()
+                if not u or not u["email"]:
+                    continue
+                c.execute("""INSERT INTO mail_contacts(email,name,is_friend,friend_user_id)
+                             VALUES (?,?,1,?) ON CONFLICT(email) DO UPDATE SET
+                             is_friend=1, friend_user_id=excluded.friend_user_id""",
+                          (u["email"].lower(), u["display_name"] or u["username"], other))
+        c.commit()
+    return {"ok": True, "accepted": accept}
