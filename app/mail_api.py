@@ -13,9 +13,11 @@ import email
 import email.header
 import email.policy as email_policy
 import email.utils
+import html as html_mod
 import imaplib
 import ipaddress
 import os
+import poplib
 import re
 import smtplib
 import socket
@@ -148,6 +150,19 @@ PROVIDERS = {
 
 
 # ---------------------------------------------------------------- IMAP
+def _imap_id(conn):
+    """登录前先发 IMAP ID。网易（163/126/yeah）对不发 ID 的客户端会直接判「不安全登录」拒掉，
+    QQ 也认这个。失败不致命，吞掉继续。"""
+    if "ID" not in imaplib.Commands:
+        imaplib.Commands["ID"] = ("NONAUTH", "AUTH", "SELECTED")
+    try:
+        conn._simple_command("ID", '("name" "ai-workbench" "version" "1.0" '
+                                   '"vendor" "wasily" "support-email" "wasily2002@users.noreply.github.com")')
+        conn._untagged_response("OK", [None], "ID")
+    except Exception:
+        pass
+
+
 def _imap_open(acc, timeout=20):
     host, port = acc["imap_host"], int(acc["imap_port"] or 993)
     if int(acc["imap_ssl"] or 1):
@@ -159,8 +174,31 @@ def _imap_open(acc, timeout=20):
             conn.starttls(ssl_context=ssl.create_default_context())
         except imaplib.IMAP4.error:
             pass
+    _imap_id(conn)
     conn.login(acc["username"] or acc["email"], _dec(acc["secret_enc"]))
     return conn
+
+
+def _fix_mojibake(s):
+    """有些信头是 8bit 裸 GBK/UTF-8 且没标 charset，解出来是一串乱码字符。
+    把 str 当 latin-1 还原成字节再按常见中文编码试解，能出中文才采用。"""
+    if not s:
+        return s
+    cjk = sum(1 for ch in s if "\u4e00" <= ch <= "\u9fff")
+    if cjk >= 2:
+        return s
+    try:
+        raw = s.encode("latin-1", "strict")
+    except Exception:
+        return s
+    for enc in ("utf-8", "gbk", "gb18030", "big5"):
+        try:
+            t = raw.decode(enc)
+        except Exception:
+            continue
+        if sum(1 for ch in t if "\u4e00" <= ch <= "\u9fff") >= 2:
+            return t
+    return s
 
 
 def _dh(v):
@@ -175,27 +213,114 @@ def _dh(v):
                 out.append(raw.decode(enc or "utf-8", "replace"))
             else:
                 out.append(raw)
-        return re.sub(r"\s+", " ", "".join(out)).strip()
+        return _fix_mojibake(re.sub(r"\s+", " ", "".join(out)).strip())
     except Exception:
         return str(v)
 
 
+def _repair_raw_headers(raw: bytes) -> bytes:
+    """有些国产邮件客户端把 GBK 字节直接写进头里（不按 RFC2047 编码），
+    email 按 utf-8 解会得到一串 U+FFFD，原始字就丢了。这里先把整段头按 GBK 解出来，
+    再把含非 ASCII 的头行重新包成 =?gb18030?B?...?=，交给标准解析器。"""
+    sep = b"\r\n\r\n"
+    idx = raw.find(sep)
+    if idx < 0:
+        sep = b"\n\n"
+        idx = raw.find(sep)
+    if idx < 0:
+        return raw
+    head, body = raw[:idx], raw[idx:]
+    if not any(b > 127 for b in head):
+        return raw
+    try:
+        head.decode("utf-8")
+        return raw                      # 头本身就是干净的 utf-8
+    except UnicodeDecodeError:
+        pass
+    try:
+        head.decode("gb18030")
+    except UnicodeDecodeError:
+        return raw
+    out = []
+    for line in head.split(b"\r\n" if b"\r\n" in head else b"\n"):
+        if b":" in line and any(b > 127 for b in line):
+            name, _, val = line.partition(b":")
+            v = val.strip()
+            if v.startswith(b"=?") or not v:
+                out.append(line)
+                continue
+            m = re.match(rb'^"(.*?)"\s*<([^>]*)>$', v) or re.match(rb'^([^<>]*?)\s*<([^>]*)>$', v)
+            if m and m.group(1).strip():
+                # 地址头只编码显示名，地址本身保持裸 ASCII
+                out.append(name + b": =?gb18030?B?" + base64.b64encode(m.group(1).strip())
+                           + b"?= <" + m.group(2) + b">")
+            else:
+                out.append(name + b": =?gb18030?B?" + base64.b64encode(v) + b"?=")
+        else:
+            out.append(line)
+    return (b"\r\n" if b"\r\n" in head else b"\n").join(out) + body
+
+
+def _parse_msg(raw: bytes):
+    return email.message_from_bytes(_repair_raw_headers(raw), policy=email_policy.default)
+
+
+def _addr_of(a):
+    """getaddresses 在 3.12 返回 (name, addr) 元组，旧写法 .addr_spec 会 AttributeError。"""
+    spec = getattr(a, "addr_spec", None)
+    if spec:
+        return spec
+    if isinstance(a, tuple) and len(a) > 1:
+        return a[1] or ""
+    return ""
+
+
 def _addr_list(v):
     try:
-        return ", ".join(a.addr_spec for a in email.utils.getaddresses([str(v or "")]) if a.addr_spec)
+        return ", ".join(x for x in (_addr_of(a) for a in email.utils.getaddresses([str(v or "")])) if x)
     except Exception:
         return str(v or "")
 
 
 def _first_addr(v):
-    for a in email.utils.getaddresses([str(v or "")]):
-        if a.addr_spec:
-            return a.addr_spec
+    try:
+        for a in email.utils.getaddresses([str(v or "")]):
+            x = _addr_of(a)
+            if x:
+                return x
+    except Exception:
+        pass
     return ""
 
 
 ATT_MAX_SINGLE = 25 * 1024 * 1024     # 单个附件上限
 ATT_MAX_TOTAL = 40 * 1024 * 1024      # 单封附件总量上限
+
+
+def _decode_part(part):
+    """正文解码。声明了 charset 就照它解；解出一堆 U+FFFD 说明声明是错的（常见 GBK 冒充 utf-8），
+    用原始字节按中文编码再试一遍，谁替换符少用谁。"""
+    try:
+        s = part.get_content()
+    except Exception:
+        s = ""
+    if s and s.count("\ufffd") <= 2:
+        return s
+    payload = b""
+    try:
+        payload = part.get_payload(decode=True) or b""
+    except Exception:
+        return s
+    best, best_bad = s, s.count("\ufffd") if s else 999
+    for enc in ("gb18030", "utf-8", "big5"):
+        try:
+            t = payload.decode(enc)
+        except Exception:
+            continue
+        bad = t.count("\ufffd")
+        if bad < best_bad:
+            best, best_bad = t, bad
+    return best
 
 
 def _body_of(msg):
@@ -233,17 +358,9 @@ def _body_of(msg):
                 idx += 1
             continue
         if ctype == "text/plain" and not text:
-            try:
-                text = part.get_content()
-            except Exception:
-                payload = part.get_payload(decode=True) or b""
-                text = payload.decode(part.get_content_charset() or "utf-8", "replace")
+            text = _decode_part(part)
         elif ctype == "text/html" and not html:
-            try:
-                html = part.get_content()
-            except Exception:
-                payload = part.get_payload(decode=True) or b""
-                html = payload.decode(part.get_content_charset() or "utf-8", "replace")
+            html = _decode_part(part)
     if not text and html:
         text = _html_to_text(html)
     return text, html, atts
@@ -253,6 +370,7 @@ def _html_to_text(h):
     t = re.sub(r"<(script|style)[\s\S]*?</\1>", "", h, flags=re.I)
     t = re.sub(r"<br\s*/?>|</p>", "\n", t, flags=re.I)
     t = re.sub(r"<[^>]+>", "", t)
+    t = html_mod.unescape(t)          # &#23527; 这类实体必须还原，否则摘要里全是乱码
     t = re.sub(r"&nbsp;", " ", t)
     return re.sub(r"\n{3,}", "\n\n", t).strip()
 
@@ -327,7 +445,7 @@ def _ingest_atts(msg_id: int, atts) -> int:
 
 
 
-def _sync_account(acc, limit=30, folder="INBOX"):
+def _sync_imap(acc, limit=30, folder="INBOX"):
     conn = _imap_open(acc)
     added = 0
     try:
@@ -346,7 +464,7 @@ def _sync_account(acc, limit=30, folder="INBOX"):
                 typ, raw = conn.uid("fetch", uid, "(RFC822)")
                 if typ != "OK" or not raw or not isinstance(raw[0], tuple):
                     continue
-                msg = email.message_from_bytes(raw[0][1], policy=email_policy.default)
+                msg = _parse_msg(raw[0][1])
                 text, html, atts = _body_of(msg)
                 try:
                     dt = email.utils.parsedate_to_datetime(msg.get("Date"))
@@ -378,6 +496,103 @@ def _sync_account(acc, limit=30, folder="INBOX"):
     return added
 
 
+# ---------------------------------------------------------------- POP3 兜底
+def _pop_host(acc):
+    """IMAP 主机名换 pop. 前缀；没有 imap. 就用 smtp. 换，再不行按域名猜。"""
+    for k in ("imap_host", "smtp_host"):
+        h = (acc[k] or "").strip()
+        if h.startswith(("imap.", "smtp.")):
+            return "pop." + h.split(".", 1)[1]
+    return ""
+
+
+def _sync_pop3(acc, limit=30):
+    """IMAP 不可用时用 POP3S 收信。只读不删：不在服务器上打 DELE，靠 UIDL 去重。"""
+    host = _pop_host(acc)
+    if not host:
+        raise RuntimeError("推导不出 POP3 主机，无法兜底收信")
+    port = 995
+    try:
+        port = int(acc["pop3_port"] or 995)
+    except Exception:
+        port = 995
+    p = poplib.POP3_SSL(host, port, context=ssl.create_default_context(), timeout=30)
+    added = 0
+    try:
+        p.user(acc["username"] or acc["email"])
+        p.pass_(_dec(acc["secret_enc"]))
+        _resp, lines, _oct = p.uidl()
+        uids = {}
+        for line in lines:
+            parts = line.decode("ascii", "replace").split()
+            if len(parts) >= 2:
+                uids[int(parts[0])] = parts[1]      # 序号 -> UIDL
+        seqs = sorted(uids)[-int(limit):]
+        with get_conn() as c:
+            for seq in reversed(seqs):
+                u = "pop3:" + uids[seq]
+                if c.execute("SELECT id FROM mail_msgs WHERE account_id=? AND folder=? AND uid=?",
+                             (acc["id"], "inbox", u)).fetchone():
+                    continue
+                try:
+                    _r, rlines, _o = p.retr(seq)
+                except Exception:
+                    continue
+                raw = b"\r\n".join(rlines)
+                try:
+                    msg = _parse_msg(raw)
+                    text, html, atts = _body_of(msg)
+                except Exception:
+                    continue
+                try:
+                    dt = email.utils.parsedate_to_datetime(msg.get("Date"))
+                    sent = dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+                except Exception:
+                    sent = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                cur = c.execute(
+                    """INSERT OR IGNORE INTO mail_msgs(account_id, folder, uid, msgid, from_addr,
+                       from_name, to_addrs, subject, sent_at, snippet, body_text, body_html,
+                       seen, flagged, has_att, size)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (acc["id"], "inbox", u, str(msg.get("Message-ID") or ""),
+                     _first_addr(msg.get("From")),
+                     _dh(email.utils.parseaddr(str(msg.get("From") or ""))[0]),
+                     _addr_list(msg.get("To")), _dh(msg.get("Subject")), sent,
+                     re.sub(r"\s+", " ", text)[:240], text, html,
+                     0, 0, 1 if atts else 0, len(raw)))
+                if cur.lastrowid:
+                    _ingest_atts(cur.lastrowid, atts)
+                added += 1
+            c.commit()
+    finally:
+        try:
+            p.quit()
+        except Exception:
+            pass
+    return added
+
+
+def _sync_account(acc, limit=30, folder="INBOX"):
+    """先走 IMAP；IMAP 被拒（典型：163 只开了 POP3/SMTP 没开 IMAP/SMTP）就退到 POP3S。
+    返回 (新增封数, 实际协议, IMAP 的错误信息)。"""
+    imap_err = None
+    try:
+        return _sync_imap(acc, limit=limit, folder=folder), "imap", None
+    except Exception as e:
+        imap_err = f"{type(e).__name__}: {e}"
+        if str(folder).upper() != "INBOX":
+            raise
+    try:
+        added = _sync_pop3(acc, limit=limit)
+    except Exception as e2:
+        raise RuntimeError(f"IMAP {imap_err} ／ POP3 {type(e2).__name__}: {e2}")
+    with get_conn() as c:
+        c.execute("UPDATE mail_accounts SET last_error=? WHERE id=?",
+                  (f"IMAP 失败：{imap_err} / POP3 OK（本次收信 {added} 封）", acc["id"]))
+        c.commit()
+    return added, "pop3", imap_err
+
+
 # ---------------------------------------------------------------- SMTP
 def _smtp_send(acc, to, cc, subject, body, in_reply_to=""):
     msg = EmailMessage()
@@ -393,7 +608,7 @@ def _smtp_send(acc, to, cc, subject, body, in_reply_to=""):
 
     host, port = acc["smtp_host"], int(acc["smtp_port"] or 465)
     user, pw = acc["username"] or acc["email"], _dec(acc["secret_enc"])
-    rcpts = [a.addr_spec for a in email.utils.getaddresses([to, cc]) if a.addr_spec]
+    rcpts = [x.strip() for x in _addr_list(f"{to or ''}, {cc or ''}").split(",") if x.strip()]
     if not rcpts:
         raise RuntimeError("收件人地址为空")
     if (acc["smtp_mode"] or "ssl") == "starttls":
@@ -436,6 +651,9 @@ def mail_config():
             "SELECT id,email,name,note,is_friend,friend_user_id FROM mail_contacts ORDER BY name,email")]
     for a in accs:
         a["secret_set"] = bool(a.pop("seclen", 0))
+        err = a.get("last_error") or ""
+        # IMAP 被拒但 POP3 能登：不算坏，收信照样能走
+        a["recv_via"] = ("pop3" if "POP3 OK" in err else "") if err else "imap"
     return {"accounts": accs, "contacts": facts, "providers": PROVIDERS}
 
 
@@ -498,17 +716,34 @@ def mail_test(acct_id: int):
 
 
 def _probe(acc):
-    out = {"imap": "", "smtp": ""}
-    ok = True
+    out = {"imap": "", "pop3": "", "smtp": ""}
+    imap_ok = pop3_ok = smtp_ok = False
     t0 = time.time()
     try:
         conn = _imap_open(acc)
         typ, _ = conn.select("INBOX", readonly=True)
         conn.logout()
+        imap_ok = True
         out["imap"] = f"OK（{int((time.time() - t0) * 1000)} ms）"
     except Exception as e:
-        ok = False
         out["imap"] = f"失败：{type(e).__name__}: {e}"
+    if not imap_ok:
+        # IMAP 不通时探一下 POP3：163 常见「只开了 POP3/SMTP」，这时照样能收信
+        t0 = time.time()
+        host = _pop_host(acc)
+        try:
+            if not host:
+                raise RuntimeError("推导不出 POP3 主机")
+            p = poplib.POP3_SSL(host, 995, context=ssl.create_default_context(), timeout=20)
+            p.user(acc["username"] or acc["email"])
+            p.pass_(_dec(acc["secret_enc"]))
+            n = p.stat()[0]
+            p.quit()
+            pop3_ok = True
+            out["pop3"] = f"OK（{int((time.time() - t0) * 1000)} ms，服务器 {n} 封）"
+        except Exception as e:
+            out["pop3"] = f"失败：{type(e).__name__}: {e}"
+    ok = imap_ok or pop3_ok
     t0 = time.time()
     try:
         host, port = acc["smtp_host"], int(acc["smtp_port"] or 465)
@@ -519,13 +754,20 @@ def _probe(acc):
             s = smtplib.SMTP_SSL(host, port, timeout=20, context=ssl.create_default_context())
         s.login(acc["username"] or acc["email"], _dec(acc["secret_enc"]))
         s.quit()
+        smtp_ok = True
         out["smtp"] = f"OK（{int((time.time() - t0) * 1000)} ms）"
     except Exception as e:
-        ok = False
         out["smtp"] = f"失败：{type(e).__name__}: {e}"
+    ok = (imap_ok or pop3_ok) and smtp_ok
+    if imap_ok and smtp_ok:
+        err_msg = ""
+    elif pop3_ok and smtp_ok:
+        # 留着这段说明：前端据此显示「已通 · 走 POP3 收信」
+        err_msg = f"IMAP {out['imap']} / POP3 {out['pop3']} / SMTP {out['smtp']}"
+    else:
+        err_msg = f"IMAP {out['imap']} / POP3 {out['pop3']} / SMTP {out['smtp']}"
     with get_conn() as c:
-        c.execute("UPDATE mail_accounts SET last_error=? WHERE id=?",
-                  ("" if ok else f"IMAP {out['imap']} / SMTP {out['smtp']}", acc["id"]))
+        c.execute("UPDATE mail_accounts SET last_error=? WHERE id=?", (err_msg, acc["id"]))
         c.commit()
     return {"ok": ok, **out}
 
@@ -536,8 +778,16 @@ def mail_sync(acct_id: int, limit: int = 30):
     if not acc:
         return {"ok": False, "error": "未配置邮箱账号，先到设置里加一个"}
     try:
-        n = _sync_account(acc, limit=limit)
-        return {"ok": True, "added": n, "total": mail_count(acct_id)}
+        n, proto, imap_err = _sync_account(acc, limit=limit)
+        with get_conn() as c:
+            c.execute("UPDATE mail_accounts SET last_sync_at=? WHERE id=?",
+                      (datetime.now(timezone.utc).isoformat(timespec="seconds"), acct_id))
+            c.commit()
+        note = ""
+        if proto == "pop3":
+            note = "IMAP 登录被拒，已改用 POP3 收信（163 的「POP3/SMTP」与「IMAP/SMTP」是两个独立开关）"
+        return {"ok": True, "added": n, "total": mail_count(acct_id),
+                "proto": proto, "note": note, "imap_error": imap_err or ""}
     except Exception as e:
         with get_conn() as c:
             c.execute("UPDATE mail_accounts SET last_error=? WHERE id=?",
@@ -670,7 +920,7 @@ def mail_refetch(msg_id: int):
         typ, raw = conn.uid("fetch", str(mm["uid"]).encode(), "(RFC822)")
         if typ != "OK" or not raw or not isinstance(raw[0], tuple):
             return {"ok": False, "error": "服务器上没有这封了（可能已在邮箱里被删除）"}
-        msg = email.message_from_bytes(raw[0][1], policy=email_policy.default)
+        msg = _parse_msg(raw[0][1])
         text, html, atts = _body_of(msg)
     finally:
         try:

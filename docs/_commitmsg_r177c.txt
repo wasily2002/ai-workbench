@@ -1,0 +1,41 @@
+R177c: 163 真实邮箱打通 —— IMAP 被拒自动落 POP3S 收信 + 编码/收件人三处老 bug 修复
+
+一、诊断（三步定位，不是授权码问题）
+- 先按网易传言加 IMAP ID 命令（_imap_id），login 前发一次 —— 实测无效。
+- scripts/r177c_pop.py 对比 POP3S(995) 与 IMAPS(993)：POP3 直接 +OK 166 message(s)，
+  IMAP 仍 LOGIN error → 定因：163 的「POP3/SMTP」已开、「IMAP/SMTP」未开，两个独立开关。
+
+二、POP3S 兜底收信
+- _pop_host()：imap./smtp. 前缀换 pop.；_sync_pop3()：995 登录 → uidl 建序号→UIDL 映射 →
+  倒序 retr 最后 N 封 → 只读不 DELE（服务器一封不删）→ uid="pop3:"+UIDL 去重 → 落库 + 附件。
+- 原 _sync_account 改名 _sync_imap；新 _sync_account 先 IMAP，失败且 INBOX 自动落 POP3，
+  返回 (added, proto, imap_err)。
+- _probe 扩为三段 {imap, pop3, smtp}，ok=(imap_ok or pop3_ok) and smtp_ok；
+  config 新增 recv_via=imap|pop3。
+
+三、真收信才暴露的三个老 bug（IMAP 从未成功过，这些路径第一次执行）
+- email.utils.getaddresses() 在 3.12 返回 (name, addr) 元组，旧 .addr_spec 抛
+  AttributeError —— 新增 _addr_of/_addr_list，修 _first_addr 与 _smtp_send 收件人解析。
+- 裸 GBK 邮件头（Subject: [\xc8\xed\xbc\xfe...]）被按 utf-8 解成 U+FFFD，原字永久丢失 ——
+  新增 _repair_raw_headers() 重包成 =?gb18030?B?..?=（地址头只编码显示名），
+  新增 _parse_msg() 统一入口替换 4 处 message_from_bytes。
+- 摘要残留 HTML 实体（&#23527;&#31243;）+ 繁体广告 HTML 自称 utf-8 实为 GBK（開�l）——
+  _html_to_text 加 html.unescape；新增 _decode_part()，U+FFFD >2 即按 gb18030/utf-8/big5
+  回退重解，取替换符最少者。scripts/r177c_fixtext.py 重算库内 14 封正文与摘要。
+
+四、前端
+- 账号卡四态：未填授权码 / 连接失败 / 已通·走 POP3 收信（黄）/ 连接正常（IMAP）；
+  侧栏账号卡同步。
+- errHint 命中「IMAP + POP3 OK」优先解释两个开关独立、收信不受影响，不再误报授权码错；
+  #sync 若 proto=pop3 在空态明说已改用 POP3。
+
+五、实测（真实账号 a-zheng314@163.com）
+- POP3 登录 +OK 166 message(s) [5457989 byte(s)]，服务器 166 封一封未删。
+- 首次收信 added=14：网易安全提醒、GitHub CI 失败 ×8、苏灵群发广告；
+  GBK 裸头修后 [软件定制][企业oa定制]… / 苏灵；繁体广告修后 南寧小程序開發,OA系統開發…
+- 发信端到端：POST /api/mail/send 自发一封 → SEND OK，POP3 收回该信，「已发送」留档。
+- 截图：r177c-a-list / b-open / c-ci / d-acc / e-sent。
+
+六、待用户动作
+- 想用 IMAP 需去 163 后台开启「IMAP/SMTP 服务」（短信验证）；不开则长期走 POP3，
+  代价是拿不到文件夹/已读/增量。真信里暂无一封带附件（14 封均通知类）。

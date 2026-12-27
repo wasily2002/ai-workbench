@@ -38,9 +38,11 @@
     } else {
       h += '<div class="lh" style="position:static;border-top:0">邮箱账号</div>';
       accs.forEach((a) => {
-        const st = a.last_error ? `<span class="bad">连接失败</span>`
-          : (a.last_sync_at ? `<span class="ok">上次收信 ${a.last_sync_at.replace('T', ' ').slice(5, 16)}</span>`
-            : '<span class="ms">还没收过信</span>');
+        const st = !a.secret_set ? '<span class="bad">未填授权码</span>'
+          : a.last_error && a.recv_via !== 'pop3' ? '<span class="bad">连接失败</span>'
+            : a.recv_via === 'pop3' ? '<span style="color:#f3c969">POP3 收信</span>'
+              : (a.last_sync_at ? `<span class="ok">上次收信 ${a.last_sync_at.replace('T', ' ').slice(5, 16)}</span>`
+                : '<span class="ms">还没收过信</span>');
         h += `<div class="acc"><div class="em">${esc(a.label || a.email)}</div>
           <div class="ms">${esc(a.email)}</div><div class="ms">${st}</div></div>`;
       });
@@ -271,12 +273,16 @@
   }
 
   function errHint(t) {
-    const s = (t || '').toLowerCase();
-    if (s.includes('login error') || s.includes('authentication failed') || s.includes('auth') ) {
+    const s = (t || '');
+    if (/IMAP/i.test(s) && /POP3\s*OK/i.test(s)) {
+      return 'IMAP 登录被拒，但 POP3 已通过 —— 收信会自动走 POP3，不受影响。163 的「POP3/SMTP」和「IMAP/SMTP」是两个独立开关，想用 IMAP 就去把后者也开启。';
+    }
+    const low = s.toLowerCase();
+    if (low.includes('login error') || low.includes('authentication failed') || low.includes('auth')) {
       return '多半是授权码不对，或邮箱里还没开启 IMAP/SMTP 服务';
     }
-    if (s.includes('timed out') || s.includes('timeout')) return '连不上服务器，检查网络或端口';
-    if (s.includes('certificate')) return '证书校验失败，服务商已改主机名或端口';
+    if (low.includes('timed out') || low.includes('timeout')) return '连不上服务器，检查网络或端口';
+    if (low.includes('certificate')) return '证书校验失败，服务商已改主机名或端口';
     return '';
   }
 
@@ -287,7 +293,8 @@
     }
     $('accList').innerHTML = CFG.accounts.map((a) => {
       const st = !a.secret_set ? '<span class="bad">未填授权码 · 现在收不了信</span>'
-        : a.last_error ? '<span class="bad">连接失败</span>' : '<span class="ok">连接正常</span>';
+        : a.recv_via === 'pop3' ? '<span style="color:#f3c969">已通 · 走 POP3 收信</span>'
+          : a.last_error ? '<span class="bad">连接失败</span>' : '<span class="ok">连接正常（IMAP）</span>';
       const eh = a.last_error ? errHint(a.last_error) : '';
       return `
       <div class="acc" data-card="${a.id}" style="border:1px solid var(--line);border-radius:10px;margin-bottom:8px">
@@ -344,7 +351,7 @@
   /* ---------------- 右侧首屏 ---------------- */
   function renderReadHome() {
     if (!CFG.accounts.length) return;  // 无账号时保留 HTML 里的三步引导
-    const bad = CFG.accounts.filter((a) => !a.secret_set || a.last_error);
+    const bad = CFG.accounts.filter((a) => !a.secret_set || (a.last_error && a.recv_via !== 'pop3'));
     if (bad.length) {
       const a = bad[0];
       $('read').innerHTML = `<div class="empty"><div class="guide">
@@ -449,14 +456,23 @@
   $('sync').onclick = async () => {
     if (!CFG.accounts.length) { $('accBtn').click(); return; }
     const b = $('sync'); b.disabled = true; b.textContent = '收信中…';
-    let okAll = true, msgs = [];
+    let okAll = true, msgs = [], pop3 = false;
     for (const a of CFG.accounts) {
       const r = await jpost(`/api/mail/${a.id}/sync?limit=30`, {});
-      if (r.ok) msgs.push(`${a.email} 新增 ${r.added} 封`); else { okAll = false; msgs.push(`${a.email}：${r.error}`); }
+      if (r.ok) {
+        msgs.push(`${a.email} 新增 ${r.added} 封${r.proto === 'pop3' ? '（POP3）' : ''}`);
+        if (r.proto === 'pop3') pop3 = true;
+      } else { okAll = false; msgs.push(`${a.email}：${r.error}`); }
     }
     b.disabled = false; b.textContent = '收信';
     await boot(false); await loadList();
     if (!okAll) alert(msgs.join('\n'));
+    else if (pop3) {
+      // IMAP 没开时用 POP3 收的，明说一下，别让用户以为哪里不对
+      const el = document.getElementById('read');
+      if (el && !LIST.length) el.innerHTML = `<div class="empty">${msgs.join('；')}<br>
+        IMAP 登录被拒，已自动改用 POP3 收信。</div>`;
+    }
   };
 
   $('q').oninput = () => { clearTimeout(window.__qt); window.__qt = setTimeout(loadList, 260); };
