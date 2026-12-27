@@ -151,9 +151,14 @@
         padding:1px 6px}
   .need .pcrumb .pup:hover{border-color:var(--wb-blue,#2f6bff);color:#eaf1ff}
   .need .pcrumb .pup.dim{cursor:default;color:#5b6b82;border-color:transparent}
-  .need .pq{flex:1;min-width:0;margin-left:auto;padding:3px 8px;font-size:11.5px;border-radius:6px;
+  .need .pq{flex:1;min-width:0;padding:3px 8px;font-size:11.5px;border-radius:6px;
         border:1px solid var(--line2);background:#0a1322;color:#e6eefc;font-family:inherit;outline:none}
   .need .pq:focus{border-color:var(--wb-blue,#2f6bff)}
+  .need .pmode{flex:0 0 auto;margin-left:auto;font-size:11px;padding:2px 7px;border-radius:6px;
+        cursor:pointer;border:1px solid var(--line2);background:#12203a;color:#9dc0ff;font-family:inherit}
+  .need .pmode:hover{border-color:var(--wb-blue,#2f6bff);color:#eaf1ff}
+  .need .pmode[data-mode="content"]{background:rgba(47,107,255,.26);color:#dce9ff;
+        border-color:rgba(47,107,255,.7)}
   .need .pi{display:flex;flex-direction:column;gap:2px;padding:6px 9px;cursor:pointer;
         border-bottom:1px solid rgba(30,41,59,.8);font-size:11.5px}
   .need .pi:last-child{border-bottom:none}
@@ -877,12 +882,23 @@
         if (!list.hidden) { list.hidden = true; return; }
         list.hidden = false;
         list.innerHTML = '<div class="ph"><span class="pcrumb"><b>最近</b></span>' +
+          '<button type="button" class="pmode" data-mode="name" title="按文件名过滤">名</button>' +
           '<input class="pq" placeholder="搜文件名…"></div>' +
           '<div class="pbody"><div class="pi dim">读取中…</div></div>';
         const body = list.querySelector('.pbody');
         const crumb = list.querySelector('.pcrumb');
         const pq = list.querySelector('.pq');
-        let curDir = '', timer = 0, seq = 0, offset = 0, shown = [];
+        const pmod = list.querySelector('.pmode');
+        let curDir = '', timer = 0, seq = 0, offset = 0, shown = [], mode = 'name';
+
+        const setMode = (m) => {
+          mode = m;
+          pmod.dataset.mode = m;
+          pmod.textContent = m === 'content' ? '内容' : '名';
+          pmod.title = m === 'content' ? '在文件内容里找（本机索引）' : '按文件名过滤';
+          pq.placeholder = m === 'content' ? '搜文件内容…（记得内容不记得文件名）' : '搜文件名…';
+          load(false);
+        };
 
         const rows = () => {
           body.querySelectorAll('.pi[data-i]').forEach(row => row.onclick = () => {
@@ -900,7 +916,8 @@
           else { const m = body.querySelector('.pi.more'); if (m) m.remove(); }
           try {
             const u = '/api/ai/browse?limit=' + pageLimit + '&offset=' + offset +
-              (curDir ? '&dir=' + encodeURIComponent(curDir) : '') +
+              (mode === 'content' ? '&mode=content' : '') +
+              (curDir && mode !== 'content' ? '&dir=' + encodeURIComponent(curDir) : '') +
               (want ? '&want=' + encodeURIComponent(want) : '') +
               (pq.value.trim() ? '&q=' + encodeURIComponent(pq.value.trim()) : '');
             const r = await api(u);
@@ -908,7 +925,12 @@
             const items = r.items || [];
             shown = append ? shown.concat(items) : items;
             if (!append) {
-              if (r.mode === 'recent') {
+              if (r.mode === 'content') {
+                crumb.innerHTML = '<b>内容</b><span>' +
+                  (r.q ? `在 ${r.total} 个文件里命中「${esc(r.q)}」` +
+                         (r.skipped ? ` · 跳过 ${r.skipped} 个已不在盘上的` : '') : '全库检索') +
+                  '</span>';
+              } else if (r.mode === 'recent') {
                 crumb.innerHTML = '<b>最近</b><span>附件 / 文件库 / 工作区</span>';
               } else {
                 const tail = (r.path || '').split(/[\\/]/).filter(Boolean).pop() || r.path;
@@ -921,7 +943,10 @@
               body.innerHTML = '';
             }
             if (!shown.length) {
-              body.innerHTML = '<div class="pi dim">这里没有可用的文件</div>';
+              body.innerHTML = mode === 'content'
+                ? `<div class="pi dim">没有文件的内容匹配「${esc(pq.value.trim())}」` +
+                  `${r.skipped ? `（另有 ${r.skipped} 个命中文件已不在盘上）` : ''}</div>`
+                : '<div class="pi dim">这里没有可用的文件</div>';
               return;
             }
             const frag = document.createElement('div');
@@ -955,6 +980,7 @@
             body.innerHTML = `<div class="pi dim">读不到：${esc(e.message)}</div>`;
           }
         };
+        pmod.onclick = () => setMode(mode === 'name' ? 'content' : 'name');
         pq.oninput = () => { clearTimeout(timer); timer = setTimeout(() => load(false), 250); };
         load(false);
       };

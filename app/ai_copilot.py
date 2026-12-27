@@ -18,6 +18,7 @@ import json
 import math
 import os
 import re
+import shutil
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1706,8 +1707,117 @@ def invalidate_dir_cache(path: str = "") -> int:
     return len(hit)
 
 
+def _mirror_from_blob(file_id, title: str, sha: str, mime: str) -> str:
+    """把文件库副本（blob，内容寻址）落一份到**授权根内**，返回可读路径。
+
+    为什么不直接把 `~/.ai-workbench/blobs/<sha>` 给表单：blob 目录不在 `fs_edit` 的授权根里，
+    而把 `blobs/` 加进授权根等于让 AI 能直接改写内容寻址仓库——改完 sha 和内容就对不上，
+    整个文件库的完整性建立在「blob 只读」上。所以这里走「落一份副本到 ai_uploads/_content」，
+    副本可读可改，原件与 blob 仓库一根手指都不碰。
+    """
+    if not sha:
+        return ""
+    from app.db import DB_PATH
+    src = os.path.abspath(os.path.join(os.path.dirname(DB_PATH), "..", "blobs", sha))
+    if not os.path.isfile(src):
+        return ""
+    ext = os.path.splitext(title or "")[1].lower()
+    if not ext:
+        ext = {"application/pdf": ".pdf", "text/markdown": ".md", "text/plain": ".txt",
+               "application/json": ".json", "text/csv": ".csv",
+               "text/html": ".html", "application/xml": ".xml"}.get((mime or "").lower(), ".txt")
+    stem = re.sub(r"[^\w\u4e00-\u9fa5.\-]+", "_", os.path.splitext(title or "file")[0])[:40] or "file"
+    try:
+        dst_dir = UPLOAD_DIR / "_content"
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        dst = dst_dir / f"{file_id}_{stem}{ext}"
+        if not dst.is_file() or dst.stat().st_size != os.path.getsize(src):
+            shutil.copyfile(src, dst)
+        return str(dst)
+    except Exception:
+        return ""
+
+
+def search_content(q: str, want: str = "", limit: int = 30, offset: int = 0) -> dict:
+    """R186：按**内容**找文件（不是文件名）。接已有的 chunks_fts 索引。
+
+    长在「记得内容、不记得文件名」这个真实痛点上：目录浏览器只能按名字过滤，
+    真要找「哪份文件里写过告警配额」只能靠这个。
+
+    三条硬规则：
+    1. **只给真实存在的路径**——索引里的 `original_path` 可能早就被移走/删掉，
+       填进表单等于让人点进 not_found，所以逐个 `os.path.exists` 过一遍并统计跳过数；
+    2. **按文件去重**，同一个文件命中 5 个分块也只出一条（取最相关的那块的片段）；
+    3. `total` 是**去重后的文件数**，和界面口径一致。
+    """
+    from app import fs_edit
+    from app.indexer import search_fts
+
+    q = (q or "").strip()
+    limit = max(1, min(100, int(limit or 30)))
+    offset = max(0, int(offset or 0))
+    if not q:
+        return {"mode": "content", "path": "", "parent": None, "crumbs": [], "items": [],
+                "total": 0, "has_more": False, "offset": 0, "cached": False,
+                "q": "", "note": "内容搜索要给关键词", "skipped": 0, "mirrored": 0,
+                "roots": [str(r) for r in fs_edit.roots()]}
+
+    hits = search_fts(q, limit=max(limit * 4, 40)) or []
+    # 一次把所有命中的 file_id 的路径 + 版本副本查出来，别在循环里查库
+    ids = sorted({h.get("file_id") for h in hits if h.get("file_id")})
+    paths: dict = {}
+    if ids:
+        with get_conn() as conn:
+            marks = ",".join("?" * len(ids))
+            for r in conn.execute(
+                    "SELECT f.id, f.title, f.original_path, f.mime, v.blob_sha256 "
+                    "FROM files f LEFT JOIN file_versions v ON v.id = f.current_version_id "
+                    f"WHERE f.id IN ({marks}) AND f.deleted_at IS NULL",
+                    tuple(ids)).fetchall():
+                paths[r["id"]] = {"title": r["title"], "path": r["original_path"] or "",
+                                  "sha": r["blob_sha256"] or "", "mime": r["mime"] or ""}
+
+    files, seen, skipped, mirrored = [], set(), 0, 0
+    for h in hits:
+        fid = h.get("file_id")
+        if not fid or fid in seen:
+            continue
+        info = paths.get(fid) or {}
+        p = (info.get("path") or "").strip()
+        copy_note = ""
+        if not (p and os.path.isfile(p)):
+            # 原件已不在盘上：退到文件库副本，落一份到授权根内再给路径
+            p = _mirror_from_blob(fid, info.get("title") or "", info.get("sha") or "",
+                                  info.get("mime") or "")
+            copy_note = "原件已不在盘上 · "
+            if p:
+                mirrored += 1
+        if not p or not os.path.isfile(p):
+            skipped += 1                      # 原件没了、副本也落不下来
+            continue
+        if want and not _fits_want(p, want):
+            skipped += 1                      # 副本也带原扩展名，want 一样按扩展名判
+            continue
+        seen.add(fid)
+        snip = (h.get("chunk_text") or "").replace("\n", " ").strip()
+        head = (h.get("heading_path") or "").strip()
+        files.append({
+            "name": info.get("title") or os.path.basename(p), "path": p, "dir": False,
+            "kind": "内容命中" if not copy_note else "文件库副本",
+            "sub": copy_note + (head + " · " if head else "") + snip[:70],
+            "file_id": fid, "chunk": h.get("chunk_index"), "snippet": snip[:300],
+        })
+
+    total = len(files)
+    items = files[offset:offset + limit]
+    return {"mode": "content", "path": "", "parent": None, "crumbs": [], "items": items,
+            "total": total, "has_more": offset + limit < total, "offset": offset,
+            "cached": False, "q": q, "note": "", "skipped": skipped, "mirrored": mirrored,
+            "roots": [str(r) for r in fs_edit.roots()]}
+
+
 def browse_paths(dir_path: str = "", q: str = "", want: str = "", limit: int = 200,
-                 offset: int = 0) -> dict:
+                 offset: int = 0, mode: str = "") -> dict:
     """路径字段的浏览接口（R183）：`dir` 为空给「最近」，给了目录就翻目录。
 
     目录合法性**完全交给 `fs_edit.list_dir`**（它只认授权根，越界直接抛 FsError）——
@@ -1720,6 +1830,10 @@ def browse_paths(dir_path: str = "", q: str = "", want: str = "", limit: int = 2
     limit = max(1, min(300, int(limit or 200)))
     offset = max(0, int(offset or 0))
     q = (q or "").strip().lower()
+
+    if (mode or "").strip().lower() == "content":
+        # R186：内容搜索走 chunks_fts，跨目录、不看 dir——「记得内容不记得文件名」全靠它
+        return search_content(q=q, want=want, limit=limit, offset=offset)
 
     if not (dir_path or "").strip():
         return {"mode": "recent", "path": "", "parent": None, "crumbs": [],
