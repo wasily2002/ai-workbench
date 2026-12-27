@@ -471,18 +471,67 @@ def _sync_imap(acc, limit=30, folder="INBOX"):
         typ, data = conn.uid("search", None, "ALL")
         uids = (data[0] or b"").split() if typ == "OK" else []
         uids = uids[-int(limit):]
+        # 一次往返把整箱 FLAGS 拿回来（不下正文），让「已读 / 星标」跟服务器一致；
+        # 否则界面上的未读数只是本地自己数出来的，和手机/网页上的读态对不上。
+        try:
+            typ_f, data_f = conn.uid("fetch", b"1:*", "(UID FLAGS)")
+            if typ_f == "OK":
+                with get_conn() as cf:
+                    n_upd = 0
+                    for item in (data_f or []):
+                        # 只取 FLAGS 时 imaplib 直接给 bytes（没有 literal），取正文时才是 (meta, body) 元组
+                        head = item[0] if isinstance(item, tuple) else item
+                        if isinstance(head, bytes):
+                            meta = head.decode("utf-8", "replace")
+                        else:
+                            meta = str(head or "")
+                        mu = re.search(r"UID (\d+)", meta)
+                        if not mu:
+                            continue
+                        up = meta.upper()
+                        cur_f = cf.execute(
+                            "UPDATE mail_msgs SET seen=?, flagged=? WHERE account_id=? AND folder='inbox' AND uid=?",
+                            (1 if "\\SEEN" in up else 0, 1 if "\\FLAGGED" in up else 0,
+                             acc["id"], mu.group(1)))
+                        n_upd += cur_f.rowcount or 0
+                    cf.commit()
+                    print("[imap] flags synced rows=%d" % n_upd)
+        except Exception as e:
+            print("[imap] flags sync skipped:", type(e).__name__, e)
         with get_conn() as c:
             for uid in reversed(uids):
                 u = uid.decode()
                 if c.execute("SELECT id FROM mail_msgs WHERE account_id=? AND folder=? AND uid=?",
                              (acc["id"], "inbox", u)).fetchone():
                     continue
-                typ, raw = conn.uid("fetch", uid, "(RFC822)")
+                typ, raw = conn.uid("fetch", uid, "(RFC822 FLAGS)")
                 if typ != "OK" or not raw or not isinstance(raw[0], tuple):
                     continue
+                meta = raw[0][0]
+                meta = meta.decode("utf-8", "replace") if isinstance(meta, bytes) else str(meta or "")
+                seen = 1 if "\\SEEN" in meta.upper() else 0
+                flagged = 1 if "\\FLAGGED" in meta.upper() else 0
                 msg = _parse_msg(raw[0][1])
+                # 之前靠 POP3 兜底收过的信，uid 是 "pop3:UIDL"，换 IMAP 后会以另一套 uid 再来一遍。
+                # 用 msgid（没有就 subject+时间）认出同一封，把旧行改挂到 IMAP uid 上，避免整箱重复。
+                mid = str(msg.get("Message-ID") or "").strip()
+                subj = _dh(msg.get("Subject"))
+                sent0 = _sent_at_of(msg)
+                old = None
+                if mid:
+                    old = c.execute("SELECT id FROM mail_msgs WHERE account_id=? AND folder='inbox' "
+                                    "AND msgid=? AND uid<>?", (acc["id"], mid, u)).fetchone()
+                if not old:
+                    old = c.execute("SELECT id FROM mail_msgs WHERE account_id=? AND folder='inbox' "
+                                    "AND uid LIKE 'pop3:%' AND subject=? AND sent_at=?",
+                                    (acc["id"], subj, sent0)).fetchone()
+                if old:
+                    c.execute("UPDATE mail_msgs SET uid=?, seen=?, flagged=?, "
+                              "msgid=CASE WHEN msgid='' OR msgid IS NULL THEN ? ELSE msgid END WHERE id=?",
+                              (u, seen, flagged, mid, old["id"]))
+                    continue
                 text, html, atts = _body_of(msg)
-                sent = _sent_at_of(msg)
+                sent = sent0
                 cur = c.execute(
                     """INSERT OR IGNORE INTO mail_msgs(account_id, folder, uid, msgid, from_addr,
                        from_name, to_addrs, subject, sent_at, snippet, body_text, body_html,
@@ -493,7 +542,7 @@ def _sync_imap(acc, limit=30, folder="INBOX"):
                      _dh(email.utils.parseaddr(str(msg.get("From") or ""))[0]),
                      _addr_list(msg.get("To")), _dh(msg.get("Subject")), sent,
                      re.sub(r"\s+", " ", text)[:240], text, html,
-                     0, 0, 1 if atts else 0, len(raw[0][1])))
+                     seen, flagged, 1 if atts else 0, len(raw[0][1])))
                 if cur.lastrowid:
                     _ingest_atts(cur.lastrowid, atts, conn=c)
                 added += 1

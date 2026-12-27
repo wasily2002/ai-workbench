@@ -6,7 +6,7 @@ from wb_shot import wb_session, BASE
 with wb_session(1440, 900, "r177c") as s:
     s.page.goto(BASE + "/hud/mail.html", wait_until="domcontentloaded")
     s.wait("() => !!window.__mail")
-    time.sleep(2)
+    s.wait("() => document.querySelectorAll('#list .row').length > 0")
     print("rows:", s.js("() => document.querySelectorAll('#list .row').length"))
     print("unread-badge:", s.js("() => (document.getElementById('nUnread')||{}).innerText"))
     s.js("() => { const r=Array.from(document.querySelectorAll('#list .row')).find(e=>/附件自测/.test(e.innerText)); if(r) r.click(); }")

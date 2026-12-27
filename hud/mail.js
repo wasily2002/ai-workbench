@@ -41,7 +41,7 @@
         const st = !a.secret_set ? '<span class="bad">未填授权码</span>'
           : a.last_error && a.recv_via !== 'pop3' ? '<span class="bad">连接失败</span>'
             : a.recv_via === 'pop3' ? '<span style="color:#f3c969">POP3 收信</span>'
-              : (a.last_sync_at ? `<span class="ok">上次收信 ${a.last_sync_at.replace('T', ' ').slice(5, 16)}</span>`
+              : (a.last_sync_at ? `<span class="ok">上次收信 ${fmtLocal(a.last_sync_at)}</span>`
                 : '<span class="ms">还没收过信</span>');
         h += `<div class="acc"><div class="em">${esc(a.label || a.email)}</div>
           <div class="ms">${esc(a.email)}</div><div class="ms">${st}</div></div>`;
@@ -108,6 +108,14 @@
   }
 
   /* ---------------- 正文 ---------------- */
+  function fmtLocal(s) {
+    if (!s) return '';
+    const d = new Date(s);
+    if (isNaN(d)) return String(s).replace('T', ' ').slice(5, 16);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
   function fmtSize(n) {
     if (n == null) return '';
     if (n < 1024) return n + ' B';

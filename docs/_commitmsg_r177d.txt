@@ -1,0 +1,25 @@
+R177d: 163 IMAP 开启后切换 —— POP3 老记录对账改挂 + 已读态跟服务器同步
+
+用户开启「IMAP/SMTP 服务」后 probe 恢复：IMAP OK(281ms) / SMTP OK(314ms)。
+直接接 IMAP 会整箱重复（POP3 uid 是 "pop3:UIDL"，IMAP 是服务器 UID），故先对账：
+
+一、一次性对账（_sync_imap）
+- uid 存在 → 跳过；
+- Message-ID 同账户 inbox 已存在 → 同一封，把旧行 uid 改挂为 IMAP uid 并补 msgid，不新增；
+- Message-ID 为空 → 退化为 subject+sent_at 匹配 pop3:% 老行，同样改挂。
+实测：同步前 173 封（172 行 pop3:%）→ 同步后 pop3:% 行为 0，added 仅 2（IMAP 独有两封），
+总数 175，无整箱重复（3 个重复 subject 是服务器上确有 4 封同名通知）。
+
+二、已读/星标对齐
+- UID FETCH 1:* (UID FLAGS) 一次往返只取标志，解析 \Seen / \Flagged 批量 UPDATE；
+  实测更新 174 行，未读数由虚高 77 变为服务器真实值。
+- 坑：只取 FLAGS 时 imaplib 返回裸 bytes（b'1 (UID 123 FLAGS (\\Seen))'），
+  带正文才是 (meta, body) 元组；只按元组判断会 0 行更新。
+
+三、界面
+- 账号卡：黄字「已通·走 POP3 收信」→ 绿字「连接正常（IMAP）」，recv_via 回 imap。
+- 侧栏「上次收信」改为 fmtLocal() 转本地时区（原来直接切 ISO 显示 UTC 13:31，现 21:31）。
+
+四、脚本
+- scripts/r177d_imap_sync.py：全量 sync + 重复核对 + 最新 5 封打印。
+- r177c_shot.py / r177c_shot_att.py 增加「等 #list .row 出现」再截图（175 封首屏渲染慢）。

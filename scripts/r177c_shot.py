@@ -6,7 +6,8 @@ from wb_shot import wb_session, BASE
 with wb_session(1440, 900, "r177c") as s:
     s.page.goto(BASE + "/hud/mail.html", wait_until="domcontentloaded")
     s.wait("() => !!window.__mail")
-    time.sleep(1.5)
+    s.wait("() => document.querySelectorAll('#list .row').length > 0")
+    time.sleep(1.0)
     print("accounts:", s.js("() => JSON.stringify(window.__mail.cfg.accounts.map(a => [a.email, a.recv_via, a.secret_set]))"))
     print("list-rows:", s.js("() => document.querySelectorAll('#list .row').length"))
     s.shot("a-list")
