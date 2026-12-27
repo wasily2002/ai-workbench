@@ -1,0 +1,23 @@
+R172：对话式 AI 三维建模（DSL + 25 类构件 + 对话修订）
+
+一句话进去，可旋转的三维模型出来；再一句话，模型跟着改。
+
+- 新增 app/model3d.py：参数化图元 DSL（box/cyl/cone/sph/torus/prism/lathe，8 种材质枚举）
+  + 25 类构件确定性构造 + 中文尺寸/颜色/材质/数量抽取 + 对话式修订（只动 xf 不动 parts）
+  + normalize() 硬校验，任何来源的模型都要过这一关
+- 新增 app/model3d_api.py：POST /api/model3d/compose、GET /api/model3d/catalog、
+  POST /api/model3d/validate。顺序定死：规则先跑秒回，本地 1.5B 只在规则认不出构件时兜底，
+  且 6 s 硬超时——先问 LLM 实测会把对话卡死十几秒（同步阻塞 + 首次加载权重）
+- 新增 hud/model3d.html：左对话右视口，自写球坐标轨道，手搓 cubemap IBL，
+  展台随模型缩放，线框/自动转/导出 JSON，刷新恢复 localStorage
+- 修两个渲染坑：材质色必须 convertSRGBToLinear（否则原木打成米白）；
+  地面 envMapIntensity 压到 0.05、cubemap 顶面压暗（否则金属桌面糊一块白斑）
+- hud/nav.js 加「建模」入口；web/app.html 概览区加「AI 三维建模」按钮
+- scripts/r172_model3d.py：五步取证（首屏建桌 / 加高 / 换材质 / 换构件 / 新尺寸），
+  控制台错误 0；scripts/wb_shot.py 的 BASE 支持 WB_BASE，取证可指到干净实例
+
+实测：餐桌 6 件 1.20×0.75×1.20 m；加高 rev2 0.86；蓝金属 rev3；
+机器人 17 件 0.95×1.85×0.33 m 2868 三角；1.6 m 长餐桌 1.20×0.75×1.60 m。
+
+环境注记：8010 上有 4 个僵尸 socket（进程退出但 LISTENING 不释放），新实例绑不上
+127.0.0.1:8010，请求会打到旧实例（表现为新接口 404）。本轮取证与交付跑在 8012。

@@ -27,7 +27,9 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
-BASE = "http://127.0.0.1:8010"
+# 8010 上曾出现多个进程用 SO_REUSEADDR 并绑同一端口（各自 reload，请求随机落到旧实例，
+# 表现为“新接口 404 但 curl openapi 里有”）。所以允许用 WB_BASE 指到干净实例取证。
+BASE = os.getenv("WB_BASE") or "http://127.0.0.1:8010"
 OUTDIR = Path(os.getenv("WB_SHOT_DIR") or r"D:\wbshots")
 
 # 本机 Chrome（不下载 Playwright 自带浏览器：那要 ~150 MB，而系统 Chrome 一直是稳的）

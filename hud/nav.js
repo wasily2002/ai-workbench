@@ -19,6 +19,7 @@
     ['group.html', '群聊'],
     ['indoor.html', '室内'],
     ['micro.html', '微观'],
+    ['model3d.html', '建模'],
     ['entity.html', '意识体'],
     ['files.html', '文件'],
     ['evolve.html', '进化'],

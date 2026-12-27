@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 三维建模 · AI Workbench</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#070d1b; --panel:#0b1526; --panel2:#0e1a2e; --line:rgba(96,165,250,.22);
+  --txt:#dbe6ff; --dim:#93a4c4; --mute:#5f7396; --acc:#2f6bff; --ok:#3ddc97; --warn:#ffb057;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{
+  background:var(--bg);color:var(--txt);
+  font-family:"Noto Sans SC",system-ui,-apple-system,sans-serif;
+  font-size:13px;line-height:1.55;overflow:hidden;
+}
+#wrap{display:flex;height:100vh;padding-top:44px}
+#left{width:392px;min-width:328px;display:flex;flex-direction:column;
+  border-right:1px solid var(--line);background:linear-gradient(180deg,#080f1e,#070d1b)}
+#right{flex:1;position:relative;min-width:0}
+canvas{display:block;width:100%;height:100%}
+
+.hd{display:flex;align-items:center;gap:8px;padding:12px 14px 8px}
+.hd h1{margin:0;font-size:14px;font-weight:700;letter-spacing:.3px}
+.hd .tag{font-size:11px;color:var(--mute);border:1px solid var(--line);border-radius:10px;padding:1px 7px}
+.hint{padding:0 14px 8px;color:var(--mute);font-size:11.5px}
+
+#log{flex:1;overflow-y:auto;padding:4px 14px 8px;scrollbar-width:thin}
+.msg{margin:10px 0;display:flex;gap:8px}
+.msg .who{flex:0 0 22px;height:22px;border-radius:6px;font-size:10.5px;display:flex;
+  align-items:center;justify-content:center;font-weight:700}
+.msg.u .who{background:rgba(47,107,255,.18);color:#9dbcff;border:1px solid rgba(47,107,255,.4)}
+.msg.a .who{background:rgba(61,220,151,.14);color:#7ee7bb;border:1px solid rgba(61,220,151,.34)}
+.msg .b{flex:1;min-width:0}
+.msg .b p{margin:0;word-break:break-word}
+.msg .meta{margin-top:4px;font-size:11px;color:var(--mute)}
+.msg.err .b p{color:var(--warn)}
+
+#chips{display:flex;flex-wrap:wrap;gap:6px;padding:6px 14px 4px}
+#chips button{background:rgba(47,107,255,.10);border:1px solid var(--line);color:#a9c2ea;
+  border-radius:999px;padding:3px 10px;font-size:11.5px;cursor:pointer;font-family:inherit}
+#chips button:hover{background:rgba(47,107,255,.22);color:#dbe6ff}
+
+#composer{display:flex;gap:8px;padding:10px 14px 14px;border-top:1px solid var(--line)}
+#q{flex:1;resize:none;height:44px;background:var(--panel2);border:1px solid var(--line);
+  border-radius:8px;color:var(--txt);padding:11px 12px;font:inherit;outline:none}
+#q:focus{border-color:rgba(47,107,255,.7)}
+#send{width:64px;border:0;border-radius:8px;background:var(--acc);color:#fff;font:inherit;
+  font-weight:600;cursor:pointer}
+#send:disabled{opacity:.45;cursor:default}
+
+#hud{position:absolute;left:14px;top:14px;right:14px;display:flex;gap:8px;
+  align-items:flex-start;pointer-events:none}
+#hud .row{display:flex;gap:8px;flex-wrap:nowrap;min-width:0;overflow:hidden}
+#hud .box{pointer-events:auto;background:rgba(9,17,32,.82);border:1px solid var(--line);
+  border-radius:8px;padding:7px 10px;backdrop-filter:blur(4px)}
+#hud .k{color:var(--mute);font-size:11px}
+#hud .v{font-weight:600;font-size:12.5px}
+#hud .v.mono{font-variant-numeric:tabular-nums}
+#tools{display:flex;gap:6px;margin-left:auto}
+#tools button{background:rgba(9,17,32,.82);border:1px solid var(--line);color:#a9c2ea;
+  border-radius:8px;padding:7px 10px;font:inherit;font-size:12px;cursor:pointer;pointer-events:auto}
+#tools button.on{background:rgba(47,107,255,.24);border-color:rgba(47,107,255,.6);color:#eaf1ff}
+
+#dock{position:absolute;left:14px;bottom:14px;display:flex;flex-direction:column;gap:6px;
+  font-size:11.5px;color:var(--mute)}
+#dock .row{display:flex;gap:10px}
+#dock b{color:#a9c2ea;font-weight:600}
+
+#toast{position:absolute;left:50%;top:74px;transform:translateX(-50%);background:rgba(9,17,32,.94);
+  border:1px solid var(--line);border-radius:8px;padding:8px 14px;font-size:12.5px;
+  opacity:0;transition:opacity .18s;pointer-events:none;max-width:70%}
+#toast.on{opacity:1}
+
+@media (max-width:900px){
+  #wrap{flex-direction:column}
+  #left{width:auto;height:46%;border-right:0;border-bottom:1px solid var(--line)}
+  #right{height:54%}
+  #hud .box{font-size:11px}
+}
+</style>
+</head>
+<body class="hudnav-pad">
+<nav id="hudNav"></nav>
+<script src="nav.js" defer></script>
+
+<div id="wrap">
+  <div id="left">
+    <div class="hd">
+      <h1>AI 三维建模</h1>
+      <span class="tag" id="engine">引擎 · 就绪</span>
+    </div>
+    <div class="hint">用一句话描述要建的东西，之后继续对话就能改：“再高一点”“换成木头的”“腿细一点”。</div>
+    <div id="log"></div>
+    <div id="chips"></div>
+    <div id="composer">
+      <textarea id="q" placeholder="例如：画一张 1.6 米长的原木餐桌，四条腿"></textarea>
+      <button id="send">发送</button>
+    </div>
+  </div>
+
+  <div id="right">
+    <canvas id="cv"></canvas>
+    <div id="hud">
+      <div class="row">
+        <div class="box"><div class="k">模型</div><div class="v" id="m-name">—</div></div>
+        <div class="box"><div class="k">部件 / 版本</div><div class="v mono" id="m-parts">—</div></div>
+        <div class="box"><div class="k">尺寸 W×H×D (m)</div><div class="v mono" id="m-bb">—</div></div>
+        <div class="box"><div class="k">来源</div><div class="v" id="m-src">—</div></div>
+      </div>
+      <div id="tools">
+        <button id="t-fit">正视</button>
+        <button id="t-orbit">自动转</button>
+        <button id="t-wire">线框</button>
+        <button id="t-json">导出 JSON</button>
+      </div>
+    </div>
+    <div id="dock">
+      <div class="row"><span>拖动旋转 · 滚轮缩放 · 双击复位</span></div>
+      <div class="row"><span id="dock-stat">—</span></div>
+    </div>
+    <div id="toast"></div>
+  </div>
+</div>
+
+<script src="/static/vendor/three.min.js"></script>
+<script>
+(() => {
+'use strict';
+
+// ---------------------------------------------------------------- 材质表（与 app/model3d.py 的 MATS 对齐）
+const MATS = {
+  wood:    {color:0x9c6b3a, roughness:0.72, metalness:0.02},
+  metal:   {color:0xb9c0c8, roughness:0.34, metalness:0.86},
+  glass:   {color:0x8fa7b8, roughness:0.10, metalness:0.00, opacity:0.42, transparent:true},
+  fabric:  {color:0x6f7f96, roughness:0.94, metalness:0.00},
+  plastic: {color:0xd8dde3, roughness:0.46, metalness:0.00},
+  stone:   {color:0x9a9a96, roughness:0.88, metalness:0.00},
+  paint:   {color:0xdfe3e8, roughness:0.30, metalness:0.10},
+  rubber:  {color:0x14171b, roughness:0.98, metalness:0.00},
+  emit:    {color:0xffe6b8, roughness:0.40, metalness:0.00, emissive:0xffcf8a, emissiveIntensity:0.9},
+};
+
+const token = () => localStorage.getItem('wb_token') || '';
+const $ = (id) => document.getElementById(id);
+const log = $('log');
+
+// ---------------------------------------------------------------- 对话 UI
+function bubble(role, text, meta, cls) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + (role === 'u' ? 'u' : 'a') + (cls ? ' ' + cls : '');
+  const who = document.createElement('div');
+  who.className = 'who';
+  who.textContent = role === 'u' ? '我' : 'AI';
+  const b = document.createElement('div');
+  b.className = 'b';
+  const p = document.createElement('p');
+  p.textContent = text;
+  b.appendChild(p);
+  if (meta) {
+    const m = document.createElement('div');
+    m.className = 'meta';
+    m.textContent = meta;
+    b.appendChild(m);
+  }
+  d.appendChild(who); d.appendChild(b);
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+  return d;
+}
+
+let toastT = 0;
+function toast(s) {
+  const t = $('toast');
+  t.textContent = s;
+  t.classList.add('on');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('on'), 2200);
+}
+
+// ---------------------------------------------------------------- Three 场景
+const cv = $('cv');
+const renderer = new THREE.WebGLRenderer({canvas: cv, antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+if ('outputEncoding' in renderer && THREE.sRGBEncoding !== undefined) renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.95;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a1220);
+scene.fog = new THREE.Fog(0x0a1220, 14, 42);
+
+const camera = new THREE.PerspectiveCamera(42, 1, 0.02, 200);
+
+// 环境反射：不加载外部 HDR，手搓一个 6 面渐变 cubemap（上亮下暗），金属才有东西可反
+function envCube() {
+  const faces = [];
+  for (let i = 0; i < 6; i++) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 32;
+    const g = c.getContext('2d');
+    const top = i === 2 ? '#7d8ea6' : (i === 3 ? '#121a26' : '#5d6c82');
+    const bot = i === 3 ? '#0d131c' : '#1c2530';
+    const grd = g.createLinearGradient(0, 0, 0, 32);
+    grd.addColorStop(0, top); grd.addColorStop(1, bot);
+    g.fillStyle = grd; g.fillRect(0, 0, 32, 32);
+    faces.push(c);
+  }
+  const tex = new THREE.CubeTexture(faces);
+  tex.needsUpdate = true;
+  if (THREE.sRGBEncoding !== undefined) tex.encoding = THREE.sRGBEncoding;
+  return tex;
+}
+scene.environment = envCube();
+
+// 台灯光比：主光 1.25 + 半球 0.40 + 补光 0.35。之前 2.15/0.62 在有 IBL 的场景里
+// 会把 0x9c6b3a 的原木打成米白，桌面糊成一块过曝的板。
+const hemi = new THREE.HemisphereLight(0xdce8ff, 0x1a2230, 0.40);
+scene.add(hemi);
+const key = new THREE.DirectionalLight(0xfff3dc, 1.25);
+key.position.set(4.2, 7.5, 4.8);
+key.castShadow = true;
+key.shadow.mapSize.set(1024, 1024);
+key.shadow.camera.near = 0.5;
+key.shadow.camera.far = 26;
+key.shadow.camera.left = -4; key.shadow.camera.right = 4;
+key.shadow.camera.top = 4; key.shadow.camera.bottom = -4;
+key.shadow.bias = -0.0012;
+key.shadow.radius = 3;
+scene.add(key);
+const fill = new THREE.DirectionalLight(0x9ab8ff, 0.35);
+fill.position.set(-5, 3.4, -4.2);
+scene.add(fill);
+
+// 地面 + 网格
+const floorMat = new THREE.MeshStandardMaterial({color: new THREE.Color(0x1b2534).convertSRGBToLinear(), roughness: 1.0, metalness: 0.0,
+  envMapIntensity: 0.05});
+const floor = new THREE.Mesh(new THREE.CircleGeometry(9, 64), floorMat);
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+const grid = new THREE.GridHelper(18, 36,
+  new THREE.Color(0x35597f).convertSRGBToLinear(),
+  new THREE.Color(0x22374e).convertSRGBToLinear());
+grid.material.opacity = 0.65;
+grid.material.transparent = true;
+grid.position.y = 0.001;
+scene.add(grid);
+
+// 展台尺度随模型变：桌子用 2.4 m 地面，路灯用 20 m，避免小模型的画面被地板吃掉
+function sizeStage(size) {
+  const k = Math.max(0.30, Math.min(4.0, (size * 2.6) / 9));
+  floor.scale.setScalar(k);
+  grid.scale.setScalar(Math.max(0.55, k));
+}
+
+// 转台
+let root = new THREE.Group();
+scene.add(root);
+
+// ---------------------------------------------------------------- DSL -> mesh
+const matCache = new Map();
+function matOf(part) {
+  const base = MATS[part.m] || MATS.wood;
+  const k = part.m + '|' + (part.c || '');
+  if (matCache.has(k)) return matCache.get(k);
+  const o = Object.assign({}, base);
+  if (part.c) o.color = new THREE.Color(part.c).getHex();
+  // 关键：DSL 里的十六进制是 sRGB 观感值，three 的材质 color 按线性参与光照。
+  // 不转会整体亮一档（0x9c6b3a 的原木渲染成米白），所以这里显式转线性。
+  o.color = new THREE.Color(o.color).convertSRGBToLinear();
+  if (o.emissive !== undefined) o.emissive = new THREE.Color(o.emissive).convertSRGBToLinear();
+  const m = new THREE.MeshStandardMaterial(o);
+  m.userData.baseColor = m.color.getHex();
+  matCache.set(k, m);
+  return m;
+}
+
+function geoOf(p) {
+  const d = p.d;
+  switch (p.t) {
+    case 'box':   return new THREE.BoxGeometry(d[0], d[1], d[2]);
+    case 'cyl':   return new THREE.CylinderGeometry(d[0], d[0], d[1], Math.max(6, d[2] || 18));
+    case 'cone':  return new THREE.ConeGeometry(d[0], d[1], Math.max(6, d[2] || 18));
+    case 'sph':   return new THREE.SphereGeometry(d[0], 24, 16);
+    case 'torus': return new THREE.TorusGeometry(d[0], d[1], 10, 28);
+    case 'prism': {
+      const shp = new THREE.Shape();
+      const pts = d.pts;
+      shp.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) shp.lineTo(pts[i][0], pts[i][1]);
+      shp.closePath();
+      const g = new THREE.ExtrudeGeometry(shp, {depth: d.h, bevelEnabled: false, curveSegments: 12});
+      g.translate(0, 0, -d.h / 2);
+      return g;
+    }
+    case 'lathe': {
+      const v = (d.pts || []).map(q => new THREE.Vector2(q[0], q[1]));
+      if (v.length < 2) return new THREE.SphereGeometry(0.01, 6, 6);
+      return new THREE.LatheGeometry(v, 28);
+    }
+    default: return new THREE.BoxGeometry(0.1, 0.1, 0.1);
+  }
+}
+
+let wireOn = false;
+function buildModel(model) {
+  // 清空
+  scene.remove(root);
+  root.traverse(o => { if (o.isMesh) { o.geometry.dispose(); } });
+  root = new THREE.Group();
+
+  const xf = model.xf || {s: [1, 1, 1], ry: 0, t: [0, 0, 0]};
+  root.scale.set(xf.s[0], xf.s[1], xf.s[2]);
+  root.rotation.y = (xf.ry || 0) * Math.PI / 180;
+
+  for (const p of model.parts) {
+    const g = geoOf(p);
+    const m = new THREE.Mesh(g, matOf(p));
+    m.position.set(p.p[0], p.p[1], p.p[2]);
+    m.rotation.set(p.rx || 0, p.ry || 0, p.rz || 0);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.material.wireframe = wireOn;
+    root.add(m);
+  }
+  scene.add(root);
+  scene.updateMatrixWorld(true);
+  return root;
+}
+
+// ---------------------------------------------------------------- 相机轨道
+const orbit = {theta: 0.72, phi: 1.14, r: 4.2, target: new THREE.Vector3(0, 0.5, 0)};
+function applyCam() {
+  const {theta, phi, r, target} = orbit;
+  camera.position.set(
+    target.x + r * Math.sin(phi) * Math.sin(theta),
+    target.y + r * Math.cos(phi),
+    target.z + r * Math.sin(phi) * Math.cos(theta)
+  );
+  camera.lookAt(target);
+}
+function fit(model, bb) {
+  const h = Math.max(0.12, (bb && bb.h) || 1);
+  const w = Math.max(0.12, Math.max((bb && bb.w) || 1, (bb && bb.d) || 1));
+  const size = Math.max(h, w);
+  orbit.target.set(0, h * 0.46, 0);
+  orbit.r = size * 2.15 + 0.5;
+  orbit.theta = 0.72; orbit.phi = 1.02;
+  sizeStage(size);
+  applyCam();
+}
+applyCam();
+
+function resize() {
+  const el = $('right');
+  const w = el.clientWidth, h = el.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+
+// 交互
+let drag = null;
+cv.addEventListener('pointerdown', e => { drag = {x: e.clientX, y: e.clientY}; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.x = e.clientX; drag.y = e.clientY;
+  orbit.theta -= dx * 0.008;
+  orbit.phi = Math.min(1.52, Math.max(0.35, orbit.phi - dy * 0.006));
+  applyCam();
+});
+cv.addEventListener('pointerup', () => { drag = null; });
+cv.addEventListener('pointercancel', () => { drag = null; });
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  orbit.r = Math.min(40, Math.max(0.35, orbit.r * (1 + Math.sign(e.deltaY) * 0.10)));
+  applyCam();
+}, {passive: false});
+cv.addEventListener('dblclick', () => {
+  const bb = curBB || {h: 1, w: 1, d: 1};
+  fit(curModel, bb);
+});
+
+let spin = false;
+function loop() {
+  requestAnimationFrame(loop);
+  if (spin) { root.rotation.y += 0.006; }
+  renderer.render(scene, camera);
+}
+resize();
+loop();
+
+// ---------------------------------------------------------------- 状态
+let curModel = null;
+let curBB = null;
+const STORE = 'wb_model3d_v1';
+
+function saveLocal() {
+  try {
+    localStorage.setItem(STORE, JSON.stringify({model: curModel, bb: curBB,
+      log: [...log.querySelectorAll('.msg')].slice(-24).map(n => ({
+        r: n.classList.contains('u') ? 'u' : 'a',
+        t: (n.querySelector('p') || {}).textContent || '',
+        m: (n.querySelector('.meta') || {}).textContent || ''
+      }))}));
+  } catch (e) {}
+}
+
+function paintMeta(model, bb, src) {
+  if (!model) return;
+  const s = (model.xf && model.xf.s) || [1, 1, 1];
+  $('m-name').textContent = model.name || '模型';
+  $('m-parts').textContent = model.parts.length + ' / rev ' + (model.rev || 1);
+  $('m-bb').textContent = [(bb.w * s[0]), (bb.h * s[1]), (bb.d * s[2])]
+    .map(v => v.toFixed(2)).join(' × ');
+  $('m-src').textContent = ({rules: '构件编译器', revise: '对话修订', switch: '换构件', llm: '本地模型'})[src] || src || '—';
+  $('dock-stat').textContent = '三角 ' + countTris() + ' · 部件 ' + model.parts.length +
+    (model.notes ? ' · ' + model.notes : '');
+}
+
+function countTris() {
+  let n = 0;
+  root.traverse(o => {
+    if (o.isMesh && o.geometry) {
+      const g = o.geometry;
+      n += g.index ? g.index.count / 3 : (g.attributes.position ? g.attributes.position.count / 3 : 0);
+    }
+  });
+  return Math.round(n).toLocaleString();
+}
+
+function apply(model, bb, src, refit) {
+  curModel = model; curBB = bb || null;
+  buildModel(model);
+  if (refit !== false) fit(model, bb);
+  paintMeta(model, bb || {w: 1, h: 1, d: 1}, src);
+  saveLocal();
+}
+
+// ---------------------------------------------------------------- 接口
+async function compose(prompt, model) {
+  // llm:false —— 本地 1.5B 要 4–10 s 才出一句，对话建模不能用它当前置；
+  // 需要它兜底时手动改成 true（后端只在规则认不出构件时才问它）。
+  const body = {prompt: prompt, model: model || null, llm: false};
+  const r = await fetch('/api/model3d/compose', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token()},
+    body: JSON.stringify(body)
+  });
+  if (r.status === 401) throw new Error('登录已过期，请重新登录');
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.detail || '生成失败');
+  return j;
+}
+
+let busy = false;
+async function ask(prompt) {
+  prompt = (prompt || '').trim();
+  if (!prompt || busy) return;
+  busy = true;
+  $('send').disabled = true;
+  bubble('u', prompt);
+  $('q').value = '';
+  const typing = bubble('a', '正在建模…', '');
+  try {
+    const j = await compose(prompt, curModel);
+    typing.remove();
+    bubble('a', j.reply || '好了', '来源 ' + (j.source === 'llm' ? '本地模型解析' :
+      (j.source === 'revise' ? '对话修订' : '构件编译器')));
+    apply(j.model, j.bb, j.source);
+    $('engine').textContent = '引擎 · ' + (j.source === 'llm' ? 'LLM' : '规则');
+  } catch (e) {
+    typing.remove();
+    bubble('a', String(e.message || e), '', 'err');
+  } finally {
+    busy = false;
+    $('send').disabled = false;
+    $('q').focus();
+  }
+}
+
+// ---------------------------------------------------------------- 快捷短语
+const CHIPS = ['餐桌', '椅子', '沙发', '书架', '台灯', '床', '机器人', '路灯', '拱门', '小房子'];
+fetch('/api/model3d/catalog', {headers: {'Authorization': 'Bearer ' + token()}})
+  .then(r => r.ok ? r.json() : null)
+  .then(j => {
+    const box = $('chips');
+    box.innerHTML = '';
+    const names = (j && j.items ? j.items.slice(0, 14).map(i => i.name) : CHIPS);
+    names.forEach(n => {
+      const b = document.createElement('button');
+      b.textContent = n;
+      b.onclick = () => ask('画一个' + n);
+      box.appendChild(b);
+    });
+  })
+  .catch(() => {});
+
+$('send').onclick = () => ask($('q').value);
+$('q').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask($('q').value); }
+});
+
+// ---------------------------------------------------------------- 工具按钮
+$('t-fit').onclick = () => { const bb = curBB || {h: 1, w: 1, d: 1}; fit(curModel, bb); };
+$('t-orbit').onclick = (e) => { spin = !spin; e.currentTarget.classList.toggle('on', spin); };
+$('t-wire').onclick = (e) => {
+  wireOn = !wireOn;
+  e.currentTarget.classList.toggle('on', wireOn);
+  root.traverse(o => { if (o.isMesh && o.material) o.material.wireframe = wireOn; });
+};
+$('t-json').onclick = () => {
+  if (!curModel) return toast('还没有模型');
+  const blob = new Blob([JSON.stringify(curModel, null, 2)], {type: 'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = (curModel.name || 'model') + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+};
+
+// ---------------------------------------------------------------- 恢复上次
+(function restore() {
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch (e) {}
+  if (st && st.model && st.model.parts) {
+    (st.log || []).forEach(m => bubble(m.r, m.t, m.m));
+    apply(st.model, st.bb, '恢复');
+    return;
+  }
+  bubble('a', '描述你要建的东西，我直接生成可旋转的三维模型；接下来继续说话就能改尺寸、材质和颜色。',
+         '支持 ' + (CHIPS.length ? '25 类常用构件' : '') + ' · 对话式修订');
+  ask('画一张 1.2 米长的原木餐桌');
+})();
+
+})();
+</script>
+</body>
+</html>
