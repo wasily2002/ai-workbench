@@ -3668,7 +3668,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     buildings: [], globe: null, globeAtmo: null, globeClouds: null, local: null,
     sky: null, water: null, clouds: [], sunLight: null, tierNote: '', frameMs: 0,
     walk: 4.2, run: 9.2, eye: 1.7, cityY: 9, cityR: 560,
-    driving: false, car: null, carMesh: null, traffic: [], trafficBody: null, trafficTop: null, trafficWheels: null, pedLegs: null, pedLegsR: null,
+    driving: false, car: null, carMesh: null, traffic: [], trafficBody: null, trafficTop: null, trafficWheels: null, trafficLamps: null, trafficTurns: null, pedLegs: null, pedLegsR: null,
     camMode: 0, lookYaw: 0,
   };
   const CITY_ROAD_STEP = 120;
@@ -8322,7 +8322,22 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       { w: 0.06, h: 0.028, d: 0.05, x: -0.845, y: 1.010, z: -0.500 },
       { w: 0.055, h: 0.10, d: 0.155, x: -0.912, y: 1.040, z: -0.520 },
     ]);
-    CAR_GEO = { shell: shell, glass: glass, roof: roof, mirror: mirror };
+    // R157：车流的「灯语」。R155 让车流会绕开路面障碍了，但整条街上没有一盏灯跟着变 ——
+    // 车在 6 m 外停死、打方向绕过去，从后面看还是「一辆匀速的铁盒子在平移」。
+    // 真实世界读「这辆车有什么意图」靠的全是灯：刹车灯（在减速/停）和转向灯（要并线）。
+    //
+    // 尾灯：车身局部 = 尾门 group（(0,0.70,2.236)、绕 x −14.1°）里的两块灯罩
+    //      (0.52×0.15×0.055) @ x ±0.40 —— 这里直接烘到世界局部坐标 (z 2.265)，
+    //      两边合并成一份几何，车流用一个 InstancedMesh 就够，颜色走 instanceColor。
+    // 转向灯：真实车的转向灯在尾灯外段，尺寸小一半、琥珀色。左右必须分开闪，
+    //      所以几何只做「一块」，实例数是 2n（i*2 = 左，i*2+1 = 右），写矩阵时平移 ±0.78。
+    const lamp = mergeBoxGeos([
+      { w: 0.52, h: 0.15, d: 0.055, x: -0.40, y: 0.70, z: 2.265 },
+      { w: 0.52, h: 0.15, d: 0.055, x: 0.40, y: 0.70, z: 2.265 },
+    ]);
+    const turn = mergeBoxGeos([{ w: 0.17, h: 0.13, d: 0.052, x: 0, y: 0, z: 0 }]);
+    CAR_GEO = { shell: shell, glass: glass, roof: roof, mirror: mirror,
+                lamp: lamp, turn: turn };
     return CAR_GEO;
   }
 
@@ -8695,6 +8710,27 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     group.add(body); group.add(top); group.add(roofCap); group.add(wheels); group.add(rims); group.add(hubs);
     group.add(mirrors);
     group.add(blobs);
+    // R157：车流的「灯语」。R155 让车流会绕开路面障碍了，但整条街上没有一盏灯跟着变 ——
+    // 车在 6 m 外停死、打方向绕过去，从后面看还是「一辆匀速的铁盒子在平移」。
+    // 真实世界读「这辆车有什么意图」靠的全是灯：刹车灯（在减速/停）和转向灯（要并线）。
+    // 颜色走 instanceColor：尾灯 暗红常亮 → 刹车跳亮红；转向灯 灭 → 琥珀闪（只闪打方向那侧）。
+    // 用 MeshBasicMaterial —— 灯罩是自发光面，不能吃场景光照，否则白天看就是两块被照亮的红塑料。
+    {
+      const lampMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const lamps = new THREE.InstancedMesh(CG.lamp, lampMat, n);
+      const turnMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const turns = new THREE.InstancedMesh(CG.turn, turnMat, n * 2);
+      lamps.frustumCulled = false; turns.frustumCulled = false;
+      for (let i = 0; i < n; i++) {
+        col.setHex(0x50090c); lamps.setColorAt(i, col);            // 尾灯常亮（暗红）
+        col.setHex(0x24120a); turns.setColorAt(i * 2, col);         // 转向灯灭（棕黑，不反光）
+        turns.setColorAt(i * 2 + 1, col);
+      }
+      if (lamps.instanceColor) lamps.instanceColor.needsUpdate = true;
+      if (turns.instanceColor) turns.instanceColor.needsUpdate = true;
+      group.add(lamps); group.add(turns);
+      surface.trafficLamps = lamps; surface.trafficTurns = turns;
+    }
     surface.trafficBody = body; surface.trafficTop = top; surface.trafficRoof = roofCap;
     surface.trafficWheels = wheels; surface.trafficRims = rims; surface.trafficHubs = hubs;
     surface.trafficMirrors = mirrors;
@@ -8843,6 +8879,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       }
     }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v3 = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    // R157：灯组每帧重算。闪烁相位用墙钟 760 ms 一个周期（420 ms 亮 / 340 ms 灭），
+    // 与真实转向灯 1.3 Hz 同量级；所有车共用同一相位也不违和（不同车各自打灯的时刻本来就错开）。
+    const lampMesh = surface.trafficLamps, turnMesh = surface.trafficTurns;
+    const MT = new THREE.Matrix4(), MV = new THREE.Vector3(), lc = new THREE.Color();
+    const blinkOn = (performance.now() % 760) < 420;
+    const C_TAIL = 0x50090c, C_BRAKE = 0xff2a1a, C_TURN_OFF = 0x24120a, C_TURN_ON = 0xffab2e;
     const lim = surface.cityR * 0.95;
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
@@ -8864,6 +8906,30 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       if (surface.trafficMirrors) surface.trafficMirrors.setMatrixAt(i, m);
       writeWheels(i, x, gy, z, q, m, v3, one);
       writeBlob(surface.trafficBlobs, i, x, gy + 0.02, z, q, m, v3, one);
+      // R157：尾灯 + 转向灯
+      if (lampMesh) {
+        lampMesh.setMatrixAt(i, m);
+        // 刹车判据：掉到巡航速的 72% 以下，或刚被玩家车撞过（hitT），就算「在制动」
+        const braking = (c.v || 0) < (c.v0 || 1) * 0.72 || (c.hitT || 0) > 0;
+        c.brake = braking;
+        lc.setHex(braking ? C_BRAKE : C_TAIL);
+        lampMesh.setColorAt(i, lc);
+      }
+      if (turnMesh) {
+        // avoidT 是「往世界 +x / +z 方向让」的量，转向灯得按车身局部左右来点：
+        // yaw 把局部 +x 转过去，沿 z 路 dir>0（yaw=π）时局部 +x 指向世界 −x，
+        // 沿 x 路 dir>0（yaw=π/2）时指向世界 −z —— 归纳起来就是 local = sign(avoidT)·dir < 0 ? +1 : −1。
+        const at = c.avoidT || 0;
+        const tSign = Math.abs(at) > 0.05 ? (at * c.dir < 0 ? 1 : -1) : 0;
+        c.turnSign = tSign;
+        MT.copy(m).multiply(new THREE.Matrix4().makeTranslation(0.78, 0.72, 2.268));
+        turnMesh.setMatrixAt(i * 2, MT);
+        MT.copy(m).multiply(new THREE.Matrix4().makeTranslation(-0.78, 0.72, 2.268));
+        turnMesh.setMatrixAt(i * 2 + 1, MT);
+        const on = blinkOn && tSign !== 0;
+        lc.setHex(on && tSign > 0 ? C_TURN_ON : C_TURN_OFF); turnMesh.setColorAt(i * 2, lc);
+        lc.setHex(on && tSign < 0 ? C_TURN_ON : C_TURN_OFF); turnMesh.setColorAt(i * 2 + 1, lc);
+      }
     }
     body.instanceMatrix.needsUpdate = true;
     top.instanceMatrix.needsUpdate = true;
@@ -8873,6 +8939,14 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     if (surface.trafficHubs) surface.trafficHubs.instanceMatrix.needsUpdate = true;
     if (surface.trafficBlobs) surface.trafficBlobs.instanceMatrix.needsUpdate = true;
     if (surface.trafficMirrors) surface.trafficMirrors.instanceMatrix.needsUpdate = true;
+    if (lampMesh) {
+      lampMesh.instanceMatrix.needsUpdate = true;
+      if (lampMesh.instanceColor) lampMesh.instanceColor.needsUpdate = true;
+    }
+    if (turnMesh) {
+      turnMesh.instanceMatrix.needsUpdate = true;
+      if (turnMesh.instanceColor) turnMesh.instanceColor.needsUpdate = true;
+    }
   }
 
 
@@ -10893,6 +10967,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     surface.areas = null; surface.areaBuildings = []; surface.areaNear = null;
     surface.driving = false; surface.car = null; surface.carMesh = null;
     surface.traffic = []; surface.trafficBody = null; surface.trafficTop = null;
+    surface.trafficLamps = null; surface.trafficTurns = null;
     addEvent('离地', '返回轨道视角');
     toast('已返回轨道视角');
   }
@@ -14122,6 +14197,16 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     trf: () => ({ on: TRF.on, n: TRF.rigs.length, cols: TRF.cols.length, active: TRF.map.filter(c => (c.hitT || 0) > 0).length }),
     // R155：路面障碍 + 车流避让状态。取证要看「障碍进了车道之后，前方那几辆车是不是
     // 真停下来、停多久、最后有没有绕过去」，所以要把每辆车的 blkT/avoid 都暴露出来。
+    // R157 取证：车流的灯态（尾灯亮/灭 = 是否在制动，转向灯 = 左/右/无 + 当前闪烁相位）
+    lamps: () => {
+      const now = performance.now() % 760;
+      return { blinkOn: now < 420, phase: +now.toFixed(0),
+               cars: TRF.map.map((c, i) => ({
+                 i, v: +(c.v || 0).toFixed(2), v0: +(c.v0 || 0).toFixed(2),
+                 brake: !!c.brake, turn: c.turnSign || 0,
+                 blkT: +(c.blkT || 0).toFixed(2), avoid: +(c.avoid || 0).toFixed(2) }))
+                 .filter(o => o.brake || o.turn) };
+    },
     blocks: () => ({ n: (TRF.blocks || []).length, list: (TRF.blocks || []).map(b => ({ x: +b.x.toFixed(2), z: +b.z.toFixed(2), k: b.k })) }),
     cars: () => TRF.map.map((c, i) => ({ i, t: +c.t.toFixed(2), v: +(c.v || 0).toFixed(2),
                                          x: +(c.x || 0).toFixed(2), z: +(c.z || 0).toFixed(2),

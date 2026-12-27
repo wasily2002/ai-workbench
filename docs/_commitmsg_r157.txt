@@ -1,0 +1,32 @@
+R157 车流灯语：刹车灯 + 转向灯
+
+R155 让车流会绕障、R156 让行人会躲车，但整条街上没有一盏灯跟着变：
+车在桶前 6 m 停死、打方向并过去，从后面看仍是「匀速铁盒子在平移」。
+真实世界读「这辆车想干什么」全靠灯。
+
+- carGeos() 加 lamp（尾灯 0.52×0.15×0.055 ×2，对的是车尾门原灯罩位置）
+  与 turn（0.17×0.13×0.052 单块，写矩阵时平移 ±0.78），并入 CAR_GEO
+- buildTraffic 加 lamps（n 个）与 turns（2n 个）两个 InstancedMesh，
+  MeshBasicMaterial（自发光面不能吃场景光照）+ instanceColor + frustumCulled=false
+- stepTraffic 每帧写灯：刹车 v<v0*0.72 或 hitT>0 → 0xff2a1a，否则 0x50090c；
+  转向 tSign 由 |avoidT|>0.05 与 avoidT*dir 的符号定（局部 +x 经 yaw 转到世界，
+  保证灯指向车实际要去的那侧），亮 0xffab2e / 灭 0x24120a，
+  闪烁 blinkOn=(now%760)<420（1.3 Hz 全场共相位）
+- 新出口 __wbVeh.lamps()
+
+验收（scripts/r157_lamps.py，双侧堵死一条车道，0.1 s × 40 s）：
+基线 19 辆在刹 / 0 辆打灯（不误报）；目标车 v 3.52→2.01 全程 brake=true；
+停够 1.2 s 后 avoid 0→1.58 m、turn=+1，全场 1 辆打灯；
+signBad=0（11 帧打灯 / 101 帧刹车）→ ok:true
+截图 docs/screenshots/r157-lamps.png
+
+五个坑：
+1) stepTraffic 里没有 buildTraffic 的 col，复用它直接 col is not defined，改临时 lc
+2) 脚本判据写成「turn 与 avoid 同号=错」，13 帧全反判；按四种 (沿 z/x)×(dir 正负)
+   重算几何后确认同号才对 —— 判据与代码冲突时不能默认代码错
+3) groundPose 会连车流一起重启：先摆机位再摆桶，目标车被甩到街区另一头，
+   连拍三次全空。只能先摆桶锁 index、之后不再动玩家车
+4) 落地瞬间「下潜完成」那段无条件把 px/pz 写回 (0,96)：pos() 设完读得对，
+   等 1.4 s 再读就退回出生点，截图永远是出生点视角。改为反复读回、不匹配就重压机位
+5) headless 渲染只有 7 fps + 截图滞后数帧：改完机位立刻截拿到旧画面，
+   要 page.wait_for_timeout 给真实时间，不是 __wbPhy.tick
