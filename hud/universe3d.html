@@ -8788,6 +8788,47 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
           }
         }
       }
+      // R155：路面障碍（撞飞的桶 / 倒在车道上的行人）—— 先减速停在 5 m 外，
+      // 停满 1.2 s 再往空的那一侧挪 2.9 m 绕过去。真实世界司机就是这个流程。
+      // 以前 kinematic 车流会照直碾过去，那是"物理世界只有单向"的最后一块破绽。
+      const bl = TRF.blocks;
+      if (bl && bl.length) {
+        const bx = c.alongZ ? c.road + c.lane + (c.avoid || 0) : c.t;
+        const bz = c.alongZ ? c.t : c.road + c.lane + (c.avoid || 0);
+        let blkA = Infinity, bSide = 0, bLat = 9;
+        for (let k = 0; k < bl.length; k++) {
+          const o = bl[k];
+          const ahead = ((o.z - bz) * (c.alongZ ? 1 : 0) + (o.x - bx) * (c.alongZ ? 0 : 1)) * c.dir;
+          if (ahead < -1.5 || ahead > 16) continue;
+          const side = (o.x - bx) * (c.alongZ ? 1 : 0) + (o.z - bz) * (c.alongZ ? 0 : 1);
+          const lat = Math.abs(side);
+          // 窗口放到 3.8 m：绕行 2.9 m 之后障碍相对车身还有 3.4 m 的横向距离，
+          // 用 2.5 m 的窗口会在「刚绕开」那一刻把障碍判丢 → blkT 归零 → 车又往回调，
+          // 实测就出现了 avoid 2.46 → 1.17 → 2.38 的来回抖（R155 第一版）。
+          if (lat > 3.8) continue;
+          if (ahead < blkA) { blkA = ahead; bSide = side; bLat = lat; }
+        }
+        if (blkA !== Infinity) {
+          c.blkT = (c.blkT || 0) + dt;
+          // 停够 1.2 s 才打方向：先让人看出「它在让」，再看出「它在绕」
+          if (c.blkT > 1.2) {
+            const away = bSide > 0.05 ? -1 : 1;      // 障碍在右侧就往左绕，反之亦然
+            c.avoidT = clamp(away * 2.9, -3.1, 3.1);
+          }
+          if (bLat < 2.0 || c.blkT < 1.6) {
+            // 还挡在正前方（或刚开始让、还没让够）：6.5 m 内刹死。
+            // 真实司机看到 6 m 外路上躺着一只桶，第一动作是停住，不是蠕行着蹭。
+            c.v = Math.min(c.v, blkA < 6.5 ? 0 : (blkA - 6.5) * 0.9);
+          } else {
+            // 已经停够、也横向让开了：贴着障碍慢慢蹭过去
+            c.v = Math.min(c.v, Math.max(2.6, Math.min(c.v0 * 0.7, blkA * 0.8)));
+          }
+        } else { c.blkT = 0; c.avoidT = 0; }
+      } else if (c.blkT) { c.blkT = 0; c.avoidT = 0; }
+      // 横向挪车按 1.1 m/s 逼近，别瞬移（车道宽 3.5 m，绕行 2.9 m 正好压到隔壁车道）
+      const av = c.avoid || 0, at = c.avoidT || 0;
+      if (Math.abs(at - av) > 0.008) c.avoid = av + clamp(at - av, -1.1 * dt, 1.1 * dt);
+      else c.avoid = at;
     }
     for (const g of groups.values()) {
       if (g.length < 2) continue;
@@ -8808,8 +8849,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       c.t += c.v * c.dir * dt;
       if (c.t > lim) c.t = -lim;
       if (c.t < -lim) c.t = lim;
-      const x = c.alongZ ? c.road + c.lane : c.t;
-      const z = c.alongZ ? c.t : c.road + c.lane;
+      const x = c.alongZ ? c.road + c.lane + (c.avoid || 0) : c.t;
+      const z = c.alongZ ? c.t : c.road + c.lane + (c.avoid || 0);
       const yaw = c.alongZ ? (c.dir > 0 ? Math.PI : 0) : (c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
       const gy = groundY(x, z);
       // R151：物理世界要跟着这几辆车走（车流不再是纯视觉），位置必须留在数据里
@@ -13157,6 +13198,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       PHY.world.step();
       pdrStep(PHY.fixedDt);             // 撞飞中的人：推进落地/翻滚计时
       propStep();                       // R154：被撞飞的垃圾桶：回写实例矩阵 + 归位
+      trfBlocks();                      // R155：路面障碍表（车流避让用，内部每 8 步重算一次）
       PHY.acc -= PHY.fixedDt; PHY.steps++; PHY.simSec += PHY.fixedDt; n++;
     }
     if (n > 0) { trfHitCheck(); pdrHitCheck(); }   // 这一步里撞到车流/行人了吗
@@ -13618,6 +13660,56 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     if (dirty) mesh.instanceMatrix.needsUpdate = true;
   }
 
+  // R155：路面障碍表 —— 车流要「看见」被撞飞的桶和倒在车道上的人。
+  // R151~R154 把车流/行人/街面构件都接进了物理世界，但只做了「玩家 → 别人」这个方向：
+  // 障碍物一旦落到车道上（桶被撞飞 18 m、行人被撞倒在马路中间），kinematic 车流会照直
+  // 开过去，从桶身上穿、从倒地的人身上碾过。真实世界里车会先减速停住，停一会儿再往空
+  // 的一侧绕过去 —— 这就是这张表存在的理由。
+  // 每 8 个物理步重算一次：117 个桶读 translation 不贵，但逐帧全量没必要。
+  function trfBlocks() {
+    if (((TRF.blkTick = (TRF.blkTick | 0) + 1) % 8) !== 0) return;
+    const out = TRF.blocks || (TRF.blocks = []);
+    out.length = 0;
+    // 判据是「这个动态体是不是压在机动车道上」，不是「它离原位多远」——
+    // 桶怎么到的车道上（被车撞飞 18 m、还是被直接摆过去）跟车流要不要让没关系。
+    // 车道带 = 每条路的 (road+lane) 坐标，沿 z 的路看 x、沿 x 的路看 z。
+    const lanes = TRF.laneSet || (TRF.laneSet = []);
+    lanes.length = 0;
+    for (let i = 0; i < TRF.map.length; i++) {
+      const c = TRF.map[i];
+      const key = (c.alongZ ? 'x' : 'z') + (c.road + c.lane).toFixed(1);
+      let seen = false;
+      for (let j = 0; j < lanes.length; j++) if (lanes[j].key === key) { seen = true; break; }
+      if (!seen) lanes.push({ key, alongZ: !!c.alongZ, v: c.road + c.lane });
+    }
+    const onLane = (x, z) => {
+      for (let i = 0; i < lanes.length; i++) {
+        const l = lanes[i];
+        if (l.alongZ ? Math.abs(x - l.v) < 2.3 : Math.abs(z - l.v) < 2.3) return true;
+      }
+      return false;
+    };
+    const D = PHY.dynProps;
+    if (D) {
+      for (let i = 0; i < D.length; i++) {
+        const t = D[i].body.translation();
+        if (!onLane(t.x, t.z)) continue;                  // 还在人行道上，不挡车
+        const gy = groundY(t.x, t.z);
+        if (t.y < gy - 1.5 || t.y > gy + 4) continue;      // 正飞在天上 / 已掉出世界
+        out.push({ x: t.x, z: t.z, r: 0.55, k: 1 });
+      }
+    }
+    for (const s of PDR.slots) {
+      if (!(s.fly > 0)) continue;                          // 只有正在躺着的才算障碍
+      const t = s.body.translation();
+      if (!onLane(t.x, t.z)) continue;
+      const gy = groundY(t.x, t.z);
+      if (t.y < gy - 1 || t.y > gy + 2.5) continue;
+      out.push({ x: t.x, z: t.z, r: 0.5, k: 2 });
+    }
+    TRF.blocksN = out.length;
+  }
+
   // 撞上了吗？用求解器给的接触对判，不靠距离猜（平行会车时两车最近只有 2 m）
   function trfHitCheck() {
     if (!TRF.on || !VEH.col) return;
@@ -13910,6 +14002,19 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       d.body.applyImpulse({ x: vx, y: vy, z: vz }, true);
       return 'ok';
     },
+    // R155：把桶直接摆到指定位置（单位是米、世界坐标）。取证时用 —— 「桶已经在车道上
+    // 躺着」这个前提不需要靠 physics 踢出来，否则测车流反应还得先赌桶能飞对方向。
+    propPlace: (mi, x, y, z) => {
+      const d = (PHY.dynProps || []).find(o => o.mi === mi);
+      if (!d) return 'no such bin';
+      d.body.setTranslation({ x, y, z }, true);
+      d.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      d.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      d.body.wakeUp();
+      // 同步改「家」的位置：不改的话，搬超过 60 m 会被 propStep 的归位逻辑当场送回去
+      d.x0 = x; d.z0 = z; d.y0 = y - 0.47;
+      return 'ok';
+    },
     propOne: (mi) => {
       const d = (PHY.dynProps || []).find(o => o.mi === mi);
       if (!d) return null;
@@ -13931,6 +14036,16 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     },
     trfStop: () => { trfStop(); return 'ok'; },
     trf: () => ({ on: TRF.on, n: TRF.rigs.length, cols: TRF.cols.length, active: TRF.map.filter(c => (c.hitT || 0) > 0).length }),
+    // R155：路面障碍 + 车流避让状态。取证要看「障碍进了车道之后，前方那几辆车是不是
+    // 真停下来、停多久、最后有没有绕过去」，所以要把每辆车的 blkT/avoid 都暴露出来。
+    blocks: () => ({ n: (TRF.blocks || []).length, list: (TRF.blocks || []).map(b => ({ x: +b.x.toFixed(2), z: +b.z.toFixed(2), k: b.k })) }),
+    cars: () => TRF.map.map((c, i) => ({ i, t: +c.t.toFixed(2), v: +(c.v || 0).toFixed(2),
+                                         x: +(c.x || 0).toFixed(2), z: +(c.z || 0).toFixed(2),
+                                         alongZ: !!c.alongZ, road: c.road, lane: c.lane, dir: c.dir,
+                                         blkT: +(c.blkT || 0).toFixed(2), avoid: +(c.avoid || 0).toFixed(2) })),
+    avoid: () => TRF.map.map((c, i) => ({ i, t: +c.t.toFixed(2), v: +(c.v || 0).toFixed(2),
+                                          blkT: +(c.blkT || 0).toFixed(2), avoid: +(c.avoid || 0).toFixed(2) }))
+                        .filter(o => o.blkT > 0 || Math.abs(o.avoid) > 0.02),
     stat: () => ({ on: VEH.on, mass: VEH.mass, slip: +VEH.slip.toFixed(2), mu: VEH.mu,
                    v: surface.car ? +(surface.car.v || 0).toFixed(2) : null,
                    trf: TRF.rigs.length, trfOn: TRF.on,
