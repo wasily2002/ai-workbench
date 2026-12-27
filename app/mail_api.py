@@ -651,7 +651,8 @@ def _sync_account(acc, limit=30, folder="INBOX"):
 
 
 # ---------------------------------------------------------------- SMTP
-def _smtp_send(acc, to, cc, subject, body, in_reply_to=""):
+def _smtp_send(acc, to, cc, subject, body, in_reply_to="", atts=None, html=None):
+    """atts: [(filename, mime, bytes)]；html 传了就走 text+html 双段，纯文本仍保留给不支持 HTML 的客户端。"""
     msg = EmailMessage()
     msg["From"] = f"{acc['label'] or acc['email']} <{acc['email']}>" if acc["label"] else acc["email"]
     msg["To"] = to
@@ -659,9 +660,17 @@ def _smtp_send(acc, to, cc, subject, body, in_reply_to=""):
         msg["Cc"] = cc
     msg["Subject"] = subject
     msg["Date"] = email.utils.formatdate(localtime=False)
+    # 自己带 Message-ID，发出后能回报给调用方（报价单回环靠它去重）
+    msg["Message-ID"] = email.utils.make_msgid(domain=(acc["email"].split("@")[-1] or "ai-workbench"))
     if in_reply_to:
         msg["In-Reply-To"] = in_reply_to
     msg.set_content(body or "")
+    if html:
+        msg.add_alternative(html, subtype="html")
+    for name, mime, data in (atts or []):
+        maintype, _, subtype = (mime or "application/octet-stream").partition("/")
+        msg.add_attachment(data, maintype=maintype or "application",
+                           subtype=subtype or "octet-stream", filename=name)
 
     host, port = acc["smtp_host"], int(acc["smtp_port"] or 465)
     user, pw = acc["username"] or acc["email"], _dec(acc["secret_enc"])

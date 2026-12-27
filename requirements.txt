@@ -17,3 +17,4 @@ mcp>=1.2,<2   # D4 MCP 服务端（FastMCP 在 mcp 2.x 被改名，须锁 <2）
 # CPU 轮子：pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
 llama-cpp-python>=0.3.38
 diskcache>=5.6
+openpyxl>=3.1   # R178 商业闭环：报价单 xlsx 生成

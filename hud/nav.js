@@ -21,6 +21,7 @@
   ];
   // 旧入口：不占主菜单，全部折进「更多」，按原分组保留
   const MORE = [
+    ['crm.html', '商机'],
     ['index.html', '驾驶舱'], ['universe.html', '星图'], ['universe3d.html', '星图 3D'],
     ['planet.html', '我的星球'], ['world.html', '图书馆'], ['copilot.html', '副驾'],
     ['group.html', '群聊'], ['indoor.html', '室内'], ['micro.html', '微观'],
