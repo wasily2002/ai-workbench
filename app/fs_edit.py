@@ -39,6 +39,17 @@ DANGEROUS_ROOTS = [r"C:\\", r"C:\Windows", r"C:\Program Files", r"C:\Program Fil
 
 
 def _is_dangerous(p: Path) -> bool:
+    # R180：`C:\Users` 在危险名单里，连自己家的数据目录也一并被拒了——
+    # 结果副驾的附件（~/.ai-workbench/ai_uploads）永远读不到，报「拒绝授权危险的根」。
+    # 工作台自己的数据目录是明确的例外，先放行。
+    try:
+        sp = Path(p).resolve()
+        for ex in (Path.home() / ".ai-workbench",):
+            exr = ex.resolve()
+            if sp == exr or exr in sp.parents:
+                return False
+    except OSError:
+        pass
     s = str(p)
     for d in DANGEROUS_ROOTS:
         d = d.rstrip("\\/")

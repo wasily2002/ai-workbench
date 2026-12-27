@@ -69,7 +69,8 @@ WEAK_RULES = {"world.list", "workspace.overview", "room.list", "files.search"}
 
 # 蒸馏词表直接采用的门槛：分数够高、且领先第二名足够多才敢不走模型
 HINT_MIN = 2.2
-
+# 召回的噪声底：两个 bigram 重叠（0.24）以下视为偶合，不当候选
+RECALL_MIN = 0.24
 _LOCK = threading.Lock()
 _KEEP: dict[str, Any] = {"loads": 0, "switch_ms": 0, "calls": 0, "last_role": "", "last_model": "",
                          "budget": {"used": 0, "budget": 0, "dropped": 0, "n": 0}}
@@ -201,7 +202,9 @@ def recall(message: str, k: int = 6) -> list[dict]:
         overlap = len(bg & sb)
         name_hit = 0.8 if re.search(re.escape(sid.split(".")[-1]), text) else 0.0
         score = overlap * 0.12 + name_hit + boots.get(sid, 0.0)
-        if score > 0:
+        # R180：单个 bigram 的 0.12 分等于噪声——以前它也进候选，于是「这台机器今天表现怎么样」
+        # 的候选里只有个 image.see，反问就成了「你是想让我看图吗」。低于两个字的偶合一律不要。
+        if score >= RECALL_MIN:
             scored.append({"tool": sid, "score": round(score, 3)})
     scored.sort(key=lambda x: -x["score"])
     return scored[:k]
@@ -214,6 +217,8 @@ def _role_model(role: str) -> str:
     want = spec.get("model_like") or ""
     try:
         from app import ai_local
+        if role == "vision":                 # 视觉档要主干 + mmproj 成对存在才算可用
+            return want if ai_local.vision_status().get("ready") else ""
         if ai_local.resolve_model(want):
             return want
     except Exception:
@@ -241,13 +246,56 @@ def call_role(role: str, messages: list[dict], max_tokens: int | None = None) ->
     switched = bool(prev.get("path")) and prev.get("path") != cur.get("path")
     with _LOCK:
         _KEEP["calls"] += 1
+        load_ms = int(info.get("load_ms") or 0)
+        _KEEP["load_ms"] = _KEEP.get("load_ms", 0) + load_ms
+        if load_ms:
+            _KEEP["reloads"] = _KEEP.get("reloads", 0) + 1
         if switched:
             _KEEP["loads"] += 1
             _KEEP["switch_ms"] += ms
         _KEEP["last_role"] = role
         _KEEP["last_model"] = cur.get("name") or want
     return text, {"role": role, "model": cur.get("name") or want, "ms": ms, "switched": switched,
-                  "ok": bool(info.get("ok")), "error": info.get("error") or ""}
+                  "load_ms": load_ms, "ok": bool(info.get("ok")), "error": info.get("error") or ""}
+
+
+def see_image(path: str, question: str = "") -> dict:
+    """看图：中文问题 →（planner 译英）→ moondream 看图 →（writer 译中）。
+
+    moondream2 不懂中文提问，直接喂中文它会给「Yes」这种废答案（实测过），
+    所以这条链路上有两个翻译枢：一个是问题、一个是答案。代价是每次多 2~4 s，
+    换来的是「中文问、中文答」真的能用。
+    """
+    from app import ai_local
+    st = ai_local.vision_status()
+    if not st.get("ready"):
+        return {"ok": False, "error": "vision_unavailable", "status": st}
+    q_en = ""
+    if question.strip():
+        try:
+            txt, _ = call_role("planner", [
+                {"role": "system", "content": "Translate the user's question into ONE short English "
+                                              "sentence asking about an image. Output only that sentence."},
+                {"role": "user", "content": question.strip()[:200]}], max_tokens=48)
+            q_en = (txt or "").strip().splitlines()[0][:140] if (txt or "").strip() else ""
+        except Exception:
+            q_en = ""
+    try:
+        desc, info = ai_local.vision_caption(path, q_en)
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    zh = ""
+    if desc:
+        try:
+            zh, _ = call_role("writer", [
+                {"role": "system", "content": "把这段英文的图片描述译成简洁中文，1~2 句；"
+                                              "只翻译，不要补充不存在的细节。"},
+                {"role": "user", "content": desc[:600]}], max_tokens=140)
+            zh = (zh or "").strip()
+        except Exception:
+            zh = ""
+    return {"ok": True, "zh": zh or desc, "en": desc, "q_en": q_en,
+            "ms": info.get("ms"), "model": info.get("model"), "path": path}
 
 
 def _json_of(text: str) -> dict | None:
@@ -425,8 +473,15 @@ def route(message: str, allow_model: bool = True, shots: list[dict] | None = Non
         return out
 
     out["source"] = "clarify"
-    out["clarify"] = [{"tool": p["tool"], "name": skills[p["tool"]].get("name"),
-                       "desc": skills[p["tool"]].get("desc")} for p in narrow if p["tool"] in skills]
+    cand = [p["tool"] for p in narrow if p["tool"] in skills]
+    # 候选只有一条时用户没法选：补上三个最常用的兜底，凑成「要我做哪个」的三个按钮
+    for t in ("workspace.overview", "files.search", "git.status"):
+        if len(cand) >= 3:
+            break
+        if t in skills and t not in cand:
+            cand.append(t)
+    out["clarify"] = [{"tool": t, "name": skills[t].get("name"),
+                       "desc": skills[t].get("desc")} for t in cand[:3]]
     out["conf"] = round((got2 or got or {}).get("conf", 0.0), 2)
     out["ms"] = int((time.time() - t0) * 1000)
     return out
@@ -593,8 +648,9 @@ def status() -> dict:
         from app import ai_local
         st = ai_local.status()
         models = ai_local.list_models()
+        vst = ai_local.vision_status()
     except Exception as e:
-        st, models = {"error": str(e)}, []
+        st, models, vst = {"error": str(e)}, [], {}
     roles = {}
     for role, spec in ROLE_SPECS.items():
         roles[role] = {"model_like": spec["model_like"], "ctx": spec["ctx"],
@@ -616,4 +672,5 @@ def status() -> dict:
                    "dropped": b["dropped"], "samples": b["n"]},
         "active_version": (versions() or [{}])[0].get("id", 0),
         "cases": len(cases_list()),
+        "vision": vst,
     }

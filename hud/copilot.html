@@ -106,6 +106,13 @@
            border:1px solid rgba(251,191,36,.45);background:rgba(120,53,15,.22);font-size:12px;color:#fde68a}
   .confirm span{flex:1}
   button.primary.sm{padding:4px 10px;font-size:12px;border-radius:7px}
+  /* R180：反问候选——点一下就直接干活，不再让用户把话重打一遍 */
+  .clarify{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px;padding:9px 11px;
+           border-radius:9px;border:1px solid var(--line2);background:rgba(15,23,42,.85);font-size:12px}
+  .clarify span{color:var(--muted);margin-right:2px}
+  .clarify button{padding:5px 11px;font-size:12px;border-radius:7px;border:1px solid var(--line2);
+                  background:#0b1220;color:#cdd9ef;cursor:pointer;font-family:inherit}
+  .clarify button:hover{border-color:var(--wb-blue,#2f6bff);color:#eaf1ff;background:rgba(47,107,255,.14)}
   .tool{margin-top:10px;border:1px solid var(--line2);border-radius:10px;overflow:hidden;
          background:rgba(8,16,30,.8)}
   .tool .th{display:flex;align-items:center;gap:8px;padding:8px 11px;font-size:12px;cursor:pointer;white-space:nowrap}
@@ -847,6 +854,23 @@
             got = true;
             mdEl.querySelector('.ph')?.remove();
             raw += ev.text; paint();
+          } else if (ev.type === 'clarify') {
+            // R180：反问候选可以直接点——点了就走 force，不再重新猜意图
+            got = true;
+            mdEl.querySelector('.ph')?.remove();
+            const bar = document.createElement('div');
+            bar.className = 'clarify';
+            const label = (c) => ((c.desc || '').split('：')[0].split('（')[0].slice(0, 14)) || c.tool;
+            bar.innerHTML = '<span>要我做哪个？</span>' + (ev.candidates || []).slice(0, 4).map((c, i) =>
+              `<button data-i="${i}" title="${esc(c.desc || c.tool)}">${esc(label(c))}</button>`).join('');
+            el.querySelector('.bubble').appendChild(bar);
+            bar.querySelectorAll('button').forEach(btn => btn.addEventListener('click', async () => {
+              const c = (ev.candidates || [])[Number(btn.dataset.i)];
+              if (!c) return;
+              bar.remove(); el.remove();
+              await streamTurn({ force: [{ tool: c.tool, args: c.args || {} }] }, {});
+            }));
+            toBottom();
           } else if (ev.type === 'pending') {
             metaEl.textContent = '等待确认';
             const bar = document.createElement('div');
@@ -1012,7 +1036,7 @@
         return `<div class="krow"><i class="kdot${r.resolved ? '' : ' off'}"></i><b>${k}</b>
           <em>${esc(r.model_like || '')} · ${r.resolved ? '可用' : '不可用'} · ctx ${kFmt(r.ctx)}</em></div>`;
       }).join('');
-      const ka = d.keepalive || {}, b = d.budget || {};
+      const ka = d.keepalive || {}, b = d.budget || {}, v = d.vision || {};
       const used = b.avg_used || 0, bud = b.avg_budget || 0;
       const pct = bud > 0 ? Math.min(100, Math.round(used / bud * 100)) : 0;
       const ca = d.cases || 0, av = d.active_version || 0;
@@ -1021,7 +1045,14 @@
         <div class="kcard"><h4>驻留与换载</h4>
           <div class="krow"><b>当前驻留</b><em>${esc((ka.last_model || '未加载').replace('.gguf', ''))}</em></div>
           <div class="krow"><b>调用 / 换载</b><em class="knum">${kFmt(ka.calls)} 次 / ${kFmt(ka.loads)} 次 · 换载 ${kFmt(ka.switch_ms)} ms</em></div>
+          <div class="krow"><b>纯加载耗时</b><em class="knum">${kFmt(ka.load_ms)} ms / ${kFmt(ka.reloads)} 次</em></div>
           <div class="krow"><b>最近角色</b><em>${esc(ka.last_role || '—')}</em></div>
+        </div>
+        <div class="kcard"><h4>视觉档（看画面，认字仍走 OCR）</h4>
+          <div class="krow"><i class="kdot${v.ready ? '' : ' off'}"></i><b>moondream2</b>
+            <em>${v.ready ? esc((v.text || '').replace('.gguf', '') + ' + mmproj · ' + (v.gb || 0) + ' GB') : '不可用（缺 mmproj）'}</em></div>
+          <div class="krow"><b>驻留 / 调用</b><em>${v.loaded ? '已加载' : '按需加载'} · ${kFmt(v.calls)} 次 · 上次 ${kFmt(v.last_ms)} ms</em></div>
+          <div class="krow"><b>空闲释放</b><em>${kFmt(v.idle_sec)} s 不用就放掉权重</em></div>
         </div>
         <div class="kcard"><h4>上下文预算（按优先级装，超了就丢，不装无关内容）</h4>
           <div class="krow"><b>平均用量</b><em class="knum">${kFmt(used)} / ${kFmt(bud)} tokens</em></div>

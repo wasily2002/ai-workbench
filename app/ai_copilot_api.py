@@ -184,6 +184,8 @@ def stream_message(sid: int, body: dict):
     deep = bool(body.get("deep"))
     confirm = bool(body.get("confirm"))
     regen = bool(body.get("regen"))
+    # R180：反问候选被点中 → 直接按用户选的技能执行，不再重新猜意图
+    force = [c for c in (body.get("force") or []) if isinstance(c, dict) and c.get("tool")] or None
     _require_session(sid)
     if regen and not text:
         # 重新生成：沿用上一条用户消息，不重复入库，也不把旧答案留在历史里
@@ -194,7 +196,7 @@ def stream_message(sid: int, body: dict):
         ai_copilot.drop_last_assistant(sid)
     elif text:
         ai_copilot.add_user_message(sid, text)
-    elif confirm:
+    elif confirm or force:
         # 「确认执行」是一次新的 POST，但没有新话要说：沿用该会话最后一条用户消息重新规划
         last_user = [m for m in ai_copilot.history(sid, limit=6) if m["role"] == "user"]
         if not last_user:
@@ -205,7 +207,8 @@ def stream_message(sid: int, body: dict):
 
     def gen():
         try:
-            for ev in ai_copilot.respond_events(sid, text, deep=deep, confirm=confirm):
+            for ev in ai_copilot.respond_events(sid, text, deep=deep, confirm=confirm,
+                                                force_calls=force):
                 yield "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
         except Exception as e:      # 兜底：绝不让连接无声断掉
             payload = {"type": "error", "error": f"{type(e).__name__}: {e}"}

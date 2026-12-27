@@ -15,6 +15,7 @@ GGUF 要用 llama.cpp 的运行时；`llama-cpp-python` 的 CPU 轮子在本机�
 
 from __future__ import annotations
 
+import base64
 import glob
 import json
 import logging
@@ -164,6 +165,10 @@ class _Runner:
         self.loaded_at = 0.0
         self.calls = 0
         self.last_ms = 0
+        # R180：换载代价要能单独归因——以前只记整次调用耗时，把生成时间也算成「换载」了
+        self.last_load_ms = 0
+        self.loads = 0
+        self.total_load_ms = 0
 
     def ensure(self, want: str = ""):
         """want = 会话指定的模型名；空则用全局选择。
@@ -172,6 +177,7 @@ class _Runner:
         两份 1.5B-q4 同时驻留会把这台 2 GB 显存 / 有限内存的机器顶爆，所以先放旧的再载新的。
         """
         target = resolve_model(want) if want else None
+        self.last_load_ms = 0          # 只有这次真的重新加载，才会被下面赋成非零
         if self.llm is not None and target and (self.model or {}).get("path") != target["path"]:
             self.llm = None
             self.model = None
@@ -192,6 +198,9 @@ class _Runner:
                              n_threads=n_threads, verbose=False)
             self.model = m
             self.loaded_at = time.time()
+            self.last_load_ms = int((time.time() - t0) * 1000)
+            self.loads += 1
+            self.total_load_ms += self.last_load_ms
             self.error = ""
             logger.info("local model loaded: %s in %.1fs", m["name"], self.loaded_at - t0)
             return self.llm
@@ -231,6 +240,129 @@ class _Runner:
 
 
 _runner = _Runner()
+
+
+class _VisionRunner:
+    """R180：视觉档（moondream2 主干 + mmproj 视觉投影）。
+
+    为什么要独立实例：视觉必须带 `MoondreamChatHandler`，而对话实例不能带；
+    在同一个 Llama 对象上反复换 handler 会把正在生成的对话打乱，且换一次要重载 1.7 GB。
+    本机实测（CPU 4 线程，1440×900 截图）：加载 0.8 s，单张编码+回答约 23 s。
+    所以这里带**空闲释放**：闲过 AI_VISION_IDLE_SEC（默认 180 s）就把权重放掉，不白占内存。
+    """
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.llm = None
+        self.text_path: str = ""
+        self.mmproj: str = ""
+        self.model: dict | None = None
+        self.loaded_at = 0.0
+        self.last_used = 0.0
+        self.calls = 0
+        self.last_ms = 0
+        self.error = ""
+
+    def paths(self) -> tuple[str, str, dict] | tuple[None, None, None]:
+        """找一组「视觉主干 + 同目录 mmproj」。缺 mmproj 就视为不可用。"""
+        for m in find_models():
+            if not m.get("vision"):
+                continue
+            d = Path(m["path"]).parent
+            mm = sorted(d.glob("*mmproj*.gguf"))
+            if mm:
+                return m["path"], str(mm[0]), m
+        return None, None, None
+
+    def ready(self) -> bool:
+        text, mm, _ = self.paths()
+        return bool(text and mm and _enabled())
+
+    def drop(self) -> None:
+        self.llm = None
+        self.model = None
+
+    def ensure(self):
+        text, mm, meta = self.paths()
+        if not (text and mm):
+            self.error = "no_vision_model"
+            return None
+        if not _enabled():
+            self.error = "disabled"
+            return None
+        idle = int(os.getenv("AI_VISION_IDLE_SEC", "180"))
+        if self.llm is not None and idle > 0 and self.last_used and (time.time() - self.last_used) > idle:
+            logger.info("vision model idled out after %ss", idle)
+            self.drop()
+        if self.llm is not None and self.text_path == text and self.mmproj == mm:
+            return self.llm
+        self.drop()
+        try:
+            from llama_cpp import Llama
+            from llama_cpp.llama_chat_format import MoondreamChatHandler
+            t0 = time.time()
+            n_threads = int(os.getenv("AI_THREADS", "0")) or max(2, (os.cpu_count() or 4) - 2)
+            handler = MoondreamChatHandler(clip_model_path=mm, verbose=False)
+            self.llm = Llama(model_path=text, chat_handler=handler, n_ctx=1024,
+                             n_threads=n_threads, verbose=False)
+            self.text_path, self.mmproj = text, mm
+            self.model = meta
+            self.loaded_at = time.time()
+            self.error = ""
+            logger.info("vision model loaded: %s + %s in %.1fs", Path(text).name,
+                        Path(mm).name, self.loaded_at - t0)
+            return self.llm
+        except Exception as e:
+            self.error = f"load_failed:{type(e).__name__}:{e}"
+            logger.warning("vision model load failed: %s", e)
+            return None
+
+    def caption(self, image_path: str, question_en: str = "",
+                max_tokens: int = 96) -> tuple[str, dict]:
+        """看一张图，返回 (英文描述, 元信息)。question_en 必须是英文——moondream 不懂中文提问。"""
+        p = Path(image_path)
+        if not p.exists():
+            raise FileNotFoundError(str(p))
+        if p.stat().st_size > 12 * 1024 * 1024:
+            raise ValueError("image_too_large")
+        with self.lock:
+            llm = self.ensure()
+            if llm is None:
+                raise RuntimeError(self.error or "vision_unavailable")
+            t0 = time.time()
+            q = (question_en or "Describe this image in one sentence.").strip()
+            uri = "data:image/" + (p.suffix.lstrip(".").replace("jpg", "jpeg") or "png") + \
+                  ";base64," + base64.b64encode(p.read_bytes()).decode()
+            out = llm.create_chat_completion(
+                messages=[{"role": "user", "content": [
+                    {"type": "text", "text": q},
+                    {"type": "image_url", "image_url": {"url": uri}},
+                ]}],
+                max_tokens=max_tokens, temperature=0.1)
+            self.calls += 1
+            self.last_ms = int((time.time() - t0) * 1000)
+            self.last_used = time.time()
+            text = (out["choices"][0]["message"].get("content") or "").strip()
+            info = {"model": Path(self.text_path).name, "ms": self.last_ms,
+                    "loads": 1 if self.calls == 1 else 0, "gb": (self.model or {}).get("gb")}
+            return text, info
+
+
+_vision = _VisionRunner()
+
+
+def vision_status() -> dict:
+    text, mm, meta = _vision.paths()
+    return {"ready": _vision.ready(), "loaded": _vision.llm is not None,
+            "text": Path(text).name if text else "", "mmproj": Path(mm).name if mm else "",
+            "gb": (meta or {}).get("gb"), "calls": _vision.calls,
+            "last_ms": _vision.last_ms, "error": _vision.error,
+            "idle_sec": int(os.getenv("AI_VISION_IDLE_SEC", "180"))}
+
+
+def vision_caption(image_path: str, question_en: str = "", max_tokens: int = 96) -> tuple[str, dict]:
+    return _vision.caption(image_path, question_en, max_tokens)
+
 
 
 def list_models() -> list[dict]:
@@ -399,10 +531,12 @@ def chat(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3,
     try:
         text = _runner.chat(messages, max_tokens, temperature, model=model)
         return text, {"ok": True, "model": (_runner.model or {}).get("name"),
-                      "elapsed_ms": int((time.time() - t0) * 1000), "error": ""}
+                      "elapsed_ms": int((time.time() - t0) * 1000), "error": "",
+                      "load_ms": _runner.last_load_ms, "loads": _runner.loads}
     except Exception as e:
         return "", {"ok": False, "model": (_runner.model or {}).get("name"),
-                    "elapsed_ms": int((time.time() - t0) * 1000), "error": str(e)}
+                    "elapsed_ms": int((time.time() - t0) * 1000), "error": str(e),
+                    "load_ms": _runner.last_load_ms, "loads": _runner.loads}
 
 
 def chat_stream(messages: list[dict], max_tokens: int = 192, temperature: float = 0.3,

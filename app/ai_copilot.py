@@ -208,6 +208,8 @@ def s_doc_read(args: dict):
     from app import doc_read, fs_edit
     raw = (args.get("path") or "").strip()
     if not raw:
+        raw = _latest_upload_image()      # R180：「读一下这张图」没文件名时取最近上传的
+    if not raw:
         return {"text": "给我一个文档路径（PDF / docx / 图片）。", "card": None}
     try:
         path = fs_edit.resolve_lenient(raw)
@@ -250,6 +252,65 @@ def s_doc_read(args: dict):
 
 # 「继续读」要知道上一份读到哪了。单机工作台只有一个操作者，记最近一次就够
 _DOC_RESUME: dict = {"path": None, "next_page": None}
+
+
+@skill("image.see", "看图的画面（视觉档粗读：这是什么样的画面、大致有什么；要认字请用读图的 OCR）",
+       "path?, question?", "◉")
+def s_image_see(args: dict):
+    """R180：视觉档。老实说它能干什么——moondream2 只做粗读。
+
+    实测（1440×900 截图，CPU）：加载 0.8 s、单张 23~27 s；
+    「是什么界面」「有没有文字」这种问题基本靠谱，问「第几个按钮叫什么」它会编。
+    所以这里只在回答里给画面级结论，并明确提示认字要走 OCR。
+    """
+    from app import ai_kernel, ai_local
+    st = ai_local.vision_status()
+    if not st.get("ready"):
+        return {"text": "视觉档现在不可用（缺 mmproj 或本机模型没启用）。"
+                       "如果你只是想读图里的字，直接说「读一下这张图」，我走 OCR。", "card": None}
+    path = (args.get("path") or "").strip()
+    if not path:
+        path = _latest_upload_image()
+        if not path:
+            return {"text": "没找到要看的图：把图拖进输入框，或给我一个图片路径。", "card": None}
+    try:
+        from app import fs_edit
+        path = str(fs_edit.resolve_lenient(path))
+    except Exception:
+        pass
+    q = (args.get("question") or "").strip()
+    r = ai_kernel.see_image(path, q)
+    if not r.get("ok"):
+        return {"text": f"看图失败：{r.get('error')}", "card": None}
+    text = (r.get("zh") or "").strip() or "（视觉档没给出内容）"
+    text += (f"\n\n视觉档只做粗读（{r.get('model') or 'moondream'}，{r.get('ms')} ms）。"
+             "要读图里的具体文字、数字、条款，说「读一下这张图」，我走 OCR。")
+    card = {"type": "kv", "title": "看图", "items": [
+        {"k": "图片", "v": os.path.basename(path)},
+        {"k": "视觉档", "v": f"{r.get('model') or 'moondream'} · {r.get('ms')} ms"},
+        {"k": "英文问句", "v": r.get("q_en") or "（默认描述）"},
+    ]}
+    return {"text": text, "card": card,
+            "refs": [{"kind": "path", "path": path, "title": os.path.basename(path)}]}
+
+
+_IMG_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
+
+
+def _latest_upload_image() -> str:
+    """最近一次拖进对话的图片（上传目录里按 mtime 最新的一张）。"""
+    try:
+        best, best_m = None, 0.0
+        for p in UPLOAD_DIR.glob("*/*"):
+            if p.is_file() and p.suffix.lower() in _IMG_EXT:
+                m = p.stat().st_mtime
+                if m > best_m:
+                    best, best_m = p, m
+        return str(best) if best else ""
+    except Exception:
+        return ""
+
+
 
 
 @skill("doc.resume", "接着读上一份扫描件的下一页（「继续读」）", "", "▤")
@@ -515,6 +576,23 @@ def plan(message: str) -> list[dict]:
         pg = re.search(r"(\d+)\s*页", m)
         calls.append({"tool": "doc.resume", "args": {"page": int(pg.group(1))} if pg else {}})
         return calls
+    # R180：问「画面」→ 视觉档粗读；问「字/条款/金额」→ 仍走下面的 OCR。
+    # 这两件是不同的能力，混在一起就会变成「编造了一个按钮名字」。
+    if (any(k in m for k in ("画面", "截图", "看图", "这张图", "图片里", "照片里", "界面"))
+            and not any(k in m for k in ("文字", "写了", "写的", "条款", "金额", "表格", "识别", "念"))) \
+            or re.search(r"长什么样|是什么样|描述一下(这|那)?(张|幅)?(图|照片|截图)", m):
+        im = (re.search(r"([A-Za-z]:\\[^\s，。]+?\.(?:png|jpe?g|webp|bmp|tiff?))", m, re.I)
+              or re.search(r"([^\s，。,.!?？：:；;\"'（）()]+?\.(?:png|jpe?g|webp|bmp|tiff?))", m, re.I))
+        calls.append({"tool": "image.see", "args": {"path": im.group(1) if im else "", "question": m}})
+        return calls
+    # R180：只说「这张图/这张截图」+ 认字意图（金额、文字、条款、表格），走 OCR；
+    # 没给文件名就取最近上传的那张，否则用户拖进来问「金额是多少」永远落空。
+    if (any(k in m for k in ("这张图", "这张截图", "这个图", "这张照片", "图片里", "图里"))
+            and any(k in m for k in ("金额", "文字", "写了", "写的", "条款", "表格", "数字", "识别", "读", "内容"))):
+        im2 = (re.search(r"([A-Za-z]:\\[^\s，。]+?\.(?:png|jpe?g|webp|bmp|tiff?))", m, re.I)
+               or re.search(r"([^\s，。,.!?？：:；;\"'（）()]+?\.(?:png|jpe?g|webp|bmp|tiff?))", m, re.I))
+        calls.append({"tool": "doc.read", "args": {"path": im2.group(1) if im2 else ""}})
+        return calls
     # R51：图片/PDF 直接说「读一下 x.png」也要走 doc.read。
     # 以前只有走「附件：… → 路径」那一块才认，用户手打文件名永远落空，等于这个技能半残。
     if re.search(r"(读|看|解析|识别|ocr)", low):
@@ -670,7 +748,7 @@ def plan_any(message: str) -> tuple[list[dict], str]:
     # 强意图（新技能 + 写库动作）先走规则：进化路由还没有「进楼」这类样本，
     # 交给它只会被当成 files.search，用户看到「没有检索到进 main:17」。
     strong = plan(message)
-    if any(c.get("tool") in ("bldg.enter", "bench.pin", "file.write") for c in strong):
+    if any(c.get("tool") in ("bldg.enter", "bench.pin", "file.write", "image.see") for c in strong):
         return strong, "rules:strong"
     try:
         from app import evolve
@@ -701,15 +779,23 @@ _DOC_EXT = (".pdf", ".docx", ".doc") + (".png", ".jpg", ".jpeg", ".webp", ".bmp"
 def _attachment_calls(message: str) -> list[dict]:
     """从「附件：xxx → D:\\...\\ai_uploads\\...\\a.md」里挑出可读的文件。
 
-    PDF / docx 走 doc.read（抽正文），其余走 file.read（读文本）。
+    PDF / docx 走 doc.read（抽正文）；问「画面」的图片走 image.see（视觉档粗读），
+    其余图片仍走 doc.read 的 OCR（认字更准）——两条路各管一件事，不要混。
     """
     out, seen = [], set()
+    see = any(k in (message or "") for k in ("画面", "长什么样", "是什么样", "描述一下", "看起来", "截图里是"))
     for m in _ATTACH_RE.finditer(message or ""):
         path = m.group(0).strip().strip("`'\"")
         if path in seen:
             continue
         seen.add(path)
-        tool = "doc.read" if path.lower().endswith(_DOC_EXT) else "file.read"
+        low = path.lower()
+        if low.endswith(_IMG_EXT) and see:
+            tool = "image.see"
+        elif low.endswith(_DOC_EXT):
+            tool = "doc.read"
+        else:
+            tool = "file.read"
         out.append({"tool": tool, "args": {"path": path}})
     return out[:3]
 
@@ -958,7 +1044,8 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
                    route_text: str | None = None,
                    allow_tools: list[str] | None = None,
                    temperature: float | None = None,
-                   max_tokens: int | None = None):
+                   max_tokens: int | None = None,
+                   force_calls: list[dict] | None = None):
     """流式回合（R24）：逐个事件产出，页面边跑边显示。
 
     事件序列：
@@ -973,6 +1060,9 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
     # R53：群里给模型的 message 是带群上下文的整段提示，但**路由只能看用户这一句**，
     # 否则上下文里上一句「仓库现在什么状态」会把这一句「把 x 改成 y」也判成 git.status。
     calls, source = plan_any(route_text or message)
+    # R180：用户在反问候选上点了一下——这是明确指令，不要再猜一遍。
+    if force_calls:
+        calls, source = [c for c in force_calls if c.get("tool")], "user:pick"
     # R179：规则与历史路由都没给出调用时，交给 AI 内核（召回 + 小模型二分类 + 置信门）。
     # 内核不猜：置信度不够就返回候选，宁可让用户点一下，也不要错命中一个不相关的技能。
     clarify: list[dict] = []
