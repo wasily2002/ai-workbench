@@ -426,6 +426,11 @@ body.route-open .topbar{padding-right:calc(min(348px,94vw) + 12px)}
 .wlist li{display:flex;justify-content:space-between;gap:8px;padding:5px 0;
   border-bottom:1px dashed rgba(96,165,250,.16);font:400 11.5px "Noto Sans SC",system-ui;color:#a9bbd8}
 .wlist li b{font-weight:500;color:#eaf1ff}
+/* R147：常量表动辄 20 行，给它自己的滚动区，别把下面的「密度/载具/物品」整体顶出屏幕 */
+#physList{max-height:288px;overflow-y:auto;overscroll-behavior:contain;padding-right:3px}
+#physList::-webkit-scrollbar{width:6px}
+#physList::-webkit-scrollbar-thumb{background:rgba(96,165,250,.30);border-radius:3px}
+#physList::-webkit-scrollbar-track{background:transparent}
 
 /* 精灵对话：游戏式的贴底对话框，不挡准星、不挡右侧仪表 */
 #spiritPanel{position:fixed;left:50%;bottom:74px;transform:translateX(-50%) translateY(12px);
@@ -570,6 +575,18 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     <div class="srow"><span class="k">太阳方位</span><input id="skAz" type="range" min="0" max="359" step="1"><span class="v" id="skAzV">—</span></div>
     <div class="srow"><span class="k">能见度</span><input id="skFog" type="range" min="0.3" max="3" step="0.05"><span class="v" id="skFogV">—</span></div>
     <div class="srow"><span class="k">云量</span><input id="skCloud" type="range" min="0" max="2" step="0.05"><span class="v" id="skCloudV">—</span></div>
+  </div>
+  <div class="sec">
+    <h5>物理参数</h5>
+    <p class="sub">全部读后端常量表（CODATA 2018 / WGS84 / ISA / 行星实测），页面不写死一个数；这里的重力同时进载具、坠落与跳高。</p>
+    <div class="chips" id="physTabs">
+      <button class="chip on" data-pg="planet">本星球</button>
+      <button class="chip" data-pg="derive">派生量</button>
+      <button class="chip" data-pg="fundamental">基本常数</button>
+      <button class="chip" data-pg="materials">材料·接触</button>
+    </div>
+    <ul class="wlist" id="physList"><li><span>展开即读</span><b>—</b></li></ul>
+    <p class="sub" id="physNote">g 是工程值（含扁率修正），g（GM/R²）是用平均半径复算的对照；两者差 0.1% 量级属正常。大气剖面只到 ISA 顶 84.852 km，再高不硬推。</p>
   </div>
   <div class="sec">
     <h5>密度</h5>
@@ -13578,6 +13595,135 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   const srcOf = (s) => (/别人送|别人给|送的|赠|礼物/.test(s) ? 'gift'
                       : (/买|购买|花钱|淘|下单/.test(s) ? 'buy'
                       : (/默认|系统自带|现成/.test(s) ? 'default' : 'self')));
+  // ---------- R146：属性归属改成「一次全局分配」----------
+  // 旧做法（R123/R125/R142）是每件实体各自 attrScope() 把整段 grep 一遍：同一个「蓝」
+  // 被楼查一次、被车查一次，谁先查谁拿到。于是「盖一栋楼，高 60 米，蓝色，再给我一辆红色的车」
+  // 里「蓝」被后面的车抢走；「一个灰箱子一个绿柱子」整句只产出一件物品。
+  //
+  // 现在按 Python 侧 scripts/spirit_span_eval.py 的同一套规则做（8 句 12 项基准全过）：
+  //   ① 小句内有多件同类 → 就近绑，线索带「都」则该句同类全绑；
+  //   ② 线索所在小句没有实体 → 看左右两侧的实体小句，取字面距离更近的一侧，并列取左；
+  //   ③ 线索按「离某件最近的距离」由近到远处理，先占槽位；槽位被更近的占了就退到次选；
+  //   ④ 一件实体每个槽位只收最近的线索。
+  // 颜色仍只出「色名」，hex 由三套色表（物品/楼/车明度不同）各自决定。
+  const SP_COLORS = ['天蓝', '深蓝', '墨绿', '米白', '米色', '浅灰', '深灰',
+                     '红', '蓝', '白', '黑', '银', '黄', '绿', '灰', '橙', '紫', '棕', '褐', '金']
+                     .sort((a, b) => b.length - a.length);
+  const SP_ENT_WORDS = {
+    bld: ['小楼', '高楼', '别墅', '建筑', '房子', '楼', '塔'],
+    car: ['跑车', '轿车', '越野', '载具', '车'],
+    item: ['箱体', '柱体', '球体', '物品', '箱', '柜', '柱', '球'],
+  };
+  const SP_SRC_WORDS = [['gift', ['别人送', '别人给', '送的', '赠', '礼物']],
+                        ['buy', ['购买', '买', '花钱', '下单', '淘']],
+                        ['system', ['系统默认', '默认', '系统自带', '现成']],
+                        ['self', ['自己做', '自建', '自盖', '自己造', '亲手', '手工', '定制']]];
+
+  function spClauses(t) {
+    const re = /[。！？；;，,]|然后|并且|同时|另外|再给我|再送我|再帮我|再要|还有/g;
+    const out = []; let last = 0, m;
+    while ((m = re.exec(t))) {
+      if (m.index > last) { const s = t.slice(last, m.index); if (s.trim()) out.push({ text: s, i: last, j: m.index }); }
+      last = m.index + m[0].length;
+    }
+    if (last < t.length) { const s = t.slice(last); if (s.trim()) out.push({ text: s, i: last, j: t.length }); }
+    return out.length ? out : [{ text: t, i: 0, j: t.length }];
+  }
+  const spClauseOf = (cl, pos) => { for (let k = 0; k < cl.length; k++) if (cl[k].i <= pos && pos < cl[k].j) return k; return Math.max(0, cl.length - 1); };
+
+  // 线索与实体都带字符区间，分配时用「字面距离」而不是"哪一段先被 grep 到"
+  function spBindAttrs(text) {
+    const t = String(text || '');
+    const cl = spClauses(t);
+    // --- 实体（长词优先；被更长的实体词盖住就跳过，避免「箱体」被「箱」重复计一次）
+    const ents = [];
+    for (const cls of Object.keys(SP_ENT_WORDS)) {
+      for (const w of SP_ENT_WORDS[cls].slice().sort((a, b) => b.length - a.length)) {
+        let from = 0, k;
+        while ((k = t.indexOf(w, from)) >= 0) {
+          const covered = ents.some(e => e.i <= k && k < e.j && (e.j - e.i) > w.length);
+          if (!covered) ents.push({ cls, word: w, i: k, j: k + w.length, clause: spClauseOf(cl, k),
+                                    shape: /^柱/.test(w) ? 'cyl' : (/^球/.test(w) ? 'sphere' : (/^[箱柜]/.test(w) ? 'box' : null)) });
+          from = k + w.length;
+        }
+      }
+    }
+    ents.sort((a, b) => a.i - b.i);
+    // --- 线索
+    const cues = [];
+    const colorRe = new RegExp('(' + SP_COLORS.join('|') + ')', 'g');
+    let m;
+    while ((m = colorRe.exec(t))) {
+      cues.push({ type: 'color', value: m[1], w: m[1], i: m.index, j: m.index + m[1].length });
+    }
+    const sizeRe = /(\d+(?:\.\d+)?)\s*(毫米|mm|厘米|cm|米|m|M)/g;
+    while ((m = sizeRe.exec(t))) {
+      const unit = m[2];
+      const scale = (unit === '毫米' || unit === 'mm') ? 0.001 : ((unit === '厘米' || unit === 'cm') ? 0.01 : 1);
+      const pre = t.slice(Math.max(0, m.index - 6), m.index), post = t.slice(m.index + m[0].length, m.index + m[0].length + 4);
+      let type = 'size';
+      if (/高|高度/.test(pre) || /^\s*高/.test(post)) type = 'h';
+      else if (/占地|底边|宽|见方|地盘/.test(pre) || /^\s*(?:宽|占地)/.test(post)) type = 'w';
+      cues.push({ type, value: +(parseFloat(m[1]) * scale).toFixed(3), w: m[0], i: m.index, j: m.index + m[0].length });
+    }
+    const floorRe = /([一二三四五六七八九十\d]+)层/g;
+    while ((m = floorRe.exec(t))) cues.push({ type: 'floor', value: m[0], w: m[0], i: m.index, j: m.index + m[0].length });
+    for (const [src, words] of SP_SRC_WORDS) {
+      for (const w of words) {
+        let from = 0, k;
+        while ((k = t.indexOf(w, from)) >= 0) {
+          cues.push({ type: 'from', value: src, w, i: k, j: k + w.length }); from = k + w.length;
+        }
+      }
+    }
+    for (const c of cues) { c.clause = spClauseOf(cl, c.i); c.ctx = cl[c.clause].text; }
+    for (const e of ents) Object.assign(e, { color: null, cn: null, h: null, w: null, size: null, from: null, floor: null,
+                                             color_why: '', from_why: '' });
+    // --- 分配（由近到远，先占位）
+    const dist = (c, e) => (c.j <= e.i ? e.i - c.j : (c.i >= e.j ? c.i - e.j : 0));
+    const best = [];
+    const ordered = cues.slice().sort((a, b) => {
+      const ma = ents.length ? Math.min.apply(null, ents.map(e => dist(a, e))) : 0;
+      const mb = ents.length ? Math.min.apply(null, ents.map(e => dist(b, e))) : 0;
+      return ma - mb;
+    });
+    for (const c of ordered) {
+      const same = ents.map((e, i) => i).filter(i => ents[i].clause === c.clause);
+      let cands = [];
+      if (same.length) {
+        cands = [same.reduce((bestI, i) => dist(c, ents[i]) < dist(c, ents[bestI]) ? i : bestI, same[0])];
+        if (/都/.test(c.w) || /都/.test(c.ctx || '')) cands = same;
+      } else {
+        const left = ents.map((e, i) => i).filter(i => ents[i].j <= c.i && ents[i].clause < c.clause);
+        const right = ents.map((e, i) => i).filter(i => ents[i].i >= c.j && ents[i].clause > c.clause);
+        if (/都/.test(c.ctx || '')) {
+          if (left.length) cands = ents.map((e, i) => i).filter(i => ents[i].clause === ents[left[left.length - 1]].clause);
+          else if (right.length) cands = ents.map((e, i) => i).filter(i => ents[i].clause === ents[right[0]].clause);
+        } else {
+          const opts = [];
+          if (left.length) opts.push(left[left.length - 1]);
+          if (right.length) opts.push(right[0]);
+          opts.sort((x, y) => (Math.abs(ents[x].clause - c.clause) - Math.abs(ents[y].clause - c.clause)) || (dist(c, ents[x]) - dist(c, ents[y])));
+          cands = opts.slice(0, 2);
+        }
+      }
+      for (const ti of cands) {
+        const e = ents[ti], d = dist(c, e);
+        const prev = best.find(x => x[1] === ti && x[2] === c.type);
+        if (prev && prev[0] <= d) continue;
+        if (prev) best.splice(best.indexOf(prev), 1);
+        best.push([d, ti, c.type]);
+        if (c.type === 'color') { e.color = c.value; e.cn = c.value; e.color_why = c.w; }
+        else if (c.type === 'from') { e.from = c.value; e.from_why = c.w; }
+        else e[c.type] = c.value;
+        break;
+      }
+    }
+    return ents;
+  }
+  // 兼容出口：给自检口/research 用
+  window.__spBind = spBindAttrs;
+
   function spParse(text) {
     const t = (text || '').trim();
     if (!t) return [];
@@ -13737,72 +13883,56 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const kinds = Object.keys(ENT_RE).filter(k => ENT_RE[k].test(t)).length;
       return kinds <= 1 ? srcOf(t) : 'self';
     };
-    if (/箱|柜|柱|球|物品/.test(t)) {
-      const ct = attrScope('item', ENT_RE.item);
-      const cmap2 = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530',
-                      银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f', 灰: '#c8ccd2',
-                      橙: '#b06a30', 紫: '#6a4f8a', 棕: '#6b4b34', 褐: '#6b4b34',
-                      金: '#b59440', 米白: '#cdc3ac', 米色: '#cdc3ac', 天蓝: '#4a8dc0', 深蓝: '#24365e', 墨绿: '#2f4a3c' };
-      const ck2 = pickColor(ct, cmap2);
-      let color = ck2 ? cmap2[ck2] : CM2_DEF, cn = ck2 || '灰';
-      const shape = /柱/.test(ct) ? 'cyl' : (/球/.test(ct) ? 'sphere' : 'box');
-      const sm = ct.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)/);
-      const size = sm ? Math.max(0.3, Math.min(3, parseFloat(sm[1]))) : 1;
-      const from = srcFor('item', ENT_RE.item);
+    // R146：属性归属改成一次全局分配（spBind 见上），这里只把结论落成 spec。
+    // 三套色表仍分开：同一句「蓝」，物品/楼/车的明度不同（见 R122 的立面口径）。
+    const bound = spBindAttrs(t);
+    const cmap2 = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530',
+                    银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f', 灰: '#c8ccd2',
+                    橙: '#b06a30', 紫: '#6a4f8a', 棕: '#6b4b34', 褐: '#6b4b34',
+                    金: '#b59440', 米白: '#cdc3ac', 米色: '#cdc3ac', 天蓝: '#4a8dc0', 深蓝: '#24365e', 墨绿: '#2f4a3c' };
+    const cmap3 = { 红: '#8d3b34', 蓝: '#3b5f8d', 白: '#c9c9c2', 黑: '#2b3038',
+                    银: '#9aa3ac', 黄: '#b79a45', 绿: '#3f6a52', 灰: '#8f99a6',
+                    橙: '#8a5a30', 紫: '#5a4a72', 棕: '#6b4b34', 褐: '#6b4b34',
+                    金: '#9a8340', 米白: '#c8bda6', 米色: '#cdc3ac', 天蓝: '#4a7fb0', 深蓝: '#243a5e', 墨绿: '#2f4a3c' };
+    const cmap0 = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530', 银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f',
+                    灰: '#8b929a', 橙: '#c46a22', 紫: '#5b4a8a', 棕: '#6a4a34', 褐: '#6a4a34',
+                    金: '#b08a30', 米白: '#cfc6b0', 米色: '#cfc6b0', 天蓝: '#4a8dc0', 深蓝: '#1f3f7a', 墨绿: '#2f4a3c' };
+    const pickOf = (map, e, dflt, dfltCn) => (e.color && map[e.color])
+      ? { color: map[e.color], cn: e.color }
+      : { color: dflt, cn: e.color || dfltCn };
+
+    // 物品：一句里有几件同类就产几件（旧版整个 item 分支只 push 一次，
+    // 「一个灰箱子一个绿柱子」永远只剩一件 —— R146 基准表唯一失分项）。
+    for (const e of bound.filter(x => x.cls === 'item')) {
+      const pick = pickOf(cmap2, e, CM2_DEF, '灰');
+      const size = e.size != null ? Math.max(0.3, Math.min(3, e.size)) : 1;
+      const shape = e.shape || 'box';
+      const from = e.from || 'self';
       const sn = { box: '箱体', cyl: '柱体', sphere: '球体' }[shape];
-      items.push({ kind: 'item', value: { shape: shape, size: size, color: color, cn: cn, from: from },
-                   label: '新增物品（' + sn + ' ' + size + ' m / ' + cn + ' / ' + (SRC_CN[from]) + '）',
+      items.push({ kind: 'item', value: { shape: shape, size: size, color: pick.color, cn: pick.cn, from: from },
+                   label: '新增物品（' + sn + ' ' + size + ' m / ' + pick.cn + ' / ' + (SRC_CN[from]) + '）',
                    unit: '', from: null });
     }
-    if (/楼|塔|建筑|盖|建一栋|建房/.test(t)) {
-      const ct = attrScope('bld', ENT_RE.bld);
-      const cmap3 = { 红: '#8d3b34', 蓝: '#3b5f8d', 白: '#c9c9c2', 黑: '#2b3038',
-                      银: '#9aa3ac', 黄: '#b79a45', 绿: '#3f6a52', 灰: '#8f99a6',
-                      橙: '#8a5a30', 紫: '#5a4a72', 棕: '#6b4b34', 褐: '#6b4b34',
-                      金: '#9a8340', 米白: '#c8bda6', 米色: '#cdc3ac', 天蓝: '#4a7fb0', 深蓝: '#243a5e', 墨绿: '#2f4a3c' };
-      const ck3 = pickColor(ct, cmap3);
-      let color = ck3 ? cmap3[ck3] : '#8f99a6', cn = ck3 || '灰';
-      // R142：尺寸解析原来只有一个 `(?:高|高度)?\s*(\d+)\s*(?:米|m|M)` ——
-      // 「占地 16 米，高 40 米」会先吃到 16 当楼高（20 m 的楼被盖成 16 m 的"矮胖楼"，实测）。
-      // 现在先认带"高"的，再退回"第一个米"，但排除前面是占地/宽/底边/见方的那种。
-      const hMeters = (() => {
-        let m = ct.match(/(?:高|高度)\s*([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)/);
-        if (!m) m = ct.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)\s*(?:高|高度)/);
-        if (m) return parseFloat(m[1]);
-        const all = ct.matchAll(/([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)/g);
-        for (const x of all) {
-          const pre = ct.slice(Math.max(0, (x.index || 0) - 4), x.index || 0);
-          if (!/占地|宽|底边|见方/.test(pre)) return parseFloat(x[1]);
-        }
-        return null;
-      })();
-      const wMeters = (() => {
-        let m = ct.match(/(?:占地|底边|宽)\s*([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)?/);
-        if (!m) m = ct.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)?\s*(?:宽|见方)/);
-        if (!m) m = ct.match(/([0-9]+(?:\.[0-9]+)?)\s*[×xX*]\s*[0-9]+(?:\.[0-9]+)?/);  // 30×20 米
-        return m ? parseFloat(m[1]) : null;
-      })();
-      const h = hMeters != null ? Math.max(6, Math.min(160, Math.round(hMeters))) : 36;
-      const w = wMeters != null ? Math.max(6, Math.min(48, Math.round(wMeters))) : 16;
-      const from = srcFor('bld', ENT_RE.bld);
+    for (const e of bound.filter(x => x.cls === 'bld')) {
+      const pick = pickOf(cmap3, e, '#8f99a6', '灰');
+      // 尺寸：h/w 已由 spBind 分出「高」与「占地」，这里只做工程限幅，不再二次猜位数。
+      const h = e.h != null ? Math.max(6, Math.min(160, Math.round(e.h))) : 36;
+      const w = e.w != null ? Math.max(6, Math.min(48, Math.round(e.w))) : 16;
+      const from = e.from || 'self';
       // R125：选址在"出计划卡"这一步就算好，并把结论写进 spec —— 用户看到的那句话
       // 和真正落地的坐标必须是同一个点，不能预览拍一个位置、执行时又换一个。
       const site = spSite(w, h);
-      items.push({ kind: 'bld', value: { h: h, w: w, color: color, cn: cn, from: from,
+      items.push({ kind: 'bld', value: { h: h, w: w, color: pick.color, cn: pick.cn, from: from,
                                         x: site.x, z: site.z, site: { x: site.x, z: site.z, why: site.why, whyShort: site.whyShort, moved: site.moved } },
-                   label: '新建建筑（' + h + ' m 高 / 占地 ' + w + ' m / ' + cn + ' / ' +
+                   label: '新建建筑（' + h + ' m 高 / 占地 ' + w + ' m / ' + pick.cn + ' / ' +
                           (SRC_CN[from]) + '）',
                    unit: '', from: null });
     }
-    if (/车|跑车|轿车|越野|载具/.test(t)) {
-      const ct = attrScope('car', ENT_RE.car);
-      const cmap = { 红: '#c0392b', 蓝: '#2f6bff', 白: '#e8e8e6', 黑: '#1f2530', 银: '#b9c0c8', 黄: '#e0b010', 绿: '#2f7d4f',
-                     灰: '#8b929a', 橙: '#c46a22', 紫: '#5b4a8a', 棕: '#6a4a34', 褐: '#6a4a34',
-                     金: '#b08a30', 米白: '#cfc6b0', 米色: '#cfc6b0', 天蓝: '#4a8dc0', 深蓝: '#1f3f7a', 墨绿: '#2f4a3c' };
-      const ck = pickColor(ct, cmap);
-      let color = ck ? cmap[ck] : '#c0392b', cn = ck || '红';
-      const from = srcFor('car', ENT_RE.car);
-      items.push({ kind: 'car', value: { color: color, cn: cn, from: from }, label: '新增载具（' + cn + ' / ' + (SRC_CN[from]) + '）', unit: '', from: null });
+    for (const e of bound.filter(x => x.cls === 'car')) {
+      const pick = pickOf(cmap0, e, '#c0392b', '红');
+      const from = e.from || 'self';
+      items.push({ kind: 'car', value: { color: pick.color, cn: pick.cn, from: from },
+                   label: '新增载具（' + pick.cn + ' / ' + (SRC_CN[from]) + '）', unit: '', from: null });
     }
     return items;
   }
@@ -14247,6 +14377,120 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     spChips();
     const btnS = document.getElementById('btnSpirit'); if (btnS) btnS.addEventListener('click', () => spOpen(true));
     const btnSc = document.getElementById('btnScene');
+    // ---- R147 物理参数面板 -------------------------------------------------
+    // 一屏能验证"这数是真的"的最小集合：本星球（重力/空气/逃逸/密度）、派生量（跳高/落地时间/声速/标高）、
+    // 基本常数、材料与接触。数据一律来自 /api/physics/*，页面里不出现任何写死的物理常量。
+    let physTab = 'planet';
+    const physCacheG = Object.create(null);
+    const physFmt = (v) => {
+      if (typeof v !== 'number' || !isFinite(v)) return String(v);
+      const a = Math.abs(v);
+      if (a !== 0 && (a < 1e-3 || a >= 1e6)) return v.toExponential(4).replace('e', 'E');
+      return String(Math.round(v * 1e6) / 1e6);
+    };
+    const physRow = (k, v) => `<li><span>${k}</span><b>${v}</b></li>`;
+    function physPaint(rows) {
+      const ul = document.getElementById('physList');
+      if (!ul) return;
+      ul.innerHTML = rows.length ? rows.join('') : '<li><span>没有数据</span><b>—</b></li>';
+    }
+    function physPlanetKey() {
+      const k = (surface.phys && surface.phys.key) || 'earth';
+      return k;
+    }
+    async function pcRender(group, planetKey) {
+      physTab = group;
+      // chips 高亮跟着内容走：程序化调用 render() 时也不会出现「高亮在材料、内容是派生量」
+      const tabsEl = document.getElementById('physTabs');
+      if (tabsEl) tabsEl.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.pg === group));
+      const ul = document.getElementById('physList');
+      if (ul) ul.innerHTML = '<li><span>读取中…</span><b>—</b></li>';
+      const j = (u) => fetch(u).then(r => r.ok ? r.json() : Promise.reject(r.status));
+      try {
+        if (group === 'planet') {
+          const name = planetKey || physPlanetKey();
+          if (!physCacheG.celestial) physCacheG.celestial = await j('/api/physics/celestial');
+          const c = (physCacheG.celestial.celestial || []).find(x => x.key === name || x.name === name)
+                 || (physCacheG.celestial.celestial || []).find(x => x.key === 'earth');
+          if (!c) throw 'no-celestial';
+          physPaint([
+            physRow('天体', c.label || c.name || name),
+            physRow('重力 g', `${physFmt(c.g)} m/s²`),
+            physRow('g（GM/R² 复算）', `${physFmt(c.g_from_gm)} m/s²`),
+            physRow('逃逸速度', `${physFmt(c.vesc_kms)} km/s`),
+            physRow('平均密度', `${physFmt(c.density_kg_m3)} kg/m³`),
+            physRow('平均半径', `${physFmt(c.radius_km)} km`),
+            physRow('自转周期', c.rot_h == null ? '—' : `${physFmt(c.rot_h)} h`),
+            physRow('地表空气密度', name === physPlanetKey()
+              ? `${physFmt((surface.phys && surface.phys.air) ?? 0)} kg/m³`
+              : '—（不是当前地表）'),
+          ]);
+        } else if (group === 'derive') {
+          const name = planetKey || physPlanetKey();
+          const alt = (typeof surface.alt === 'number' ? surface.alt : 0) || 0;
+          const d = await j(`/api/physics/derive?planet=${encodeURIComponent(name)}&h=1.7&lat=23`);
+          const rows = [
+            physRow('跳起高度（1.7 m 人）', `${physFmt(d.jump_m)} m`),
+            physRow('落 1 m 用时', `${physFmt(d.fall_1m_s)} s`),
+            physRow('落 10 m 用时', `${physFmt(d.fall_10m_s)} s`),
+            physRow('1.7 m 物影长（太阳 40°）', `${physFmt(d.shadow_of_1_7m_m)} m`),
+            physRow('地表声速', `${physFmt(d.sound_ms)} m/s`),
+            physRow('大气标高', `${physFmt(d.scale_height_m)} m`),
+            physRow('人的终端速度', `${physFmt(d.terminal_person_ms)} m/s`),
+          ];
+          // 大气剖面只有地球有 ISA 七层；其它星球拿地球剖面套会得出假数，宁可不显示
+          if (name === 'earth') {
+            try {
+              const a = await j(`/api/physics/atmosphere?h=${Math.max(0, Math.round(alt))}`);
+              rows.push(physRow('当前高度', `${physFmt(alt)} m`));
+              rows.push(physRow('该高度温度', `${physFmt(a.T_K)} K`));
+              rows.push(physRow('该高度气压', `${physFmt(a.p_Pa)} Pa`));
+              rows.push(physRow('该高度空气密度', `${physFmt(a.rho_kg_m3)} kg/m³`));
+              rows.push(physRow('该高度声速', `${physFmt(a.sound_ms)} m/s`));
+            } catch (e) {
+              rows.push(physRow('当前高度', `${physFmt(alt)} m · 高于 ISA 顶，不外推`));
+            }
+          } else {
+            rows.push(physRow('当前高度', `${physFmt(alt)} m`));
+            rows.push(physRow('地表空气密度', `${physFmt(d.rho_surface_kg_m3)} kg/m³`));
+            rows.push(physRow('大气剖面', '本星球无 ISA 分层，不套地球曲线'));
+          }
+          physPaint(rows);
+        } else if (group === 'fundamental') {
+          const d = await j('/api/physics/constants/fundamental');
+          physPaint((d.data || []).map(x => physRow(
+            `${x.name}${x.exact ? ' · 定义值' : ''}`,
+            `${physFmt(x.value)} ${x.unit || ''}`
+          )));
+        } else if (group === 'materials') {
+          const [m, ct] = await Promise.all([
+            j('/api/physics/constants/materials'), j('/api/physics/constants/contacts')
+          ]);
+          const rows = Object.entries(m.data || {}).slice(0, 6).map(([, v]) =>
+            physRow(`${v.label} 密度`, `${physFmt(v.rho)} kg/m³`));
+          rows.push(...Object.entries(ct.data || {}).slice(0, 6).map(([, v]) =>
+            physRow(v.label, `μs ${physFmt(v.mus)} / μk ${physFmt(v.muk)} / e ${physFmt(v.e)}`)));
+          physPaint(rows);
+        }
+      } catch (e) {
+        physPaint([physRow('读取失败', String(e))]);
+      }
+    }
+    const physTabsEl = document.getElementById('physTabs');
+    if (physTabsEl) physTabsEl.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-pg]');
+      if (!b) return;
+      physTabsEl.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === b));
+      pcRender(b.dataset.pg);
+    });
+    window.__wbPhys = { render: pcRender, get tab() { return physTab; } };
+    // 抽屉第一次打开时惰性拉一次，别在进入地表前就发请求
+    let physLoaded = false;
+    const btnSc0 = document.getElementById('btnScene');
+    if (btnSc0) btnSc0.addEventListener('click', () => {
+      if (!physLoaded) { physLoaded = true; pcRender('planet'); }
+    });
+
     const drawer = document.getElementById('sceneDrawer');
     if (btnSc && drawer) btnSc.addEventListener('click', () => {
       const on = !drawer.classList.contains('on');
@@ -14594,3 +14838,4 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
 </script>
 </body>
 </html>
+

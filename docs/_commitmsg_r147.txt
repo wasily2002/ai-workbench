@@ -1,0 +1,27 @@
+R146+R147：取证换 Playwright，归属重构 12/12，物理参数体系落地
+
+R146（用户「别手写轮子，参考开源项目」）
+- 取证工具链从手写 CDP 换成 Playwright（scripts/wb_shot.py）：复用本机 Chrome、
+  ctx.route 强制 no-cache（不再手拼 &_=时间戳）、browser.close() 必回收（不再留 headless 僵尸）；
+  ?land=1 不再当落地，改成等 targets → 补一次 enterSurface → 等 active。首跑 17.6 s 一次通过。
+- 属性归属重构：旧做法是每件实体各自 grep 全句，同一句一个「蓝」被楼/车各查一次，谁先谁得。
+  先用 jieba 写参照实现 app/spirit_span.py（基准 12/12），再在页面落地 spBindAttrs：
+  先分句、线索按「离谁最近」由近到远占位、一句几件同类就产几件。评测 RULE 12/12 == SPAN 12/12。
+- 修掉 spirit_flow.py 的假阴性：它只认楼的阶段词（选址/材料/施工/验收），
+  而物品是 选位/备件/摆放/验收、车是 选位/备件/装配/验收。改成按 ALIAS 解析「第 N 步 · 阶段：」。
+  复验「一个灰色的箱子和一个绿色的柱子，都是别人送的」→ steps {1:[0,1,2,3], 2:[0,1,2,3]} RESULT FLOW-OK。
+
+R147（用户「系统里要实现真实世界所有物理参数」）
+- 后端 app/physics_constants.py：SI 定义值 + CODATA 2018 基本常数（带相对不确定度）、
+  WGS84 + IGF80 纬度重力 + 自由空气改正、ISA 七层大气（超 84.852 km 不外推）、
+  15 个天体（含 GM/R² 复算对照）、13 种材料、10 组接触 μs/μk/e、滚动阻力、折射率、水/空气物性、
+  以及 jump_height / terminal_velocity / sound_speed / scale_height / coriolis / shadow / synchronous_radius 派生量。
+- 接口 app/physics_constants_api.py：/api/physics/constants[/{group}]、/celestial[/{name}]、
+  /atmosphere?h=、/derive?planet=。火星实测 g 3.721、跳高 1.21 m、声速 226.2 m/s、标高 10662 m。
+- 前端：抽屉新增「物理参数」面板四页（本星球 / 派生量 / 基本常数 / 材料·接触），
+  全部读接口，页面不写死任何物理常量；星球键取 surface.phys.key，落到哪颗星显示哪颗星。
+  三条不编造的口径：非地球不套 ISA 曲线、超 ISA 顶标「不外推」、非当前地表不冒充空气密度。
+- 取证 scripts/r147_phys.py：四个分页 + 火星对照全部通过，RESULT PHYS-PANEL-OK；
+  地球跳高 0.46 m / 火星 1.21 m，同一套渲染只换天体键。
+
+jscheck 通过（blocks 1 / bad 0）。报告 docs/R147_REPORT.md，截图 docs/screenshots/r147-*.png。
