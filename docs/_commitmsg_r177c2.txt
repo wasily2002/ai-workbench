@@ -1,0 +1,23 @@
+R177c-2: 真信附件链路打通 + Date 时区修正 + 附件入库锁修复
+
+一、三个只有真信才走得出来的 bug
+- database is locked：_ingest_atts 在 _sync_pop3 写事务里又开第二个写连接 → 改为
+  _ingest_atts(msg_id, atts, conn=None)，调用方有事务就复用连接（两处 sync 传 conn=c）。
+- _smtp_send 收件人仍用 a.addr_spec，3.12 下 AttributeError → 改用 _addr_list() 再切逗号，
+  发信恢复。
+- Date 头 parsedate_to_datetime 对 -0000/缺时区返回 naive，astimezone(utc) 按本机 +8 再减 8，
+  自测信时间戳差 8 小时、被排到列表末尾 → 新增 _sent_at_of()（naive 先补 tzinfo=utc），
+  三处解析统一走它；删掉错时间戳的记录重拉，时间与排序恢复。
+
+二、收信量
+- 「收信」按钮 limit 30 → 120。真实 166 封服务器：一次新增 102 封耗时 11.0 s；
+  再补 limit=200 把剩余 53 封补齐，库内 171~173 封，未读 77。全程只 RETR 不 DELE。
+
+三、真信附件端到端（自造 multipart → 真 SMTP 发出 → POP3 收回 → HTTP 下载）
+- 发出 工序卡.csv 248B + r177c-logo.png 1.0KB，SEND OK。
+- 收回 has_att=1，mail_atts 两条：text/csv 248B、image/png 1061B。
+- GET /api/mail/att/{id} → 200 248B / 200 1061B，字节与源一致。
+- 界面 r177c-f-att.png：正文上方「附件 2 个」，各带大小与下载按钮。
+
+四、截图
+- r177c-a-list.png / b-open.png / c-ci.png / d-acc.png / e-sent.png / f-att.png

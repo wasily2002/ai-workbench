@@ -218,6 +218,19 @@ def _dh(v):
         return str(v)
 
 
+def _sent_at_of(msg):
+    """解析 Date 头成 UTC ISO。注意 parsedate_to_datetime 对 "-0000"/缺时区会返回 naive，
+    直接 astimezone(utc) 会被当作本地时间，凭空差出一个时区（本机 +8 就少 8 小时），
+    所以 naive 一律先按 UTC 补 tzinfo。"""
+    try:
+        dt = email.utils.parsedate_to_datetime(str(msg.get("Date") or ""))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+    except Exception:
+        return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 def _repair_raw_headers(raw: bytes) -> bytes:
     """有些国产邮件客户端把 GBK 字节直接写进头里（不按 RFC2047 编码），
     email 按 utf-8 解会得到一串 U+FFFD，原始字就丢了。这里先把整段头按 GBK 解出来，
@@ -425,22 +438,25 @@ def _att_dir(msg_id: int) -> Path:
     return d
 
 
-def _ingest_atts(msg_id: int, atts) -> int:
+def _ingest_atts(msg_id: int, atts, conn=None) -> int:
+    """落附件。conn 传入时复用调用方事务——否则同一 db 文件开第二个写连接会 database is locked。"""
     if not atts:
         return 0
     d = _att_dir(msg_id)
-    with get_conn() as c:
-        for i, (name, mime, data, inline, cid) in enumerate(atts):
-            safe = _safe_name(name)
-            p = d / f"{i:02d}-{safe}"
-            try:
-                p.write_bytes(data)
-            except OSError:
-                continue
-            c.execute("""INSERT OR REPLACE INTO mail_atts(msg_id, idx, filename, mime, size, path, is_inline, cid)
-                         VALUES (?,?,?,?,?,?,?,?)""",
-                      (msg_id, i, safe, mime, len(data), str(p), inline, cid or ""))
-        c.commit()
+    if conn is None:
+        with get_conn() as c:
+            return _ingest_atts(msg_id, atts, conn=c)
+    for i, (name, mime, data, inline, cid) in enumerate(atts):
+        safe = _safe_name(name)
+        p = d / f"{i:02d}-{safe}"
+        try:
+            p.write_bytes(data)
+        except OSError:
+            continue
+        conn.execute("""INSERT OR REPLACE INTO mail_atts(msg_id, idx, filename, mime, size, path, is_inline, cid)
+                     VALUES (?,?,?,?,?,?,?,?)""",
+                  (msg_id, i, safe, mime, len(data), str(p), inline, cid or ""))
+    conn.commit()
     return len(atts)
 
 
@@ -466,11 +482,7 @@ def _sync_imap(acc, limit=30, folder="INBOX"):
                     continue
                 msg = _parse_msg(raw[0][1])
                 text, html, atts = _body_of(msg)
-                try:
-                    dt = email.utils.parsedate_to_datetime(msg.get("Date"))
-                    sent = dt.astimezone(timezone.utc).isoformat(timespec="seconds")
-                except Exception:
-                    sent = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                sent = _sent_at_of(msg)
                 cur = c.execute(
                     """INSERT OR IGNORE INTO mail_msgs(account_id, folder, uid, msgid, from_addr,
                        from_name, to_addrs, subject, sent_at, snippet, body_text, body_html,
@@ -483,7 +495,7 @@ def _sync_imap(acc, limit=30, folder="INBOX"):
                      re.sub(r"\s+", " ", text)[:240], text, html,
                      0, 0, 1 if atts else 0, len(raw[0][1])))
                 if cur.lastrowid:
-                    _ingest_atts(cur.lastrowid, atts)
+                    _ingest_atts(cur.lastrowid, atts, conn=c)
                 added += 1
             c.execute("UPDATE mail_accounts SET last_sync_at=?, last_error=NULL WHERE id=?",
                       (datetime.now(timezone.utc).isoformat(timespec="seconds"), acc["id"]))
@@ -544,11 +556,7 @@ def _sync_pop3(acc, limit=30):
                     text, html, atts = _body_of(msg)
                 except Exception:
                     continue
-                try:
-                    dt = email.utils.parsedate_to_datetime(msg.get("Date"))
-                    sent = dt.astimezone(timezone.utc).isoformat(timespec="seconds")
-                except Exception:
-                    sent = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                sent = _sent_at_of(msg)
                 cur = c.execute(
                     """INSERT OR IGNORE INTO mail_msgs(account_id, folder, uid, msgid, from_addr,
                        from_name, to_addrs, subject, sent_at, snippet, body_text, body_html,
@@ -561,7 +569,7 @@ def _sync_pop3(acc, limit=30):
                      re.sub(r"\s+", " ", text)[:240], text, html,
                      0, 0, 1 if atts else 0, len(raw)))
                 if cur.lastrowid:
-                    _ingest_atts(cur.lastrowid, atts)
+                    _ingest_atts(cur.lastrowid, atts, conn=c)
                 added += 1
             c.commit()
     finally:

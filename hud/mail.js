@@ -458,7 +458,7 @@
     const b = $('sync'); b.disabled = true; b.textContent = '收信中…';
     let okAll = true, msgs = [], pop3 = false;
     for (const a of CFG.accounts) {
-      const r = await jpost(`/api/mail/${a.id}/sync?limit=30`, {});
+      const r = await jpost(`/api/mail/${a.id}/sync?limit=120`, {});
       if (r.ok) {
         msgs.push(`${a.email} 新增 ${r.added} 封${r.proto === 'pop3' ? '（POP3）' : ''}`);
         if (r.proto === 'pop3') pop3 = true;
