@@ -2541,6 +2541,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       // R121：阴影相机跟着玩家（见 __wbShadowFocus 注释）
       if (window.__wbShadowFocus && surface.camera) window.__wbShadowFocus(surface.camera.position.x, surface.camera.position.z);
       if (window.__wbSpiritStep) window.__wbSpiritStep(dt, t);
+      // R162：车灯随太阳高度联动（精灵说「把太阳压到 5 度」就入夜，整条街的车灯亮起来）
+      if (window.__wbCarLights) window.__wbCarLights();
       renderer.render(surface.scene, surface.camera);
       hudT += dt;
       if (hudT > 0.1) { hudT = 0; updateSurfaceHud(); }
@@ -7132,6 +7134,24 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     return t;
   }
 
+  // R162：车灯在路面上的光斑贴图。近光灯照到地面是一摊偏暖的椭圆，
+  // 中心亮、边缘迅速衰减；用径向渐变画一张 128² 就够（additive 叠加，边缘透明度即亮度）。
+  let CAR_BEAM_TEX = null;
+  function carBeamTex() {
+    if (CAR_BEAM_TEX) return CAR_BEAM_TEX;
+    const S = 128, c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d');
+    const gr = g.createRadialGradient(S / 2, S / 2, 2, S / 2, S / 2, S / 2);
+    gr.addColorStop(0, 'rgba(255,246,222,0.95)');
+    gr.addColorStop(0.28, 'rgba(255,238,198,0.52)');
+    gr.addColorStop(0.62, 'rgba(255,232,182,0.18)');
+    gr.addColorStop(1, 'rgba(255,228,176,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, S, S);
+    CAR_BEAM_TEX = new THREE.CanvasTexture(c);
+    CAR_BEAM_TEX.colorSpace = THREE.SRGBColorSpace;
+    return CAR_BEAM_TEX;
+  }
+
   // R121：车漆按高度烘一层 AO（着色器里乘，不加面、不加顶点属性）。
   // R95–R120 的车漆一直是"一个色值的均匀面"，任何角度看都是一块塑料 ——
   // 真实车的下半部（轮眉、裙边、保险杠下沿）接不到天光，亮度约为上部的 60%。
@@ -7236,6 +7256,31 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       for (const o of [w, r, hc]) { o.rotation.order = 'YXZ'; whl.push(o); }
     }
     g.userData.whl = whl;
+    g.userData.headMat = head;    // R162：夜里玩家车也自动开灯
+    g.userData.tailMat = tail;
+    // R162：玩家车自己的路面光斑（跟着车头走）。停放车用的是 InstancedMesh，
+    // 玩家车只有一辆，直接挂一个平面在车体下，省一套矩阵逻辑。
+    const cbeam = new THREE.MeshBasicMaterial({ map: carBeamTex(), transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+    const cbeamMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 13.5), cbeam);
+    cbeamMesh.rotation.x = -Math.PI / 2;
+    cbeamMesh.position.set(0, 0.03, -6.6);
+    cbeamMesh.renderOrder = 2;
+    g.add(cbeamMesh);
+    surface.carBeamMat = cbeam;
+    // R162：车头灯的光晕。灯罩是一块 0.47×0.12 的方盒子，夜里只靠自发光读作"贴了两张白纸"；
+    // 真实夜间车灯在灯罩外还有一圈散射。Sprite 自动朝向相机，两盏一共 2 个，
+    // 只给玩家车做（停放车 460 台逐帧 billboard 不值，它们有地面光斑 + 自发光）。
+    const glowMat = new THREE.SpriteMaterial({ map: carBeamTex(), color: 0xfff2d2, transparent: true,
+      opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    for (const sx of [-0.560, 0.560]) {
+      const glow = new THREE.Sprite(glowMat);
+      glow.position.set(sx * 0.985, 0.748, -2.30);
+      glow.scale.set(0.74, 0.40, 1);
+      glow.renderOrder = 3;
+      g.add(glow);
+    }
+    surface.carGlowMat = glowMat;
     // 车底接触阴影：跟着车身一起走，车轮与路面的"咬合"全靠它
     g.add(contactMesh());
     return g;
@@ -8424,8 +8469,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     ]);
     // ---- 前大灯：灯罩面（浅色基色；玩家车另配自发光材质）----
     const head = mergeGeos([
-      { geo: new THREE.BoxGeometry(0.470, 0.120, 0.070), x: 0.560, y: 0.744, z: -2.192, rotX: -0.12 },
-      { geo: new THREE.BoxGeometry(0.470, 0.120, 0.070), x: -0.560, y: 0.744, z: -2.192, rotX: -0.12 },
+      { geo: new THREE.BoxGeometry(0.412, 0.096, 0.064), x: 0.566, y: 0.748, z: -2.194, rotX: -0.12 },
+      { geo: new THREE.BoxGeometry(0.412, 0.096, 0.064), x: -0.566, y: 0.748, z: -2.194, rotX: -0.12 },
       { geo: new THREE.BoxGeometry(0.155, 0.062, 0.038), x: 0.760, y: 0.440, z: -2.224 },
       { geo: new THREE.BoxGeometry(0.155, 0.062, 0.038), x: -0.760, y: 0.440, z: -2.224 },
     ]);
@@ -8560,6 +8605,90 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   }
 
 
+  // ---------- R162：车灯随太阳高度联动 ----------
+  // R157 只做了车流的刹车/转向灯语，停放车与玩家车的大灯是一块恒定浅色玻璃 ——
+  // 精灵说「把太阳压到 5 度」后天已经黑了，整条街的车却一盏灯都不亮，世界立刻"死"。
+  // 这里按 sunAlt 算一个 0..1 的开灯系数（≤5° 全开，≥16° 全关），一次改共享材质，
+  // 不增加 draw call，也不逐实例写色。
+  let CAR_LIGHT_F = -1;
+  const CAR_HEAD_DAY_EM = 0x14181a, CAR_HEAD_NIGHT_EM = 0xffedc9;
+  const TAIL_PARK_DAY = 0x6d1319, TAIL_PARK_NIGHT = 0xe2212a;
+  const _clA = new THREE.Color(), _clB = new THREE.Color();
+  function carLightF() {
+    let alt = 46;
+    try { alt = (SP.delta && SP.delta.sunAlt != null) ? SP.delta.sunAlt : SP_BASE_SUN.alt; } catch (e) {}
+    const t = Math.max(0, Math.min(1, (alt - 5) / 11));
+    return 1 - t * t * (3 - 2 * t);
+  }
+  function applyCarLights() {
+    const f = carLightF();
+    if (Math.abs(f - CAR_LIGHT_F) < 0.02) return;   // 阈值去抖：白天别每帧写材质
+    CAR_LIGHT_F = f;
+    surface.trafficLightF = f;                       // 车流灯语常量跟着走（见 stepTraffic）
+    for (const m of [surface.parkedHeadMat, surface.trafficHeadMat]) {
+      if (!m) continue;
+      m.emissive.setHex(f > 0.5 ? CAR_HEAD_NIGHT_EM : CAR_HEAD_DAY_EM);
+      m.emissiveIntensity = 0.30 + f * 1.9;
+      m.needsUpdate = true;
+    }
+    const ud = (surface.carMesh && surface.carMesh.userData) || null;
+    if (ud && ud.headMat) ud.headMat.emissiveIntensity = 0.55 + f * 1.9;
+    if (ud && ud.tailMat) ud.tailMat.emissiveIntensity = 0.45 + f * 1.15;
+    const pm = surface.parkedLampMat;
+    if (pm) {
+      _clA.setHex(TAIL_PARK_DAY); _clB.setHex(TAIL_PARK_NIGHT);
+      pm.color.copy(_clA).lerp(_clB, f);
+    }
+    // 路面光斑：f=0 整批不可见（白天多一次 draw call 都不该有）
+    const beam = surface.parkedBeamMat, beams = surface.parkedBeams;
+    if (beam) beam.opacity = f * 0.92;
+    if (beams) beams.visible = f > 0.02;
+    const pb = surface.carBeamMat;
+    if (pb) pb.opacity = f * 0.82;
+    const pg = surface.carGlowMat;
+    if (pg) pg.opacity = f * 0.92;
+    applyDayNight(f);
+  }
+  // 同一个 f 也驱动"白天 → 黄昏 → 夜"的光照与天穹。
+  // 太阳压到 5° 而天还亮着蓝天、车灯自己发光，是最典型的"参数改了但世界没反应"；
+  // 基准值在 buildSurface 建场时就抓（surface.dayBase），这里只做按 f 的插值，
+  // f=0 时逐位回到白天原值（太阳强度/色温/半球光/雾/天顶/地平线）。
+  function applyDayNight(f) {
+    const sun = surface.sunLight, hemi = surface.hemiLight;
+    const skyU = (surface.sky && surface.sky.material && surface.sky.material.uniforms) || null;
+    const B = surface.dayBase;
+    if (!B) return;
+    if (sun) {
+      sun.intensity = B.sunI * (1 - 0.82 * f);
+      _clA.setHex(B.sunC);
+      _clB.setHex(f > 0.5 ? 0x7c8cae : 0xff9b52);       // 落日偏橙，入夜偏冷（月光）
+      sun.color.copy(_clA).lerp(_clB, Math.min(1, f * 1.15));
+    }
+    if (hemi) {
+      hemi.intensity = B.hemiI * (1 - 0.42 * f);
+      // 夜里整片城市靠路灯与窗口反光照亮：天光不该一路降到纯黑，但要偏暖、偏灰
+      _clA.setHex(B.hemiC != null ? B.hemiC : 0xc3d4e8); _clB.setHex(0x76809a);
+      hemi.color.copy(_clA).lerp(_clB, f);
+    }
+    if (surface.scene && surface.scene.fog && B.fog != null) {
+      _clA.setHex(B.fog); _clB.setHex(0x151c2b);
+      surface.scene.fog.color.copy(_clA).lerp(_clB, f);
+    }
+    if (skyU) {
+      if (B.top != null && skyU.top) {
+        _clA.setHex(B.top); _clB.setHex(0x080d18);
+        skyU.top.value.copy(_clA).lerp(_clB, f);
+      }
+      if (B.hz != null && skyU.horizon) {
+        _clA.setHex(B.hz); _clB.setHex(0x2b3350);
+        skyU.horizon.value.copy(_clA).lerp(_clB, f);
+      }
+      // 天上那颗日头要跟太阳高度走：否则「把太阳压到 5°」只有影子变了，天顶的太阳还在头顶
+      if (skyU.sunDir) skyU.sunDir.value.copy(SUN_OFFSET).normalize();
+    }
+  }
+  window.__wbCarLights = applyCarLights;
+
   // 否则同一条街上跑的车和停的车一眼能看出不是一套资产。
   // 为什么轮心要收到 0.775：翼子板外沿在 0.90，轮心 + 半个胎宽 = 0.895 才叫"齐平"。
   // R119 之前是 0.88 + 半个 0.25 胎宽 = 1.005 —— 四个轮子整体戳出车体 10 cm，是玩具越野车的读法。
@@ -8665,6 +8794,17 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // R160c：侧缝不吃光（恒深），单独一组，与车身共用矩阵
     const seams = new THREE.InstancedMesh(CG.seam, new THREE.MeshBasicMaterial({ color: 0x0a0d10, side: THREE.DoubleSide }), cap);
     const lamps = new THREE.InstancedMesh(CG.lamp, new THREE.MeshBasicMaterial({ color: 0x6d1319 }), cap);
+    // R162：夜间只让灯罩自己发光、地面一点不亮，读起来就是「车头贴了两张白纸」。
+    // 一张程序化椭圆的 additive 平面压在车头前方地面上，整排车共用一个 InstancedMesh（1 draw call）。
+    const beamMat = new THREE.MeshBasicMaterial({ map: carBeamTex(), transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+    const beams = new THREE.InstancedMesh(new THREE.PlaneGeometry(3.5, 9.2), beamMat, cap);
+    beams.frustumCulled = false; beams.visible = false;
+    surface.parkedBeamMat = beamMat;
+    surface.parkedBeams = beams;
+    // R162：把共享材质挂到 surface，供 applyCarLights 统一开关灯
+    surface.parkedHeadMat = headMat;
+    surface.parkedLampMat = lamps.material;
     trims.instanceMatrix.setUsage(THREE.StaticDrawUsage);
     heads.instanceMatrix.setUsage(THREE.StaticDrawUsage);
     seams.instanceMatrix.setUsage(THREE.StaticDrawUsage);
@@ -8698,6 +8838,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const qq = new THREE.Quaternion();
     const upY = new THREE.Vector3(0, 1, 0);
     const mm = new THREE.Matrix4();
+    const bmm = new THREE.Matrix4();
+    const BEAM_MT = new THREE.Matrix4().makeRotationX(-Math.PI / 2).setPosition(0, 0.03, -4.7);
     // R105：原来 y0 = cityY + 0.34 —— 而当时路面在 cityY + 0.02、人行道面 0.20。
     // 停放车整体浮在路面上 0.32 m，轮子是悬空的：这就是"加了轮子却还是看不见轮子"的原因。
     // R158：R107 把沥青抬到了 cityY+0.34（沿 x 的路 +0.38），停放车却留在 cityY+0.02，
@@ -8732,6 +8874,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
           heads.setMatrixAt(k, mm);
           seams.setMatrixAt(k, mm);
           lamps.setMatrixAt(k, mm);
+          // 光束：车体矩阵再叠一个局部"平躺到地面、车前 4.6 m"的变换（车头在 -z）
+          if (BEAM_MT) {
+            bmm.copy(mm).multiply(BEAM_MT);
+            beams.setMatrixAt(k, bmm);
+          }
           for (let w = 0; w < 4; w++) {
             wv.set(WOFF[w][0], CAR_R, WOFF[w][1]).applyQuaternion(qq);
             mm.compose(new THREE.Vector3(x + wv.x, yy + wv.y, z + wv.z), qq, ONE);
@@ -8753,7 +8900,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     }
     body.count = top.count = roofCap.count = k;
     mirrors.count = k;
-    trims.count = heads.count = lamps.count = k;
+    trims.count = heads.count = lamps.count = beams.count = k;
     seams.count = k;
     wheels.count = rims.count = hubs.count = wi;
     blobs.count = k;
@@ -8764,6 +8911,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     trims.instanceMatrix.needsUpdate = true;
     heads.instanceMatrix.needsUpdate = true;
     lamps.instanceMatrix.needsUpdate = true;
+    beams.instanceMatrix.needsUpdate = true;
     seams.instanceMatrix.needsUpdate = true;
     wheels.instanceMatrix.needsUpdate = true;
     rims.instanceMatrix.needsUpdate = true;
@@ -8776,6 +8924,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
                        trims.castShadow = true; }
     group.add(body); group.add(top); group.add(roofCap); group.add(wheels); group.add(rims); group.add(hubs);
     group.add(mirrors); group.add(trims); group.add(heads); group.add(seams); group.add(lamps);
+    group.add(beams);
     group.add(blobs);
     surface.parkedRoof = roofCap;
     surface.parkedRims = rims;
@@ -8837,6 +8986,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const hubMat = new THREE.MeshStandardMaterial({ color: 0x1c1f24, roughness: 0.55, metalness: 0.3 });
     const hubs = new THREE.InstancedMesh(WH.hub, hubMat, n * 4);
     const blobs = makeBlobs(n);
+    surface.trafficHeadMat = headMat;   // R162：与大灯开关共用
     wheels.frustumCulled = false; rims.frustumCulled = false; hubs.frustumCulled = false;
     body.frustumCulled = false; top.frustumCulled = false; roofCap.frustumCulled = false;
     trims.frustumCulled = false; heads.frustumCulled = false;
@@ -9054,7 +9204,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const lampMesh = surface.trafficLamps, turnMesh = surface.trafficTurns;
     const MT = new THREE.Matrix4(), MV = new THREE.Vector3(), lc = new THREE.Color();
     const blinkOn = (performance.now() % 760) < 420;
-    const C_TAIL = 0x50090c, C_BRAKE = 0xff2a1a, C_TURN_OFF = 0x24120a, C_TURN_ON = 0xffab2e;
+    const lf = surface.trafficLightF || 0;      // R162：入夜后尾灯/转向灯整体提亮一档
+    const C_TAIL = lf > 0.45 ? 0x8f1116 : 0x50090c, C_BRAKE = 0xff2a1a,
+          C_TURN_OFF = lf > 0.45 ? 0x341a08 : 0x24120a, C_TURN_ON = 0xffab2e;
     const lim = surface.cityR * 0.95;
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
@@ -10455,6 +10607,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const hemi = new THREE.HemisphereLight(0xc3d4e8, 0x6b6252, 1.42 * clamp(sunI / 2.05, 0.35, 1.35));
     scene2.add(hemi);
     scene2.hemi = hemi;
+    surface.hemiLight = hemi;      // R162：昼夜联动要能改半球光强度
     const sun = new THREE.DirectionalLight(look.sun, sunI);
     // R96：太阳仰角从 21°（0.34）抬到 43°。原来太阳压得很低又正好在行驶方向前方，
     // 逆光掠射下整个前方草地在 GGX 高光里被抬到纯白（截图里"路左边一大片白色水泥地"，
@@ -10464,6 +10617,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     scene2.add(sun);
     scene2.add(sun.target);
     surface.sunLight = sun;
+    // R162：昼夜基准必须在建场时就抓「白天」的原值，不能等到 applyCarLights 第一次调用 ——
+    // 精灵的太阳高度持久化在 localStorage，用户关在夜里再打开，首次调用时 f 已≈1，
+    // 那时抓下来的"基准"是夜间的 0.36 强度，之后太阳调回正午世界也永远暗着。
+    surface.dayBase = {
+      sunI: sun.intensity, sunC: sun.color.getHex(), hemiI: hemi.intensity, hemiC: hemi.color.getHex(),
+      fog: scene2.fog ? scene2.fog.color.getHex() : null, top: null, hz: null,
+    };
     if (tier.shadow) {
       renderer.shadowMap.enabled = true;
       sun.castShadow = true;
@@ -10527,6 +10687,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const sky = buildSky(kind);
     scene2.add(sky);
     surface.sky = sky;
+    if (surface.dayBase && sky.material && sky.material.uniforms) {
+      const u0 = sky.material.uniforms;
+      surface.dayBase.top = u0.top ? u0.top.value.getHex() : null;
+      surface.dayBase.hz = u0.horizon ? u0.horizon.value.getHex() : null;
+    }
     // R95：**默认不给场景挂 PMREM 环境**，这是本轮踩到的一个真坑：
     // 在无 GPU 的软件光栅器（SwiftShader）上，`PMREMGenerator.fromScene` 产出的纹理
     // 会让所有 MeshStandardMaterial 渲染成纯黑——整屏只剩天空和 HUD，比没有反射糟得多。
@@ -16458,6 +16623,10 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                           return { cap: rd(o.cap && o.cap.material), wall: rd(o.mesh && o.mesh.material) };
                         },
                         apply: (k, v) => spSet(k, v, k, 'API'),
+                        // R162：把"当前改过哪些量 + 出厂基准"一起读出来。
+                        // 太阳高度/方位是持久化的，取证和回放都需要知道"现在的天到底是怎么来的"，
+                        // 否则拍出来的"白天"其实是上一轮遗留的夜间方位（街道全在楼的阴影里）。
+                        read: () => ({ delta: Object.assign({}, SP.delta), base: SP_BASE_SUN }),
                         undo: () => spUndo('API'), del: (t) => spDel(t), redo: () => spRedo('API'),
                         home: SP_HOME,
                         // R128d：精灵换成实体角色后，取证/机位都要它的真实世界坐标

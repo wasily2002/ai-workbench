@@ -1,0 +1,16 @@
+R162: 车灯与昼夜随太阳高度联动（停放车/车流/玩家车 + 天光 + 地面光斑）
+
+- 夜因子 carLightF()（sunAlt 5°→16° smoothstep）挂在 frame() 的 surface.active 分支，阈值去抖
+- 车灯：停放车/车流大灯 #14181a×0.30 → #ffedc9×2.2；玩家车大灯 0.55→2.45、尾灯 0.45→1.60；
+  停放车尾灯 #6d1319 → #e2212a；车流灯语常量按夜档提亮
+- 路面上真的有光：carBeamTex() 径向渐变 + additive 平面，停放车一个 InstancedMesh(3.5×9.2)
+  覆盖 460 台（+1 draw call，白天整批 invisible），玩家车 4.6×13.5 平面 + 两枚 Sprite 光晕
+- 昼夜：平行光强度×(1-0.82f)、色温落日橙→月光冷、半球光×(1-0.42f) 并偏冷灰、雾色、天穹
+  uTop/uHorizon、天空 shader 的 sunDir 同步 SUN_OFFSET
+- 修 bug：昼夜基准改在建场时抓（原在 applyDayLights 首调时抓，用户关在夜里再打开会把夜间
+  值当正午基准，太阳调回正午世界也永远暗着）
+- 取证 scripts/r162_lights.py：白天先把 sunAlt/sunAz 都复位到 SP_BASE_SUN（只复位高度会让
+  太阳从 118° 侧面打进来，街道全进楼的阴影），再走精灵真指令「天黑」+ 计划卡，等材质换值再拍
+- 实测：平行光 2.00→0.40、半球 1.39→0.82、大灯 emissiveIntensity→2.16、画面下半平均亮度
+  77.5→44.5（-42.6%）、光束实例 n=460 opacity 0.92、draw call 368→369、jscheck bad 0、零报错
+- 新增 docs/R162_REPORT.md、docs/screenshots/r162-*.png（5 张）
