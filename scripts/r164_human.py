@@ -199,10 +199,13 @@ with wb_session(width=1280, height=800, tag="r164") as s:
     keep = ["front", "side", "gi-kick-side", "talk",
             "p-face", "p-body", "p-side", "p-gi", "p-kick", "p-wave", "p-walk",
             "p-sit", "p-phone", "p-bow", "p-cat", "p-cat-body", "p-dog"]
+    # R168：这段原来无条件写 r164-*.png，把已入库的历史截图覆盖了两次。
+    # 现在按轮次前缀落盘，默认沿用 r164（只在显式设了 WB_ROUND 时才换名）。
     dst = Path(r"D:\wasily-work\ai-workbench\docs\screenshots")
     dst.mkdir(parents=True, exist_ok=True)
+    rnd = os.environ.get("WB_ROUND", "r164")
     for k in keep:
         src = OUT / ("r164-%s.png" % k)
         if src.exists():
-            (dst / src.name).write_bytes(src.read_bytes())
+            (dst / ("%s-%s.png" % (rnd, k))).write_bytes(src.read_bytes())
     print("copied", sum(1 for k in keep if (OUT / ('r164-%s.png' % k)).exists()), flush=True)

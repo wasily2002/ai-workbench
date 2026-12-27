@@ -5234,24 +5234,37 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     c.width = c.height = res;
     const g = c.getContext('2d');
     g.clearRect(0, 0, res, res);
-    const cx = res * 0.5, cy = res * 0.56, R = res * 0.49;
+    // R168：cy 0.56 + R 0.49 → 下沿 1.05 超出画布被裁，叶卡底缘成一条直线。
+    const cx = res * 0.5, cy = res * 0.50, R = res * 0.475;
     // 一层层往中心加叶子：外圈稀、内圈密，天然形成中间的实心核 + 边缘的碎轮廓
     for (let layer = 0; layer < 5; layer++) {
       const t = layer / 4;                       // 0 外圈 → 1 内圈
       // R167：叶子尺度减半后要 ×2.2 的片数才保得住覆盖率
-      const n = 86 + Math.round(t * 110);
+      // 覆盖率 = 片数 × 单片面积 / 512²。1300 片只有 27%：叶卡中心是透明的，
+      // 从任何角度看都像"一片云"而不是一团叶。3200 片到 67%。
+      // R168：67% 覆盖率在四层叠加后是 ~99% 不透明，冠内读成一块平涂。
+      // 降到 50%（300+380t）→ 四层剩约 6% 的洞，透出内层更暗的叶，斑驳就有了。
+      const n = 300 + Math.round(t * 380);
       const rad = R * (1 - t * 0.62);
       for (let i = 0; i < n; i++) {
         const a = Math.random() * 6.2832;
         const rr = Math.sqrt(Math.random()) * rad;
         const px = cx + Math.cos(a) * rr;
         const py = cy + Math.sin(a) * rr * 0.88;
-        const s = res * (0.0095 + Math.random() * 0.0135) * (1 - t * 0.25);
+        // 512px 映射到 7.2 m 冠 → 1 px ≈ 14 mm。0.0062–0.015 对应叶长 12–24 cm，
+        // 落在真实阔叶（8–12 cm）与等比例放大之间，近景不像大菱形片。
+        const s = res * (0.0062 + Math.random() * 0.0088) * (1 - t * 0.25);
         // 上亮下暗：树冠受光在顶面，底部接近黑绿
         const up = 1 - (py - (cy - rad)) / (rad * 2);
         // R104：叶片亮度整体压低（原 104+92 → 峰值 rgb(110,196,78) 是荧光绿）。
         // 真实树冠受光面约 rgb(90,140,60)，背光面接近 rgb(30,50,26)。
-        const base = 72 + 68 * (0.35 + 0.65 * up) + (Math.random() - 0.5) * 22;
+        // R168：冠内自遮蔽 —— 越靠中心越暗（阳光进不到冠心），让正面看有明暗斑驳，
+        // 而不是一张均匀的绿饼。
+        // 径向只压中心（正对镜头时看不出差别），真正让冠面"斑驳"的是低频明暗块：
+        // 两个不同频率的正弦相乘，在整张叶卡上给出 3–4 个约 1.2 m 的明暗团。
+        const blot = 0.5 + 0.5 * Math.sin(px * 0.055 + 1.7) * Math.cos(py * 0.049 - 0.6);
+        const shade = (0.66 + 0.34 * blot) * (0.82 + 0.20 * Math.min(1, rr / Math.max(1, rad)));
+        const base = (72 + 68 * (0.35 + 0.65 * up) + (Math.random() - 0.5) * 22) * shade;
         g.save();
         g.translate(px, py);
         g.rotate(a + (Math.random() - 0.5) * 1.2);
@@ -5260,8 +5273,30 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         // 后面量太少会破洞，太多会变成实心片；alpha 0.82–1.0 之间保留一点透光
         const al = 0.82 + Math.random() * 0.18;
         // R105：0.56/1.00/0.40 是荧光绿；改成 0.74/1.00/0.60 的黄绿偏灰，靠色调而不是靠亮度去"绿"。
-        g.fillStyle = `rgba(${Math.round(base * 0.74)},${Math.round(base)},${Math.round(base * 0.60)},${al})`;
+        // R168：纯色实心椭圆 → 叶身内部无明暗，仰视时整冠是平涂。
+        // 径向渐变（近端受光 → 远端背光）让单片叶自己就有起伏。
+        const cr = Math.round(base * 0.74), cg = Math.round(base), cb = Math.round(base * 0.60);
+        const lit = 1.30, dim = 0.60;
+        const grd = g.createRadialGradient(-s * 0.30, -s * 0.18, 0, 0, 0, s * 1.62);
+        grd.addColorStop(0, `rgba(${Math.min(255, Math.round(cr * lit))},${Math.min(255, Math.round(cg * lit))},${Math.min(255, Math.round(cb * lit))},${al})`);
+        grd.addColorStop(0.55, `rgba(${cr},${cg},${cb},${al})`);
+        grd.addColorStop(1, `rgba(${Math.round(cr * dim)},${Math.round(cg * dim)},${Math.round(cb * dim)},${al})`);
+        g.fillStyle = grd;
         g.fill();
+        // R168：加中脉与叶缘。纯实心椭圆在 2 m 内看是"绿纸片"，一条比叶身暗 22%
+        // 的中脉 + 一圈暗 14% 的叶缘就能把单叶读出来，成本是 2 次 stroke。
+        const r0 = Math.round(base * 0.74), g0 = Math.round(base), b0 = Math.round(base * 0.60);
+        g.strokeStyle = `rgba(${Math.round(r0 * 0.66)},${Math.round(g0 * 0.66)},${Math.round(b0 * 0.66)},${al})`;
+        g.lineWidth = Math.max(0.6, s * 0.10);
+        g.beginPath();
+        g.moveTo(-s * 1.42, 0);
+        g.lineTo(s * 1.42, 0);
+        g.stroke();
+        g.strokeStyle = `rgba(${Math.round(r0 * 0.82)},${Math.round(g0 * 0.82)},${Math.round(b0 * 0.84)},${al * 0.9})`;
+        g.lineWidth = Math.max(0.5, s * 0.07);
+        g.beginPath();
+        g.ellipse(0, 0, s * 1.55, s * 0.72, 0, 0, 6.2832);
+        g.stroke();
         g.restore();
       }
     }
@@ -5293,10 +5328,32 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       p.rotateY((i * Math.PI * 2) / n);
       add(p);
     }
-    const cap = new THREE.PlaneGeometry(1, 1, 1, 1).toNonIndexed();
+    // R168：顶盖原来是满尺寸 1×1，从街上看就是冠顶一条平亮边 —— 收到 0.74。
+    const cap = new THREE.PlaneGeometry(0.74, 0.74, 1, 1).toNonIndexed();
     cap.rotateX(-Math.PI / 2);
     cap.translate(0, 0.30, 0);
     add(cap);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    return g;
+  }
+
+  // R168：主枝。树干在 3–4 m 处一定要分叉，否则近景是一根直插冠顶的光柱。
+  // 3 根细锥台绕 Y 均布、向外倾 38°，不再单独做叶子 —— 它们只负责"冠下有结构"。
+  function branchGeometry(n2 = 3, len = 2.7, r0 = 0.088, r1 = 0.040, tilt = 0.66) {
+    const pos = [], nor = [], uv = [];
+    for (let i = 0; i < n2; i++) {
+      const p = new THREE.CylinderGeometry(r1, r0, len, 6, 1, true).toNonIndexed();
+      p.translate(0, len / 2, 0);
+      p.rotateZ(tilt);
+      p.rotateY((i * Math.PI * 2) / n2 + 0.4);
+      pos.push(...p.attributes.position.array);
+      nor.push(...p.attributes.normal.array);
+      uv.push(...p.attributes.uv.array);
+      p.dispose();
+    }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
@@ -6575,10 +6632,16 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // （detail 1 的 80 面对近景太大块，detail 2 的 320 面 × 130 棵只多 3 万面）。
     if (tier.trees > 0) {
       // R97：树干 0.13 m 在 20 m 外基本看不见（测过），真实行道树胸径 0.25–0.4 m
-      const trunkGeo = new THREE.CylinderGeometry(0.085, 0.155, 6.4, 8, 2);
-      trunkGeo.translate(0, 3.2, 0);
-      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3b2b, roughness: 0.96, metalness: 0.0 });
-      const crowns = [];
+      // R168：6.4 m 通直到冠心 = 一根光柱穿进树冠。收到 4.8 m 后接 3 根主枝。
+      const trunkGeo = new THREE.CylinderGeometry(0.078, 0.150, 4.8, 8, 2);
+      trunkGeo.translate(0, 2.4, 0);
+      // R168：3 根 / 38° 时总有一根正对镜头，被透视压成"插在冠里的竖杆"。
+      // 4 根 / 58° 后它横向铺开，读作分枝。
+      const branchGeo = branchGeometry(4, 2.5, 0.092, 0.034, 1.02);
+      // R168：r128 不做 sRGB→linear 转换，hex 直接被当线性值用，输出再编码一次
+      // → 0x4b3b2b 在屏幕上是 (148,133,115) 的浅米白。必须自己 convert。
+      const trunkMat = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0.0 });
+      trunkMat.color.setHex(0x4b3b2b).convertSRGBToLinear();
       // R102：树冠换成交叉叶卡（见 leafCardTexture 注释）。alphaTest 不是 blend，
       // 排序/透明队列的坑全避开；side 双面因为从任何方向看都要有叶。
       // R116：两张叶卡之前是**同一个几何**（crownGeoA/B 都调 leafCardGeometry(3)），
@@ -6587,12 +6650,23 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       // ② 再加一层**不透明实体核**（低面数二十面体，flatShading）给树冠体积与自阴影，
       //    这是"绿团块 → 有厚度的树"的关键：叶卡只负责碎边，核负责挡住背后的楼；
       // ③ 逐棵给三份冠 + 实体核上色差（0.86–1.10，偏黄绿 / 偏蓝绿两族），同排树不再一个色。
-      const crownGeoA = leafCardGeometry(4, -1.01);
-      const crownGeoB = leafCardGeometry(3, -0.62);
+      // R168：四层叶卡。原来是「2 张伞瓣 + 1 颗球核」，核是平滑球，叶卡中心透明 →
+      // 近景露核。改用 4 层不同倾角/尺度的叶卡互相叠加，删掉核。
+      // R168：-0.50 太接近水平，从树下仰视是一根斜拉长条 → 收到 -0.88。
+      const crownGeo0 = leafCardGeometry(3, -0.88);    // 近水平层
+      const crownGeoA = leafCardGeometry(4, -1.01);    // 主伞瓣
+      const crownGeoB = leafCardGeometry(4, -0.72);    // 中上层
+      const crownGeoC = leafCardGeometry(4, -1.32);    // 内层近竖直
       const crownTex = new THREE.CanvasTexture(leafCardTexture(512));
       crownTex.wrapS = crownTex.wrapT = THREE.ClampToEdgeWrapping;
       crownTex.anisotropy = 4;
       PBRKit.markSRGB(crownTex);
+      // R168：四层共用一张贴图 → 任意方向都是同一叶纹，近景读成"一片大绿饼"。
+      // 内两层换第二张（不同随机序列，叶位/密度都不同），叠加后叶纹不再复读。
+      const crownTex2 = new THREE.CanvasTexture(leafCardTexture(512));
+      crownTex2.wrapS = crownTex2.wrapT = THREE.ClampToEdgeWrapping;
+      crownTex2.anisotropy = 4;
+      PBRKit.markSRGB(crownTex2);
       const crownMat = new THREE.MeshStandardMaterial({
         map: crownTex, alphaTest: 0.42, side: THREE.DoubleSide,
         // R104：原来是 0xdfe8d6（近白）。近白的材质色会把叶片贴图整体提亮成荧光绿，
@@ -6602,23 +6676,24 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         // R139b：外星街道上不是地球行道树那种饱和绿 —— 荒漠星是灰橄榄/枯黄（耐旱灌木），
         // 熔岩星是暗铁锈色（铁氧化物菌毯般的低矮植被），亮绿在这两种地表上一眼假。
         roughness: 0.92, metalness: 0.0,
-        color: alienFac ? (kind === 'volcanic' ? 0x6d4a3a : 0x8a8258) : 0x94a184,
+        color: alienFac ? (kind === 'volcanic' ? 0x604033 : 0x7b7450) : 0x86956f,
         emissive: alienFac ? (kind === 'volcanic' ? 0x241008 : 0x2a2408) : 0x22300f,
-        emissiveIntensity: alienFac ? 0.30 : 0.42,
+        // R168：4 层叶卡把 color×emissive 乘了四遍，0.42 让冠色发灰白 → 0.30。
+        emissiveIntensity: alienFac ? 0.26 : 0.34,
       });
-      const massGeo = new THREE.IcosahedronGeometry(1, 1);
-      const massMat = new THREE.MeshStandardMaterial({
-        // 冠内暗部：反射率 0.06–0.09，比叶卡深两个档，靠形体吃光而不是靠贴图。
-        // R116b：第一版用了 flatShading + 2.5 m 半径，近景是一颗「低模石头」——
-        // 改为平滑着色 + 收到 1.9 m，只当叶卡后面的暗芯，不自己出面。
-        color: alienFac ? (kind === 'volcanic' ? 0x33201a : 0x453f2c) : 0x455434,
-        roughness: 0.98, metalness: 0.0,
-      });
+      // 同上：不转线性的话 0x86956f 会显示成 (190,200,178) 的灰白，四层叠加后整冠发白。
+      crownMat.color.convertSRGBToLinear();
       const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, tier.trees);
+      const crown0 = new THREE.InstancedMesh(crownGeo0, crownMat, tier.trees);
       const crownA = new THREE.InstancedMesh(crownGeoA, crownMat, tier.trees);
-      const crownB = new THREE.InstancedMesh(crownGeoB, crownMat, tier.trees);
-      const crownM = new THREE.InstancedMesh(massGeo, massMat, tier.trees);
-      trunks.frustumCulled = crownA.frustumCulled = crownB.frustumCulled = crownM.frustumCulled = false;
+      const crownMat2 = crownMat.clone();
+      crownMat2.map = crownTex2;
+      const crownB = new THREE.InstancedMesh(crownGeoB, crownMat2, tier.trees);
+      const crownC = new THREE.InstancedMesh(crownGeoC, crownMat2, tier.trees);
+      const branches = new THREE.InstancedMesh(branchGeo, trunkMat, tier.trees);
+      const crowns = [crown0, crownA, crownB, crownC];
+      trunks.frustumCulled = branches.frustumCulled = false;
+      crowns.forEach(c => { c.frustumCulled = false; });
       let ti = 0;
       const cap = tier.trees;
       const tCol = new THREE.Color();
@@ -6635,29 +6710,40 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
         m.compose(new THREE.Vector3(x, gy - 0.2, z), q, new THREE.Vector3(sc, sc, sc));
         trunks.setMatrixAt(ti, m);
+        m.compose(new THREE.Vector3(x, gy + 3.40 * sc, z), q, new THREE.Vector3(sc, sc, sc));
+        branches.setMatrixAt(ti, m);
         // 底边在树干顶 60%（真实行道树的枝下高约 2.2–2.8 m），冠高 3.0–3.6 m
-        m.compose(new THREE.Vector3(x, gy + 5.0 * sc, z), q, new THREE.Vector3(7.2 * sc, 6.2 * sc, 7.2 * sc));
+        // 四层：外轮廓 7.2 m 不变，往里逐层收小并抬高，任一层被看穿时后面还有三层
+        m.compose(new THREE.Vector3(x, gy + 5.15 * sc, z), q,
+                  new THREE.Vector3(6.4 * sc, 5.6 * sc, 6.4 * sc));
+        crown0.setMatrixAt(ti, m);
+        m.compose(new THREE.Vector3(x, gy + 5.00 * sc, z), q,
+                  new THREE.Vector3(7.2 * sc, 6.2 * sc, 7.2 * sc));
         crownA.setMatrixAt(ti, m);
-        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 1.1 * sc, gy + 6.6 * sc, z + (srnd() - 0.5) * 1.1 * sc),
-                  q, new THREE.Vector3(5.4 * sc, 4.8 * sc, 5.4 * sc));
+        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 0.9 * sc, gy + 5.85 * sc,
+                                    z + (srnd() - 0.5) * 0.9 * sc), q,
+                  new THREE.Vector3(5.7 * sc, 5.1 * sc, 5.7 * sc));
         crownB.setMatrixAt(ti, m);
+        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 0.7 * sc, gy + 6.55 * sc,
+                                    z + (srnd() - 0.5) * 0.7 * sc), q,
+                  new THREE.Vector3(4.7 * sc, 4.3 * sc, 4.7 * sc));
+        crownC.setMatrixAt(ti, m);
         // 实体核：只到叶卡外轮廓的 0.55（原来 0.62 且半径 2.5 m，把叶卡整个顶掉了），
         // 作用变成"挡住背后的楼 + 给冠内部一层暗部"，不是"当树冠本体"。
         // R167：核 1.9×1.65×1.85 → 3.4×2.9×3.3。冠外轮廓 7.2 m 时核只占 26%，
         // 叶卡透明区直接透出背后的楼，整棵树读成"空中飘着叶片"。
-        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 0.5 * sc, gy + 5.55 * sc, z + (srnd() - 0.5) * 0.5 * sc),
-                  q, new THREE.Vector3(1.9 * sc, 1.65 * sc, 1.85 * sc));
-        crownM.setMatrixAt(ti, m);
         // 逐棵色差：常绿偏蓝绿 / 受光偏黄绿两族 + 明度 ±6%。
         // 第一版 warm 系数给到 1.06/0.90，整排树成了橄榄军绿 —— 收窄到 ±3%。
         const tv = (Math.abs(Math.sin(x * 2.17 + z * 3.31) * 43758.5453)) % 1;
         const warmLeaf = tv < 0.45;
         const gl = 0.94 + tv * 0.13;
         tCol.setRGB(gl * (warmLeaf ? 1.03 : 0.95), gl * 1.0, gl * (warmLeaf ? 0.95 : 1.04));
+        crown0.setColorAt(ti, tCol);
         crownA.setColorAt(ti, tCol);
+        tCol.multiplyScalar(0.86);            // 内层略深，读成"冠内"
         crownB.setColorAt(ti, tCol);
-        tCol.multiplyScalar(0.40);            // 核要更深，靠形体吃光
-        crownM.setColorAt(ti, tCol);
+        tCol.multiplyScalar(0.90);
+        crownC.setColorAt(ti, tCol);
         ti++;
         return true;
       };
@@ -6700,13 +6786,14 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         if (Math.hypot(x - 0, z - 96) < 26) continue;
         put(x, z, 0.8 + srnd() * 0.75, srnd() * TAU);
       }
-      trunks.count = crownA.count = crownB.count = crownM.count = ti;
-      trunks.instanceMatrix.needsUpdate = crownA.instanceMatrix.needsUpdate =
-        crownB.instanceMatrix.needsUpdate = crownM.instanceMatrix.needsUpdate = true;
-      [crownA, crownB, crownM].forEach(mm => { if (mm.instanceColor) mm.instanceColor.needsUpdate = true; });
+      trunks.count = branches.count = ti;
+      branches.instanceMatrix.needsUpdate = true;
+      crowns.forEach(c => { c.count = ti; c.instanceMatrix.needsUpdate = true; });
+      crowns.forEach(mm => { if (mm.instanceColor) mm.instanceColor.needsUpdate = true; });
       // R112：留句柄。树密度 = 四份实例同索引等距抽稀，四条必须一起改，否则干与冠会错位
-      surface.treeMeshes = [trunks, crownA, crownB, crownM];
-      group.add(trunks); group.add(crownA); group.add(crownB); group.add(crownM);
+      surface.treeMeshes = [trunks, branches].concat(crowns);
+      group.add(trunks); group.add(branches);
+      crowns.forEach(c => group.add(c));
       surface.treeCount = ti;
       q.identity();   // 树用了 q 做朝向，后面草簇与停车继续复用它，必须先复位
     }
@@ -12586,6 +12673,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                  shipProfile, shipStats, setShipPreset: (k) => { if (SHIP_PRESETS[k]) { shipProfile.preset = k; applyShipProfile(true); renderShipPresets(); refreshShipPanel(); } },
                  toggleShipModal,
                  enterSurface, exitSurface, surfScene: () => surface.scene,
+                 trees: () => surface.treeMeshes || [],
+                 treeTier: () => ({ meshes: (surface.treeMeshes || []).length,
+                                    count: (surface.treeMeshes || []).map(m => m.count) }),
                  pickBuilding: (m) => pickBuilding(m), enterBuilding: (b) => enterBuilding(b),
                  enterNearest: () => tryEnterNearest(),
                  surfaceBuildings: () => surface.buildings || [],
