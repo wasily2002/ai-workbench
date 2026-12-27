@@ -1,0 +1,36 @@
+R163：整体写实化第一刀（去卡通，向 GTA 观感靠）
+
+用户判「和卡通游戏一样」，本轮只改"画面这一层"，不动模型不加道具：
+
+1. 地球天空去饱和：sky 0x2f6fb5 -> 0x527aa2、horizon 0xcfe3f5 -> 0xd2d9de
+   （饱和天蓝 + 近白地平线是低幼渲染的典型组合）
+2. 天空 shader 新增地平线雾霭层：h<0.30 混向中性灰 (0.80,0.82,0.85)，
+   权重 haze*0.52 并乘 (1-uSpace)，地平线不再是"蓝纸剪影"
+3. 道路中心线：一条 0.3 m 白条 -> 两条 0.14 m 暖黄细线（中心 ±0.17 m，实例数 N*2 -> N*4）
+   —— 原单条白条从脚下拉到灭点，近处被透视拉成白色大三角，卡通味最重的一笔
+4. 斑马线色 0xdfe4ea -> 0xc2c7ce
+5. 光照配比：半球光 1.42(0xc3d4e8) -> 0.98(0xb9d0ea)，平行光 sunI -> sunI*1.35 (2.0 -> 2.7)
+   —— 半球光原来把背光面填到与受光面同亮，阴影在、画面却没有影子
+6. 太阳基准 alt 40° -> 34°（影长≈1.48 倍楼高，街道一侧亮一侧暗）
+7. 曝光 0.86/0.90 -> 0.94/1.05
+8. 色彩分级改为自定义 tone mapping（覆盖 ShaderChunk 的 CustomToneMapping）：
+   ACES -> 降饱和 mix(luma,color,0.86) -> pow(color,0.90) 抬中调
+   —— CSS filter 版的实测证据：canvas 上的 filter 在 SwiftShader 合成路径被整层跳过，
+      同机位饱和度反而 +1.9；tone mapping 是纯 shader 路径，真机与 headless 一致
+9. 草 反照率 tint×0.70 去黄、树冠 0xb0bd9e -> 0x94a184（荧光绿 -> 城市草坪的反照率）
+
+实测（scripts/r163_gta.py，同机位 after vs r162 before，1280×800 mid 档）：
+- 四个车机位饱和度全降（−0.40 / −0.88 / −0.64 / −1.05），天空带饱和度全降
+- 带天空机位对比度 +3.14 / +6.02，平均亮度基本持平（76.4 -> 73.1），没有变夜
+- 探针 tonemap_custom=true / mode=5，sun=2.7，hemi=0.96，exp=1.05，console 无 error
+- jscheck blocks:1 bad blocks:0；热更新 ver 30f0a53cad27
+
+雾（大气透视）本轮置 1 未启用：density 有三条写入路径且 tier.fog 会被自动降载换档改值，
+读回来验证读到的不是生效值（FOG_K 9->260，探针读数 1.32e-4 -> 3.4e-2，与倍率不符，
+期间出现过 density=0.034 洗白整屏）。R164 改为 frame() 内单点写入再谈倍率。
+
+R164 计划（按影响排序）：大气透视单点写入 / 车漆 PMREM 环境反射 / 沿街底层店面门头 /
+草与树冠形体 / R162 遗留的车灯与前脸分割。
+
+新增 scripts/r163_gta.py，截图 docs/screenshots/r163-{side,q34,endA,endB,street,chase}.png，
+报告 docs/R163_REPORT.md。

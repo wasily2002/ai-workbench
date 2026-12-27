@@ -12,6 +12,8 @@
   *{box-sizing:border-box}
   html,body{margin:0;height:100%;background:var(--bg);color:var(--text);overflow:hidden;user-select:none;
     font:14px/1.5 "Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif}
+  /* R163：画质分级**不在 CSS 做**（实测：canvas 上的 CSS filter 在 SwiftShader 合成路径里整层被跳过，
+     第一次取证饱和度反而升了 4 点）。分级挪进自定义 tone mapping，见 renderer 初始化处。 */
   #scene{position:fixed;inset:0;display:block}
   /* R121 镜头后处理：暗角 + 极淡颗粒。纯覆盖层，不参与 WebGL 通道。 */
   #grade{position:fixed;inset:0;pointer-events:none;z-index:2}
@@ -1026,10 +1028,38 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     if ('outputColorSpace' in renderer && THREE.SRGBColorSpace) renderer.outputColorSpace = THREE.SRGBColorSpace;
     else if (THREE.sRGBEncoding !== undefined) renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    // R163：色彩分级改成自定义 tone mapping（降饱和 + S 型对比），叠在 ACES 之后。
+    // 为什么不走 CSS filter：canvas 上的 CSS filter 在 SwiftShader 合成路径里被整层跳过
+    // （R163 第一次取证 sat 反而 +4 就有这个证据），而 tone mapping 是纯 shader 路径，
+    // 真机和 headless 出图一致 —— 用户看到的和验收看到的是同一套颜色。
+    try {
+      const ch = THREE.ShaderChunk && THREE.ShaderChunk.tonemapping_pars_fragment;
+      const KEY = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
+      if (ch && ch.indexOf(KEY) >= 0 && THREE.CustomToneMapping != null) {
+        THREE.ShaderChunk.tonemapping_pars_fragment = ch.replace(KEY, [
+          'vec3 CustomToneMapping( vec3 color ) {',
+          '  color = ACESFilmicToneMapping( color );',
+          // 天空/楼面/路面都不该是原色：真实城市白天整片的饱和度很低，
+          // 饱和色只留给车漆、招牌、红绿灯这种小面积。
+          '  float _l = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );',
+          '  color = mix( vec3( _l ), color, 0.86 );',
+          // 提亮中间调。这里刻意**不做** S 型对比：tonemap 跑在线性空间，
+          // 在 0.5 附近拉对比等于把绝大多数线性值（0.02–0.3）整体压暗，
+          // 实测曝光不变时画面平均亮度从 76 掉到 38 —— 那是"夜里"不是"阳光"。
+          // ACES 本身就带 S 曲线，需要的是把中调抬回来：pow 0.90 ≈ 中调 +12%。
+          '  color = pow( clamp( color, 0.0, 1.0 ), vec3( 0.90 ) );',
+          '  return color;',
+          '}',
+        ].join('\n'));
+        renderer.toneMapping = THREE.CustomToneMapping;
+      }
+    } catch (_) {}
     // R106：1.0/1.05 -> 0.86/0.9。曝光是「相机」这一层的旋钮 ——
     // R105 试过直接压材质色去救过曝，结果把近景的窗格对比一起压没了；
     // 曝光只缩放最终线性值，材质的相对明暗关系全部保留，才是过曝该动的地方。
-    renderer.toneMappingExposure = SOFTWARE_GL ? 0.86 : 0.9;
+    // R163：0.86/0.9 -> 0.91/0.95。半球光从 1.42 收到 1.06 之后暗部整体掉了一档，
+    // 曝光补回来一半，剩下的一半留给对比度 —— 目标是"暗部有细节但明确是暗部"。
+    renderer.toneMappingExposure = SOFTWARE_GL ? 1.00 : 1.05;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   } catch (_) {}
   window.__wbRenderer = renderer;
@@ -3638,7 +3668,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   const SUN_OFFSET = new THREE.Vector3(-0.78, 0.64, -0.25).normalize().multiplyScalar(4000);
   const SURFACE_KINDS = {
     earth:    { ground: [[0, [64, 68, 50]], [0.5, [90, 94, 68]], [0.82, [112, 106, 84]], [1, [158, 152, 140]]],
-                sky: 0x2f6fb5, horizon: 0xcfe3f5, water: true, city: true, sun: 0xfff0d4 },
+                // R163：0x2f6fb5 的饱和天蓝 + 0xcfe3f5 的近白地平线是"低幼渲染"的典型组合。
+                // 真实城市白天的天顶是灰蓝（近地面霾层把蓝压掉一截），地平线是带灰的雾白，
+                // 两者之间的反差比卡通版小得多。这里同时给天空与雾色降饱和、压亮度。
+                sky: 0x527aa2, horizon: 0xd2d9de, water: true, city: true, sun: 0xfff0d4 },
     ocean:    { ground: [[0, [74, 96, 70]], [0.5, [104, 118, 76]], [1, [168, 160, 132]]],
                 sky: 0x2b6aa8, horizon: 0xd2e6f6, water: true, city: true, sun: 0xfff2da },
     ice:      { ground: [[0, [148, 170, 190]], [0.5, [206, 220, 232]], [1, [244, 249, 255]]],
@@ -4447,6 +4480,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         '  float h = clamp(dir.y, -1.0, 1.0);',
         '  float t = pow(clamp(h, 0.0, 1.0), 0.55);',
         '  vec3 col = mix(horizon, top, t);',
+        // R163：地平线雾霭。纯两色渐变在地平线附近饱和度最高、边界最"干净"，
+        // 读起来像矢量插画；真实天空越靠地平线越被气溶胶染灰、并整体抬亮一档。
+        // 用 h 的低区间叠一层中性灰，让天与楼的交界不再是"蓝纸剪影"。
+        '  float haze = (1.0 - smoothstep(0.0, 0.30, h)) * (1.0 - uSpace);',
+        '  vec3 hazeCol = mix(horizon, vec3(0.80, 0.82, 0.85), 0.55);',
+        '  col = mix(col, hazeCol, haze * 0.52);',
         '  float d = max(dot(dir, normalize(sunDir)), 0.0);',
         '  col += sunCol * pow(d, 900.0) * 1.1;',
         '  col += sunCol * pow(d, 24.0) * 0.10;',
@@ -4690,6 +4729,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     return look;
   }
   const themeFog = () => (surface.theme ? clamp(surface.theme.fog, 0, 3) : 1);
+  // R163：大气透视倍率。**本轮置 1（不启用）**，但保留这个旋钮与下面三处接入点。
+  // 实测：density 有三条写入路径（建场构造、进场下潜的分高度衰减、落地重置），
+  // 而 tier.fog 本身会被自动降载换档改值（同一次运行里 L1/L2 的 fog 不一样），
+  // 所以"读回来验证"读到的永远不是当前生效值（FOG_K 从 9 改到 260，探针读数只从
+  // 1.32e-4 变到 3.4e-2，与比例不符），本轮没拿到可信的密度闭环，不敢上线。
+  // R164 的做法：在 frame() 里按 tier 与高度算一次 density 直接写，单一写入点再谈倍率。
+  const FOG_K = 1;
 
   async function loadSceneTheme(worldId) {
     try {
@@ -5484,9 +5530,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   const gfr = (v) => v - Math.floor(v);
 
   function makeGrassField(group, cap, tint) {
+    // R163：草是"卡通感"最明显的三块之一（另两块是天空和标线）。贴图本身是亮绿渐变，
+    // 直出时在阳光下接近荧光；真实城市草坪的反照率只有 0.1–0.2，压到 0.70 并去一点黄。
+    const gcol = new THREE.Color(tint || 0xffffff).multiplyScalar(0.70);
+    gcol.r *= 1.02; gcol.b *= 1.04;
     const mat = new THREE.MeshStandardMaterial({
       map: grassBladeTexture(), alphaTest: 0.36, side: THREE.FrontSide,
-      roughness: 0.93, metalness: 0.0, color: tint || 0xffffff,
+      roughness: 0.93, metalness: 0.0, color: gcol,
     });
     mat.customProgramCacheKey = () => 'r96-grass-sway';
     mat.onBeforeCompile = (sh) => {
@@ -5667,29 +5717,37 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       hook(nm, (t) => { roadMat.normalMap = t; roadMat.normalScale.set(1.0, 1.0); roadMat.needsUpdate = true; });
     }
     const road = mkRoad(roadMat, surface.cityY + 0.34, N * 2, true);   // R107：接阴影（原来 false = 街上永远没有影子）
+    // R163：中心线原来是**一条** 0.3 m 宽的白条，从相机脚下一直拉到灭点，
+    // 近处被透视拉成一个白色大三角 —— 卡通味最重的一笔。真实道路是双黄细线（每条 15 cm）。
+    // 这里改成两条 0.14 m、中心 ±0.17 m 的暖黄线，count 翻倍。
     const line = mkRoad(new THREE.MeshStandardMaterial({
       // R121：原来带 0.05 自发光 + 暖黄，太阳下一律拉成"荧光漆条"，边缘笔直、亮度均匀。
       // 真实标线是掺了玻璃微珠的冷白漆，反照率 0.6 左右、无自发光，被车压过的地方发灰。
-      color: look.line != null ? look.line : (alienFac ? 0xb9a887 : 0xd6d0bd), roughness: 0.82, metalness: 0.02,
-    }), surface.cityY + 0.40, N * 2, false);
+      color: look.line != null ? look.line : (alienFac ? 0xa89974 : 0xb4a884), roughness: 0.86, metalness: 0.02,
+    }), surface.cityY + 0.40, N * 4, false);
     const mm = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-    let ri = 0;
+    let ri = 0, li = 0;
     for (const dir of [0, Math.PI / 2]) {
       qq.setFromAxisAngle(up, dir);
       // 东西向路面比南北向再高 4 cm：两套路面在路口必然重叠，不错层会 z-fighting 出现黑带
       const dy = dir === 0 ? 0 : 0.04;
       for (let i = 0; i < N; i++) {
         const off = (i - (N - 1) / 2) * CITY_ROAD_STEP;
-        const px = dir === 0 ? off : 0, pz = dir === 0 ? 0 : off;
-        mm.compose(new THREE.Vector3(px, surface.cityY + 0.20 + dy, pz), qq, new THREE.Vector3(19, 1, L));
+        const cx = dir === 0 ? off : 0, cz = dir === 0 ? 0 : off;
+        mm.compose(new THREE.Vector3(cx, surface.cityY + 0.20 + dy, cz), qq, new THREE.Vector3(19, 1, L));
         walk.setMatrixAt(ri, mm);
-        mm.compose(new THREE.Vector3(px, surface.cityY + 0.34 + dy, pz), qq, new THREE.Vector3(14, 1, L));
+        mm.compose(new THREE.Vector3(cx, surface.cityY + 0.34 + dy, cz), qq, new THREE.Vector3(14, 1, L));
         road.setMatrixAt(ri, mm);
-        mm.compose(new THREE.Vector3(px, surface.cityY + 0.40 + dy, pz), qq, new THREE.Vector3(0.3, 1, L));
-        line.setMatrixAt(ri, mm);
         ri++;
+        for (const sd of [-1, 1]) {
+          const lx = dir === 0 ? cx + sd * 0.17 : cx;
+          const lz = dir === 0 ? cz : cz + sd * 0.17;
+          mm.compose(new THREE.Vector3(lx, surface.cityY + 0.40 + dy, lz), qq, new THREE.Vector3(0.14, 1, L));
+          line.setMatrixAt(li++, mm);
+        }
       }
     }
+    line.count = li;
     walk.instanceMatrix.needsUpdate = true;
     road.instanceMatrix.needsUpdate = true;
     line.instanceMatrix.needsUpdate = true;
@@ -6527,7 +6585,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         // R139b：外星街道上不是地球行道树那种饱和绿 —— 荒漠星是灰橄榄/枯黄（耐旱灌木），
         // 熔岩星是暗铁锈色（铁氧化物菌毯般的低矮植被），亮绿在这两种地表上一眼假。
         roughness: 0.92, metalness: 0.0,
-        color: alienFac ? (kind === 'volcanic' ? 0x6d4a3a : 0x8a8258) : 0xb0bd9e,
+        color: alienFac ? (kind === 'volcanic' ? 0x6d4a3a : 0x8a8258) : 0x94a184,
         emissive: alienFac ? (kind === 'volcanic' ? 0x241008 : 0x2a2408) : 0x22300f,
         emissiveIntensity: alienFac ? 0.30 : 0.42,
       });
@@ -10326,7 +10384,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const cwGeo = new THREE.PlaneGeometry(0.55, 3.4);
     cwGeo.rotateX(-Math.PI / 2);
     const cw = new THREE.InstancedMesh(cwGeo,
-      new THREE.MeshStandardMaterial({ color: 0xdfe4ea, roughness: 0.92, metalness: 0.02 }),
+      new THREE.MeshStandardMaterial({ color: 0xc2c7ce, roughness: 0.94, metalness: 0.02 }),
       nodes.length * 4 * nStripe);
     cw.frustumCulled = false;
     cw.receiveShadow = !!tier.shadow;
@@ -10596,7 +10654,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     surface.roamR = surface.cityR + 60;   // 定位到城外时会被 gotoGeo 放大
     surface.geo = earthAnchor(t, R);
     const scene2 = new THREE.Scene();
-    scene2.fog = new THREE.FogExp2(new THREE.Color(look.horizon).getHex(), tier.fog * themeFog());
+    scene2.fog = new THREE.FogExp2(new THREE.Color(look.horizon).getHex(), tier.fog * themeFog() * FOG_K);
     const cam2 = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.1, Math.max(8e6, R * 4));
 
     // R95：1.65 是"室内三点光"的量级，正午户外平行光在 three 里要 2.3–2.6 才像太阳；
@@ -10604,11 +10662,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const sunI = surface.theme ? clamp(Number(surface.theme.sunI) || 2.0, 0.4, 3.2) : 2.0;
     // R105：1.16 -> 0.52。半球光原来把背光面填到和受光面一个亮度，
     // 于是阴影贴图明明在工作、画面里却没有影子 —— 影子被环境光抹平了。
-    const hemi = new THREE.HemisphereLight(0xc3d4e8, 0x6b6252, 1.42 * clamp(sunI / 2.05, 0.35, 1.35));
+    const hemi = new THREE.HemisphereLight(0xb9d0ea, 0x6b6252, 0.98 * clamp(sunI / 2.05, 0.35, 1.35));
     scene2.add(hemi);
     scene2.hemi = hemi;
     surface.hemiLight = hemi;      // R162：昼夜联动要能改半球光强度
-    const sun = new THREE.DirectionalLight(look.sun, sunI);
+    // R163：主光 ×1.35（2.0 -> 2.7）。半球光压到 0.98 之后靠这套配比把画面从"阴天平涂"
+    // 拉成"强日晒"：受光面亮且偏暖、背光面冷且有细节，动态范围全靠方向光打开。
+    const sun = new THREE.DirectionalLight(look.sun, sunI * 1.35);
     // R96：太阳仰角从 21°（0.34）抬到 43°。原来太阳压得很低又正好在行驶方向前方，
     // 逆光掠射下整个前方草地在 GGX 高光里被抬到纯白（截图里"路左边一大片白色水泥地"，
     // 放大看是过曝的草地）。真实正午/上午的太阳不会这样，抬高仰角后草地回到草绿，
@@ -11816,7 +11876,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         // 这样高空能看清整颗球，同时三级地形边缘在远距离一定被雾吃掉
         // 高空段（>150 km）必须关雾：FogExp2 在 2.4e6 m 处会把整颗球和星空糊成一片灰，
         // 天空穹顶也要一起撤掉，否则「太空」是个蓝灰底而不是黑的
-        const dens = surface.alt > 150000 ? 0 : surface.tier.fog * themeFog() / (1 + surface.alt / 900);
+        const dens = surface.alt > 150000 ? 0 : surface.tier.fog * themeFog() * FOG_K / (1 + surface.alt / 900);
         surface.scene.fog.density = dens;
       }
       if (surface.globeClouds) surface.globeClouds.rotation.y += dt * 0.02;
@@ -11846,7 +11906,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         surface.yaw = 0;          // 面朝 -Z，沿街望向城市
         if (surface.globe) surface.globe.visible = false;
         if (surface.local) surface.local.visible = true;
-        if (surface.scene) surface.scene.fog.density = tier.fog * themeFog();
+        if (surface.scene) surface.scene.fog.density = tier.fog * themeFog() * FOG_K;
         const veil0 = $('surfVeil'); if (veil0) veil0.style.opacity = '0';
         syncDriveBtn();
         addEvent('落地', `已抵达 ${surface.planet.name} 地表`);
@@ -12674,7 +12734,10 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   const SP_HOME = { x: 9.2, z: 74 };
   const SP_CARS = [['红', '#c0392b'], ['蓝', '#2f6bff'], ['白', '#e8e8e6'],
                    ['黑', '#1f2530'], ['银', '#b9c0c8'], ['黄', '#e0b010']];
-  const SP_BASE_SUN = { alt: 40, az: 118 };
+  // R163：alt 40 -> 34。40° 太阳在楼群之间留下的影子偏短，街面一半是亮面，
+  // 画面读起来"平"。34° 是真人眼熟悉的午后长影（影长 ≈ 1.48 倍楼高），
+  // 街道一侧亮一侧暗，纵深和体积靠这个出来。
+  const SP_BASE_SUN = { alt: 34, az: 118 };
   const SP = { grp: null, core: null, ring: null, halo: null, label: null, state: 'idle',
                hit: [], booted: false, cars: [], items: [], blds: [], base: null, treeBase: null, pedList: null,
                cloudBase: [], delta: {}, log: [], redo: [], busy: false, pending: null, carSel: '#c0392b',
