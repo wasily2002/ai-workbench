@@ -12840,7 +12840,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     bottom: 0x4d6288, bottomStyle: 'shorts',  // shorts | pants
     shoe: 0xf7f8fa, sock: 0xf1f1f1,
     hat: 0x2e3f86, hatStyle: 'cap',     // cap | none
-    glasses: 0x15181d,
+    // 墨镜默认不戴：镜片是两块 4.6×3 cm 的黑板，戴上后整张脸只剩下巴可读，
+    // 特写里读成"无脸"。要墨镜时传 glasses:0x15181d 即可（参考图的街拍造型保留为可选）。
+    glasses: null,
     bag: 0xa8c4e6,                      // 斜挎包（null 不显示）
     ear: 0, tail: 0,                    // 拟人动物：耳朵/尾巴形态（0 = 无）
   };
@@ -12852,6 +12854,91 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   };
   // 唯一个工具：所有肢体段都是"从关节向 -y 长出去"的胶囊近似（圆台上段 + 两球端）。
   // 不用 CapsuleGeometry：这份 three 里没有（r14x 才加），而圆台 + 球端的读数完全够。
+  // ---- 程序化材质贴图（R165）---------------------------------------------
+  // 角色原来的"塑料感"不是颜色问题：布和皮肤都是 pure color + 常数 roughness，
+  // 没有法线细节，任何光照打上来都是一块平板高光。这里用 canvas 现算三张图：
+  //   布纹高度场 → 法线图 + 粗糙度图（经纬起伏，0.6 mm 级）
+  //   皮肤高度场 → 法线图 + 粗糙度图（毛孔级细噪，0.15 mm 级）
+  // 全部同步生成（不依赖图片加载），SwiftShader 上只是普通纹理，不涉及 PMREM。
+  const HUMTEX = {};
+  function humHeightNormal(hf, size, amp) {
+    // 由高度场差分算法线，返回 DataTexture（RGBA8，法线打包到 0..1）
+    const data = new Uint8Array(size * size * 4);
+    const at = (x, y) => hf[((y + size) % size) * size + ((x + size) % size)];
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = (at(x + 1, y) - at(x - 1, y)) * amp;
+        const dy = (at(x, y + 1) - at(x, y - 1)) * amp;
+        let nx = -dx, ny = -dy, nz = 1;
+        const l = Math.hypot(nx, ny, nz);
+        nx /= l; ny /= l; nz /= l;
+        const i = (y * size + x) * 4;
+        data[i] = (nx * 0.5 + 0.5) * 255;
+        data[i + 1] = (ny * 0.5 + 0.5) * 255;
+        data[i + 2] = (nz * 0.5 + 0.5) * 255;
+        data[i + 3] = 255;
+      }
+    }
+    const tx = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
+    tx.needsUpdate = true;
+    if (THREE.LinearFilter) tx.magFilter = THREE.LinearFilter;
+    return tx;
+  }
+  function humRoughTex(hf, size, lo, hi) {
+    const data = new Uint8Array(size * size * 4);
+    for (let i = 0; i < size * size; i++) {
+      const v = Math.round((lo + (hi - lo) * hf[i]) * 255);
+      data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = v;
+      data[i * 4 + 3] = 255;
+    }
+    const tx = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
+    tx.needsUpdate = true;
+    return tx;
+  }
+  function humTexSet(key, size, fn, amp, lo, hi) {
+    if (HUMTEX[key]) return HUMTEX[key];
+    let seed = 20261227;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const hf = new Float32Array(size * size);
+    fn(hf, size, rnd);
+    const set = { normalMap: humHeightNormal(hf, size, amp), roughnessMap: humRoughTex(hf, size, lo, hi) };
+    HUMTEX[key] = set;
+    return set;
+  }
+  // 布：经纬两向的细棱 + 稀疏的褶皱（大尺度起伏），法线幅度 2.6
+  function humClothHeight(hf, size, rnd) {
+    // 只留逐像素白噪（织物纤维）+ 一个振幅 0.04 的棋盘格（经纬交错）。
+    // 上一版混入了 sin(u*3)/sin(v*4) 的低频"褶皱"，在圆筒衣身和圆柱手臂上
+    // 直接读成一圈圈螺纹（截图里像绕线筒），所以低频一律不要。
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const cell = ((x >> 1) + (y >> 1)) & 1 ? 0.03 : -0.03;
+        hf[y * size + x] = 0.5 + cell + (rnd() - 0.5) * 0.14;
+      }
+    }
+  }
+  // 皮肤：毛孔级细噪 + 极缓的肤色起伏（不要皱纹，皱纹靠几何）
+  function humSkinHeight(hf, size, rnd) {
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        // 皮肤：只留毛孔级白噪。正弦项在圆柱脖颈/手臂上同样会变成"螺纹管"。
+        hf[y * size + x] = 0.5 + (rnd() - 0.5) * 0.30;
+      }
+    }
+  }
+  function humTexApply(mat, set, rep, ns) {
+    if (!mat || !set) return mat;
+    const nm = set.normalMap.clone(); nm.needsUpdate = true;
+    const rm = set.roughnessMap.clone(); rm.needsUpdate = true;
+    nm.repeat.set(rep[0], rep[1]); rm.repeat.set(rep[0], rep[1]);
+    mat.normalMap = nm; mat.roughnessMap = rm;
+    if (mat.normalScale) mat.normalScale.set(ns, ns);
+    mat.needsUpdate = true;
+    return mat;
+  }
+
   function humLimbGeo(rTop, rBot, h, seg, open) {
     const g = new THREE.CylinderGeometry(rTop, rBot, h, seg || 14, 1, !!open);
     g.translate(0, -h / 2, 0);
@@ -12879,48 +12966,61 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const r = 0.105;
     // 眼窝：略微凹的暗片（不做法线位移，只在表面贴一片深色）
     // 眼白：半径 0.020 的压扁球，中心在 z = sqrt(r^2 - x^2 - y^2) 处，凸出 2 mm
-    const eyeY = 0.004, eyeX = 0.040, eyeZ = 0.100;
+    // 眼睛贴面：头在 x0.80/z0.92 缩放后，眼睛高度上的球面 z ≈ 0.085。
+    // 上一版把 0.0165 的整球摆到 z 0.100（前缘 0.117），凸出脸 3 cm —— 1 m 特写下是两只"棋子眼"。
+    // 改成 z 向压到 0.30 的杏仁片，中心 0.088、前缘 0.093，只凸 8 mm，边缘自然没入脸颊。
+    const eyeY = 0.004, eyeX = 0.040, eyeZ = 0.088;
     [-1, 1].forEach(s => {
       // 眼球用整球、放在球面**外侧**（z 0.100 + 半径 0.0175 → 前缘 0.1175）：
       // 上一版压在 0.098、z 向压扁到 0.62，前缘只有 0.099 —— 被 0.096 的球面吞掉 3 mm，
       // 1 m 特写里只剩两个小黑点，整张脸读成"没有眼睛"。
-      const white = humMesh(new THREE.SphereGeometry(0.0165, 12, 10), M.eyeWhite);
-      white.scale.set(1.0, 0.94, 0.78);
+      const white = humMesh(new THREE.SphereGeometry(0.0165, 14, 10), M.eyeWhite);
+      white.scale.set(1.02, 0.80, 0.30);
       white.position.set(s * eyeX, eyeY, eyeZ);
       head.add(white);
-      const iris = humMesh(new THREE.SphereGeometry(0.0090, 12, 10), M.iris);
-      iris.scale.set(1, 1, 0.62);
-      iris.position.set(s * eyeX, eyeY, eyeZ + 0.0118);
+      const iris = humMesh(new THREE.SphereGeometry(0.0086, 12, 10), M.iris);
+      iris.scale.set(1, 1, 0.34);
+      iris.position.set(s * eyeX, eyeY, eyeZ + 0.0044);
       head.add(iris);
-      const pupil = humMesh(new THREE.SphereGeometry(0.0042, 8, 8), M.pupil);
-      pupil.scale.set(1, 1, 0.55);
-      pupil.position.set(s * eyeX, eyeY, eyeZ + 0.0158);
+      const pupil = humMesh(new THREE.SphereGeometry(0.0040, 8, 8), M.pupil);
+      pupil.scale.set(1, 1, 0.34);
+      pupil.position.set(s * eyeX, eyeY, eyeZ + 0.0056);
       head.add(pupil);
+      // 上眼睑线：一条 1.6 mm 的深色细弧压在杏仁眼上沿（低模人脸上"有眼睑"的唯一有效读数）
+      const lash = humMesh(new THREE.BoxGeometry(0.032, 0.0022, 0.0050), M.brow);
+      lash.position.set(s * eyeX, eyeY + 0.0135, eyeZ + 0.0030);
+      lash.rotation.z = -s * 0.04;
+      head.add(lash);
+      // 角膜高光：场景没有环境贴图，眼球是纯漫反射，近看两只眼睛像两个洞。
+      // 一片 5 mm 的白点挂在瞳孔前上方（真人眼的高光就在这个位置），立刻有"在看人"的读数。
+      const spec = humMesh(new THREE.SphereGeometry(0.0024, 8, 6), M.eyeSpec);
+      spec.position.set(s * eyeX - 0.0030, eyeY + 0.0040, eyeZ + 0.0057);
+      head.add(spec);
       // 眉：细长方条，内低外高，压出表情（第一版 0.036×0.0055 在 1 m 内像贴了两条黑胶带）
       const brow = humMesh(new THREE.BoxGeometry(0.028, 0.0038, 0.010), M.brow);
       brow.position.set(s * eyeX, eyeY + 0.0265, eyeZ + 0.0035);
       brow.rotation.z = -s * 0.14;
       head.add(brow);
       // 上眼睑（说话/眨眼时压下来，spStep 同款机制）
-      const lid = humMesh(new THREE.SphereGeometry(0.0192, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), M.head);
-      lid.scale.set(1.0, 0.95, 0.85);
-      lid.position.set(s * eyeX, eyeY + 0.001, eyeZ);
+      const lid = humMesh(new THREE.SphereGeometry(0.0172, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), M.head);
+      lid.scale.set(1.0, 1.05, 0.55);
+      lid.position.set(s * eyeX, eyeY + 0.001, eyeZ + 0.001);
       lid.visible = false;
       head.add(lid);
       (HUM.P.lids = HUM.P.lids || []).push(lid);
     });
     // 鼻：小三角柱，从眉心往下
-    // 鼻：小三角锥，尖朝前（0.013×0.034，尖到 z 0.117），眉心下方
-    const nose = humMesh(new THREE.ConeGeometry(0.013, 0.034, 8), M.head);
+    // 鼻：真鼻长 0.05、鼻头宽 0.03。原来 0.034 高的锥在 1 m 特写下只剩一小尖。
+    const nose = humMesh(new THREE.ConeGeometry(0.0150, 0.044, 10), M.head);
     nose.rotation.x = Math.PI * 0.52;
-    nose.position.set(0, -0.012, 0.100);
+    nose.position.set(0, -0.016, 0.100);
     head.add(nose);
     // 唇：上唇 + 下唇两片薄板，压出唇缝（第一版 0.046×0.0085 读成两张粉贴纸，收窄到 0.030）
-    const lipU = humMesh(new THREE.BoxGeometry(0.030, 0.0050, 0.010), M.lip);
-    lipU.position.set(0, -0.043, r - 0.002);
+    const lipU = humMesh(new THREE.BoxGeometry(0.026, 0.0042, 0.008), M.lip);
+    lipU.position.set(0, -0.046, r - 0.004);
     head.add(lipU);
-    const lipD = humMesh(new THREE.BoxGeometry(0.026, 0.0060, 0.010), M.lipD);
-    lipD.position.set(0, -0.0505, r - 0.003);
+    const lipD = humMesh(new THREE.BoxGeometry(0.023, 0.0052, 0.008), M.lipD);
+    lipD.position.set(0, -0.0532, r - 0.005);
     head.add(lipD);
     // 口腔（说话时露出来的一小块暗）
     const mouthO = humMesh(new THREE.BoxGeometry(0.024, 0.011, 0.008), M.mouth);
@@ -12933,8 +13033,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const ears = [];
     [-1, 1].forEach(s => {
       const ear = humMesh(new THREE.SphereGeometry(0.020, 10, 8), M.head);
-      ear.scale.set(0.45, 1.0, 0.75);
-      ear.position.set(s * (r - 0.004), -0.004, 0);
+      ear.scale.set(0.28, 0.95, 0.60);
+      ear.position.set(s * (r - 0.008), 0.004, -0.004);
       head.add(ear); ears.push(ear);
     });
     HUM.P.humanEars = ears;
@@ -12963,11 +13063,15 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const capWall = humMesh(humLimbGeo(r * 1.045, r * 1.060, 0.034, 20), M.hat);
     capWall.position.y = 0.064;
     capG.add(capWall);
-    const brim = humMesh(new THREE.CylinderGeometry(r * 1.00, r * 1.10, 0.008, 20, 1, true, -Math.PI * 0.36, Math.PI * 0.72),
-      M.hat);
-    // 帽檐必须高于眉（眉在 y 0.0385）：上一版压在 y 0.022，整条檐压在眉毛上、眼睛被檐影吃掉。
-    brim.position.set(0, 0.042, 0.075);
-    brim.rotation.x = 0.20;
+    // 帽檐：上一版是"开口锥筒薄壁"（openEnded=true + 0.72π 弧），侧看就是一片刀片，
+    // 正面只伸出一角。棒球帽的檐是一块实心前伸的半圆盘，这里换成半圆盘（thetaStart -π/2，跨 π），
+    // 旋转后朝 +z 前伸，外缘 1.62r（真人帽檐前伸 7 cm / 帽冠半宽 8 cm ≈ 0.88r，这里给 0.62r 外伸）。
+    const brim = humMesh(new THREE.CylinderGeometry(r * 1.30, r * 1.34, 0.006, 24, 1, false,
+      -Math.PI * 0.5, Math.PI), M.hat);
+    brim.rotation.y = -Math.PI * 0.5;      // 半圆从 +x 扳到 +z
+    // 帽檐必须高于眉（眉在 y 0.0385）：压在 y 0.022 会把眉毛和眼睛一起吃掉。
+    brim.position.set(0, 0.047, 0.030);
+    brim.rotation.x = 0.10;
     capG.add(brim);
     const button = humMesh(new THREE.SphereGeometry(0.010, 8, 6), M.hat);
     button.position.y = r * 1.03;
@@ -12978,7 +13082,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const gl = new THREE.Group();
     [-1, 1].forEach(s => {
       // 镜片必须落在眼球前缘（0.1175）之前 —— 上一版 z 0.093 被眼球穿出来，读成"两片黑块挂在眼侧"。
-      const lens = humMesh(new THREE.BoxGeometry(0.048, 0.027, 0.006), M.glass);
+      const lens = humMesh(new THREE.BoxGeometry(0.046, 0.030, 0.006), M.glass);
       lens.position.set(s * 0.040, 0.006, 0.114);
       lens.rotation.y = -s * 0.16;
       gl.add(lens);
@@ -13063,18 +13167,25 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const J = HUM.J, M = HUM.M;
     // 材质：皮肤的 roughness 给 0.62（人皮在户外是半哑光，全哑光读成塑料）。
     const skin = spec.skin;
-    M.skin = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.62, metalness: 0.0 });
+    // 程序化贴图集（布/皮肤），必须在任何 humTexApply 之前生成
+    const clothSet = humTexSet('cloth', 128, humClothHeight, 2.0, 0.86, 0.93);
+    const skinSet = humTexSet('skin', 128, humSkinHeight, 1.4, 0.58, 0.64);
+    M.skin = humTexApply(new THREE.MeshStandardMaterial({ color: skin, roughness: 0.62, metalness: 0.0 }),
+      skinSet, [6, 6], 0.07);
     // 头部皮肤单独一份材质：换物种时只把头脸换成毛色，手臂/腿仍是皮肤（拟人动物就是这个读数）
-    M.head = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.62, metalness: 0.0 });
-    M.fur = new THREE.MeshStandardMaterial({ color: 0xc79a6b, roughness: 0.78, metalness: 0.0 });
+    M.head = humTexApply(new THREE.MeshStandardMaterial({ color: skin, roughness: 0.62, metalness: 0.0 }),
+      skinSet, [4, 4], 0.08);
+    M.fur = humTexApply(new THREE.MeshStandardMaterial({ color: 0xc79a6b, roughness: 0.78, metalness: 0.0 }),
+      skinSet, [8, 8], 0.22);
     M.earIn = new THREE.MeshStandardMaterial({ color: 0xd9a3a3, roughness: 0.7 });
     M.nose = new THREE.MeshStandardMaterial({ color: 0x2a2226, roughness: 0.45 });
     M.hair = new THREE.MeshStandardMaterial({ color: spec.hair, roughness: 0.72, metalness: 0.02 });
     M.eyeWhite = new THREE.MeshStandardMaterial({ color: 0xf4f2ee, roughness: 0.35 });
     M.iris = new THREE.MeshStandardMaterial({ color: 0x3a2a1e, roughness: 0.28 });
     M.pupil = new THREE.MeshStandardMaterial({ color: 0x0b0a0a, roughness: 0.2 });
+    M.eyeSpec = new THREE.MeshBasicMaterial({ color: 0xf2f6ff });
     M.brow = new THREE.MeshStandardMaterial({ color: 0x2a2019, roughness: 0.7 });
-    M.lip = new THREE.MeshStandardMaterial({ color: 0xb9756e, roughness: 0.55 });
+    M.lip = new THREE.MeshStandardMaterial({ color: 0xa96f68, roughness: 0.62 });
     M.lipD = new THREE.MeshStandardMaterial({ color: 0xa9645f, roughness: 0.55 });
     M.mouth = new THREE.MeshStandardMaterial({ color: 0x2a1213, roughness: 0.8 });
     M.hat = new THREE.MeshStandardMaterial({ color: spec.hat || 0x2e3f86, roughness: 0.72, metalness: 0.02 });
@@ -13082,8 +13193,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     // 服装材质：棉布的读数靠 roughness 高 + metalness 0，颜色给饱和但不荧光。
     // side 用 DoubleSide：衣服筒是开口圆柱（否则筒口会露出一块"平盖板"，读成护颈/托盘），
     // 开口后从下摆和领口能看见内壁，必须双面渲染。
-    const clothMat = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.88, metalness: 0.0,
-      side: THREE.DoubleSide });
+    // 布：法线图给经纬与褶皱，粗糙度图给 0.78~0.95 的织物微差（原来是常数 0.88，一律哑光平板）
+    const clothMat = (c) => humTexApply(new THREE.MeshStandardMaterial({ color: c, roughness: 0.88,
+      metalness: 0.0, side: THREE.DoubleSide }), clothSet, [7, 8], 0.14);
     M.top = clothMat(spec.top);
     M.bottom = clothMat(spec.bottom);
     M.shoe = new THREE.MeshStandardMaterial({ color: spec.shoe, roughness: 0.55, metalness: 0.04 });
@@ -13121,15 +13233,18 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
 
     chest.add(ribcage);
     // 肩盖：两个球，把躯干和上臂接上（否则抬手时腋下露洞）
+    // 肩盖：原来是两块**皮肤色**球，特写下就是肩头搁着两颗蛋（裸肩）。
+    // 改吃 M.top（布），压扁成斜肩线；gi 模式袖筒同为布，视觉上仍成立。
     [-1, 1].forEach(s => {
-      const cap = humMesh(new THREE.SphereGeometry(0.062 * B, 12, 10), M.skin, true);
-      cap.scale.set(1, 0.92, 0.95);
-      cap.position.set(s * 0.158 * B, 0.355 * sc, 0);
+      const cap = humMesh(new THREE.SphereGeometry(0.056 * B, 14, 10), M.top, true);
+      cap.scale.set(1.18, 0.54, 1.00);
+      cap.position.set(s * 0.145 * B, 0.340 * sc, 0);
       chest.add(cap);
     });
     // 脖子 + 肩线（斜方肌）
-    const neck = humMesh(humLimbGeo(0.040, 0.048, 0.100 * sc, 12, true), M.skin, true);
-    neck.position.y = 0.400 * sc;
+    // 颈：真颈粗 0.11~0.12（r 0.055~0.06），长 0.09；上一版 r0.04 长 0.10 读成"棍"
+    const neck = humMesh(humLimbGeo(0.046, 0.056, 0.150 * sc, 14, true), M.skin, true);
+    neck.position.y = 0.452 * sc;   // 顶插进颅底 0.454，颈长 15 cm（含颅内 5 cm），露 8 cm
     chest.add(neck);
     const trap = humMesh(new THREE.SphereGeometry(0.085 * B, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), M.skin);
     trap.scale.set(1.55, 0.55, 0.95);
@@ -13143,15 +13258,52 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const head = new THREE.Group();
     // 头心 = 1.56 m（颈根 1.42 + 0.14），头顶 1.68 才配得上 1.68 身高与 7.3 头身。
     // 之前给 0.045 把整个人压矮到 1.58 —— bbox 量出来的就是这个差。
-    head.position.y = 0.145 * sc;
+    head.position.y = 0.165 * sc;   // 下巴到锁骨留 5.7 cm，脖子才看得见（原来 0.145 只留 3.3 cm）
     headPivot.add(head);
-    const skull = humMesh(new THREE.SphereGeometry(0.105, 20, 16), M.head, true);
-    skull.scale.set(0.90, 1.05, 0.98);
+    // 头型：一根球 + 按高度收分，而不是"球 + 一颗下颌球"。
+    // 上一版只是球面乘 (0.90,1.05,0.98) 再叠一颗 0.072 的下颌球，两颗同心球相加 = 一颗蛋，
+    // 于是在特写下"没有下巴、没有下颌角"，整张脸读成塑料模特。
+    // 这里对顶点做逐高度收分：赤道以下按 (-y)^1.35 收到 0.62（下颌-下巴），
+    // 赤道以上按 y^2.4 收到 0.90（颅顶），再把两侧压 0.90、前后留 0.99。
+    // 头骨：真人头 高 0.23 / 宽 0.152（宽高比 0.66~0.72），颧骨在鼻底水平最宽，
+    // 下颌角在唇下水平，下巴在最低点收成 0.42 倍宽。上一版把 (0.90,1.05,0.98) 球
+    // 整条下半压成锥（1-0.30*(-ny)^1.45），读出来是"子弹头 + 尖下巴"，
+    // 这次按解剖高度分段：0 ~ -0.25 不收（颧）,-0.25 起 smoothstep 收到 0.42（下巴）。
+    const skullGeo = new THREE.SphereGeometry(0.105, 30, 24);
+    {
+      const pa = skullGeo.attributes.position;
+      const smooth = (a, b, x) => {
+        const u = clamp((x - a) / (b - a), 0, 1);
+        return u * u * (3 - 2 * u);
+      };
+      for (let i = 0; i < pa.count; i++) {
+        const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i);
+        const ny = y / 0.105;
+        let k = 1, kz = 1;
+        if (ny < 0) {
+          const u = -ny;
+          // 关键修正：球面自己在底部就会收到一个点，再乘一个 <1 的收分系数 = 双重收窄 = 尖下巴。
+          // 下颌骨是往外撑的，所以下半张脸要给 k > 1（对球面自然收窄做补偿），才得到 U 形颌。
+          k = 1 + 0.34 * smooth(0.25, 1.0, u);
+          // 下颌角：u≈0.5 处侧后略鼓，形成颊-颌转折
+          k += Math.exp(-Math.pow((u - 0.52) / 0.18, 2)) * 0.05;
+          kz = 1 - 0.10 * smooth(0.45, 1.0, u);                  // 下巴向前略收
+        } else {
+          k = 1 - 0.07 * Math.pow(ny, 2.6);                      // 颅顶微收
+          kz = 1 - 0.05 * Math.pow(ny, 3);
+        }
+        pa.setX(i, x * k * 0.80);
+        pa.setY(i, y * 1.06);
+        pa.setZ(i, z * kz * (z > 0 ? 0.92 : 1.00));
+      }
+      pa.needsUpdate = true;
+      skullGeo.computeVertexNormals();
+    }
+    const skull = humMesh(skullGeo, M.head, true);
     head.add(skull);
-    const jaw = humMesh(new THREE.SphereGeometry(0.072, 16, 12), M.head);
-    jaw.scale.set(0.80, 0.76, 0.86);
-    jaw.position.set(0, -0.062, 0.010);
-    head.add(jaw);
+    // 下巴不再单独补球：球+球 = 蛋，特写下那颗球就是"挂在下巴上的球"。
+    // 下颌最低点已由上面逐顶点收分（(1-ny)^1.35 收到 0.62）给出，jaw 句柄留空以兼容旧引用。
+    const jaw = null;
     HUM.P.skull = skull; HUM.P.jaw = jaw;
     humFace(head, spec);
     humHeadgear(head, spec);
@@ -13162,15 +13314,15 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const thigh = new THREE.Group();
       thigh.position.set(s * 0.088 * B, 0.0, 0);
       hips.add(thigh);
-      const th = humMesh(humLimbGeo(0.090 * B, 0.066 * B, 0.44 * sc, 14), M.skin, true);
+      const th = humMesh(humLimbGeo(0.098 * B, 0.072 * B, 0.44 * sc, 14), M.skin, true);
       thigh.add(th);
-      const kneeBall = humMesh(new THREE.SphereGeometry(0.058 * B, 12, 10), M.skin);
+      const kneeBall = humMesh(new THREE.SphereGeometry(0.050 * B, 12, 10), M.skin);
       kneeBall.position.y = -0.44 * sc;
       thigh.add(kneeBall);
       const knee = new THREE.Group();
       knee.position.y = -0.44 * sc;
       thigh.add(knee);
-      const shin = humMesh(humLimbGeo(0.062 * B, 0.042 * B, 0.40 * sc, 14), M.skin, true);
+      const shin = humMesh(humLimbGeo(0.058 * B, 0.047 * B, 0.40 * sc, 14), M.skin, true);
       knee.add(shin);
       const ankle = humMesh(new THREE.SphereGeometry(0.040 * B, 10, 8), M.skin);
       ankle.position.y = -0.40 * sc;
@@ -13189,7 +13341,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const arms = [];
     [-1, 1].forEach(s => {
       const sh = new THREE.Group();
-      sh.position.set(s * 0.185 * B, 0.360 * sc, 0);
+      sh.position.set(s * 0.175 * B, 0.360 * sc, 0);
       chest.add(sh);
       const upper = humMesh(humLimbGeo(0.056 * B, 0.044 * B, 0.28 * sc, 14), M.skin, true);
       sh.add(upper);
@@ -13205,9 +13357,20 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       wrist.position.y = -0.26 * sc;
       el.add(wrist);
       // 手：一块掌指（真人站立时四指并拢，分件只会在 3 m 外露台阶）+ 拇指
-      const palm = humMesh(new THREE.BoxGeometry(0.054 * B, 0.132 * sc, 0.030 * sc), M.skin, true);
-      palm.position.y = -0.070 * sc;
+      // 手：掌 7.5 cm + 四指 7 cm（真人掌宽 0.085、指长 0.075）。
+      // 上一版是一根 13.2 cm 的方块直接当"掌指"，1 m 特写下就是一块小木板。
+      const palm = humMesh(new THREE.BoxGeometry(0.058 * B, 0.092 * sc, 0.027 * sc), M.skin, true);
+      palm.position.y = -0.046 * sc;
       wrist.add(palm);
+      for (let f = 0; f < 4; f++) {
+        const fx = (f - 1.5) * 0.0126 * B;
+        const len = (f === 0 || f === 3 ? 0.038 : 0.044) * sc;   // 食指/小指略短
+        // 半径 0.0058→0.0082：0.5 cm 粗的长杆在特写下是"爪"，真人指根直径 2 cm
+        const fin = humMesh(humLimbGeo(0.0082 * B, 0.0072 * B, len, 8), M.skin, true);
+        fin.position.set(fx, -0.090 * sc, 0.0006 * sc);
+        fin.rotation.x = -0.12;
+        wrist.add(fin);
+      }
       const thumb = humMesh(new THREE.BoxGeometry(0.020 * B, 0.046 * sc, 0.020 * sc), M.skin);
       thumb.position.set(-s * 0.031 * B, -0.052 * sc, 0.010 * sc);
       thumb.rotation.z = s * 0.35;
@@ -13226,35 +13389,43 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     teeG.add(teeBody);
     // 领口：筒是开口的，筒口必须被一圈"圆领"收掉，否则从胸口往上看就是一个白盘子 + 锯齿
     //（锯齿是筒口与袖山两个面在同一深度上互啃）。领环半径跟着筒口走（0.135B），不是脖子半径。
-    const collar = humMesh(new THREE.TorusGeometry(0.140 * B, 0.014 * B, 10, 28), M.top);
+    // 肩轭：T 恤的肩胸顶面。上一版筒口露天，从领口往下直接看见 0.27 m 的胸口皮肤，
+    // 加上 0.140B 的"领环"套在胸上，整块读成"敞胸 + 围脖"。这一片布盖住胸顶，
+    // 让领口只剩 0.078B（真人圆领 r≈0.065）的洞。
+    const yoke = humMesh(new THREE.SphereGeometry(0.172 * B, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), M.top);
+    yoke.scale.set(1.0, 0.27, 0.94);
+    yoke.position.y = 0.334 * sc;   // 顶点 0.334+0.048=0.382，必须低于颈根 0.398，否则脖子整根被吞
+    teeG.add(yoke);
+    const collar = humMesh(new THREE.TorusGeometry(0.070 * B, 0.0085 * B, 8, 26), M.top);
     collar.rotation.x = -Math.PI / 2;
-    collar.rotation.z = 0;
-    collar.position.y = 0.345 * sc;
+    collar.position.y = (0.334 + 0.046 * 0.893) * sc;
     teeG.add(collar);
-    // 领口内侧的暗（真人穿圆领时领口内壁是阴影，不是皮肤）；脖子从这块暗里穿出来
-    const collarShade = humMesh(new THREE.CircleGeometry(0.126 * B, 26), M.collarShadow);
-    collarShade.rotation.x = -Math.PI / 2;
-    collarShade.position.y = 0.341 * sc;
-    teeG.add(collarShade);
     // 下摆：一圈微张的边（oversize 白 T 的关键读数）
-    const hem = humMesh(humLimbGeo(0.188 * B, 0.198 * B, 0.058 * sc, 18, true), M.top);
+    const hem = humMesh(humLimbGeo(0.172 * B, 0.182 * B, 0.058 * sc, 18, true), M.top);
     hem.position.y = -0.170 * sc;
     teeG.add(hem);
     chest.add(teeG);
     C.tee = teeG;
     const sleeves = [];
     [-1, 1].forEach((s, i) => {
-      const sl = humMesh(humLimbGeo(0.074 * B, 0.064 * B, 0.135 * sc, 12, true), M.top, true);
-      sl.position.y = 0.015 * sc;
+      // 袖筒从肩关节往上多长出 4.5 cm（顶锚定 → position.y 为正即向上盖），
+      // 直接包住肩头。上一版用一块 0.072 扁球补肩，正面看就是两块"垫肩泡泡"。
+      // 筒顶必须压在肩轭顶点（0.382）以下：上一版顶到 0.405，正面就是两片平伸的"翼"。
+      // 袖型按 oversize T 恤走：肩部 0.078、袖口 0.088 微张。
+      const sl = humMesh(humLimbGeo(0.070 * B, 0.075 * B, 0.142 * sc, 16, true), M.top, true);
+      sl.position.y = -0.012 * sc;
+      sl.rotation.z = s * 0.06;
       arms[i].sh.add(sl);
       sleeves.push(sl);
-      // 袖山：躯干是圆柱、筒口一刀平，不加这一块就"没有肩膀"、腋下还露缝。
-      // 扁球压在肩关节上、同材质，把躯干和袖筒连成一条斜肩线。
-      const cape = humMesh(new THREE.SphereGeometry(0.072 * B, 14, 10), M.top, true);
-      cape.scale.set(1.12, 0.62, 1.02);
-      cape.position.set(s * -0.018 * B, -0.004 * sc, 0);
-      arms[i].sh.add(cape);
-      sleeves.push(cape);
+      // 袖顶盖：半径与袖筒顶**完全一致**（0.078）的半球，接在筒口上。
+      // 上一版露着筒口平边，正面就是一道横切在肩上的白线（"垫肩"）。同径半球没有接缝，
+      // 肩头直接读成圆的，再和肩轭相接。
+      const slDome = humMesh(new THREE.SphereGeometry(0.070 * B, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        M.top, true);
+      slDome.scale.set(1.0, 0.42, 1.0);
+      slDome.position.y = -0.012 * sc;
+      arms[i].sh.add(slDome);
+      sleeves.push(slDome);
     });
     C.sleeves = sleeves;
     // 练功服（gi）：长袖 + 交领 —— 用户第一张参考图的白练功服
@@ -13308,16 +13479,17 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     // 鞋：包住脚掌，鞋底 + 鞋面两段
     const shoes = [];
     [-1, 1].forEach((s, i) => {
-      const sole = humMesh(new THREE.BoxGeometry(0.100 * B, 0.030 * sc, 0.250 * sc), M.shoe, true);
-      sole.position.set(0, -0.040 * sc, 0.058 * sc);
+      const sole = humMesh(new THREE.BoxGeometry(0.098 * B, 0.026 * sc, 0.244 * sc), M.shoe, true);
+      sole.position.set(0, -0.041 * sc, 0.056 * sc);
       legs[i].footPivot.add(sole);
       // 大底：白鞋在浅色铺装上完全消失（实测 p-body 里两只脚看不见），
       // 必须给一圈深色橡胶底 + 后跟，脚才有落地读数。
-      const rubber = humMesh(new THREE.BoxGeometry(0.104 * B, 0.024 * sc, 0.254 * sc), M.soleRub);
-      rubber.position.set(0, -0.050 * sc, 0.058 * sc);
+      // 大底收在鞋面内侧（比鞋面窄 4 mm），只露出 1.4 cm 的一线深色
+      const rubber = humMesh(new THREE.BoxGeometry(0.092 * B, 0.014 * sc, 0.238 * sc), M.soleRub);
+      rubber.position.set(0, -0.053 * sc, 0.056 * sc);
       legs[i].footPivot.add(rubber);
-      const upper = humMesh(new THREE.BoxGeometry(0.096 * B, 0.052 * sc, 0.190 * sc), M.shoe, true);
-      upper.position.set(0, -0.004 * sc, 0.048 * sc);
+      const upper = humMesh(new THREE.BoxGeometry(0.096 * B, 0.066 * sc, 0.196 * sc), M.shoe, true);
+      upper.position.set(0, -0.006 * sc, 0.048 * sc);
       legs[i].footPivot.add(upper);
       shoes.push(sole, upper);
       // 袜：脚踝一圈
