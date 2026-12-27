@@ -1633,26 +1633,109 @@ def _ago(ts: float) -> str:
 _TEXT_EXT = (".md", ".txt", ".json", ".py", ".html", ".js", ".css", ".csv",
              ".yml", ".yaml", ".sql", ".toml", ".ini", ".bat", ".ps1", ".sh")
 
+# 翻目录时跳过这些（缓存/依赖/版本控制目录，进去也找不到能读的东西）
+_SKIP_DIRS = {"__pycache__", "node_modules", ".git", ".venv", "venv", ".idea", ".vscode",
+              ".pytest_cache", ".mypy_cache", "dist", "build", ".next"}
+
+
+def _fits_want(path: str, want: str) -> bool:
+    """按用途筛扩展名：text 只给能当文本读的，doc 只给 PDF/docx/图片，空=全给。"""
+    want = (want or "").strip().lower()
+    low = str(path or "").lower()
+    if want == "text":
+        return low.endswith(_TEXT_EXT)
+    if want == "doc":
+        return low.endswith(_DOC_EXT)
+    return True
+
+
+def _human_size(n: int) -> str:
+    try:
+        n = float(n or 0)
+    except Exception:
+        return "?"
+    for u in ("B", "KB", "MB", "GB"):
+        if n < 1024 or u == "GB":
+            return (f"{n:.0f} {u}" if u == "B" else f"{n:.1f} {u}")
+        n /= 1024
+    return "?"
+
+
+def browse_paths(dir_path: str = "", q: str = "", want: str = "", limit: int = 200) -> dict:
+    """路径字段的浏览接口（R183）：`dir` 为空给「最近」，给了目录就翻目录。
+
+    目录合法性**完全交给 `fs_edit.list_dir`**（它只认授权根，越界直接抛 FsError）——
+    安全边界只能有一处，这里绝不自己拼路径再判断。
+    """
+    from app import fs_edit
+    limit = max(1, min(300, int(limit or 200)))
+    q = (q or "").strip().lower()
+
+    if not (dir_path or "").strip():
+        return {"mode": "recent", "path": "", "parent": None, "crumbs": [],
+                "items": recent_paths(limit=12, q=q, want=want),
+                "roots": [str(r) for r in fs_edit.roots()]}
+
+    d = fs_edit.list_dir(dir_path)            # 越界/不存在在这里就抛错
+    cur = Path(d["path"])
+    # 上一级只在授权根内可用：根的外面（比如 D:\）不该给出入口
+    parent = None
+    for r in fs_edit.roots():
+        if cur == r or r in cur.parents:
+            pp = cur.parent
+            if pp == r or r in pp.parents:
+                parent = str(pp)
+            break
+
+    crumbs = []
+    for r in fs_edit.roots():
+        if cur == r or r in cur.parents:
+            crumbs = [{"name": r.name or str(r), "path": str(r)}]
+            try:
+                rel = cur.relative_to(r)
+            except ValueError:
+                rel = None
+            walk = r
+            for part in (rel.parts if rel else ()):
+                walk = walk / part
+                crumbs.append({"name": part, "path": str(walk)})
+            break
+
+    items = []
+    for e in d["entries"]:
+        name = e["name"]
+        if name in _SKIP_DIRS or name.startswith("."):
+            continue                          # 缓存/依赖目录不进候选：翻进去也找不到要读的文件
+        if q and q not in name.lower():
+            continue
+        if e["dir"]:
+            items.append({"name": name, "path": e["path"], "dir": True, "kind": "目录", "sub": ""})
+        else:
+            if not _fits_want(e["path"], want):
+                continue
+            ext = (e.get("ext") or "").lower()
+            kind = "图片" if ext in _IMG_EXT else ("文档" if ext in _DOC_EXT else "文本" if ext in _TEXT_EXT else "文件")
+            items.append({"name": name, "path": e["path"], "dir": False, "kind": kind,
+                          "sub": f"{_human_size(e.get('size'))} · {_ago(e.get('mtime'))}"})
+        if len(items) >= limit:
+            break
+    return {"mode": "dir", "path": d["path"], "parent": parent, "crumbs": crumbs,
+            "items": items, "roots": [str(r) for r in fs_edit.roots()]}
+
 
 def recent_paths(limit: int = 10, q: str = "", want: str = "") -> list[dict]:
     """表单里「路径」字段的候选（R182）：最近拖进来的附件 + 文件库原件 + 工作区顶层文件。
 
     两条硬规则：
     1. **只列此刻真实存在的文件**——列出已删除/已搬走的路径，用户点进去就是 not_found；
-    2. `want` 按用途筛：`text` 只给能当文本读的（file.read / code.edit 用），
-       `doc` 只给 PDF/docx/图片（doc.read / image.see 用）。选错类型等于白跑一趟。
+    2. `want` 按用途筛（见 `_fits_want`）。选错类型等于白跑一趟。
     """
     limit = max(1, min(30, int(limit or 10)))
     q = (q or "").strip().lower()
     want = (want or "").strip().lower()
 
     def fits(p: str) -> bool:
-        low = p.lower()
-        if want == "text":
-            return low.endswith(_TEXT_EXT)
-        if want == "doc":
-            return low.endswith(_DOC_EXT)
-        return True
+        return _fits_want(p, want)
 
     out: list[dict] = []
     seen: set[str] = set()

@@ -62,6 +62,20 @@ def recent_files(limit: int = 10, q: str = "", want: str = ""):
     return {"files": ai_copilot.recent_paths(limit=limit, q=q, want=want)}
 
 
+@router.get("/browse")
+def browse(dir: str = "", q: str = "", want: str = "", limit: int = 200):
+    """R183 路径浏览器：dir 为空=「最近」，给目录=翻目录（合法性由 fs_edit 的授权根把关）。"""
+    try:
+        return ai_copilot.browse_paths(dir_path=dir, q=q, want=want, limit=limit)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        from app.fs_edit import FsError
+        if isinstance(e, FsError):
+            raise HTTPException(400, f"{e.code}: {e.message}")
+        raise HTTPException(500, f"{type(e).__name__}: {e}")
+
+
 @router.post("/sessions")
 def create_session(body: dict | None = None):
     return ai_copilot.create_session((body or {}).get("title", ""),

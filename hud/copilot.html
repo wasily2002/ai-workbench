@@ -138,13 +138,27 @@
   .need .pick{flex:none;padding:6px 10px;font-size:11.5px;border-radius:7px;border:1px solid var(--line2);
         background:#0b1220;color:#cdd9ef;cursor:pointer;font-family:inherit;white-space:nowrap}
   .need .pick:hover{border-color:var(--wb-blue,#2f6bff);color:#eaf1ff}
-  .need .plist{max-height:190px;overflow:auto;border:1px solid var(--line2);border-radius:7px;
+  .need .plist{max-height:230px;overflow:auto;border:1px solid var(--line2);border-radius:7px;
         background:#0a1322}
   .need .plist[hidden]{display:none}
+  .need .ph{display:flex;gap:8px;align-items:center;padding:5px 8px;position:sticky;top:0;
+        background:#0d1728;border-bottom:1px solid var(--line2);z-index:1}
+  .need .pcrumb{display:flex;align-items:center;gap:6px;min-width:0;color:#c7d7ee}
+  .need .pcrumb b{font-weight:600;color:#e6eefc;white-space:nowrap;overflow:hidden;
+        text-overflow:ellipsis;max-width:150px}
+  .need .pcrumb span{color:var(--muted);font-size:11px;white-space:nowrap}
+  .need .pcrumb .pup{cursor:pointer;color:#8fb8ff;border:1px solid var(--line2);border-radius:6px;
+        padding:1px 6px}
+  .need .pcrumb .pup:hover{border-color:var(--wb-blue,#2f6bff);color:#eaf1ff}
+  .need .pcrumb .pup.dim{cursor:default;color:#5b6b82;border-color:transparent}
+  .need .pq{flex:1;min-width:0;margin-left:auto;padding:3px 8px;font-size:11.5px;border-radius:6px;
+        border:1px solid var(--line2);background:#0a1322;color:#e6eefc;font-family:inherit;outline:none}
+  .need .pq:focus{border-color:var(--wb-blue,#2f6bff)}
   .need .pi{display:flex;flex-direction:column;gap:2px;padding:6px 9px;cursor:pointer;
         border-bottom:1px solid rgba(30,41,59,.8);font-size:11.5px}
   .need .pi:last-child{border-bottom:none}
   .need .pi:hover{background:rgba(47,107,255,.14)}
+  .need .pi.dir b{color:#bfdbfe}
   .need .pi b{font-weight:500;color:#e6eefc;font-size:12px}
   .need .pi span{color:var(--muted);font-size:11px}
   .need .pi.dim{cursor:default;color:var(--muted)}
@@ -844,30 +858,67 @@
       `${miss ? `<span>还差 ${miss} 项</span>` : ''}</div>${fs}</div>`;
   }
 
+  // R182：路径候选（最近）。R183：升级成可翻目录的浏览器——最近 / 进目录 / 上一级 / 搜文件名。
   function bindPicker(box) {
     box.querySelectorAll('[data-pick]').forEach(btn => {
       btn.onclick = async () => {
         const nf = btn.closest('.nf');
         const list = nf.querySelector('.plist');
         const inp = nf.querySelector('[data-k]');
+        const want = btn.dataset.want || '';
         if (!list.hidden) { list.hidden = true; return; }
         list.hidden = false;
-        list.innerHTML = '<div class="pi dim">读取中…</div>';
-        try {
-          const want = btn.dataset.want || '';
-          const r = await api('/api/ai/recent-files?limit=12' + (want ? '&want=' + encodeURIComponent(want) : ''));
-          const files = r.files || [];
-          list.innerHTML = files.length
-            ? files.map((f, i) => `<div class="pi" data-i="${i}"><b>${esc(f.label)}</b>` +
-                `<span>${esc(f.kind)} · ${esc(f.sub || '')}</span></div>`).join('')
-            : '<div class="pi dim">没有可用的文件（先把文件拖进对话）</div>';
-          list.querySelectorAll('.pi[data-i]').forEach(row => row.onclick = () => {
-            inp.value = files[Number(row.dataset.i)].path;
-            list.hidden = true;
-          });
-        } catch (e) {
-          list.innerHTML = `<div class="pi dim">读不到候选：${esc(e.message)}</div>`;
-        }
+        list.innerHTML = '<div class="ph"><span class="pcrumb"><b>最近</b></span>' +
+          '<input class="pq" placeholder="搜文件名…"></div>' +
+          '<div class="pbody"><div class="pi dim">读取中…</div></div>';
+        const body = list.querySelector('.pbody');
+        const crumb = list.querySelector('.pcrumb');
+        const pq = list.querySelector('.pq');
+        let curDir = '', timer = 0;
+
+        const load = async () => {
+          body.innerHTML = '<div class="pi dim">读取中…</div>';
+          try {
+            const u = '/api/ai/browse?limit=120' +
+              (curDir ? '&dir=' + encodeURIComponent(curDir) : '') +
+              (want ? '&want=' + encodeURIComponent(want) : '') +
+              (pq.value.trim() ? '&q=' + encodeURIComponent(pq.value.trim()) : '');
+            const r = await api(u);
+            const items = r.items || [];
+            if (r.mode === 'recent') {
+              crumb.innerHTML = '<b>最近</b><span>附件 / 文件库 / 工作区</span>';
+            } else {
+              const tail = (r.path || '').split(/[\\/]/).filter(Boolean).pop() || r.path;
+              crumb.innerHTML = `<b>${esc(tail)}</b>` +
+                (r.parent ? '<span class="pup" data-up>↑ 上一级</span>'
+                          : '<span class="pup dim">已到根</span>');
+              const up = crumb.querySelector('[data-up]');
+              if (up) up.onclick = () => { curDir = r.parent; pq.value = ''; load(); };
+            }
+            body.innerHTML = items.length ? items.map((f, i) =>
+              `<div class="pi${f.dir ? ' dir' : ''}" data-i="${i}">` +
+              `<b>${f.dir ? '▸ ' : ''}${esc(f.name)}</b>` +
+              `<span>${esc(f.kind)}${f.sub ? ' · ' + esc(f.sub) : ''}</span></div>`
+            ).join('') : '<div class="pi dim">这里没有可用的文件</div>';
+            body.querySelectorAll('.pi[data-i]').forEach(row => row.onclick = () => {
+              const f = items[Number(row.dataset.i)];
+              if (!f) return;
+              if (f.dir) { curDir = f.path; pq.value = ''; load(); }
+              else { inp.value = f.path; list.hidden = true; }
+            });
+            if (r.mode === 'recent' && r.roots && r.roots.length) {
+              const rootRow = document.createElement('div');
+              rootRow.className = 'pi dir';
+              rootRow.innerHTML = `<b>▸ 打开工作区</b><span>${esc(r.roots[0])}</span>`;
+              rootRow.onclick = () => { curDir = r.roots[0]; pq.value = ''; load(); };
+              body.insertBefore(rootRow, body.firstChild);
+            }
+          } catch (e) {
+            body.innerHTML = `<div class="pi dim">读不到：${esc(e.message)}</div>`;
+          }
+        };
+        pq.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 250); };
+        load();
       };
     });
   }
