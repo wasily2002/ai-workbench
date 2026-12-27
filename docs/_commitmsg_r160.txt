@@ -1,0 +1,31 @@
+R160：街上车模重做（从"砖头"到能看的轿车）
+
+用户指令「车的模型太丑了」。街上 460 台停放车与 120 台车流共用 carGeos() 的 4 份几何，
+而玩家车是逐件 Mesh 拼的 —— 这就是"街上停的车像砖头"的根因。
+
+几何
+- 侧轮廓画到车顶 1.485 m，挤出 steps:4（原来 steps:1，横向只有一条直线段）
+- 上包络改 Catmull-Rom 采样（spline2），去掉挤出后的"折纸盒"硬折线与边缘硬高光
+- 端部横向收分取消（原来让 side wall 比端面窄，交界露出一条斜切三角）；前后保下沿前伸
+- 玻璃拆成 6 块贴面窗：前风挡 / 后窗 quad + 左右前后门窗 winStrip（上沿跟 roofY(z)，下沿固定 1.058）
+- B 柱由立方体改两片贴面 quad（立方体柱顶会戳出斜面）
+- 新增 CG.seam（门缝/腰线/门把/窗台条）：从 trim 剥离，MeshBasicMaterial 恒深，
+  原来 Standard 深色薄盒被直射光照成"贴在车侧的白色胶条"
+- 新增轮眉（拱口半环）+ 侧裙（门槛深色横条）；轮腔挡板外移到漆面外
+- 前脸放大外推（大灯/格栅/下进气/前唇/雾灯推到漆面外，原来嵌进斜面读成一块白三角）
+- 轮辋贴图与材质压暗（原来纯白直射过曝成"塑料风扇"）
+
+三处构建共用
+- buildParkedCars：新增 trims/heads/seams/lamps 四个 InstancedMesh，与车身共用矩阵
+- buildTraffic：新增 trims/heads/seams，并补上 instanceMatrix.needsUpdate（漏了这三行，
+  车流深色件只在首帧写过一次）
+- carMesh：删旧细节件，改为 CG.shell/glass/roof/mirror/trim/seam/head/lamp + 白牌照
+
+修掉的接线错误
+- buildParkedCars 缺 group.add(lamps)（停放车一台尾灯都没有）
+- buildAreaTraffic 被全局替换误插 lamps.frustumCulled（函数内无该变量，一调用就 ReferenceError）
+- 三处 InstancedMesh 补 frustumCulled=false（包围球按全零矩阵算，新网格会整批消失）
+
+取证：scripts/r160_car.py 四机位（正侧 6.2 m / 前 3/4 / 后 3/4 / 近景 3.1 m）
+报告：docs/R160_REPORT.md；截图 docs/screenshots/r160-{side,q34,r34,close}.png
+指标：draw calls 364 → 368，三角 1.92 M → 2.28 M；jscheck blocks:1 / bad 0

@@ -7168,6 +7168,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 白天从外面看车厢是暗的，透光率只有 20–30%。
     const glass = new THREE.MeshStandardMaterial({ color: 0xffffff, map: carGlassTex(),
                                                    roughness: 0.10, metalness: 0.18,
+                                                   side: THREE.DoubleSide,
                                                    emissive: 0x060c12, emissiveIntensity: 0.16 });
     const tyre = new THREE.MeshStandardMaterial({ color: 0x14171b, roughness: 0.95 });
     const head = new THREE.MeshStandardMaterial({ color: 0xfff6dc, emissive: 0xffe9b0, emissiveIntensity: 0.55 });
@@ -7180,7 +7181,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
                                                   roughness: 0.30, metalness: 0.18 });
     const plate = new THREE.MeshStandardMaterial({ color: 0xcfd6dc, roughness: 0.55, metalness: 0.1 });
     const hub = new THREE.MeshStandardMaterial({ map: carRimTex(), color: 0xffffff, roughness: 0.42, metalness: 0.45 });
-    const trim = new THREE.MeshStandardMaterial({ color: 0x22272e, roughness: 0.8 });
+    const trim = new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.88, metalness: 0.02 });
 
     // R119：车身用 carGeos() 的闭合侧轮廓（轮拱是轮廓里的真开口），
     // 玩家车在追尾视角里占画面最大，它的轮廓就是整条街的可信度基准。
@@ -7188,41 +7189,30 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const shell = new THREE.Mesh(CG.shell, paint);
     shell.castShadow = true; shell.receiveShadow = true;
     g.add(shell);
+    // R160：玻璃是 6 块贴在车身上的窗面（前风挡 / 左右前门窗 / 左右后门窗 / 后窗），
+    // 不再是一块从机盖滑到车尾的黑罩。双面渲染：车内视角要看得见内面。
     const cab = new THREE.Mesh(CG.glass, glass);
-    cab.castShadow = true;
+    cab.castShadow = false;
     g.add(cab);
     const roof = new THREE.Mesh(CG.roof, paint);
-    roof.position.set(0, 0, 0);
     g.add(roof);
     const mir = new THREE.Mesh(CG.mirror, paint);
     g.add(mir);
-    // R120：门缝 + 门把手。没有门缝的车侧面永远读成"一整块塑料"；
-    // 两条竖直暗缝 + 两个把手柄，是侧面最便宜的三维信息。
-    // R121：车体挤出的半宽是 0.93，R120 把门缝放在 ±0.904 / 把手 ±0.904 —— 全都埋在车体里，
-    // 一次都没画出来过（所以侧面一直"光板"）。改成"底面贴住漆面 + 往外凸 4–13 mm"：
-    // 门缝 ±0.9335（厚 8 mm，露 4 mm）、把手 ±0.9365（厚 14 mm，露 13 mm）。
-    for (const lx of [-0.9335, 0.9335]) {
-      for (const dz of [0.44, -0.40]) {
-        const sm = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.60, 0.014), trim);
-        sm.position.set(lx, 0.61, dz); g.add(sm);
-      }
-      for (const dz of [0.30, -0.54]) {
-        const hd = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.045, 0.15), trim);
-        hd.position.set(lx, 0.865, dz); g.add(hd);
-      }
-      // 腰线（分件线）：从翼子板贯穿到车尾，厚 12 mm，露 6 mm
-      const wl = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.040, 3.0), trim);
-      wl.position.set(lx, 0.92, 0.05); g.add(wl);
-    }
-    // R126：B 柱。R119–R125 的座舱是一整块连成一片的黑玻璃（前风挡→侧窗→后风挡一条面），
-    // 侧视读作"蓝车里插了一块黑楔子"。真实车侧面一定是「前门窗 / B 柱 / 后门窗」三段。
-    // 加一根车漆色的细柱（比玻璃窄 2 cm，露在玻璃两侧），侧窗立刻分段。
-    {
-      const pb = new THREE.Mesh(new THREE.BoxGeometry(1.505, 0.44, 0.075), paint);
-      pb.position.set(0, 1.255, -0.06); g.add(pb);
-      // C 柱：后门窗与后风挡之间那段，真实车这里车漆更宽
-      const pc = new THREE.Mesh(new THREE.BoxGeometry(1.50, 0.40, 0.16), paint);
-      pc.position.set(0, 1.245, 1.03); g.add(pc);
+    // R160：格栅 / 大灯 / 灯腔 / 门缝 / 腰线 / 门把 / 窗台条 / 扩散器 / 排气 —— 与街上
+    // 停放车、车流共用同一份几何。同一辆车不该有"两套资产"，这也是街上那批车
+    // 从"砖头"变成"有脸的车"的唯一办法。
+    const trimM = new THREE.Mesh(CG.trim, trim);
+    trimM.castShadow = true;
+    g.add(trimM);
+    // R160c：侧缝（门缝/腰线/门把/窗台条）恒深、不吃光
+    g.add(new THREE.Mesh(CG.seam, new THREE.MeshBasicMaterial({ color: 0x0a0d10 })));
+    g.add(new THREE.Mesh(CG.head, head));
+    g.add(new THREE.Mesh(CG.lamp, tail));
+    // 牌照：trim 里有深凹槽，白牌单独两块
+    for (const pz of [2.300, -2.256]) {
+      const pl = new THREE.Mesh(new THREE.BoxGeometry(0.440, 0.130, 0.016), plate);
+      pl.position.set(0, pz > 0 ? 0.468 : 0.360, pz);
+      g.add(pl);
     }
     // 轮拱已经有真开口，旧的"外挂轮眉盒子"（半宽 0.895、高 0.20）反而会在开口里
     // 变成一块悬空黑条，R119 直接删掉；翼子板改由轮廓本身表达。
@@ -7248,84 +7238,6 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     g.userData.whl = whl;
     // 车底接触阴影：跟着车身一起走，车轮与路面的"咬合"全靠它
     g.add(contactMesh());
-    // 车头朝 -Z（与 yaw=0 的前进方向一致）
-    // R120：轮廓前脸改成 2.28 最外 / 2.26@0.80，灯组、格栅、下进气必须跟着挪，
-    // 否则会浮在车漆外面 5–7 cm（上一版就是贴在 2.205 那张"旧脸"上）。
-    {
-      for (const lx of [-0.60, 0.60]) {
-        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.11, 0.07), head);
-        hl.position.set(lx, 0.70, -2.262); hl.rotation.x = -0.10; g.add(hl);
-      }
-      const grille = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.17, 0.07), trim);
-      grille.position.set(0, 0.71, -2.270); g.add(grille);
-      const intake = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.21, 0.08), trim);
-      intake.position.set(0, 0.41, -2.285); g.add(intake);
-      const fplate = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.13, 0.03), plate);
-      fplate.position.set(0, 0.44, -2.302); g.add(fplate);
-      for (const lx of [-0.74, 0.74]) {
-        const fog = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.07, 0.04), trim);
-        fog.position.set(lx, 0.40, -2.276); g.add(fog);
-      }
-    }
-    // R121：尾板重做成「两块各自正确的局部坐标系」。
-    // R120 那版把整块尾板塞进一个 −25.6° 的 group，角度是从 dz 0.24 / dy 0.50 反算的 ——
-    // 但车尾轮廓里那段斜面其实是 dz 0.24 / dy 0.18（53°），而斜面之下还有一段近垂直的尾门。
-    // 角度错了 12°，于是灯罩/牌照全部被斜过来的漆面吃掉一半：追尾视角看过去车尾是一整块蓝板，
-    // 尾灯根本看不见（这正是"车尾是一块蓝板"的最后一条）。
-    // 现在按轮廓实测法线各建一个 group：
-    //   尾门（近垂直，y 0.24–0.80，dz 0.14 / dy 0.56）→ 法线 14.1° 抬头，灯组/牌照/保险杠挂这里
-    //   行李厢盖斜面（y 0.80–0.98，dz 0.24 / dy 0.18）→ 法线 36.9°，只挂镀铬条与盖缝
-    {
-      const lower = new THREE.Group();
-      lower.position.set(0, 0.70, 2.236);                  // 尾门中线上的一点
-      lower.rotation.x = -Math.atan2(0.14, 0.56);          // 尾门法线：14.1°
-      g.add(lower);
-      const upper = new THREE.Group();
-      upper.position.set(0, 0.90, 2.127);                  // 厢盖斜面上的一点
-      upper.rotation.x = -Math.atan2(0.24, 0.18);          // 厢盖法线：36.9°
-      g.add(upper);
-
-      // —— 尾门 ——
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(1.30, 0.045, 0.035), trim);   // 灯组上镀铬饰条
-      bar.position.set(0, 0.115, 0.020); lower.add(bar);
-      // 灯组凹槽：一整条暗底，两块红灯正好落在里面，读作"嵌进尾门"而不是"印在漆上"
-      const lampBase = new THREE.Mesh(new THREE.BoxGeometry(1.20, 0.19, 0.030), trim);
-      lampBase.position.set(0, 0.000, 0.012); lower.add(lampBase);
-      for (const lx of [-0.40, 0.40]) {
-        const blk = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.15, 0.055), tail);
-        blk.position.set(lx, 0.000, 0.030); lower.add(blk);
-      }
-      // 牌照凹框 + 牌照
-      const recess = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.18, 0.020), trim);
-      recess.position.set(0, -0.215, 0.010); lower.add(recess);
-      const pl = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.13, 0.022), plate);
-      pl.position.set(0, -0.215, 0.024); lower.add(pl);
-      // 后保险杠：车身同色，最下沿一条深色扩散器 + 双排气
-      const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.22, 0.12), paint);
-      bumper.position.set(0, -0.335, 0.045); lower.add(bumper);
-      const diff = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.09, 0.09), trim);
-      diff.position.set(0, -0.440, 0.055); lower.add(diff);
-      const exGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.12, 8);
-      for (const lx of [-0.55, 0.55]) {
-        const ex = new THREE.Mesh(exGeo, trim);
-        ex.rotation.x = Math.PI / 2; ex.position.set(lx, -0.452, 0.075); lower.add(ex);
-      }
-
-      // —— 厢盖斜面 ——
-      const lidBar = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.035, 0.028), trim);
-      lidBar.position.set(0, 0.020, 0.016); upper.add(lidBar);
-      const lidSeam = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.012, 0.012), trim);
-      lidSeam.position.set(0, -0.052, 0.012); upper.add(lidSeam);
-      // 侧缝（左右各一条，从厢盖边缘往下延到灯组）—— 近景里"车尾没有分件线"很扎眼
-      for (const lx of [-0.70, 0.70]) {
-        const s = new THREE.Mesh(new THREE.BoxGeometry(0.010, 0.020, 0.42), trim);
-        s.position.set(lx, 0.700, 2.150); s.rotation.x = -Math.PI / 2;
-        g.add(s);
-      }
-    }
-    // 车内视角要藏掉车顶与风挡内壁，否则会看到朝内的面糊满屏幕；仪表台只在车内显示
-    g.userData.roof = roof;
-    g.userData.cab = cab;
     return g;
   }
 
@@ -8255,115 +8167,261 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   const CAR_W = 1.80;          // 车宽（紧凑级 1.80 m）
   function carGeos() {
     if (CAR_GEO) return CAR_GEO;
-    // 轮拱：圆心在轴线上、半径 0.42 的上半圆，两端由与侧裙高度线的交点解析求出，
-    // 这样弧线和侧裙严丝合缝，不会在开口底部留下一个台阶。
+    // ---------- R160：整车外形重做 ----------
+    // R119–R159 的车身是「侧轮廓挤出 + 横向缩放」：挤出方向没有细分，车顶 / 机盖 / 尾板
+    // 在横向都是一条直线，从任何角度看都是一块压扁的砖。R160 三处改：
+    //   ① 挤出加 steps，横向有顶点 —— 顶面、机盖、尾板才做得成弧；
+    //   ② 侧轮廓直接画到**车顶**（1.485 m），车身自己就是完整的汽车外形；
+    //      玻璃不再是「上半截一整块黑罩」，而是贴在车身上的 6 块窗面；
+    //   ③ 格栅 / 大灯 / 灯腔 / 门缝 / 腰线 / 门把 / 窗台条 / 轮腔 / 扩散器 / 排气 / 鲨鱼鳍
+    //      全部并进共享几何 —— 停放车与车流不再只有「砖 + 黑罩 + 车顶板」。
+    const W2 = CAR_W / 2;
+    const P2 = W2 + 0.032;                        // bevel 把半宽撑到 0.932
+    // 横向剖面：给定高度 y 的"半宽"。腰线（1.02 m）最宽 0.932，往上收成车顶 0.802，
+    // 往下是侧裙内收 —— 这是车侧"直板 + 收肩"的形状来源，不是靠整体缩放。
+    const profW = (y) => {
+      if (y <= 0.26) return 0.884;
+      if (y <= 0.52) return 0.884 + (y - 0.26) * 0.185;
+      if (y <= 1.02) return 0.932;
+      if (y <= 1.30) return 0.932 - (y - 1.02) * 0.075;
+      if (y <= 1.47) return 0.911 - (y - 1.30) * 0.640;
+      return 0.802;
+    };
+    // 侧视上包络：world z → 车顶/机盖高度（车窗上沿必须跟着它走）
+    const roofPts = [
+      [-2.28, 0.46], [-2.14, 0.85], [-1.98, 0.93], [-1.56, 1.00], [-0.92, 1.04],
+      [-0.06, 1.485], [0.74, 1.47], [1.52, 1.02], [1.88, 0.98], [2.28, 0.82],
+    ];
+    const roofY = (z) => {
+      for (let i = 1; i < roofPts.length; i++) {
+        const a = roofPts[i - 1], b = roofPts[i];
+        if (z <= b[0]) {
+          const k = Math.max(0, Math.min(1, (z - a[0]) / (b[0] - a[0])));
+          return a[1] + (b[1] - a[1]) * k;
+        }
+      }
+      return roofPts[roofPts.length - 1][1];
+    };
+    // 贴面四边形（非索引，2 三角），UV 0..1 —— 玻璃、B 柱都用它
+    const quad = (a, b, c, d) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(
+        [a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2],
+         a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2]]), 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(
+        [0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]), 2));
+      g.computeVertexNormals();
+      return g;
+    };
+    // 轮拱：圆心在轴线上、半径 CAR_ARCH_R 的上半圆，两端与侧裙线解析相交
     const archPts = (cx) => {
       const dy = CAR_SILL - CAR_R;
       const dx = Math.sqrt(Math.max(0.0001, CAR_ARCH_R * CAR_ARCH_R - dy * dy));
       const a0 = Math.atan2(dy, dx), a1 = Math.PI - a0;
       const out = [];
-      const N = 9;
+      const N = 8;
       for (let i = 0; i <= N; i++) {
-        const a = a1 + (a0 - a1) * (i / N);       // 左端 → 右端（沿车尾往车头方向走）
+        const a = a1 + (a0 - a1) * (i / N);       // 沿车尾往车头方向走
         out.push([cx + Math.cos(a) * CAR_ARCH_R, CAR_R + Math.sin(a) * CAR_ARCH_R]);
       }
       return out;
     };
-    // R120：轮廓补了三处真实车的"起收"：前保下沿内收（2.28 最外 → 2.10 底）、
-    // 机盖根抬到 0.92、尾板从 0.98 斜到 0.84 再收到 0.48 的后保，
-    // 这样侧视下边界是"两段鼓包 + 中间门槛"，不再是两条平行直线。
-    const top = [
-      [2.10, CAR_SILL], [2.28, 0.50], [2.26, 0.80], [1.14, 0.92], [0.64, 1.02],
-      [-1.44, 1.04], [-2.02, 0.98], [-2.22, 0.84], [-2.26, 0.48], [-2.12, CAR_SILL],
+    // 侧视轮廓：shape 的 +x 经 rotateY(π/2) 变成世界 −z，所以这里 +x = 车头。
+    // 关键高度（紧凑级三厢）：门槛 0.24 / 腰线 0.86 / 机盖 1.00 / 车顶 1.485。
+    // R160c：上包络原来是 10 段折线，挤出旋成实心后每一段都是一个平面，侧看就是"折纸盒"，
+    // 边缘高光是硬折线。改成 Catmull-Rom 采样 —— A 柱 / 车顶 / 机盖连成连续曲率。
+    const spline2 = (pts, per) => {
+      const P = [[2 * pts[0][0] - pts[1][0], 2 * pts[0][1] - pts[1][1]]].concat(pts)
+        .concat([[2 * pts[pts.length - 1][0] - pts[pts.length - 2][0],
+                  2 * pts[pts.length - 1][1] - pts[pts.length - 2][1]]]);
+      const out = [];
+      for (let i = 1; i < P.length - 2; i++) {
+        const p0 = P[i - 1], p1 = P[i], p2 = P[i + 1], p3 = P[i + 2];
+        for (let s = 0; s < per; s++) {
+          const t = s / per, t2 = t * t, t3 = t2 * t;
+          out.push([
+            0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t +
+                   (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 +
+                   (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+            0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t +
+                   (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 +
+                   (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3),
+          ]);
+        }
+      }
+      out.push(pts[pts.length - 1]);
+      return out;
+    };
+    const upperRaw = [
+      [1.98, 0.93], [1.56, 1.00], [0.92, 1.04], [0.06, 1.485], [-0.74, 1.47],
+      [-1.52, 1.02], [-1.88, 0.98], [-2.28, 0.82],
     ];
-    const ring = top
-      .concat(archPts(-CAR_AXLE))
-      .concat([[CAR_AXLE - 0.42, CAR_SILL]])
-      .concat(archPts(CAR_AXLE));
+    // R160c：前/后保下沿原来回收到 2.14 / −2.12，在门槛高度上形成一个朝下的"铲尖"
+    // （前 3/4 机位看是一块白三角）。改成下沿也前伸到 2.22 / −2.20，保险杠侧面是直的。
+    const top = [[2.22, CAR_SILL], [2.28, 0.46], [2.14, 0.85]]
+      .concat(spline2(upperRaw, 4))
+      .concat([[-2.30, 0.48], [-2.20, CAR_SILL]]);
+    const ring = top.concat(archPts(-CAR_AXLE)).concat([[CAR_AXLE - 0.42, CAR_SILL]]).concat(archPts(CAR_AXLE));
     const sh = new THREE.Shape();
     sh.moveTo(ring[0][0], ring[0][1]);
     for (let i = 1; i < ring.length; i++) sh.lineTo(ring[i][0], ring[i][1]);
-    // 倒角从 0.06 收到 0.03：轮拱是凹角，倒角太大在开口内侧会自交出一圈"毛边"。
     const shell = new THREE.ExtrudeGeometry(sh, {
-      depth: CAR_W, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03,
-      bevelSegments: 2, curveSegments: 2,
+      depth: CAR_W, steps: 4, bevelEnabled: true, bevelThickness: 0.026, bevelSize: 0.026,
+      bevelSegments: 1, curveSegments: 2,
     });
-    shell.translate(0, 0, -CAR_W / 2);
-    const warp = (g, roofK, tumble, waist) => {
+    shell.translate(0, 0, -W2);
+    // 横向造型：顶面（中间平、边缘圆角）/ 机盖弧 / 剖面半宽 / 前后端轻收
+    (function bendBody(g) {
       const p = g.attributes.position;
       for (let i = 0; i < p.count; i++) {
-        const u = p.getX(i), v = p.getY(i);
-        const az = Math.min(1, Math.max(0, (Math.abs(u) - 1.30) / 0.92));
-        const gy = Math.min(1, Math.max(0, (v - 1.04) / 0.44));
-        // R126：腰部鼓起试过（waist 0.055）—— ExtrudeGeometry 的侧面只在轮廓拐点上有顶点，
-        // 沿高度方向只有几个 y 采样，鼓形直接变成前后两块三角折面（棚拍图里像剪纸），
-        // 所以 waist 固定为 0，车身宽度只在顶篷收分里变化。
-        const bw = 1 + waist * Math.sin(Math.PI * Math.min(1, Math.max(0, (v - 0.24) / 0.72)));
-        p.setZ(i, p.getZ(i) * (1 - 0.10 * az) * (1 - roofK * gy) * (1 - (tumble || 0) * gy) * bw);
+        const z = p.getX(i), y0 = p.getY(i);
+        const x = p.getZ(i);
+        const u = Math.min(1, Math.abs(x) / P2);
+        const eu = Math.pow(u, 4.2);                 // 只磨边缘，中间不动 → 平顶而非尖脊
+        let y = y0;
+        if (y0 > 1.40) y = y0 - 0.052 * eu;
+        else if (y0 > 1.05) y = y0 - 0.024 * eu;
+        else if (y0 > 0.84) y = y0 - 0.020 * eu;
+        // R160c：端部横向收分彻底取消。原来的 az 收缩让 side wall 比端面窄 3–5%，
+        // 挤出 cap 与 side wall 交界处露出一条斜切三角（前 3/4 机位读成"车头挂着块铲子"）。
+        // profW 本身已经把前后端收好，不需要再叠一层。
+        const w = profW(y0);
+        p.setXYZ(i, z, y, u === 0 ? 0 : Math.sign(x || 1) * w * u);
       }
       p.needsUpdate = true;
-      g.rotateY(Math.PI / 2);
+      g.rotateY(Math.PI / 2);                        // 车头 → −Z
+      g.computeVertexNormals();
+    })(shell);
+    // B 柱：前后车门之间那段车漆立柱。它必须贴在 15.7° 的收肩斜面上 —— R160b 用一个
+    // 立方体代替，斜面处的柱顶直接戳出车顶（远看就是一块立在车顶的挡板）。
+    // 现在改成两片"贴面"（正反各一份），上下都压在漆面外 12 mm。
+    const bYb = 1.058, bYt = roofY(0.692) - 0.070;
+    const bz0 = 0.628, bz1 = 0.756;
+    const bxB = profW(bYb) + 0.004, bxT = profW(bYt) + 0.004;
+    const bR = quad([bxB, bYb, bz0], [bxB, bYb, bz1], [bxT, bYt, bz1], [bxT, bYt, bz0]);
+    const bL = quad([-bxB, bYb, bz1], [-bxB, bYb, bz0], [-bxT, bYt, bz0], [-bxT, bYt, bz1]);
+    const shellAll = mergeGeos([
+      { geo: shell },
+      { geo: bR }, { geo: quad([bxT, bYt, bz0], [bxT, bYt, bz1], [bxB, bYb, bz1], [bxB, bYb, bz0]) },
+      { geo: bL }, { geo: quad([-bxB, bYb, bz1], [-bxB, bYb, bz0], [-bxT, bYt, bz0], [-bxT, bYt, bz1]) },
+    ]);
+    // ---- 车窗：贴在车身上的 6 块面（前风挡 / 左右前门窗 / 左右后门窗 / 后窗）----
+    // 侧窗条带：沿 z 采样，下沿固定在腰线 1.058，上沿贴车顶轮廓（外溢 9 mm）
+    const winStrip = (z0, z1, side, n) => {
+      const pos = [], uv = [], idx = [];
+      for (let i = 0; i <= n; i++) {
+        const z = z0 + (z1 - z0) * (i / n);
+        const yb = 1.058, yt = Math.max(1.092, roofY(z) - 0.034);
+        pos.push(side * (profW(yb) + 0.009), yb, z);
+        pos.push(side * (profW(yt) + 0.009), yt, z);
+        uv.push(i / n, 0, i / n, 1);
+      }
+      for (let i = 0; i < n; i++) {
+        const a = i * 2;
+        idx.push(a, a + 1, a + 3, a, a + 3, a + 2);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx);
       g.computeVertexNormals();
       return g;
     };
-    warp(shell, 0.06, 0, 0);
-    // 玻璃座舱：腰线以上整块都是它（前风挡 / 侧窗 / 后风挡一条面），
-    // 宽度 1.52 m 比腰线处车体窄 13 cm —— 真实车的"肩线台阶"。
-    const gprof = [
-      [0.60, 1.02], [0.56, 1.04], [-0.10, 1.48], [-1.02, 1.49], [-1.46, 1.16], [-1.38, 1.02],
-    ];
-    const gsh = new THREE.Shape();
-    gsh.moveTo(gprof[0][0], gprof[0][1]);
-    for (let i = 1; i < gprof.length; i++) gsh.lineTo(gprof[i][0], gprof[i][1]);
-    gsh.lineTo(gprof[gprof.length - 1][0], 1.02);
-    gsh.lineTo(gprof[0][0], 1.02);
-    const glass = new THREE.ExtrudeGeometry(gsh, {
-      depth: 1.52, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02,
-      bevelSegments: 1, curveSegments: 2,
-    });
-    glass.translate(0, 0, -0.76);
-    // R119：ExtrudeGeometry 的 UV 直接取 shape 坐标（米），一块窗就横跨 2 m 多的 u 值 ——
-    // 贴图只要不是 clamp，就会在窗上平铺出好几道硬边亮带（近景像贴了张纸）。
-    // 把 UV 归一化到 0..1，一张贴图正好铺满整块玻璃，渐变才连续。
-    {
-      const p = glass.attributes.position, uv = glass.attributes.uv;
-      glass.computeBoundingBox();
-      const bb = glass.boundingBox;
-      const du = Math.max(1e-4, bb.max.x - bb.min.x), dv = Math.max(1e-4, bb.max.y - bb.min.y);
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, (p.getX(i) - bb.min.x) / du, (p.getY(i) - bb.min.y) / dv);
-      uv.needsUpdate = true;
-    }
-    warp(glass, 0.0, 0.09, 0);
-    // 车顶盖：座舱顶上一块车漆板。R118 这块板子放在 z −1.04..−0.02 —— 那是机盖上方，
-    // 等于在车头上悬了一块板。座舱顶面在世界 z 0.10..1.02（shape 的 x 经 rotateY 变成 −z），
-    // 所以车顶盖必须落在 z +0.56 附近；宽度也要收到比玻璃座舱（1.52）窄，
-    // 否则两侧会各伸出一条悬空的浅色板边（R119 第一版就这样）。
-    const roof = new THREE.BoxGeometry(1.42, 0.07, 0.94);
-    roof.translate(0, 1.487, 0.545);
-    // R120：后视镜。真实车 100% 有左右后视镜，缺了它就是"模型"。左右合并进一份几何，
-    // 一份材质一个 draw call（停放车/车流用同一份做 InstancedMesh）。
-    const mirror = mergeBoxGeos([
-      { w: 0.06, h: 0.028, d: 0.05, x: 0.845, y: 1.010, z: -0.500 },   // 镜杆
-      { w: 0.055, h: 0.10, d: 0.155, x: 0.912, y: 1.040, z: -0.520 },  // 镜壳
-      { w: 0.06, h: 0.028, d: 0.05, x: -0.845, y: 1.010, z: -0.500 },
-      { w: 0.055, h: 0.10, d: 0.155, x: -0.912, y: 1.040, z: -0.520 },
+    const glass = mergeGeos([
+      // 前风挡：底边贴在机盖根 1.048，顶边收到车顶前缘 1.446；两侧留 6 cm 当 A 柱
+      { geo: quad([-0.871, 1.048, -0.930], [0.871, 1.048, -0.930], [0.726, 1.446, -0.090], [-0.726, 1.446, -0.090]) },
+      // 后窗：两侧留 7 cm 当 C 柱
+      { geo: quad([0.860, 1.048, 1.512], [-0.860, 1.048, 1.512], [-0.729, 1.452, 0.762], [0.729, 1.452, 0.762]) },
+      // 左右前门窗 / 后门窗（B 柱在 world z 0.628…0.756）
+      { geo: winStrip(-0.620, 0.628, 1, 10) },
+      { geo: winStrip(0.756, 1.365, 1, 8) },
+      { geo: winStrip(-0.620, 0.628, -1, 10) },
+      { geo: winStrip(0.756, 1.365, -1, 8) },
     ]);
-    // R157：车流的「灯语」。R155 让车流会绕开路面障碍了，但整条街上没有一盏灯跟着变 ——
-    // 车在 6 m 外停死、打方向绕过去，从后面看还是「一辆匀速的铁盒子在平移」。
-    // 真实世界读「这辆车有什么意图」靠的全是灯：刹车灯（在减速/停）和转向灯（要并线）。
-    //
-    // 尾灯：车身局部 = 尾门 group（(0,0.70,2.236)、绕 x −14.1°）里的两块灯罩
-    //      (0.52×0.15×0.055) @ x ±0.40 —— 这里直接烘到世界局部坐标 (z 2.265)，
-    //      两边合并成一份几何，车流用一个 InstancedMesh 就够，颜色走 instanceColor。
-    // 转向灯：真实车的转向灯在尾灯外段，尺寸小一半、琥珀色。左右必须分开闪，
-    //      所以几何只做「一块」，实例数是 2n（i*2 = 左，i*2+1 = 右），写矩阵时平移 ±0.78。
+    // ---- 车漆色小件：鲨鱼鳍天线 + 车顶后缘接缝条 ----
+    const roof = mergeGeos([
+      { geo: new THREE.BoxGeometry(0.062, 0.058, 0.170), x: 0, y: 1.498, z: 0.700 },
+    ]);
+    // ---- 后视镜（车漆色，左右合并成一份）----
+    const mirror = mergeGeos([
+      { geo: new THREE.BoxGeometry(0.060, 0.030, 0.060), x: 0.958, y: 1.010, z: -0.470 },
+      { geo: new THREE.BoxGeometry(0.078, 0.104, 0.205), x: 1.034, y: 1.046, z: -0.512 },
+      { geo: new THREE.BoxGeometry(0.060, 0.030, 0.060), x: -0.958, y: 1.010, z: -0.470 },
+      { geo: new THREE.BoxGeometry(0.078, 0.104, 0.205), x: -1.034, y: 1.046, z: -0.512 },
+    ]);
+    // ---- 深色件：格栅 / 下进气 / 前唇 / 雾灯 / 灯腔 / 牌照位 / 扩散器 / 排气 / 轮腔 /
+    //      门缝 / 腰线 / 门把 / 窗台条 ----
+    const B = (w, h, d, x, y, z) => ({ geo: new THREE.BoxGeometry(w, h, d), x: x, y: y, z: z });
+    const trim = mergeGeos([
+      // 前脸（车头 −Z；前脸斜面在 −2.14…−2.28）
+      // R160c：大灯/格栅/下进气都放大并外推到漆面外 —— 原来嵌进斜面 2–3 cm，
+      // 前 3/4 机位读到的就是一块白车漆三角，车"没有脸"。
+      B(0.520, 0.170, 0.050, 0.560, 0.742, -2.170),     // 大灯灯腔 右
+      B(0.520, 0.170, 0.050, -0.560, 0.742, -2.170),    // 大灯灯腔 左
+      B(0.700, 0.165, 0.048, 0, 0.742, -2.196),         // 上格栅
+      B(0.720, 0.026, 0.054, 0, 0.806, -2.202),         // 格栅上饰条
+      B(1.260, 0.225, 0.055, 0, 0.430, -2.236),         // 下进气
+      B(1.520, 0.075, 0.060, 0, 0.258, -2.238),         // 前唇
+      B(0.130, 0.070, 0.042, 0.760, 0.438, -2.206),     // 雾灯 右
+      B(0.130, 0.070, 0.042, -0.760, 0.438, -2.206),
+      B(0.460, 0.130, 0.030, 0, 0.352, -2.244),         // 前牌照位
+      // 车尾（+Z）
+      B(1.240, 0.170, 0.030, 0, 0.720, 2.252),          // 尾灯腔
+      B(1.300, 0.040, 0.024, 0, 0.812, 2.245),          // 尾灯上镀铬底
+      B(0.540, 0.180, 0.022, 0, 0.468, 2.286),          // 后牌照位
+      B(1.400, 0.080, 0.100, 0, 0.268, 2.243),          // 扩散器
+      B(0.110, 0.075, 0.120, 0.540, 0.278, 2.250),      // 排气 右
+      B(0.110, 0.075, 0.120, -0.540, 0.278, 2.250),
+      // 轮腔：环形挡板（内径 > 轮胎半径，不挡轮子；外径 > 轮拱开口，挡住穿视）
+      // R160c：挡板外移贴到漆面外（0.912 原来被轮拱内壁的车漆反光盖住，近景看是一圈白边）
+      { geo: new THREE.RingGeometry(0.352, 0.430, 20), x: 0.936, y: CAR_R, z: CAR_AXLE, rotY: Math.PI / 2 },
+      { geo: new THREE.RingGeometry(0.352, 0.430, 20), x: -0.936, y: CAR_R, z: CAR_AXLE, rotY: -Math.PI / 2 },
+      { geo: new THREE.RingGeometry(0.352, 0.430, 20), x: 0.936, y: CAR_R, z: -CAR_AXLE, rotY: Math.PI / 2 },
+      { geo: new THREE.RingGeometry(0.352, 0.430, 20), x: -0.936, y: CAR_R, z: -CAR_AXLE, rotY: -Math.PI / 2 },
+      // 轮眉：拱口那一圈略深的硬边 —— 车身侧面原来是一整片平板，
+      // 有这一圈之后轮拱才"挖进去"，车体才有块面
+      { geo: new THREE.RingGeometry(0.386, 0.452, 18, 1, 0, Math.PI), x: 0.9345, y: CAR_R, z: CAR_AXLE, rotY: Math.PI / 2 },
+      { geo: new THREE.RingGeometry(0.386, 0.452, 18, 1, 0, Math.PI), x: -0.9345, y: CAR_R, z: CAR_AXLE, rotY: -Math.PI / 2 },
+      { geo: new THREE.RingGeometry(0.386, 0.452, 18, 1, 0, Math.PI), x: 0.9345, y: CAR_R, z: -CAR_AXLE, rotY: Math.PI / 2 },
+      { geo: new THREE.RingGeometry(0.386, 0.452, 18, 1, 0, Math.PI), x: -0.9345, y: CAR_R, z: -CAR_AXLE, rotY: -Math.PI / 2 },
+      // 侧裙：门槛上方一道深色横条，压住车身下沿（现在车身底部是一整块平面直落地面）
+      B(0.026, 0.085, 2.240, 0.9270, 0.300, 0),
+      B(0.026, 0.085, 2.240, -0.9270, 0.300, 0),
+    ]);
+    // ---- 侧面缝线（门缝 / 腰线 / 门把 / 窗台条）----
+    // R160c：这 12 条原来是 Standard 材质的深色薄盒，被阳光直射后反照率被抬到浅灰，
+    // 在近景里读成"贴在车侧的白色胶条" —— 用户说的"丑"有一半来自这里。
+    // 真实车的门缝是**凹进去的暗缝**，不吃光：改用 MeshBasicMaterial 恒定深色，
+    // 宽度收细、外凸量压到 3 mm 以内，只在掠射角露出来。
+    const seam = mergeGeos([
+      B(0.010, 0.560, 0.012, 0.9300, 0.600, 0.340),
+      B(0.010, 0.560, 0.012, 0.9300, 0.600, -0.480),
+      B(0.010, 0.560, 0.012, -0.9300, 0.600, 0.340),
+      B(0.010, 0.560, 0.012, -0.9300, 0.600, -0.480),
+      B(0.010, 0.018, 2.560, 0.9305, 0.848, -0.050),
+      B(0.010, 0.018, 2.560, -0.9305, 0.848, -0.050),
+      B(0.016, 0.038, 0.130, 0.9330, 0.812, 0.205),
+      B(0.016, 0.038, 0.130, 0.9330, 0.812, -0.620),
+      B(0.016, 0.038, 0.130, -0.9330, 0.812, 0.205),
+      B(0.016, 0.038, 0.130, -0.9330, 0.812, -0.620),
+      B(0.012, 0.020, 1.500, 0.9325, 1.052, 0.700),
+      B(0.012, 0.020, 1.500, -0.9325, 1.052, 0.700),
+    ]);
+    // ---- 前大灯：灯罩面（浅色基色；玩家车另配自发光材质）----
+    const head = mergeGeos([
+      { geo: new THREE.BoxGeometry(0.470, 0.120, 0.070), x: 0.560, y: 0.744, z: -2.192, rotX: -0.12 },
+      { geo: new THREE.BoxGeometry(0.470, 0.120, 0.070), x: -0.560, y: 0.744, z: -2.192, rotX: -0.12 },
+      { geo: new THREE.BoxGeometry(0.155, 0.062, 0.038), x: 0.760, y: 0.440, z: -2.224 },
+      { geo: new THREE.BoxGeometry(0.155, 0.062, 0.038), x: -0.760, y: 0.440, z: -2.224 },
+    ]);
+    // ---- 灯语用灯罩（几何自带世界坐标，颜色走 instanceColor）----
     const lamp = mergeBoxGeos([
-      { w: 0.52, h: 0.15, d: 0.055, x: -0.40, y: 0.70, z: 2.265 },
-      { w: 0.52, h: 0.15, d: 0.055, x: 0.40, y: 0.70, z: 2.265 },
+      { w: 0.520, h: 0.148, d: 0.055, x: -0.400, y: 0.720, z: 2.268 },
+      { w: 0.520, h: 0.148, d: 0.055, x: 0.400, y: 0.720, z: 2.268 },
     ]);
-    const turn = mergeBoxGeos([{ w: 0.17, h: 0.13, d: 0.052, x: 0, y: 0, z: 0 }]);
-    CAR_GEO = { shell: shell, glass: glass, roof: roof, mirror: mirror,
-                lamp: lamp, turn: turn };
+    const turn = mergeBoxGeos([{ w: 0.165, h: 0.125, d: 0.050, x: 0, y: 0, z: 0 }]);
+    CAR_GEO = { shell: shellAll, glass: glass, roof: roof, mirror: mirror,
+                trim: trim, seam: seam, head: head, lamp: lamp, turn: turn };
     return CAR_GEO;
   }
 
@@ -8433,13 +8491,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const cv = document.createElement('canvas');
     cv.width = cv.height = S;
     const g = cv.getContext('2d');
-    g.fillStyle = '#6b7480';
+    g.fillStyle = '#59616b';
     g.fillRect(0, 0, S, S);
     // 外圈唇
     const lip = g.createRadialGradient(C, C, S * 0.40, C, C, C);
-    lip.addColorStop(0, 'rgba(190,198,208,0.0)');
-    lip.addColorStop(0.82, 'rgba(190,198,208,0.55)');
-    lip.addColorStop(1, 'rgba(120,128,138,0.9)');
+    lip.addColorStop(0, 'rgba(150,158,168,0.0)');
+    lip.addColorStop(0.82, 'rgba(150,158,168,0.50)');
+    lip.addColorStop(1, 'rgba(74,80,90,0.92)');
     g.fillStyle = lip;
     g.beginPath(); g.arc(C, C, C, 0, Math.PI * 2); g.fill();
     // 辐条之间的暗槽（画 5 条扇形暗块，剩下的部分就是辐条）
@@ -8553,20 +8611,34 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const CG = carGeos();
     // 注意：本机没有 scene.environment，metalness 高就只剩镜面黑 —— 车身会变成一排黑箱子。
     // 真实车漆的"亮"靠的是环境反射，这里只能用低金属度 + 中等粗糙度近似。
-    const bodyMat = carPaintAO(new THREE.MeshStandardMaterial({ roughness: 0.46, metalness: 0.14 }));
+    const bodyMat = carPaintAO(new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.18 }));
     const topMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: carGlassTex(),
+                                                    side: THREE.DoubleSide,
                                                     roughness: 0.12, metalness: 0.16 });
     const body = new THREE.InstancedMesh(CG.shell, bodyMat, cap);
     const top = new THREE.InstancedMesh(CG.glass, topMat, cap);
     const roofCap = new THREE.InstancedMesh(CG.roof, bodyMat, cap);
     // R120：后视镜跟车身同色、共用同一组矩阵
     const mirrors = new THREE.InstancedMesh(CG.mirror, bodyMat, cap);
+    // R160：街上停着的车补齐深色件（格栅/门缝/腰线/门把/窗台条/灯腔/排气）与前大灯罩。
+    // 这两组和车身共用同一组矩阵，draw call 只多 2 个。
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.88, metalness: 0.02 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xf2f5f6, roughness: 0.20, metalness: 0.28,
+                                                     emissive: 0x14181a, emissiveIntensity: 0.30 });
+    const trims = new THREE.InstancedMesh(CG.trim, trimMat, cap);
+    const heads = new THREE.InstancedMesh(CG.head, headMat, cap);
+    // R160c：侧缝不吃光（恒深），单独一组，与车身共用矩阵
+    const seams = new THREE.InstancedMesh(CG.seam, new THREE.MeshBasicMaterial({ color: 0x0a0d10 }), cap);
+    const lamps = new THREE.InstancedMesh(CG.lamp, new THREE.MeshBasicMaterial({ color: 0x6d1319 }), cap);
+    trims.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    heads.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    seams.instanceMatrix.setUsage(THREE.StaticDrawUsage);
     // R119/R120：轮子分「轮胎 + 轮辋 + 轮心」三层，几何与玩家车共用 carWheelGeos()，
     // 轮心横向位置也统一到 CAR_HUB_X（胎面与翼子板齐平）。
     const WH = carWheelGeos();
     const wheelMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.92, metalness: 0.02 });
     const wheels = new THREE.InstancedMesh(WH.tyre, wheelMat, cap * 4);
-    const rimMat = new THREE.MeshStandardMaterial({ map: carRimTex(), color: 0xffffff, roughness: 0.38, metalness: 0.55 });
+    const rimMat = new THREE.MeshStandardMaterial({ map: carRimTex(), color: 0x9aa1a9, roughness: 0.42, metalness: 0.55 });
     const rims = new THREE.InstancedMesh(WH.rim, rimMat, cap * 4);
     const hubMat = new THREE.MeshStandardMaterial({ color: 0x1c1f24, roughness: 0.55, metalness: 0.3 });
     const hubs = new THREE.InstancedMesh(WH.hub, hubMat, cap * 4);
@@ -8578,6 +8650,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const ONE = new THREE.Vector3(1, 1, 1);
     let wi = 0;
     body.frustumCulled = false; top.frustumCulled = false;
+    // InstancedMesh 的包围球按初始实例（全零矩阵）算 —— 不关掉视锥剔除，新增的
+    // trim / head / lamp 会整批消失
+    trims.frustumCulled = false; heads.frustumCulled = false; lamps.frustumCulled = false;
+    seams.frustumCulled = false;
     // R119：旧色板八个颜色全是灰蓝系，一整条街停下去像一排水泥墩。
     // 真实路边车队的颜色分布是「白/银/黑占七成，红蓝绿各一点点」。
     const palette = surface.planetAlien
@@ -8617,6 +8693,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
           top.setMatrixAt(k, mm);
           roofCap.setMatrixAt(k, mm);
           mirrors.setMatrixAt(k, mm);
+          trims.setMatrixAt(k, mm);
+          heads.setMatrixAt(k, mm);
+          seams.setMatrixAt(k, mm);
+          lamps.setMatrixAt(k, mm);
           for (let w = 0; w < 4; w++) {
             wv.set(WOFF[w][0], CAR_R, WOFF[w][1]).applyQuaternion(qq);
             mm.compose(new THREE.Vector3(x + wv.x, yy + wv.y, z + wv.z), qq, ONE);
@@ -8638,12 +8718,18 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     }
     body.count = top.count = roofCap.count = k;
     mirrors.count = k;
+    trims.count = heads.count = lamps.count = k;
+    seams.count = k;
     wheels.count = rims.count = hubs.count = wi;
     blobs.count = k;
     body.instanceMatrix.needsUpdate = true;
     top.instanceMatrix.needsUpdate = true;
     roofCap.instanceMatrix.needsUpdate = true;
     mirrors.instanceMatrix.needsUpdate = true;
+    trims.instanceMatrix.needsUpdate = true;
+    heads.instanceMatrix.needsUpdate = true;
+    lamps.instanceMatrix.needsUpdate = true;
+    seams.instanceMatrix.needsUpdate = true;
     wheels.instanceMatrix.needsUpdate = true;
     rims.instanceMatrix.needsUpdate = true;
     hubs.instanceMatrix.needsUpdate = true;
@@ -8651,9 +8737,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     if (body.instanceColor) body.instanceColor.needsUpdate = true;
     if (roofCap.instanceColor) roofCap.instanceColor.needsUpdate = true;
     if (mirrors.instanceColor) mirrors.instanceColor.needsUpdate = true;
-    if (tier.shadow) { body.castShadow = true; top.castShadow = true; roofCap.castShadow = true; }
+    if (tier.shadow) { body.castShadow = true; top.castShadow = true; roofCap.castShadow = true;
+                       trims.castShadow = true; }
     group.add(body); group.add(top); group.add(roofCap); group.add(wheels); group.add(rims); group.add(hubs);
-    group.add(mirrors);
+    group.add(mirrors); group.add(trims); group.add(heads); group.add(seams); group.add(lamps);
     group.add(blobs);
     surface.parkedRoof = roofCap;
     surface.parkedRims = rims;
@@ -8690,24 +8777,35 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 至少 3–4 辆。车是纯实例化的（2 个 InstancedMesh），加数量几乎不增 draw call。
     const n = Math.round(({ low: 72, mid: 120, high: 170 }[tier.key] || 72) * Math.pow(surface.cityScale, 1.5));
     const CG = carGeos();
-    const bodyMat = carPaintAO(new THREE.MeshStandardMaterial({ roughness: 0.46, metalness: 0.14 }));
+    const bodyMat = carPaintAO(new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.18 }));
     const topMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: carGlassTex(),
+                                                    side: THREE.DoubleSide,
                                                     roughness: 0.12, metalness: 0.16 });
     const body = new THREE.InstancedMesh(CG.shell, bodyMat, n);
     const top = new THREE.InstancedMesh(CG.glass, topMat, n);
     const roofCap = new THREE.InstancedMesh(CG.roof, bodyMat, n);
     const mirrors = new THREE.InstancedMesh(CG.mirror, bodyMat, n);
+    // R160：车流同样补齐深色件与前大灯罩（与停放车、玩家车共用几何）
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.88, metalness: 0.02 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xf2f5f6, roughness: 0.20, metalness: 0.28,
+                                                     emissive: 0x14181a, emissiveIntensity: 0.30 });
+    const trims = new THREE.InstancedMesh(CG.trim, trimMat, n);
+    const heads = new THREE.InstancedMesh(CG.head, headMat, n);
+    const seams = new THREE.InstancedMesh(CG.seam, new THREE.MeshBasicMaterial({ color: 0x0a0d10 }), n);
     // R119/R120：车流同样是「轮胎 + 轮辋 + 轮心」三层，几何与停放车、玩家车共用。
     const WH = carWheelGeos();
     const wheelMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.92, metalness: 0.02 });
     const wheels = new THREE.InstancedMesh(WH.tyre, wheelMat, n * 4);
-    const rimMat = new THREE.MeshStandardMaterial({ map: carRimTex(), color: 0xffffff, roughness: 0.38, metalness: 0.55 });
+    // R160c：轮辋原来纯白贴图，直射下过曝成"塑料风扇"；压到灰铝色
+    const rimMat = new THREE.MeshStandardMaterial({ map: carRimTex(), color: 0x9aa1a9, roughness: 0.42, metalness: 0.55 });
     const rims = new THREE.InstancedMesh(WH.rim, rimMat, n * 4);
     const hubMat = new THREE.MeshStandardMaterial({ color: 0x1c1f24, roughness: 0.55, metalness: 0.3 });
     const hubs = new THREE.InstancedMesh(WH.hub, hubMat, n * 4);
     const blobs = makeBlobs(n);
     wheels.frustumCulled = false; rims.frustumCulled = false; hubs.frustumCulled = false;
     body.frustumCulled = false; top.frustumCulled = false; roofCap.frustumCulled = false;
+    trims.frustumCulled = false; heads.frustumCulled = false;
+    seams.frustumCulled = false;
     // R139b：外星城市街上的车不是"地球停车场配色"（近白/亮银/宝蓝/酒红）——
     // 换成被砂尘啃过的沙灰、土黄、锈红、暗铁，宝蓝在赭红路面上一眼假。
     const palette = surface.planetAlien
@@ -8739,9 +8837,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     if (body.instanceColor) body.instanceColor.needsUpdate = true;
     if (roofCap.instanceColor) roofCap.instanceColor.needsUpdate = true;
     if (mirrors.instanceColor) mirrors.instanceColor.needsUpdate = true;
-    if (tier.shadow) { body.castShadow = true; top.castShadow = true; roofCap.castShadow = true; }
+    if (tier.shadow) { body.castShadow = true; top.castShadow = true; roofCap.castShadow = true;
+                       trims.castShadow = true; }
     group.add(body); group.add(top); group.add(roofCap); group.add(wheels); group.add(rims); group.add(hubs);
-    group.add(mirrors);
+    group.add(mirrors); group.add(trims); group.add(heads); group.add(seams);
     group.add(blobs);
     // R157：车流的「灯语」。R155 让车流会绕开路面障碍了，但整条街上没有一盏灯跟着变 ——
     // 车在 6 m 外停死、打方向绕过去，从后面看还是「一辆匀速的铁盒子在平移」。
@@ -8767,6 +8866,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     surface.trafficBody = body; surface.trafficTop = top; surface.trafficRoof = roofCap;
     surface.trafficWheels = wheels; surface.trafficRims = rims; surface.trafficHubs = hubs;
     surface.trafficMirrors = mirrors;
+    surface.trafficTrim = trims;
+    surface.trafficHead = heads;
+    surface.trafficSeam = seams;
     surface.trafficBlobs = blobs;
   }
 
@@ -8941,6 +9043,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       top.setMatrixAt(i, m);
       if (surface.trafficRoof) surface.trafficRoof.setMatrixAt(i, m);
       if (surface.trafficMirrors) surface.trafficMirrors.setMatrixAt(i, m);
+      if (surface.trafficTrim) surface.trafficTrim.setMatrixAt(i, m);
+      if (surface.trafficHead) surface.trafficHead.setMatrixAt(i, m);
+      if (surface.trafficSeam) surface.trafficSeam.setMatrixAt(i, m);
       writeWheels(i, x, gy, z, q, m, v3, one);
       writeBlob(surface.trafficBlobs, i, x, gy + 0.02, z, q, m, v3, one);
       // R157：尾灯 + 转向灯
@@ -8976,6 +9081,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     if (surface.trafficHubs) surface.trafficHubs.instanceMatrix.needsUpdate = true;
     if (surface.trafficBlobs) surface.trafficBlobs.instanceMatrix.needsUpdate = true;
     if (surface.trafficMirrors) surface.trafficMirrors.instanceMatrix.needsUpdate = true;
+    if (surface.trafficTrim) surface.trafficTrim.instanceMatrix.needsUpdate = true;
+    if (surface.trafficHead) surface.trafficHead.instanceMatrix.needsUpdate = true;
+    if (surface.trafficSeam) surface.trafficSeam.instanceMatrix.needsUpdate = true;
     if (lampMesh) {
       lampMesh.instanceMatrix.needsUpdate = true;
       if (lampMesh.instanceColor) lampMesh.instanceColor.needsUpdate = true;
