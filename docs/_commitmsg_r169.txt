@@ -1,0 +1,39 @@
+R169: 建筑立面 —— 修掉 program 串号 / 明度塌陷 / 斜切白纹
+
+一、根因：worldUV 材质共用同一个 program
+  PBRKit.worldUV 把 uvH/uvV/AO 参数写在闭包里注入 shader。three r128 的
+  getProgramCacheKey 只拼 customProgramCacheKey()（默认 = onBeforeCompile.toString()），
+  所有 worldUV 材质 toString 相同 → 共用 1 个 program → 参数只有第一个材质生效。
+  R117 的米制（glass 20 m / stone 26 m / brick 17 m / metal 14 m）、R122 的层高
+  （3.0/3.6/3.9 m）、R105 的 AO 一直没跑起来。
+  改为全部 uniform（wbUvH/wbUvV/wbFrom/wbOff/wbAo/wbAoMin），
+  customProgramCacheKey 显式返回 'wb-worlduv-v2' + emissive/from 两个分支开关。
+
+二、相邻楼窗列必然对齐（u/v 是世界绝对坐标）
+  加 FAC_PHASES 四相位（0/0、0.5/0.5、0.25/0.33、0.75/0.67，单位=一张图），
+  key 变 kind|var|phase，4 kind × 3 变体 × 4 相位 = 48 套立面材质；相位独立 hash。
+
+三、近景读成白板：墙/窗框/玻璃三档明度被日光 + ACES 压到一起
+  - mullion 压到墙的 55–62%（glass #4c555f / stone #4f4a42 / brick #452a20 / metal #565e66）
+  - 玻璃上亮段占窗高 30% → 16%，glassTop 再压 8%
+  - 窗框内侧补 3 px 深边，mip 之后仍有窗边界
+  - FAC_BASE 色压一档：glass 0x8b939c / stone 0x87816f / brick 0x8b7972 / metal 0x818992
+    （前几轮改色改在了 pbr.js，FAC_BASE 在 universe3d.html，所以接连 MISS）
+
+四、每格同一条斜切白纹（模板刷出来的斜纹，比不画更假）
+  天空反射改成顶部一条竖直渐变亮带，横向位置/宽度/高度逐格随机，无硬边。
+
+五、分缝
+  - 结构缝：每 2 跨（石材）/ 3 跨（其余）一条贯通竖缝，宽 W*0.028
+    （1024² 映射 20–26 m ≈ 0.7 m，真实结构柱宽），alpha 0.46 + 投影 0.20 + 受光 0.10
+  - 板材分缝：每层水平缝 + 每开间竖缝，下缘补白 0.09 高光，读得出「板」
+
+六、回归
+  jscheck bad blocks 0；node --check hud\pbr.js 通过；建筑 1156 栋、可见 311–443、
+  tris 2 313 256 / calls 151–165；九项判据全 true（kick thRx -2.328 knR 0.049、
+  wave shRz 1.74、cat 1.793 m、recolor 5.28、dialogue 2 行）。
+  scripts/r164_human.py 补 import os（WB_ROUND 分支用到了但没导入）。
+
+七、附图 docs/screenshots/r169-{street,facade-side,facade-side2,facade-two,front}.png
+
+八、下一轮：车漆与车身（右侧近车是第一破功点）、立面 normal map、建筑裙房与退台

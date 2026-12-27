@@ -5845,21 +5845,33 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 真实街区里玻璃幕墙开间 1.5–2.0 m 级、石材 3–4 m、砖砌 2.5–3 m、金属板 1.2 m 级，
     // 这里用「一张图 6 开间」反推每套的米数：玻璃 20 m、石材 26 m、砖 17 m、金属 14 m。
     const FAC_BASE = {
-      glass: { color: 0xb0b6be, rough: 0.78, metal: 0.05, emis: 0x2a1d10, ei: 0.07, uvH: 1 / 20, uvV: 1 / 28.8 },
-      stone: { color: 0xb2ac9f, rough: 0.93, metal: 0.02, emis: 0x241d16, ei: 0.05, uvH: 1 / 26, uvV: 1 / 32.4 },
-      brick: { color: 0xb09b90, rough: 0.95, metal: 0.01, emis: 0x1d1512, ei: 0.04, uvH: 1 / 17, uvV: 1 / 22.4 },
-      metal: { color: 0xa9b1bb, rough: 0.54, metal: 0.22, emis: 0x201a14, ei: 0.06, uvH: 1 / 14, uvV: 1 / 21.6 },
+      // R169：worldUV 的米制与相位真正生效后，这套基色的问题就露出来了 ——
+      // color 0xa9–0xb2 在"hex 当线性值"的口径下屏幕亮度接近 0.75，乘上浅灰贴图
+      // 就是白墙，窗洞的明暗差被整体抬高到看不出。统一压 12–18%，并把金属板的
+      // metalness 0.22 收到 0.06（真实铝板幕墙在日光下是半哑光，不是磨砂镜面）。
+      glass: { color: 0x8b939c, rough: 0.74, metal: 0.05, emis: 0x2a1d10, ei: 0.07, uvH: 1 / 20, uvV: 1 / 28.8 },
+      stone: { color: 0x87816f, rough: 0.94, metal: 0.02, emis: 0x241d16, ei: 0.05, uvH: 1 / 26, uvV: 1 / 32.4 },
+      brick: { color: 0x8b7972, rough: 0.96, metal: 0.01, emis: 0x1d1512, ei: 0.04, uvH: 1 / 17, uvV: 1 / 22.4 },
+      metal: { color: 0x818992, rough: 0.80, metal: 0.06, emis: 0x201a14, ei: 0.06, uvH: 1 / 14, uvV: 1 / 21.6 },
     };
     const bodyGeo = new THREE.BoxGeometry(1, 1, 1);
     const facMat = {}, facBucket = {}, facOf = [], facMeshByKey = {};
     // R122：每种立面出 3 套节奏（层高 3.0 / 3.6 / 3.9 m，窗垛与亮灯比例各不同）。
     // 原来整城每种风格只有一张图 → 相邻两栋楼窗户必然对齐，是最后一块大面积"复制粘贴"。
     const FAC_VARS = (window.PBR_FAC_VARS || [{ rows: 8, floorM: 3.6 }]);
+    // R169：UV 相位。单位是"张图"（1 = 整张图的宽度/高度），下面 4 组把窗列与
+    // 窗台线错到不同位置，相邻楼不再对齐。
+    const FAC_PHASES = [[0, 0], [0.5, 0.5], [0.25, 0.33], [0.75, 0.67]];
     const FAC_KEYS = [];
-    FAC_KINDS.forEach(k => { for (let v = 0; v < FAC_VARS.length; v++) FAC_KEYS.push(k + '|' + v); });
+    FAC_KINDS.forEach(k => {
+      for (let v = 0; v < FAC_VARS.length; v++) {
+        for (let o = 0; o < FAC_PHASES.length; o++) FAC_KEYS.push(k + '|' + v + '|' + o);
+      }
+    });
     FAC_KINDS.forEach(k => {
       const b = FAC_BASE[k];
       for (let v = 0; v < FAC_VARS.length; v++) {
+       for (let oi = 0; oi < FAC_PHASES.length; oi++) {
         const tex = PBRKit.facade(k, v);
         const mt = new THREE.MeshStandardMaterial({
           // R95 的亮度结论照旧：白天窗玻璃几乎不自发光，emissive 只留一点暖底，
@@ -5878,8 +5890,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
           mt.color.lerp(tint, kind === 'volcanic' ? 0.62 : 0.60).multiplyScalar(0.86);
         }
         // 竖向比例按该变体的真实层高算：一张图 = rows 层 = floorM*rows 米
-        PBRKit.worldUV(mt, { horizontal: b.uvH, vertical: 1 / (FAC_VARS[v].floorM * FAC_VARS[v].rows), from: 0, emissive: true });
-        facMat[k + '|' + v] = mt; facBucket[k + '|' + v] = [];
+        PBRKit.worldUV(mt, {
+          horizontal: b.uvH, vertical: 1 / (FAC_VARS[v].floorM * FAC_VARS[v].rows),
+          from: 0, emissive: true,
+          offU: FAC_PHASES[oi][0], offV: FAC_PHASES[oi][1],
+        });
+        facMat[k + '|' + v + '|' + oi] = mt; facBucket[k + '|' + v + '|' + oi] = [];
+       }
       }
     });
     // 权重：玻璃 48% / 石材 26% / 砖 10% / 金属 16%。R116 的 46/24/16/14 拍出来砖楼偏多偏橙，
@@ -6024,7 +6041,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       // 节奏变体按楼 hash 选，保证相邻楼多半不同（12 套里 8 种不同）
       const fv = Math.min(FAC_VARS.length - 1,
         Math.floor(((Math.abs(Math.sin(x * 0.0173 + z * 0.0291 + h * 0.0113) * 43758.5453)) % 1) * FAC_VARS.length));
-      const fkey = fk + '|' + fv;
+      // 相位按楼 hash 选，与节奏变体用不同的乘子，避免两者强相关
+      const fo = Math.floor(((Math.abs(Math.sin(x * 0.0517 + z * 0.0331 + h * 0.0071) * 43758.5453)) % 1)
+                            * FAC_PHASES.length) % FAC_PHASES.length;
+      const fkey = fk + '|' + fv + '|' + fo;
       facOf[bi] = [fkey, facBucket[fkey].length];
       facBucket[fkey].push(m.clone());
       m.compose(new THREE.Vector3(x, base + h + 0.15, z), q,
@@ -6067,7 +6087,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     surface.bodyMeshes = bodyMeshes;
     surface.bodyKinds = FAC_KINDS.slice();
     surface.bodyKeys = FAC_KEYS.slice();
-    surface.facadeHist = FAC_KINDS.map(k => FAC_VARS.reduce((s, _, v) => s + facBucket[k + '|' + v].length, 0));
+    surface.facadeHist = FAC_KINDS.map(k => {
+      let s2 = 0;
+      for (let v = 0; v < FAC_VARS.length; v++) {
+        for (let o = 0; o < FAC_PHASES.length; o++) s2 += (facBucket[k + '|' + v + '|' + o] || []).length;
+      }
+      return s2;
+    });
     if (bi) {
       const col = new THREE.Color();
       for (let i = 0; i < bi; i++) {

@@ -1,4 +1,4 @@
-/* pbr.js — 真实材质层（R95）
+﻿/* pbr.js — 真实材质层（R95）
  *
  * 目的：把「纯色 + 塑料感」的表面换成真实世界的贴图表面。
  * 为什么需要：真实世界的表面在人眼里的识别特征是
@@ -73,12 +73,32 @@
   // 立面按「水平周长投影 + 高度」取样，窗户大小与楼层高度就跟真实尺度一致，
   // 不会一栋 90 m 的楼和 9 m 的楼用同一张被拉伸的窗户图。
   function worldUV(mat, opts) {
-    const o = Object.assign({ horizontal: 0.18, vertical: 0.20, from: 0 }, opts || {});
+    const o = Object.assign({
+      horizontal: 0.18, vertical: 0.20, from: 0, offU: 0, offV: 0,
+      ao: 1.6, aoMin: 0.52,
+    }, opts || {});
     mat.userData.worldUV = o;
+    mat.userData.wbUniforms = {
+      wbUvH: { value: o.horizontal },
+      wbUvV: { value: o.vertical },
+      wbFrom: { value: o.from },
+      wbOff: { value: new THREE.Vector2(o.offU || 0, o.offV || 0) },
+      wbAo: { value: o.ao === undefined ? 1.6 : o.ao },
+      wbAoMin: { value: o.aoMin === undefined ? 0.52 : o.aoMin },
+    };
     const prev = mat.onBeforeCompile;
     mat.onBeforeCompile = function (sh) {
       if (prev) prev.call(this, sh);
-      sh.vertexShader = 'varying vec2 vWbUV;\nvarying float vWbY;\n' + sh.vertexShader;
+      const U = this.userData.wbUniforms;
+      sh.uniforms.wbUvH = U.wbUvH;
+      sh.uniforms.wbUvV = U.wbUvV;
+      sh.uniforms.wbFrom = U.wbFrom;
+      sh.uniforms.wbOff = U.wbOff;
+      sh.uniforms.wbAo = U.wbAo;
+      sh.uniforms.wbAoMin = U.wbAoMin;
+      sh.vertexShader = 'varying vec2 vWbUV;\nvarying float vWbY;\n'
+        + 'uniform float wbUvH;\nuniform float wbUvV;\nuniform float wbFrom;\nuniform vec2 wbOff;\n'
+        + sh.vertexShader;
       sh.vertexShader = sh.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -89,17 +109,17 @@
              vec4 wbWp = modelMatrix * vec4(transformed, 1.0);
            #endif
            // 立面朝向决定横向坐标：面向 ±Z 的墙面用 x，面向 ±X 的用 z。
-           // 用物体空间法线判断（不经过视图矩阵），转角处不会互换，也不会出现被压扁的窗户。
            float wbH = abs(normal.x) > abs(normal.z) ? wbWp.z : wbWp.x;
-           // R102：from 是"UV 的米制零点"。楼基与商铺带都坐在地形上（base 不等于 0），
-           // 不做这段偏移时，3.8 m 高的首层立面就会从贴图 v=0.45 起采样 —— 只看到招牌底板
-           // 那一条深褐，橱窗整段被挤出采样范围。from 传地面高度即可对齐。
-           float wbY = wbWp.y - ${Number(o.from || 0).toFixed(3)};
-           vWbUV = vec2(wbH * ${o.horizontal.toFixed(4)}, wbY * ${o.vertical.toFixed(4)});
+           float wbY = wbWp.y - wbFrom;
+           // R169：wbOff 是贴图相位（单位 = 一张图）。世界 UV 是绝对坐标，
+           // 不给相位的话整条街的窗列落在同一组坐标上，相邻楼窗户必然对齐。
+           vWbUV = vec2(wbH * wbUvH + wbOff.x, wbY * wbUvV + wbOff.y);
            vWbY = wbWp.y;
          }`
       );
-      sh.fragmentShader = 'varying vec2 vWbUV;\nvarying float vWbY;\n' + sh.fragmentShader;
+      sh.fragmentShader = 'varying vec2 vWbUV;\nvarying float vWbY;\n'
+        + 'uniform float wbFrom;\nuniform float wbAo;\nuniform float wbAoMin;\n'
+        + sh.fragmentShader;
       sh.fragmentShader = sh.fragmentShader.replace(
         '#include <map_fragment>',
         `#ifdef USE_MAP
@@ -107,7 +127,6 @@
          #endif`
       );
       // 自发光贴图也要跟着世界 UV 走，否则窗户的灯会按 0..1 拉伸成整面暖色板。
-      // 窗户在贴图里比墙面亮，天然就是一张"亮窗掩码"，不用另做一张。
       if (o.emissive) {
         sh.fragmentShader = sh.fragmentShader.replace(
           '#include <emissivemap_fragment>',
@@ -117,25 +136,20 @@
         );
       }
       if (o.from !== undefined && o.from !== null) {
-        // R105：接触阴影（AO）。原来只有一条 0–8 m 的"近地脏"（乘 0.82），
-        // 那是污渍，不是遮挡 —— 它太淡太高，屏幕上看不出来，物体仍然像"贴"在地面上。
-        // 真实世界的墙根有一条 1–2 m 的暗角：天光被地面和相邻体量挡掉，
-        // 亮度从墙根 0.5 左右快速恢复到 1.0。这条暗角是"物体站在地上"最直接的读数。
-        const ao = (o.ao === undefined ? 1.6 : o.ao);
-        const aoMin = (o.aoMin === undefined ? 0.52 : o.aoMin);
+        // R105：接触阴影（AO）。0–ao 米内亮度从 aoMin 快速恢复到 1.0。
         sh.fragmentShader = sh.fragmentShader.replace(
           '#include <color_fragment>',
           `#include <color_fragment>
            {
-             float wbH = max(vWbY - ${Number(o.from).toFixed(2)}, 0.0);
-             // 接触阴影：0–${ao.toFixed(2)} m
-             diffuseColor.rgb *= ${aoMin.toFixed(2)} + ${(1 - aoMin).toFixed(2)} * smoothstep(0.0, ${ao.toFixed(2)}, wbH);
-             // 近地污渍：0–8 m，轻微
-             diffuseColor.rgb *= 1.0 - 0.13 * (1.0 - smoothstep(0.0, 8.0, wbH));
+             float wbY2 = max(vWbY - wbFrom, 0.0);
+             diffuseColor.rgb *= wbAoMin + (1.0 - wbAoMin) * smoothstep(0.0, max(wbAo, 0.01), wbY2);
+             diffuseColor.rgb *= 1.0 - 0.13 * (1.0 - smoothstep(0.0, 8.0, wbY2));
            }`
         );
       }
     };
+    // 所有 worldUV 材质共享同一个 program（数值全走 uniform），编译一次即可。
+    mat.customProgramCacheKey = function () { return 'wb-worlduv-v2' + (o.emissive ? 'e' : '') + (o.from != null ? 'a' : ''); };
     mat.needsUpdate = true;
     return mat;
   }
@@ -183,10 +197,12 @@
       // 回落对高空帮助有限（mip 平均后的白来自"没有低频对比"，不是"太亮"），
       // 却把近景街道压成阴天，窗格对比重新糊掉。
       // 判据：不要用一个全局亮度去修某个视角的局部问题 —— 高空发白要靠"远景贴图有低频对比"解决。
-      glass: { wall: '#8b95a1', mullion: '#6a747f', glassTop: '#cfe0ef', glassBot: '#42505c', lit: 0.05 },
-      stone: { wall: '#8e8779', mullion: '#6d675c', glassTop: '#b8c9d8', glassBot: '#434e59', lit: 0.04 },
-      brick: { wall: '#8a5a4a', mullion: '#5e3a2e', glassTop: '#a3b5c3', glassBot: '#3c4652', lit: 0.04 },
-      metal: { wall: '#9aa2ac', mullion: '#79838d', glassTop: '#c9dbeb', glassBot: '#4b5a68', lit: 0.05 },
+      // R169：glassTop 原来 '#cfe0ef' 占每窗上段 30%，整片顶段都取最亮值 →
+      // 格子之间没有明暗差。压到 '#aabfd2'，玻璃上下段的对比交给反射块去给。
+      glass: { wall: '#8b95a1', mullion: '#4c555f', glassTop: '#9db1c4', glassBot: '#35404b', lit: 0.05 },
+      stone: { wall: '#8e8779', mullion: '#4f4a42', glassTop: '#92a4b4', glassBot: '#36404a', lit: 0.04 },
+      brick: { wall: '#8a5a4a', mullion: '#452a20', glassTop: '#8799a7', glassBot: '#323b45', lit: 0.04 },
+      metal: { wall: '#9aa2ac', mullion: '#565e66', glassTop: '#9aaec0', glassBot: '#3b4753', lit: 0.05 },
     }[kind] || { wall: '#8d8579', mullion: '#6f6a61', glassTop: '#7d8ea0', glassBot: '#2c3239', lit: 0.22 };
 
     // 墙体底（带极细颗粒，远看是干净墙面，近看有材质）
@@ -236,8 +252,8 @@
         // 玻璃：上亮下暗的渐变，模拟天光反射（不是纯色块）
         const grad = g.createLinearGradient(gx, gy, gx, gy + gh);
         grad.addColorStop(0, style.glassTop);
-        grad.addColorStop(0.30, style.glassTop);
-        grad.addColorStop(0.58, style.glassBot);
+        grad.addColorStop(0.16, style.glassTop);
+        grad.addColorStop(0.62, style.glassBot);
         grad.addColorStop(1, style.glassBot);
         g.fillStyle = grad;
         g.fillRect(gx, gy, gw, gh);
@@ -247,17 +263,20 @@
         // 真实环境反射在本机 SwiftShader 下必黑），所以直接画进贴图。
         const refl = rnd();                       // 每格独立的反射强度
         if (kind !== 'brick') {
-          // 天空亮块：一条从窗顶斜切下来的梯形，代表仰视天空的反射
-          if (refl > 0.40) {
-            const yy = gy + gh * (0.12 + refl * 0.20);
-            g.fillStyle = `rgba(228,240,252,${0.10 + refl * 0.15})`;
-            g.beginPath();
-            g.moveTo(gx, gy);
-            g.lineTo(gx + gw, gy + gh * 0.13);
-            g.lineTo(gx + gw, yy + gh * 0.30);
-            g.lineTo(gx, yy);
-            g.closePath();
-            g.fill();
+          // R169：天空反射改成「顶部一条竖直渐变亮带」。
+          // 原来是一条从左上斜切下去的梯形 —— 48 格角度一模一样且首尾对齐，
+          // 远看是「模板刷出来的斜纹」，比不画更假。真实反射没有硬斜边：
+          // 天光从窗顶漏进来，往下一段距离内逐渐衰减，横向位置随窗随机。
+          if (refl > 0.34) {
+            const rw = gw * (0.34 + rnd() * 0.40);
+            const rx = gx + rnd() * (gw - rw);
+            const rh = gh * (0.30 + rnd() * 0.34);
+            const rg = g.createLinearGradient(0, gy, 0, gy + rh);
+            rg.addColorStop(0, `rgba(230,242,254,${(0.16 + refl * 0.20).toFixed(3)})`);
+            rg.addColorStop(0.55, `rgba(214,230,248,${(0.06 + refl * 0.08).toFixed(3)})`);
+            rg.addColorStop(1, 'rgba(214,230,248,0)');
+            g.fillStyle = rg;
+            g.fillRect(rx, gy, rw, rh);
           }
           // 对面楼：窗下半部一条压暗横带，高度随反射角变化
           if (refl < 0.64) {
@@ -266,6 +285,11 @@
             g.fillRect(gx, gy + gh - bh, gw, bh);
           }
         }
+        // R169：窗框内侧阴影圈。整面墙在日光 + ACES 之后三档明度会塌成一片，
+        // 只有贴着玻璃的这一圈深边能在 mip 之后仍留下「这里是窗」的边界。
+        g.strokeStyle = 'rgba(18,22,28,0.42)';
+        g.lineWidth = 3;
+        g.strokeRect(gx + 1.5, gy + 1.5, gw - 3, gh - 3);
         // 窗洞：幕墙玻璃是凹进结构里 100–150 mm 的，上沿会投下一条硬阴影。
         // 平面贴图没有厚度，只能靠这条暗线读出"凹进去"。
         g.fillStyle = 'rgba(0,0,0,0.34)';
@@ -336,6 +360,37 @@
           g.fillStyle = 'rgba(70,64,54,0.10)';
           g.fillRect(gx, gy + gh - Math.max(3, gh * 0.10), gw, Math.max(3, gh * 0.10));
         }
+      }
+    }
+    // R169：板材分缝。真实办公楼外墙是「一层一块板 / 一跨一块板」拼出来的，
+    // 板与板之间有一条 10–20 mm 的缝，在日光斜射下就是一条暗线。
+    // 原来是「窗台梁 + 墙垛」两种块，墙面上再没有任何线 —— 几十米宽的白面上
+    // 没有一点尺度参照，眼睛只能读成一块板。这里补最便宜的一层：横竖各一条细缝。
+    if (kind !== 'brick') {
+      g.fillStyle = 'rgba(20,24,30,0.20)';
+      for (let r = 1; r < ROWS; r++) g.fillRect(0, r * ch - 1, W, 2);
+      g.fillStyle = 'rgba(20,24,30,0.14)';
+      for (let cIdx = 1; cIdx < COLS; cIdx++) g.fillRect(cIdx * cw - 1, 0, 2, H);
+      // 每块板再压一条高光在下缘：有明有暗才读得出"板"而不是"线"
+      g.fillStyle = 'rgba(255,255,255,0.09)';
+      for (let r = 1; r < ROWS; r++) g.fillRect(0, r * ch + 1, W, 1);
+    }
+    // R169：竖向结构分缝。真实幕墙每 3–4 跨有一条凸出的结构柱 / 变形缝，从底贯到顶。
+    // 原来只有每格右缘 `pier` 宽的那条墙垛，整面墙没有任何"大分段"，
+    // 无论贴图怎么画都读成一块板 —— 这是"垂直分缝不足"的直接解法。
+    if (kind !== 'brick') {
+      const spanCols = kind === 'stone' ? 2 : 3;
+      // 缝宽按贴图宽度算：1024² 映射 20–26 m 时 W×0.028 ≈ 0.7 m，
+      // 正好是真实结构柱 / 变形缝的宽度。原来写死 10 px 只有 0.25 m，白墙里看不见。
+      const sw = Math.max(8, Math.round(W * 0.028));
+      for (let c = spanCols; c < COLS; c += spanCols) {
+        const x = c * cw;
+        g.fillStyle = 'rgba(14,18,24,0.46)';            // 缝本体
+        g.fillRect(x - sw / 2, 0, sw, H);
+        g.fillStyle = 'rgba(14,18,24,0.20)';            // 柱凸出投下的那道影
+        g.fillRect(x - sw * 1.35, 0, Math.round(sw * 0.85), H);
+        g.fillStyle = 'rgba(255,255,255,0.10)';         // 受光的一侧
+        g.fillRect(x + sw / 2, 0, Math.max(2, Math.round(sw * 0.18)), H);
       }
     }
     // R106：低频带。这是 R97/R105 一直没解决的那件事的正面解法。
