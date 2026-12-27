@@ -200,6 +200,8 @@
   .mopen b{cursor:pointer;font-weight:500;font-size:12px;color:#dce9ff;padding:4px 11px;border-radius:7px;
         background:rgba(47,107,255,.28);border:1px solid rgba(47,107,255,.65)}
   .mopen b:hover{background:rgba(47,107,255,.45)}
+  .mopen b.gh{background:rgba(28,42,70,.55);border-color:rgba(125,211,252,.45);color:#cfe6ff}
+  .mopen b.gh:hover{background:rgba(47,107,255,.30)}
   .mopen i{font-style:normal;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .mdlwin{position:fixed;z-index:420;display:none;flex-direction:column;background:#0a1424;
         border:1px solid var(--line2);border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.55);overflow:hidden}
@@ -576,6 +578,8 @@
       return `<div class="kv">${rows.map(i =>
         `<div class="k">${esc(i.k)}</div><div class="v">${valHtml(i.v)}</div>`).join('')}</div>` +
         `<div class="mopen"><b data-mdl="${esc(card.url)}" data-title="${esc(card.title || '三维视图')}">◫ 打开三维视图</b>` +
+        `<b class="gh" data-world="${esc('/hud/universe3d.html?build=' + encodeURIComponent(card.brief || ''))}"` +
+        ` data-title="${esc('世界 · ' + (card.title || '模型').replace(/^三维模型 · /, ''))}">▦ 放进世界</b>` +
         `<i>${esc(card.brief || '')}</i></div>`;
     }
     return '';
@@ -646,11 +650,20 @@
     };
   })();
 
-  const bindMdl = (root) => root.querySelectorAll('[data-mdl]').forEach(b =>
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      mdl.open(b.dataset.title, b.dataset.mdl);
-    }));
+  const bindMdl = (root) => {
+    root.querySelectorAll('[data-mdl]').forEach(b =>
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        mdl.open(b.dataset.title, b.dataset.mdl);
+      }));
+    // R190：「放进世界」—— 同一颗自绘窗体，只是装的是世界页；世界页收到 ?build= 会
+    // 自己走一遍"意图 → 预演卡 → 确认后落位"，所以这里只负责把地址带过去。
+    root.querySelectorAll('[data-world]').forEach(b =>
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        mdl.open(b.dataset.title || '世界', b.dataset.world);
+      }));
+  };
 
   /* ---------- R63 来源芯片 ----------
      原则：只有后端真的带回了坐标（知识库 file/version/chunk，或本机路径）才出芯片。

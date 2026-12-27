@@ -553,7 +553,18 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
 </style>
 </head>
 <body class="scene-shell">
-<nav id="hudNav"></nav><script src="/hud/nav.js" defer></script><script src="/hud/win.js" defer></script><script src="/hud/worldsite.js" defer></script>
+<nav id="hudNav"></nav>
+<!-- R190：embed=1 是"被装进自绘窗体"的模式（副驾点「放进世界」）。窗体内不必再画一遍
+     左侧菜单与底部状态栏 —— 那会是两层导航，还把 1 MB 的场景页压窄 215 px。 -->
+<script>
+(function () {
+  var embed = new URLSearchParams(location.search).get('embed') === '1';
+  if (embed) { document.documentElement.classList.add('embed'); document.getElementById('hudNav').style.display = 'none'; }
+  var add = function (src) { var s = document.createElement('script'); s.src = src; s.defer = true; document.body.appendChild(s); };
+  if (!embed) add('/hud/nav.js');
+  add('/hud/win.js'); add('/hud/worldsite.js');
+})();
+</script>
 
 
 <!-- ===== R112：场景抽屉 + 精灵 =====
@@ -682,7 +693,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
        它读的是同一份 SP.state / SP.stage，不是另编一份状态。 -->
   <div id="spWorld"><span class="k">世界里的我</span><span class="v" id="spWorldTxt">待命中 · 站在家门口</span><button class="wk" id="spWatch" title="把镜头和你一起挪到工地外 26 m，看着它把活干完">去看它干活</button></div>
   <div id="spiritQuick"></div>
-  <div id="spiritBar"><input id="spiritIn" placeholder="跟精灵说：亮一点 / 雾大一点 / 树少一点 / 给我一辆红色的车"><button id="spiritSend">说</button></div>
+  <div id="spiritBar"><input id="spiritIn" placeholder="跟精灵说：做一个 1.2 米的餐桌 / 做个书架，1.8 米高 / 给我一辆红色的车 / 雾大一点"><button id="spiritSend">说</button></div>
 </div>
 
 <canvas id="scene"></canvas>
@@ -14134,7 +14145,11 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   // 楼/车/物品的工序名不同（选址·选位 / 材料·备件 / 施工·装配·摆放 / 验收），
   // 但都落在同样的 4 个"段位"上，所以用别名表映射到位号，条本身永远 4 段。
   const SP_STEP_NAMES = ['选址', '材料', '施工', '验收'];
-  const SP_STEP_ALIAS = { 选址: 0, 选位: 0, 材料: 1, 备件: 1, 施工: 2, 装配: 2, 摆放: 2, 验收: 3 };
+  // R190：建模件的四段叫「选位/备料/建模/验收」。步骤条原来只认下面这张固定表，
+  // 面板顶上一律显示"选址→材料→施工"，和气泡里真写的"建模"对不上（实测截图里就是这样）。
+  // 这里让步骤条的文案跟着当前这一件的工序走，位号语义不变。
+  let SP_STEP_CUR = SP_STEP_NAMES;
+  const SP_STEP_ALIAS = { 选址: 0, 选位: 0, 材料: 1, 备料: 1, 施工: 2, 装配: 2, 摆放: 2, 建模: 2, 验收: 3 };
   function spRenderSteps(idx) {
     const box = document.getElementById('spSteps');
     if (!box) return;
@@ -14147,7 +14162,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       return '<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;'
            + 'border:1px solid ' + bd + ';background:' + bg + ';color:' + c + ';'
            + "font:500 11px/1 'Noto Sans SC',sans-serif;white-space:nowrap\">"
-           + '<b style="font-weight:600">' + (done ? '✓' : (k + 1)) + '</b>' + SP_STEP_NAMES[k] + '</span>';
+           + '<b style="font-weight:600">' + (done ? '✓' : (k + 1)) + '</b>' + (SP_STEP_CUR[k] || SP_STEP_NAMES[k]) + '</span>';
     };
     const sep = '<i style="flex:1 1 8px;height:1px;background:rgba(255,255,255,.10);min-width:6px"></i>';
     box.style.cssText = 'display:flex;align-items:center;gap:6px;padding:10px 14px 0';
@@ -14909,7 +14924,19 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       msg = '撤掉了最后立起的那栋楼（' + o.h + ' m）。';
     } else if (last.kind === 'edit') {
       // R117：改过的也能退回原值（改楼高退回原高、改车色退回原色，都走同一条重建路径）
-      if (last.target === 'bld') {
+      if (last.target === 'model') {
+        // R190：模型修订是原地换几何，撤回要按修订前那版 spec 重建，坐标/来路不动
+        const o = spMdlLast();
+        const ps = last.prev && last.prev.spec;
+        if (o && ps) {
+          const old = o.mesh, neu = spModelMesh(ps);
+          neu.position.copy(old.position); neu.rotation.copy(old.rotation);
+          spDetach(old); spMeshDispose(old); spAttach(neu);
+          o.mesh = neu; o.spec = Object.assign({}, ps);
+          SP.delta.items = SP.items.map(x => x.spec); spRenderItems();
+          msg = '把模型退回改之前那一版（' + ((ps.mdl && ps.mdl.notes) || '原尺寸') + '）。';
+        } else { msg = '找不到要退回的那件模型。'; }
+      } else if (last.target === 'bld') {
         const r = spEditBld(last.prev.h, true);
         msg = r.ok ? ('把那栋楼退回 ' + last.prev.h + ' m。') : r.msg;
       } else {
@@ -14949,7 +14976,105 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   // R113：用户原话「车如果想要可以自己做……这包括了介质、阳光、物品等」。
   // 载具之外先给「物品」：形状 + 尺寸(米) + 颜色 + 来源，四件都进数据集，可导出可重放。
   // 位置沿人行道排在精灵右手边：x 6.4 起、每件 1.9 m 一架，不压在车道与树池上。
+  // R190：AI 建模件进世界。模型不是"箱体/柱体/球体"三选一，而是后端 /api/model3d/compose
+  // 产出的一组 parts（box/cyl 带米制尺寸与材质名）。这里只做一件事：把 parts 原样拼成
+  // 一个 THREE.Group，原点在**底面中心**（后端建模 y=0 就是地面），这样落位与楼/物品同一套口径。
+  const MDL_MAT = {
+    wood:    { c: 0xb07a48, r: 0.72, m: 0.02 },
+    metal:   { c: 0xb9c0c8, r: 0.28, m: 0.86 },
+    glass:   { c: 0x9fc6d8, r: 0.10, m: 0.05, o: 0.58 },
+    fabric:  { c: 0x647086, r: 0.92, m: 0.00 },
+    plastic: { c: 0xd8dde3, r: 0.42, m: 0.05 },
+    stone:   { c: 0x8d8f92, r: 0.86, m: 0.02 },
+    paint:   { c: 0xdfe3e8, r: 0.40, m: 0.10 },
+    rubber:  { c: 0x2b2f35, r: 0.95, m: 0.00 },
+    emit:    { c: 0xffe9b0, r: 0.30, m: 0.00, e: 0xffe0a0 },
+  };
+  function spMdlMat(part, spec) {
+    const base = MDL_MAT[part.m] || MDL_MAT.wood;
+    const col = part.c || (spec && spec.color) || ('#' + base.c.toString(16).padStart(6, '0'));
+    const o = { color: new THREE.Color(col).getHex(), roughness: base.r, metalness: base.m };
+    if (base.o != null) { o.transparent = true; o.opacity = base.o; }
+    if (base.e != null) o.emissive = new THREE.Color(base.e).getHex();
+    return new THREE.MeshStandardMaterial(o);
+  }
+  // 后端的 parts 有六种基本体（box/cyl/cone/sph/torus/prism），不是只有箱子和圆柱 ——
+  // 灯罩、花瓶、屋顶山墙、车轮环都靠后四种。少一种，建出来的模型就缺件（看着像"残了"）。
+  function spMdlPartGeo(q) {
+    const d = q.d;
+    if (q.t === 'cyl') {
+      const r = d[0], h = d[1], seg = Math.max(8, Math.min(48, d[2] || 18));
+      return new THREE.CylinderGeometry(r, r, h, seg);
+    }
+    if (q.t === 'cone') {
+      const r = d[0], h = d[1], seg = Math.max(6, Math.min(48, d[2] || 18));
+      return new THREE.ConeGeometry(r, h, seg);
+    }
+    if (q.t === 'sph') return new THREE.SphereGeometry(d[0], 20, 14);
+    if (q.t === 'torus') return new THREE.TorusGeometry(d[0], Math.max(0.001, d[1]), 10, 36);
+    if (q.t === 'prism') {
+      // 轮廓是二维点列（x,y），沿 z 挤 d.h 厚；挤出后居中，位置 p 落在轮廓基准平面上
+      const pts = (d && Array.isArray(d.pts)) ? d.pts : [];
+      if (pts.length < 3) return null;
+      const sh = new THREE.Shape();
+      sh.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) sh.lineTo(pts[i][0], pts[i][1]);
+      sh.closePath();
+      const th = Math.max(0.005, d.h || 0.03);
+      const g = new THREE.ExtrudeGeometry(sh, { depth: th, bevelEnabled: false });
+      g.translate(0, 0, -th / 2);
+      return g;
+    }
+    if (q.t === 'lathe') {
+      // 花瓶/杯子/灯这类回转体：pts 是剖面点列（半径, 高度），绕竖轴旋一周
+      const pts = (d && Array.isArray(d.pts)) ? d.pts : [];
+      if (pts.length < 2) return null;
+      const vs = pts.map(pp => new THREE.Vector2(Math.max(0.001, pp[0]), pp[1]));
+      return new THREE.LatheGeometry(vs, 28);
+    }
+    if (q.t === 'box') return new THREE.BoxGeometry(d[0], d[1], d[2]);
+    return null;
+  }
+  function spModelMesh(spec) {
+    const g = new THREE.Group();
+    const parts = Array.isArray(spec.parts) ? spec.parts : [];
+    // R190b：后端的"加高/加宽"不是重建零件，而是改 xf.s（三轴缩放）。
+    // 早先这里只认一个标量 s，于是「再高一点」在世界上看不出任何变化
+    // —— 后端 reply 说 1.38 m，画面里还是 1.20 m，用户只会认为 AI 在骗人。
+    const xf = spec.xf || {};
+    const sxz = (xf.s && xf.s.length === 3) ? xf.s : [1, 1, 1];
+    for (const q of parts) {
+      if (!q || !q.d || !q.p) continue;
+      const geo = spMdlPartGeo(q);
+      if (!geo) continue;
+      const m = new THREE.Mesh(geo, spMdlMat(q, spec));
+      m.position.set(q.p[0] * sxz[0], q.p[1] * sxz[1], q.p[2] * sxz[2]);
+      // torus 默认立着（环面朝 +z），模型里的环都是水平套在灯罩/瓶口上 → 先放平
+      if (q.t === 'torus') m.rotation.x = Math.PI / 2 + (q.rx || 0);
+      if (q.t === 'prism' && q.ry) m.rotation.y = q.ry;
+      m.scale.set(sxz[0], sxz[1], sxz[2]);
+      m.castShadow = true; m.receiveShadow = true;
+      g.add(m);
+    }
+    if (xf.ry) g.rotation.y = xf.ry;
+    return g;
+  }
+  // 把后端模型转成世界里的物品 spec：外廓必须是**乘过 xf.s 的**，
+  // 否则落位间距、取景距离、预演鬼影都按未缩放的小尺寸算，画面与读数对不上。
+  function spMdlSpec(mdl, bbRaw) {
+    const xf = mdl.xf || {};
+    const s = (xf.s && xf.s.length === 3) ? xf.s : [1, 1, 1];
+    const b = bbRaw || { w: 1, h: 1, d: 1 };
+    return {
+      shape: 'model', name: mdl.name, color: '#b07a48', from: 'ai',
+      parts: mdl.parts,
+      xf: { s: [s[0], s[1], s[2]], ry: xf.ry || 0, t: xf.t || [0, 0, 0] },
+      bb: { w: +(b.w * s[0]).toFixed(3), h: +(b.h * s[1]).toFixed(3), d: +(b.d * s[2]).toFixed(3) },
+      kind: mdl.kind, mdl: mdl,
+    };
+  }
   function spItemMesh(spec) {
+    if (spec && spec.shape === 'model' && Array.isArray(spec.parts) && spec.parts.length) return spModelMesh(spec);
     const c = new THREE.Color(spec.color).getHex();
     const mat = new THREE.MeshStandardMaterial({ color: c, roughness: 0.58, metalness: 0.14 });
     const sz = Math.max(0.2, Math.min(4, spec.size || 1));
@@ -16164,22 +16289,63 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                    trf: TRF.rigs.length, peds: PDR.slots.length }),
   };
 
+  // R190：建模件在人行道内侧占位。不能用 spAddItem 的 3 列固定网格 —— 那个网格是按
+  // "1 m 左右的箱体"排的，一件 1.2 m 的餐桌放进去会和隔壁箱体叠在一起（用户一眼就看出穿模）。
+  // 这里按自身占地往后找空位：从精灵家门口沿 z 往下扫，撞到已有件就再退一步。
+  function spModelSite(w, d) {
+    let z = SP_HOME.z - 4.2;
+    // 必须落在**人行道上**：deckY 的判据是 |x| >= STREET_HALF，6.4 那条老物品线其实
+    // 压在南北向沥青上（旧物品小、没人注意）。实测截图里 1.2 m 的餐桌就摆在车道边线。
+    // 这里从路沿再往里让 1 m，至少保证整件（含半宽）都在铺装的人行道内侧。
+    const x = STREET_HALF + Math.max(1.0, w / 2);
+    for (let guard = 0; guard < 40; guard++) {
+      let hit = false;
+      for (const o of SP.items) {
+        const b = (o.spec && o.spec.bb) || null;
+        const ow = b ? b.w : Math.max(0.4, (o.spec.size || 1) * 0.6);
+        const od = b ? b.d : Math.max(0.4, (o.spec.size || 1) * 0.6);
+        if (Math.abs(x - o.mesh.position.x) < (w + ow) / 2 + 0.35 &&
+            Math.abs(z - o.mesh.position.z) < (d + od) / 2 + 0.55) { hit = true; break; }
+      }
+      if (!hit) break;
+      z -= Math.max(1.2, d + 0.7);
+    }
+    return { x: x, z: z };
+  }
   function spAddItem(spec, by) {
     const m = spItemMesh(spec);
-    const k = SP.items.length;
-    const x = 6.4 + (k % 3) * 1.9, z = SP_HOME.z - 3.2 - Math.floor(k / 3) * 2.0;
-    const sz = Math.max(0.2, Math.min(4, spec.size || 1));
-    const lift = spec.shape === 'sphere' ? sz * 0.42 : (spec.shape === 'cyl' ? sz / 2 : sz * 0.39);
+    const isM = spec.shape === 'model';
+    const bb = isM ? (spec.bb || null) : null;
+    let x, z, lift;
+    if (isM) {
+      // 建模件原点在底面中心（后端建模 y=0 就是地面），所以 lift=0，整件直接坐上去
+      const sp = spModelSite(bb ? bb.w : 1, bb ? bb.d : 1);
+      x = sp.x; z = sp.z; lift = 0;
+    } else {
+      const k = SP.items.length;
+      x = 6.4 + (k % 3) * 1.9; z = SP_HOME.z - 3.2 - Math.floor(k / 3) * 2.0;
+      const sz = Math.max(0.2, Math.min(4, spec.size || 1));
+      lift = spec.shape === 'sphere' ? sz * 0.42 : (spec.shape === 'cyl' ? sz / 2 : sz * 0.39);
+    }
     m.position.set(x, phyFloorY(x, z) + lift, z);
     spAttach(m);
     SP.items.push({ mesh: m, spec: spec });
     // R148：交给 Rapier 真物理 —— 从上方 1.2 m 落下，落地时间与 sqrt(2h/g) 对照后写进日志。
     // 引擎还没就绪时先按原位摆好（不阻塞精灵流程），就绪后新放的物品都会真的落。
-    if (PHY.ready) phyDropItem(m, spec, x, z, lift, 1.2);
-    else { phyInit().then(ok => { if (ok) phyDropItem(m, spec, x, z, lift, 0.35); }); }
+    // R190：建模件是"装置"不是"可扔的东西"—— 多件组合体不投刚体，否则桌子四条腿各自弹飞。
+    if (!isM) {
+      if (PHY.ready) phyDropItem(m, spec, x, z, lift, 1.2);
+      else { phyInit().then(ok => { if (ok) phyDropItem(m, spec, x, z, lift, 0.35); }); }
+    }
     SP.delta.items = SP.items.map(o => o.spec);
-    SP.log.push({ t: Date.now(), kind: 'item', value: spec.size, label: '新增物品·' +
-      ({ box: '箱体', cyl: '柱体', sphere: '球体' }[spec.shape] || '箱体') + ' ' + spec.size + ' m·' + (SRC_CN[spec.from] || '自己做'), by: by || '面板' });
+    if (isM) {
+      const b2 = spec.bb || { w: 1, h: 1, d: 1 };
+      SP.log.push({ t: Date.now(), kind: 'item', value: b2, label: '新增物品·' + (spec.name || 'AI 模型') +
+        ' ' + b2.w.toFixed(2) + '×' + b2.h.toFixed(2) + '×' + b2.d.toFixed(2) + ' m·AI 建模', by: by || 'AI' });
+    } else {
+      SP.log.push({ t: Date.now(), kind: 'item', value: spec.size, label: '新增物品·' +
+        ({ box: '箱体', cyl: '柱体', sphere: '球体' }[spec.shape] || '箱体') + ' ' + spec.size + ' m·' + (SRC_CN[spec.from] || '自己做'), by: by || '面板' });
+    }
     spSave(); spRenderItems(); spRenderLog();
     return { x: x, z: z, y: m.position.y };
   }
@@ -16531,6 +16697,17 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     (Array.isArray(d.items) ? d.items : []).forEach(it => spAddItem(it));
     (Array.isArray(d.blds) ? d.blds : []).forEach(b => spAddBuilding(b));
     spRenderLog(); spRenderCars(); spRenderItems(); spRenderBlds(); spSyncSliders();
+    // R190：深链 ?build=一句话 —— 副驾（或任何外部页面）把"要做的东西"带过来，
+    // 进世界后自动走一遍「意图 → 预演卡 → 确认后落位」。等场景真起来再发，
+    // 否则 spPlanCard 里的取景/预演帧会拍到一张还没建好的画布。
+    const bq = new URLSearchParams(location.search).get('build');
+    if (bq) {
+      setTimeout(() => {
+        try { spOpen(true); } catch (_) {}
+        spSay('从外面带过来一句：' + bq, 'me');
+        spHandle(bq);
+      }, 1600);
+    }
   }
 
   // ---------- 面板渲染 ----------
@@ -16561,11 +16738,15 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const ul = document.getElementById('itemList'); if (!ul) return;
     ul.innerHTML = '';
     if (!SP.items.length) { ul.innerHTML = '<li>还没有额外物品</li>'; return; }
-    const nm = { self: '自己做', default: '系统默认', gift: '别人送' };
+    const nm = { self: '自己做', default: '系统默认', gift: '别人送', ai: 'AI 建模' };
     const sn = { box: '箱体', cyl: '柱体', sphere: '球体' };
     SP.items.forEach((o, i) => {
       const li = document.createElement('li');
-      li.innerHTML = '<span>#' + (i + 1) + ' ' + (sn[o.spec.shape] || '箱体') + ' ' + o.spec.size + ' m</span>' +
+      const isM = o.spec.shape === 'model';
+      const b = o.spec.bb;
+      const dims = isM && b ? (b.w.toFixed(2) + '×' + b.h.toFixed(2) + '×' + b.d.toFixed(2) + ' m')
+                           : (o.spec.size + ' m');
+      li.innerHTML = '<span>#' + (i + 1) + ' ' + (isM ? (o.spec.name || 'AI 模型') : (sn[o.spec.shape] || '箱体')) + ' ' + dims + '</span>' +
                      '<b>' + (nm[o.spec.from] || o.spec.from) + '</b>';
       ul.appendChild(li);
     });
@@ -16858,7 +17039,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   }
   function spChips() {
     const box = document.getElementById('spiritQuick'); if (!box) return;
-    const list = ['亮一点', '暗一点', '雾大一点', '树少一点', '给我一辆红色的车',
+    const list = ['做一个 1.2 米的餐桌', '做个书架，1.8 米高', '亮一点', '雾大一点', '给我一辆红色的车',
                   '把最后那栋楼改成 80 米', '撤销上一步'];
     box.innerHTML = '';
     list.forEach(t => {
@@ -16872,7 +17053,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   const CM2_DEF = '#c8ccd2';
   // R123：来源统一四档（用户原话：「车可以自己做，也可以是系统默认，也可以是别人送」）。
   // 原来只认 gift/default，且三个分支各抄一遍同一条正则 —— 加一档要改三处，必然漏。
-  const SRC_CN = { self: '自己做', default: '系统默认', gift: '别人送', buy: '买来的' };
+  const SRC_CN = { self: '自己做', default: '系统默认', gift: '别人送', buy: '买来的', ai: 'AI 建模' };
   const srcOf = (s) => (/别人送|别人给|送的|赠|礼物/.test(s) ? 'gift'
                       : (/买|购买|花钱|淘|下单/.test(s) ? 'buy'
                       : (/默认|系统自带|现成/.test(s) ? 'default' : 'self')));
@@ -17283,6 +17464,29 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     return { pre: pre, base: base, pos: pos };
   }
 
+  // R190：建模件的预演。和 spGhostBld 同一思路 —— 把真模型以半透明鬼影放进落点，
+  // 同机位拍「没有它 / 有它」两张，用户在确认前就能看见它将长成什么样、落在哪。
+  function spGhostModel(spec, w) {
+    const bb = spec.bb || { w: 1, h: 1, d: 1 };
+    const pos = spModelSite(bb.w, bb.d);
+    const gy = phyFloorY(pos.x, pos.z);
+    const dist = Math.max(4.2, Math.max(bb.w, bb.d) * 2.6);
+    const cw = w || 300;
+    const base = spShotAt(pos.x, gy + bb.h * 0.5, pos.z, dist, cw);
+    const g = spModelMesh(spec);
+    g.position.set(pos.x, gy, pos.z);
+    g.traverse(o => {
+      if (o.material) {
+        o.material = o.material.clone();
+        o.material.transparent = true; o.material.opacity = 0.45; o.material.depthWrite = false;
+      }
+    });
+    spAttach(g);
+    const pre = spShotAt(pos.x, gy + bb.h * 0.5, pos.z, dist, cw);
+    spDetach(g); spMeshDispose(g);
+    return { pre: pre, base: base, pos: pos };
+  }
+
   function spPlanCard(items) {
     const bd = spSay('我的打算是这样，你看行不行：', 'sp');
     if (!bd) return;
@@ -17294,13 +17498,16 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     tb.innerHTML = '<tr><th>改什么</th><th>现在</th><th>改完</th><th>来路</th></tr>';
     for (const it of items) {
       const tr = document.createElement('tr');
-      const addRow = (it.kind === 'car' || it.kind === 'item' || it.kind === 'bld');
+      const addRow = (it.kind === 'car' || it.kind === 'item' || it.kind === 'bld' || it.kind === 'model');
       const now = addRow ? '—' : (it.kind === 'edit' ? '已有那一件' : (it.kind === 'del' ? '世界里那一件' : (it.from + it.unit)));
       // R123：计划卡上写给人看的字，不写 #2f6bff。色名随 spec.cn 一路带下来，
       // 缺 cn 时（老数据/回放）退回色值，仍然可用。
       const cnOf = (v) => (v && v.cn) ? v.cn : (v && v.color) || '';
       const to = it.kind === 'car' ? ('新增 ' + cnOf(it.value))
                : it.kind === 'item' ? ('新增 ' + it.value.size + ' m / ' + cnOf(it.value))
+               : it.kind === 'model' ? ('新建 ' + (it.value.name || '模型') + ' ' +
+                     (it.value.bb ? (it.value.bb.w.toFixed(2) + '×' + it.value.bb.h.toFixed(2) + '×' + it.value.bb.d.toFixed(2) + ' m') : '') +
+                     ' / ' + ((it.value.parts || []).length) + ' 个构件')
                : it.kind === 'bld' ? ('新建 ' + it.value.h + ' m / 占地 ' + it.value.w + ' m')
                : it.kind === 'del' ? '<i style="color:#f08c7a">移除（可重做）</i>'
                : it.kind === 'edit' ? (it.target === 'bld' ? ('改高到 ' + it.value.h + ' m') : ('改色 ' + it.value.cn))
@@ -17318,7 +17525,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const side = document.createElement('div'); side.className = 'side';
       const bld = items.find(it => it.kind === 'bld');
       const del = items.find(it => it.kind === 'del');
-      const ghost = bld ? spGhostBld(bld.value, 300) : null;
+      const mdl = items.find(it => it.kind === 'model');
+      const ghost = bld ? spGhostBld(bld.value, 300) : (mdl ? spGhostModel(mdl.value, 300) : null);
       const pre = ghost ? ghost.pre : (del ? spGhostDel(del.target, 300) : spPreview(items, 300));
       if (pre) {
         const st = document.createElement('div'); st.className = 'stack';
@@ -17354,13 +17562,14 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     });
     // R145：车/物品是"沿人行道排"的增量物，没有选址打分，但用户同样想知道"放哪儿"。
     // 规则写在卡片上（和执行期同一套坐标，见 spAddCar/spAddItem），不是事后描述。
-    const adds = items.filter(it => (it.kind === 'car' || it.kind === 'item'));
+    const adds = items.filter(it => (it.kind === 'car' || it.kind === 'item' || it.kind === 'model'));
     if (adds.length) {
       const d = document.createElement('div'); d.className = 'cap';
       d.style.cssText = 'margin-top:6px;white-space:normal;line-height:1.6';
       const parts = [];
       if (adds.some(it => it.kind === 'car')) parts.push('载具停在家门口人行道（x=3.6 m，每辆向后隔 8 m）');
       if (adds.some(it => it.kind === 'item')) parts.push('物品排在你右手边人行道（x=6.4 m 起，每件隔 1.9 m）');
+      if (adds.some(it => it.kind === 'model')) parts.push('模型件按自身占地占位（人行道内侧 x=7.8 m 起，撞到已有件就往后让）');
       d.innerHTML = '<b>落点</b> ' + parts.join('；');
       card.appendChild(d);
     }
@@ -17394,16 +17603,23 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       // R126：小件（车/物品）不能沿用楼的标记口径：1.1 m 半径、6 m 高的柱子在 4.6 m 长的车头上
       // 就是一根薄荷绿柱子把车整个罩住（结果帧里看不到车）。小件改用细杆 + 矮环。
       const small = !!p.small;
-      const sc = small ? 1 : Math.max(1, (p.d || 40) / 45);
-      const top = (p.top != null ? p.top : groundY(p.x, p.z) + 1.2) + (small ? 0.05 : 0.6);
-      const h = small ? 2.6 : Math.max(6, Math.min(26, p.d * 0.22));
-      const br = small ? 0.30 : 1.1 * sc;
+      // R190：建模件（桌/架/机这类 1~2 m 的复合件）比车更小、更"薄"，沿用车的标记会
+      // 一根 2.6 m 粗柱把整件罩住（实测结果帧里只剩柱子和桌角）。这里给第三档：细针 + 贴顶小环。
+      const mdl = !!p.mdl;
+      const sc = (small || mdl) ? 1 : Math.max(1, (p.d || 40) / 45);
+      const top = (p.top != null ? p.top : groundY(p.x, p.z) + 1.2) + (mdl ? 0.03 : (small ? 0.05 : 0.6));
+      const h = mdl ? Math.max(0.55, Math.min(1.6, (p.d || 6) * 0.14)) : (small ? 2.6 : Math.max(6, Math.min(26, p.d * 0.22)));
+      const br = mdl ? 0.035 : (small ? 0.30 : 1.1 * sc);
       const beam = new THREE.Mesh(new THREE.CylinderGeometry(br, br, h, 16, 1, true), mat);
       beam.position.set(p.x, top + h / 2, p.z);
-      const ring = new THREE.Mesh(new THREE.RingGeometry(small ? 0.9 : 1.5 * sc, small ? 1.15 : 2.1 * sc, 40), mat);
-      ring.rotation.x = -Math.PI / 2; ring.position.set(p.x, top + 0.02, p.z);
+      // 建模件的环画在**地面**外圈（比桌面外沿更大），俯拍时从桌边露出来；
+      // 原来画在顶上 0.42 处，正好压在桌面上把桌面遮掉一半。
+      const ringY = mdl ? (groundY(p.x, p.z) + 0.02) : (top + 0.02);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(mdl ? 0.92 : (small ? 0.9 : 1.5 * sc),
+                                                         mdl ? 1.10 : (small ? 1.15 : 2.1 * sc), 40), mat);
+      ring.rotation.x = -Math.PI / 2; ring.position.set(p.x, ringY, p.z);
       grp.add(beam, ring);
-      if (!small) {
+      if (!small && !mdl) {
         const tip = new THREE.Mesh(new THREE.ConeGeometry(2.4 * sc, 5.0 * sc, 18), mat);
         tip.rotation.x = Math.PI; tip.position.set(p.x, top + h + 1.3 * sc, p.z);
         grp.add(tip);
@@ -17424,6 +17640,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     bld: ['选址', '材料', '施工', '验收'],
     car: ['选位', '备件', '装配', '验收'],
     item: ['选位', '备件', '摆放', '验收'],
+    model: ['选位', '备料', '建模', '验收'],
   };
   function spStageLine(it, name, built) {
     const v = it.value || {};
@@ -17432,22 +17649,29 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                                                          : '在街区里找了块不压路、不挡视线的空地';
     }
     if (name === '选位') {
+      if (it.kind === 'model') {
+        const b = v.bb || { w: 1, h: 1, d: 1 };
+        return '按 ' + b.w.toFixed(2) + '×' + b.d.toFixed(2) + ' m 占地，在门口人行道内侧找一段不压通道的位置';
+      }
       return it.kind === 'car' ? '贴着路沿内侧停，不挡主车道' : '放在人行道内侧，不占通行宽度';
     }
-    if (name === '材料') {
-      return '按 ' + v.h + ' m 高 × 占地 ' + v.w + ' m 备料，外墙按真实开间预排立面（' + (v.cn || '灰') + '）';
-    }
-    if (name === '备件') {
+    if (name === '备料') {
+      if (it.kind === 'model') {
+        const b = v.bb || { w: 1, h: 1, d: 1 };
+        return '按 ' + b.w.toFixed(2) + '×' + b.h.toFixed(2) + '×' + b.d.toFixed(2) + ' m 备料，' +
+               (v.parts ? v.parts.length : 0) + ' 个构件（' + (v.name || '模型') + '）';
+      }
       return it.kind === 'car' ? ('按 ' + (v.cn || '') + ' 色取一台' + (SRC_CN[v.from] || '自己做') + '的载具')
                                : ('取 1 件 ' + (v.size || 1) + ' m 的' + (SRC_CN[v.from] || '自己做') + '物品');
     }
-    if (name === '施工' || name === '装配' || name === '摆放') {
+    if (name === '施工' || name === '装配' || name === '摆放' || name === '建模') {
       return built || '还没到位';
     }
     if (name === '验收') {
       if (!built) return '等施工完成再验收';
       return it.kind === 'bld' ? '结构立住、女儿墙与立面到位，坐标与预览是同一个点'
            : it.kind === 'car' ? '漆面与来路已登记，位置不压车道'
+           : it.kind === 'model' ? '构件齐全、材质与米制尺寸一致，不压通道、不穿地坪'
            : '位置不占通道，尺寸与规格一致';
     }
     return '';
@@ -17511,8 +17735,23 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       //   车   选位 → 备件 → 装配 → 验收
       //   物品 选位 → 备件 → 摆放 → 验收
       // 数值/环境类（太阳/雾/树/行人）没有工序，一步生效，但要说清"改了哪个读数"。
-      const stages = (it.kind === 'bld' || it.kind === 'car' || it.kind === 'item') ? SP_STAGES[it.kind] : null;
+      const stages = (it.kind === 'bld' || it.kind === 'car' || it.kind === 'item' || it.kind === 'model') ? SP_STAGES[it.kind] : null;
+      // 步骤条文案跟着这一件的工序名走（楼的"材料"、物品的"备件"、模型的"备料"）
+      SP_STEP_CUR = stages || SP_STEP_NAMES;
       const doOne = () => {
+        if (it.kind === 'model') {
+          const p = spAddItem(it.value, 'AI');
+          const b = it.value.bb || { w: 1, h: 1, d: 1 };
+          // 取景按"整件都要在画面里"算：下限 6.5 m 是实测出来的 —— 4.2 m 时 1.2 m 的餐桌
+          // 会把桌子拍成一角、还被顶上的标记柱糊住。y 取件高中部偏上，镜头略俯看得到桌面。
+          const span = Math.max(b.w, b.h, b.d, 0.8);
+          lastPos = { x: p.x, y: p.y + b.h * 0.5, z: p.z, d: Math.max(6.5, span * 4.6),
+                      top: p.y + b.h, small: true, mdl: true };
+          pts.push(lastPos);
+          return '模型已长进世界（' + (it.value.name || 'AI 模型') + '），' + it.value.parts.length + ' 个构件、' +
+                 b.w.toFixed(2) + '×' + b.h.toFixed(2) + '×' + b.d.toFixed(2) + ' m，落在 x=' + p.x.toFixed(1) +
+                 ' m、z=' + p.z.toFixed(1) + ' m。';
+        }
         if (it.kind === 'item') {
           const p = spAddItem(it.value, '精灵');
           lastPos = { x: p.x, y: p.y, z: p.z, d: Math.max(11, it.value.size * 6.5), top: p.y + it.value.size * 0.5, small: true };
@@ -17642,15 +17881,107 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     }
     const items = spParse(text);
     if (!items.length) {
-      spSetState('think');
-      setTimeout(() => {
-        spSetState('idle');
-        spSay('这句我没法落成动作。我现在能改的是：太阳高度/方位、能见度、云量、行道树密度、行人密度；能往世界里放一辆指定颜色的车、一件物品（箱体/柱体/球体，带尺寸）或一栋楼（高度/占地/颜色），来源都分自己做 / 系统默认 / 别人送；也能改已有的——「把最后那栋楼改成 80 米」「最后那辆车换成蓝色」；还能「拆掉那栋楼」「拆掉」「重做」把拆掉的放回来。说「撤销」退掉最近一条。', 'sp');
-      }, 420);
+      // R190：改场景读数的分句都认不出时，最后一道是「一句话建模」——
+      // 这是用户要的那条路：对话 → 世界里长出一个模型。它排在所有旧意图之后，
+      // 所以「给我一辆红色的车」「盖一栋 60 米的楼」仍然先走它们各自的分支，不会被抢走。
+      spModelAsk(text);
       return;
     }
     spSetState('think');
     setTimeout(() => { spPlanCard(items); }, 460);
+  }
+
+  function spSayCantDo(extra) {
+    spSetState('idle');
+    spSay((extra ? extra + ' ' : '') +
+      '我现在能改的是：太阳高度/方位、能见度、云量、行道树密度、行人密度；能往世界里放一辆指定颜色的车、' +
+      '一件物品（箱体/柱体/球体，带尺寸）或一栋楼；也能用一句话做模型——「做一个 1.2 米的餐桌」「做个书架，1.8 米高」' +
+      '「做一个带靠背的椅子」，我会先给预演再放进世界。还能改已有的、拆掉、重做、撤销。', 'sp');
+  }
+
+  // 世界里的"一句话建模"：意图 → /api/model3d/compose → 一条 kind:'model' 计划（走同一套确认卡）
+  function spMdlLast() {
+    for (let i = SP.items.length - 1; i >= 0; i--) {
+      const o = SP.items[i];
+      if (o && o.spec && o.spec.shape === 'model') return o;
+    }
+    return null;
+  }
+  // R190b：模型建好之后用户必然会接着说「再高一点」「换成木头的」「腿细一点」——
+  // 这些句子既不是改场景读数、也不是"做一个"，之前会一路掉进"没法落成动作"。
+  // 这里按「最后一个 AI 模型 + 修订词」走 /api/model3d/compose 的 model 入参（后端走 revise），
+  // 成功后原地换几何（坐标、来路、日志都不动），不是再造一件。
+  function spModelRevise(text) {
+    const t = (text || '').trim();
+    if (/(做|建|造|画|生成|建模|来个|来一个|给我一)/.test(t)) return false;   // 那是新建，不是改
+    if (!/(高|矮|大|小|宽|窄|长|短|粗|细|颜色|色|换|改|变|加|减|去掉|多|少|密|疏)/.test(t)) return false;
+    const last = spMdlLast();
+    if (!last || !last.spec.mdl) return false;
+    spSetState('think');
+    fetch('/api/model3d/compose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: t, model: last.spec.mdl }),
+    }).then(r => r.json()).then(j => {
+      if (!j || !j.ok || !j.model || !((j.model.parts || []).length)) {
+        spSayCantDo('这句我没法改那件模型。'); return;
+      }
+      const m2 = j.model, bb = j.bb || last.spec.bb;
+      const old = last.mesh;
+      const prevSpec = Object.assign({}, last.spec);     // 撤销要能退回这一版
+      const spec2 = spMdlSpec(m2, bb);
+      spec2.color = last.spec.color;                     // 用户没让改的颜色继续沿用
+      const neu = spModelMesh(spec2);
+      neu.position.copy(old.position); neu.rotation.copy(old.rotation);
+      spDetach(old); spMeshDispose(old); spAttach(neu);
+      last.mesh = neu;
+      last.spec = Object.assign({}, last.spec, spec2);
+      SP.delta.items = SP.items.map(o => o.spec);
+      SP.log.push({ t: Date.now(), kind: 'edit', target: 'model', prev: { spec: prevSpec },
+                    value: last.spec.bb,
+                    label: '改模型·' + (m2.name || '') + ' ' + (m2.notes || t), by: 'AI' });
+      spSave(); spRenderItems(); spRenderLog();
+      spSetState('done');
+      spSay((j.reply || '改好了') + '（原地改，没挪位置）', 'sp');
+      const p = neu.position;
+      const shot = spShotAt(p.x, p.y + (bb.h || 1) * 0.5, p.z, Math.max(6.0, Math.max(bb.w, bb.h, bb.d) * 4.6), 500);
+      if (shot) {
+        const bd = document.getElementById('spiritFeed');
+        if (bd) {
+          const box = document.createElement('div'); box.className = 'plan';
+          const inner = document.createElement('div'); inner.className = 'shot'; inner.style.padding = '8px';
+          const img = document.createElement('img'); img.src = shot; img.alt = '结果';
+          const cap = document.createElement('div'); cap.className = 'cap'; cap.textContent = '改完这一帧';
+          inner.appendChild(img); inner.appendChild(cap); box.appendChild(inner); bd.appendChild(box);
+          bd.scrollTop = bd.scrollHeight;
+        }
+      }
+      setTimeout(() => spSetState('idle'), 2200);
+    }).catch(() => { spSayCantDo('建模服务没应答。'); });
+    return true;
+  }
+  function spModelAsk(text) {
+    const t = (text || '').trim();
+    if (spModelRevise(t)) return;
+    if (!/(做|建|造|画|生成|建模|来个|来一个|给我一)/.test(t)) { spSayCantDo(); return; }
+    spSetState('think');
+    fetch('/api/model3d/compose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: t }),
+    }).then(r => r.json()).then(j => {
+      if (!j || !j.ok || !j.model || !((j.model.parts || []).length)) { spSayCantDo(); return; }
+      const mdl = j.model;
+      // 只认出尺寸、没认出构件时，后端会退成 block 占位 —— 不能把它当真模型放进世界
+      if (mdl.kind === 'block') { spSayCantDo('这句我只认出尺寸，没认出是什么东西。'); return; }
+      const bb = j.bb || { w: 1, h: 1, d: 1 };
+      const spec = spMdlSpec(mdl, bb);
+      const item = {
+        kind: 'model', value: spec, unit: '', from: null,
+        label: '做一个 ' + (mdl.name || '模型'),
+      };
+      spSetState('idle');
+      spSay(j.reply || ('我打算做：' + (mdl.name || '模型')), 'sp');
+      spPlanCard([item]);
+    }).catch(() => { spSayCantDo('建模服务没应答。'); });
   }
 
   // ---------- 事件绑定 ----------
