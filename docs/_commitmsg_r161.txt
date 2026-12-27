@@ -1,0 +1,16 @@
+R161：车模第二轮——曲面连续、真轮辋、黑 B 柱、雨刷
+
+接 R160（车从"砖头"重做到能看的轿车），本轮收掉上一轮报告里的前三项。
+
+- 横向剖面 profW 从三段线性（4 个折点）改成 10 关键点 + smoothstep 插值：
+  折棱消失，侧视那条"从腰线斜到门槛的亮面"不再有
+- 轮辋贴图按真实铝轮分层重画：深色盘面 + 银色轮缘双环 + 10 根梯形银辐（5 组双辐）
+  + 螺丝孔 + 中心盖；材质回到 0xd8dde3 / rough 0.34 / metal 0.62
+- B 柱从车漆色改成黑色饰板：从 shellAll 移到 CG.seam，宽度盖满前后门窗之间的缝，
+  贴面 quad 换成 2 cm 厚薄盒（quad 在收肩斜面上绕向不稳，外面看不见只露车漆）
+- 补雨刷（前风挡根部两根刮臂），并入 CG.seam
+- seam 材质三处统一加 side: DoubleSide
+
+取证 scripts/r160_car.py 四机位；报告 docs/R161_REPORT.md；
+截图 docs/screenshots/r161-{side,q34,r34,close}.png
+指标：draw calls 368 不变，三角 2.276 M → 2.299 M；jscheck blocks:1 / bad 0
