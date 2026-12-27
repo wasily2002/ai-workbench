@@ -113,6 +113,25 @@
   .clarify button{padding:5px 11px;font-size:12px;border-radius:7px;border:1px solid var(--line2);
                   background:#0b1220;color:#cdd9ef;cursor:pointer;font-family:inherit}
   .clarify button:hover{border-color:var(--wb-blue,#2f6bff);color:#eaf1ff;background:rgba(47,107,255,.14)}
+  /* R181：缺参数表单——先说清要哪几项，填完再执行 */
+  .need{display:flex;flex-direction:column;gap:8px;margin-top:10px;padding:10px 11px;border-radius:9px;
+        border:1px solid rgba(147,197,253,.45);background:rgba(12,24,44,.92);font-size:12px}
+  .need .nh{color:#dbeafe}
+  .need .nh b{font-weight:600;color:#fff}
+  .need .nh span{margin-left:8px;color:#fbbf24}
+  .need .nf{display:flex;flex-direction:column;gap:4px}
+  .need .nf label{color:var(--muted);font-size:11.5px}
+  .need .nf label i{color:#f87171;font-style:normal;margin-left:2px}
+  .need .nf label em{font-style:normal;color:#5b6b82;margin-left:6px}
+  .need input,.need textarea{width:100%;box-sizing:border-box;padding:6px 9px;border-radius:7px;
+        border:1px solid var(--line2);background:#0a1322;color:#e6eefc;font-family:inherit;font-size:12px;
+        outline:none;resize:vertical}
+  .need input:focus,.need textarea:focus{border-color:var(--wb-blue,#2f6bff)}
+  .need .na{display:flex;gap:8px;justify-content:flex-end}
+  .need .na button{padding:5px 12px;font-size:12px;border-radius:7px;border:1px solid var(--line2);
+        background:#0b1220;color:#cdd9ef;cursor:pointer;font-family:inherit}
+  .need .na button.primary{background:var(--wb-blue,#2f6bff);border-color:transparent;color:#fff}
+  .need .na button.primary:hover{filter:brightness(1.1)}
   .tool{margin-top:10px;border:1px solid var(--line2);border-radius:10px;overflow:hidden;
          background:rgba(8,16,30,.8)}
   .tool .th{display:flex;align-items:center;gap:8px;padding:8px 11px;font-size:12px;cursor:pointer;white-space:nowrap}
@@ -786,6 +805,47 @@
     } catch (_) { /* 认知层不可用时静默：不能因为一个芯片拖垮主流程 */ }
   }
 
+  // R181：缺参数表单。技能在执行前先说「我要哪几项」，而不是空跑一次再回一句「给我路径」。
+  function needHtml(it) {
+    const fs = (it.spec || []).map(f => {
+      const v = (it.args || {})[f.key];
+      const val = Array.isArray(v) ? v.join(' ') : (v == null ? '' : String(v));
+      const lab = `<label>${esc(f.label || f.key)}${f.required ? '<i>*</i>' : '<em>可空</em>'}</label>`;
+      const inp = f.kind === 'textarea'
+        ? `<textarea data-k="${esc(f.key)}" rows="2" placeholder="${esc(f.ph || '')}">${esc(val)}</textarea>`
+        : `<input data-k="${esc(f.key)}" value="${esc(val)}" placeholder="${esc(f.ph || '')}">`;
+      return `<div class="nf">${lab}${inp}</div>`;
+    }).join('');
+    const miss = (it.missing || []).length;
+    return `<div class="nb" data-tool="${esc(it.tool)}"><div class="nh">要执行：<b>${esc(it.label || it.name || it.tool)}</b>` +
+      `${miss ? `<span>还差 ${miss} 项</span>` : ''}</div>${fs}</div>`;
+  }
+
+  function renderNeed(host, items, onRun) {
+    const box = document.createElement('div');
+    box.className = 'need';
+    box.innerHTML = items.map(needHtml).join('') +
+      '<div class="na"><button data-cancel>取消</button><button class="primary" data-run>执行</button></div>';
+    host.appendChild(box);
+    box.querySelector('[data-cancel]').onclick = () => box.remove();
+    box.querySelector('[data-run]').onclick = () => {
+      const calls = [];
+      box.querySelectorAll('.nb').forEach(blk => {
+        const it = items.find(x => x.tool === blk.dataset.tool) || {};
+        const args = Object.assign({}, it.args || {});
+        // 空着的项不覆盖原值：doc.read / image.see 的「留空=最近上传」是技能自己的兜底
+        blk.querySelectorAll('[data-k]').forEach(inp => {
+          const v = inp.value.trim();
+          if (v) args[inp.dataset.k] = v;
+        });
+        calls.push({ tool: blk.dataset.tool, args });
+      });
+      box.remove();
+      onRun(calls);
+    };
+    return box;
+  }
+
   async function streamTurn(body, opt) {
     const wrap = $('wrap') || stream;
     const el = document.createElement('div');
@@ -856,20 +916,37 @@
             raw += ev.text; paint();
           } else if (ev.type === 'clarify') {
             // R180：反问候选可以直接点——点了就走 force，不再重新猜意图
+            // R181：候选要是缺必填项，点一下先摊开表单，别让它空跑
             got = true;
             mdEl.querySelector('.ph')?.remove();
             const bar = document.createElement('div');
             bar.className = 'clarify';
-            const label = (c) => ((c.desc || '').split('：')[0].split('（')[0].slice(0, 14)) || c.tool;
+            const label = (c) => c.label || ((c.desc || '').split('：')[0].split('（')[0].slice(0, 14)) || c.tool;
             bar.innerHTML = '<span>要我做哪个？</span>' + (ev.candidates || []).slice(0, 4).map((c, i) =>
               `<button data-i="${i}" title="${esc(c.desc || c.tool)}">${esc(label(c))}</button>`).join('');
             el.querySelector('.bubble').appendChild(bar);
             bar.querySelectorAll('button').forEach(btn => btn.addEventListener('click', async () => {
               const c = (ev.candidates || [])[Number(btn.dataset.i)];
               if (!c) return;
+              if ((c.missing || []).length) {
+                bar.remove();
+                renderNeed(el.querySelector('.bubble'),
+                  [{ tool: c.tool, args: c.args || {}, missing: c.missing, spec: c.spec || [],
+                     label: label(c), name: c.name }],
+                  async (calls) => { el.remove(); await streamTurn({ force: calls }, {}); });
+                toBottom();
+                return;
+              }
               bar.remove(); el.remove();
               await streamTurn({ force: [{ tool: c.tool, args: c.args || {} }] }, {});
             }));
+            toBottom();
+          } else if (ev.type === 'need') {
+            // R181：后端在执行前发现缺参数——填完再跑，别假装干活
+            got = true;
+            mdEl.querySelector('.ph')?.remove();
+            renderNeed(el.querySelector('.bubble'), ev.items || [],
+              async (calls) => { el.remove(); await streamTurn({ force: calls }, {}); });
             toBottom();
           } else if (ev.type === 'pending') {
             metaEl.textContent = '等待确认';

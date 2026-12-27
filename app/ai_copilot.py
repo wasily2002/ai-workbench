@@ -47,6 +47,105 @@ def _list(title: str, items: list[dict]) -> dict:
     return {"type": "list", "title": title, "items": items}
 
 
+# ---------------- 参数规格（R181） ----------------
+# 以前「点了候选但技能缺参数」会先空跑一次，技能自己回一句「给我一个路径」——
+# 用户看到的就是「点了没反应 / 假干活」。这里把每个技能的必填项声明清楚，
+# 缺参数时**在执行前**就弹一张表单，填完再跑。只读技能没有必填项就不进这张表。
+PARAM_SPEC: dict[str, list[dict]] = {
+    "file.read": [
+        {"key": "path", "label": "文件路径", "required": True, "kind": "path",
+         "ph": r"D:\wasily-work\ai-workbench\README.md"},
+    ],
+    "doc.read": [
+        {"key": "path", "label": "文档路径（PDF / docx / 图片，留空=取最近拖进来的那张）",
+         "required": False, "kind": "path", "ph": r"D:\wasily-work\a.pdf"},
+    ],
+    "image.see": [
+        {"key": "path", "label": "图片路径（留空=最近上传的那张）", "required": False, "kind": "path", "ph": ""},
+        {"key": "question", "label": "想问画面什么（可空）", "required": False, "kind": "text",
+         "ph": "这是什么界面"},
+    ],
+    "file.write": [
+        {"key": "path", "label": "文件路径", "required": True, "kind": "path", "ph": r"D:\wasily-work\notes.md"},
+        {"key": "content", "label": "新内容", "required": True, "kind": "textarea", "ph": ""},
+    ],
+    "code.edit": [
+        {"key": "path", "label": "仓库内文件", "required": True, "kind": "path", "ph": "app/ai_copilot.py"},
+        {"key": "find", "label": "要替换的原文", "required": True, "kind": "textarea", "ph": ""},
+        {"key": "replace", "label": "换成什么", "required": True, "kind": "textarea", "ph": ""},
+    ],
+    "shell.run": [
+        {"key": "cmd", "label": "命令（白名单：git / python / node / npm / pytest）",
+         "required": True, "kind": "text", "ph": "git status"},
+    ],
+    "files.search": [
+        {"key": "query", "label": "关键词", "required": True, "kind": "text", "ph": "报价"},
+    ],
+    "room.route": [
+        {"key": "room", "label": "房间（名字里的一段就行）", "required": True, "kind": "text", "ph": "会议室"},
+        {"key": "floor", "label": "楼层（可空=1 层）", "required": False, "kind": "number", "ph": "1"},
+    ],
+    "bench.pin": [
+        {"key": "room", "label": "房间", "required": True, "kind": "text", "ph": "会议室"},
+    ],
+    "bldg.enter": [
+        {"key": "building", "label": "楼号", "required": True, "kind": "text", "ph": "main:17"},
+    ],
+    "arm.pick": [
+        {"key": "start", "label": "起点 x y z（米，空格分开）", "required": True, "kind": "text",
+         "ph": "0.35 0 0.02"},
+        {"key": "goal", "label": "终点 x y z（米，空格分开）", "required": True, "kind": "text",
+         "ph": "0.15 0.25 0.02"},
+    ],
+}
+
+
+def param_spec(tool: str) -> list[dict]:
+    return PARAM_SPEC.get(tool) or []
+
+
+def _blank(v) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip()) or (isinstance(v, (list, tuple)) and not v)
+
+
+def missing_params(tool: str, args: dict | None = None) -> list[str]:
+    """该技能还缺哪些必填项。无必填项的技能永远返回空——不打扰用户。"""
+    args = args or {}
+    return [f["key"] for f in param_spec(tool)
+            if f.get("required") and _blank(args.get(f["key"]))]
+
+
+def skill_label(tool: str) -> str:
+    d = ((SKILLS.get(tool) or {}).get("desc") or "").strip()
+    return d.split("：")[0].split("（")[0][:14] if d else tool
+
+
+def need_items(calls: list[dict]) -> list[dict]:
+    """把「缺参数」的调用整理成表单数据：工具、已有参数、缺哪些、字段规格。"""
+    out = []
+    for c in calls or []:
+        t = c.get("tool")
+        if not t:
+            continue
+        miss = missing_params(t, c.get("args") or {})
+        if not miss:
+            continue
+        s = SKILLS.get(t) or {}
+        out.append({"tool": t, "args": c.get("args") or {}, "missing": miss,
+                    "name": s.get("name"), "desc": s.get("desc"),
+                    "label": skill_label(t), "spec": param_spec(t)})
+    return out
+
+
+def clarify_card(tool: str, args: dict | None = None) -> dict:
+    """反问候选：除了名字，还带上「点了要填什么」，前端才能决定直接跑还是先问。"""
+    s = SKILLS.get(tool) or {}
+    miss = missing_params(tool, args or {})
+    return {"tool": tool, "name": s.get("name"), "desc": s.get("desc"), "label": skill_label(tool),
+            "spec": param_spec(tool), "missing": miss,
+            "args": {k: v for k, v in (args or {}).items() if not _blank(v)}}
+
+
 # ---------------- 技能 ----------------
 
 @skill("workspace.overview", "看工作台里有什么：文件、分块、世界、算力任务", "", "▤")
@@ -353,12 +452,24 @@ def s_file_write(args: dict):
 @skill("arm.pick", "让六轴臂把物块从一个点搬到另一个点（厘米级，会判抓没抓住）", "start[3], goal[3]", "✋")
 def s_arm_pick(args: dict):
     from app import micro
-    s = args.get("start") or []
-    g = args.get("goal") or []
+
+    def _xyz(v):
+        # R181：表单里坐标是一行文本（「0.35 0 0.02」），这里顺手转成三个数，
+        # 免得用户为了跑一次抓放还得手写 JSON 数组。
+        if isinstance(v, (list, tuple)) and len(v) == 3:
+            return [float(x) for x in v]
+        if isinstance(v, str):
+            got = [float(x) for x in _NUM.findall(v)]
+            if len(got) == 3:
+                return got
+        return []
+
+    s = _xyz(args.get("start"))
+    g = _xyz(args.get("goal"))
     if len(s) != 3 or len(g) != 3:
         return {"text": "给我六个坐标：起点 x y z 和终点 x y z（米，例如 0.35 0 0.02 → 0.15 0.25 0.02）。",
                 "card": None}
-    plan = micro.plan_pick([float(v) for v in s], [float(v) for v in g])
+    plan = micro.plan_pick(s, g)
     if not plan["ok"]:
         return {"text": f"抓放失败：{plan['reason']}", "card": _kv("抓放", [
             ("结果", "失败"), ("原因", plan["reason"]),
@@ -1119,6 +1230,25 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
             pass
     yield {"type": "plan", "calls": [{"tool": c["tool"], "args": c.get("args") or {}} for c in calls],
            "source": source}
+
+    # R181：缺参数就别硬跑。以前「点了候选」或规则给了空参时会照样执行一次，
+    # 技能自己回一句「给我一个路径」——在用户眼里就是「点了没反应」。现在在执行前
+    # 就把要填的项问清楚，填完再动手。
+    need = need_items(calls)
+    if need:
+        parts = []
+        for it in need:
+            labels = "、".join(next((f["label"] for f in it["spec"] if f["key"] == k), k)
+                              for k in it["missing"])
+            parts.append(f"**{it['label']}** 还差 {labels}")
+        answer = "这一步我先不动手：" + "；".join(parts) + "。填好我就执行。"
+        meta = {"deep": False, "degraded": False, "tools": [], "need": need, "kernel": kernel,
+                "elapsed_ms": int((time.time() - t0) * 1000),
+                "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        reply = _save_assistant(session_id, answer, meta)
+        yield {"type": "need", "items": need}
+        yield {"type": "done", "reply": reply}
+        return
 
     risky = [c for c in calls if SKILLS.get(c.get("tool"), {}).get("side_effect")]
     if risky and not confirm:

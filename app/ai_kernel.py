@@ -422,8 +422,8 @@ def route(message: str, allow_model: bool = True, shots: list[dict] | None = Non
         # 给三个最常用的兜底候选让人点一下，也算把话接住。
         fallback = [t for t in ("workspace.overview", "files.search", "git.status") if t in skills]
         out["source"] = "no_skill"
-        out["clarify"] = [{"tool": t, "name": skills[t].get("name"),
-                           "desc": skills[t].get("desc")} for t in fallback]
+        # R181：候选带上「点了要填什么」（spec/missing），前端才知道该直接跑还是先弹表单
+        out["clarify"] = [ai_copilot.clarify_card(t) for t in fallback]
         out["ms"] = int((time.time() - t0) * 1000)
         return out
     cards = [card_of(p["tool"], skills.get(p["tool"]) or {}) for p in picks if p["tool"] in skills]
@@ -480,8 +480,7 @@ def route(message: str, allow_model: bool = True, shots: list[dict] | None = Non
             break
         if t in skills and t not in cand:
             cand.append(t)
-    out["clarify"] = [{"tool": t, "name": skills[t].get("name"),
-                       "desc": skills[t].get("desc")} for t in cand[:3]]
+    out["clarify"] = [ai_copilot.clarify_card(t) for t in cand[:3]]
     out["conf"] = round((got2 or got or {}).get("conf", 0.0), 2)
     out["ms"] = int((time.time() - t0) * 1000)
     return out
