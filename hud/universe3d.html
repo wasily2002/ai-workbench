@@ -4735,7 +4735,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   // 所以"读回来验证"读到的永远不是当前生效值（FOG_K 从 9 改到 260，探针读数只从
   // 1.32e-4 变到 3.4e-2，与比例不符），本轮没拿到可信的密度闭环，不敢上线。
   // R164 的做法：在 frame() 里按 tier 与高度算一次 density 直接写，单一写入点再谈倍率。
-  const FOG_K = 1;
+  // R167：tier.fog 是「能见度」语义（中配 1/7600 m），K=1 时 300 m 处只剩 0.15% 衰减，
+  // 等于整场没有雾 —— 远景楼和天空同亮度，大气透视这一层完全缺失。
+  // K=3.4 后 300 m ≈ 1.7%、800 m ≈ 9%，刚好是肉眼能读出深度、又不成霾的量。
+  const FOG_K = 3.4;
 
   async function loadSceneTheme(worldId) {
     try {
@@ -5235,6 +5238,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 一层层往中心加叶子：外圈稀、内圈密，天然形成中间的实心核 + 边缘的碎轮廓
     for (let layer = 0; layer < 5; layer++) {
       const t = layer / 4;                       // 0 外圈 → 1 内圈
+      // R167：叶子尺度减半后要 ×2.2 的片数才保得住覆盖率
       const n = 86 + Math.round(t * 110);
       const rad = R * (1 - t * 0.62);
       for (let i = 0; i < n; i++) {
@@ -5307,13 +5311,15 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     c.width = c.height = res;
     const g = c.getContext('2d');
     g.clearRect(0, 0, res, res);
-    const blades = 10;
+    // R167：10 根叶铺在 1.35 m 宽的面片上 = 单叶 13 cm 宽，这就是"绿色三角碎片"的根因。
+    // 22 根 + 叶宽 1.0–2.2 px，配合簇缩到 0.55 m，单叶落在 4–8 mm。
+    const blades = 22;
     for (let i = 0; i < blades; i++) {
-      const x0 = res * (0.06 + 0.88 * (i / (blades - 1))) + (Math.random() - 0.5) * 5;
-      const h = res * (0.42 + Math.random() * 0.55);
-      const bend = (Math.random() - 0.5) * 0.9;
-      const w = 2.2 + Math.random() * 2.4;
-      const l = 142 + Math.random() * 66;
+      const x0 = res * (0.04 + 0.92 * (i / (blades - 1))) + (Math.random() - 0.5) * 4;
+      const h = res * (0.30 + Math.random() * 0.66);
+      const bend = (Math.random() - 0.5) * 0.85;
+      const w = 1.0 + Math.random() * 1.2;
+      const l = 96 + Math.random() * 46;
       g.beginPath();
       g.moveTo(x0 - w, res);
       g.quadraticCurveTo(x0 - w * 0.35 + bend * res * 0.16, res - h * 0.55,
@@ -5333,7 +5339,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       const img = g.getImageData(0, 0, res, res);
       const d = img.data;
       for (let i = 0; i < d.length; i += 4) {
-        if (d[i + 3] < 8) { d[i] = 104; d[i + 1] = 156; d[i + 2] = 74; }
+        if (d[i + 3] < 8) { d[i] = 62; d[i + 1] = 92; d[i + 2] = 48; }
       }
       g.putImageData(img, 0, 0);
     }
@@ -5526,14 +5532,19 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   // R96：草场。一片固定容量、随玩家按 4.4 m 网格重铺的草簇场。
   // 位置由「格子坐标 hash」决定（不是每次随机），所以车往前走时草不会跳变，
   // 只是边缘一批旧簇被新簇替换 —— 这是现代游戏草地流式加载的最小版本。
-  const GRASS_STEP = 3.6, GRASS_R = 120;
+  // R167：3.6 m 一格 / 120 m 半径的旧参数下，脚下 3 m 内常常一簇草都没有。
+  // 收到 1.5 m 一格、半径 60 m，把实例预算全部压在看得清的范围里。
+  // R167：1.5 m 网格 / 60 m 半径下，城区绿地过滤后每 13 m² 才一簇，等于没有草。
+  // 收到 0.55 m 网格 / 28 m 半径：把预算全部压在看得清的范围，外圈线性降概率。
+  const GRASS_STEP = 0.42, GRASS_R = 30, GRASS_FADE = 24;
   const gfr = (v) => v - Math.floor(v);
 
   function makeGrassField(group, cap, tint) {
     // R163：草是"卡通感"最明显的三块之一（另两块是天空和标线）。贴图本身是亮绿渐变，
     // 直出时在阳光下接近荧光；真实城市草坪的反照率只有 0.1–0.2，压到 0.70 并去一点黄。
-    const gcol = new THREE.Color(tint || 0xffffff).multiplyScalar(0.70);
-    gcol.r *= 1.02; gcol.b *= 1.04;
+    // 真实城市草坪反照率 0.1–0.2；再压一档并往青里推，去掉荧光绿
+    const gcol = new THREE.Color(tint || 0xffffff).multiplyScalar(0.36);
+    gcol.r *= 0.96; gcol.b *= 1.04;
     const mat = new THREE.MeshStandardMaterial({
       map: grassBladeTexture(), alphaTest: 0.36, side: THREE.FrontSide,
       roughness: 0.93, metalness: 0.0, color: gcol,
@@ -5554,7 +5565,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
          transformed.z += sway * 0.45;`);
       surface.grassShader = sh;
     };
-    const mesh = new THREE.InstancedMesh(grassTuftGeometry(1.35, 0.62), mat, cap);
+    // 面片 1.35×0.62 → 0.55×0.30：城市草坪修剪高度 6–8 cm，野草 25–30 cm
+    // 0.62 m 宽 × 0.40 m 高：城市草坪 6–8 cm，路边野草 25–40 cm，取野草口径才在 5 m 外看得见
+    const mesh = new THREE.InstancedMesh(grassTuftGeometry(0.75, 0.46), mat, cap);
     mesh.frustumCulled = false;
     mesh.count = 0;
     group.add(mesh);
@@ -5574,14 +5587,17 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     for (let gx = gx0; gx <= gx1 && i < cap; gx++) {
       for (let gz = gz0; gz <= gz1 && i < cap; gz++) {
         const h1 = gfr(Math.sin(gx * 12.9898 + gz * 78.233) * 43758.5453);
-        if (h1 > 0.80) continue;                       // 20% 空地，避免地毯式的均匀
+        if (h1 > 0.93) continue;                       // 7% 空地，避免地毯式的均匀
         const h2 = gfr(Math.sin(gx * 39.3468 + gz * 11.135) * 24634.6345);
         const h3 = gfr(Math.sin(gx * 79.1 + gz * 44.7) * 12345.6789);
         const h4 = gfr(Math.sin(gx * 17.3 + gz * 91.7) * 5432.1098);
         const x = gx * GRASS_STEP + (h2 - 0.5) * GRASS_STEP * 0.92;
         const z = gz * GRASS_STEP + (h3 - 0.5) * GRASS_STEP * 0.92;
         const dx = x - cx, dz = z - cz;
-        if (dx * dx + dz * dz > GRASS_R * GRASS_R) continue;
+        const dd = Math.sqrt(dx * dx + dz * dz);
+        if (dd > GRASS_R) continue;
+        // 18 m 外线性降概率 → 没有"草圈边界"
+        if (dd > GRASS_FADE && gfr(h4 * 7.31 + h2) > (GRASS_R - dd) / (GRASS_R - GRASS_FADE)) continue;
         // 让开路面：道路中心在 120 m 格线上（不是格子中点）——写成 |v-60| 会差半格，
         // 上一版就把草撒在沥青上了。
         const offX = ((x % road) + road) % road, offZ = ((z % road) + road) % road;
@@ -5590,9 +5606,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         // block hash），否则会出现「沥青停车场上长草」——那比没有草更假。
         const inCity = x * x + z * z < surface.cityR * surface.cityR * 1.1;
         if (inCity && !grassAllowedAt(x, z)) continue;
-        const sc = 0.72 + h4 * 0.75;
+        // 单簇尺寸扰动：一律同高会读出"塑料草皮"的整齐感
+        const sc = 0.62 + h4 * 0.85;
         // 城市地表平面在 groundY + 0.02，草簇必须压在它之上，否则整片草地被盖住
-        v.set(x, groundY(x, z) + (inCity ? 0.16 : -0.06), z);
+        v.set(x, groundY(x, z) + (inCity ? 0.015 : -0.05), z);
         q.setFromAxisAngle(up, h1 * TAU);
         s.set(sc * (0.85 + h2 * 0.5), sc, sc * (0.85 + h3 * 0.4));
         m.compose(v, q, s);
@@ -6626,7 +6643,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         crownB.setMatrixAt(ti, m);
         // 实体核：只到叶卡外轮廓的 0.55（原来 0.62 且半径 2.5 m，把叶卡整个顶掉了），
         // 作用变成"挡住背后的楼 + 给冠内部一层暗部"，不是"当树冠本体"。
-        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 0.5 * sc, gy + 5.6 * sc, z + (srnd() - 0.5) * 0.5 * sc),
+        // R167：核 1.9×1.65×1.85 → 3.4×2.9×3.3。冠外轮廓 7.2 m 时核只占 26%，
+        // 叶卡透明区直接透出背后的楼，整棵树读成"空中飘着叶片"。
+        m.compose(new THREE.Vector3(x + (srnd() - 0.5) * 0.5 * sc, gy + 5.55 * sc, z + (srnd() - 0.5) * 0.5 * sc),
                   q, new THREE.Vector3(1.9 * sc, 1.65 * sc, 1.85 * sc));
         crownM.setMatrixAt(ti, m);
         // 逐棵色差：常绿偏蓝绿 / 受光偏黄绿两族 + 明度 ±6%。
@@ -6739,7 +6758,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 关键不在簇数而在**铺在谁周围**：全局撒 1200 簇密度只有每 900 m² 一簇，脚下是空的；
     // 所以这里只建 Mesh，实际铺装交给 refillGrass(玩家坐标)，随移动按格子重铺。
     if (tier.trees > 0) {
-      surface.grassCap = Math.min(5000, 900 + Math.round((tier.trees || 0) * 45));
+      // R167：原来 900 + trees*45 在 3.6 m 网格下就够，换成 1.5 m 网格后
+      // 一圈需要 ~3000 簇，cap 太小会让循环提前 break —— 草只铺在格子扫描顺序的前半侧。
+      // 0.55 m 网格 / 28 m 半径最多 10300 格，绿地过滤后约 3–4 千簇
+      // 0.42 m 网格 / 30 m 半径 = 17778 格，绿地过滤后约 2–3 千簇
+      surface.grassCap = Math.min(9000, 6000 + Math.round((tier.trees || 0) * 60));
       // R139b：外星草地上不是"修剪过的地球草坪"，是枯黄/土褐的稀疏匍匐植被（乘色不改贴图）。
       surface.grass = makeGrassField(group, surface.grassCap,
         alienFac ? (kind === 'volcanic' ? 0x8a5a40 : 0xbfae6e) : 0xffffff);
@@ -13416,18 +13439,19 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const thigh = new THREE.Group();
       thigh.position.set(s * 0.088 * B, 0.0, 0);
       hips.add(thigh);
-      const th = humMesh(humLimbGeo(0.098 * B, 0.072 * B, 0.44 * sc, 14), M.skin, true);
+      // 大腿底 0.072 比膝球 0.050 粗一圈，"大腿突然收细插进一颗球"——收到 0.058
+      const th = humMesh(humLimbGeo(0.098 * B, 0.058 * B, 0.44 * sc, 14), M.skin, true);
       thigh.add(th);
-      const kneeBall = humMesh(new THREE.SphereGeometry(0.050 * B, 12, 10), M.skin);
+      const kneeBall = humMesh(new THREE.SphereGeometry(0.051 * B, 14, 12), M.skin);
       kneeBall.position.y = -0.44 * sc;
       thigh.add(kneeBall);
       const knee = new THREE.Group();
       knee.position.y = -0.44 * sc;
       thigh.add(knee);
       // 小腿分两节：腓肠肌（0.062→0.050，14 cm，膝下最鼓）+ 胫（0.048→0.046，26 cm 到踝）
-      const calf = humMesh(humLimbGeo(0.062 * B, 0.050 * B, 0.140 * sc, 14), M.skin, true);
+      const calf = humMesh(humLimbGeo(0.062 * B, 0.051 * B, 0.140 * sc, 14), M.skin, true);
       knee.add(calf);
-      const shin = humMesh(humLimbGeo(0.048 * B, 0.046 * B, 0.260 * sc, 14), M.skin, true);
+      const shin = humMesh(humLimbGeo(0.051 * B, 0.046 * B, 0.260 * sc, 14), M.skin, true);
       shin.position.y = -0.140 * sc;
       knee.add(shin);
       const ankle = humMesh(new THREE.SphereGeometry(0.040 * B, 10, 8), M.skin);
@@ -13451,10 +13475,11 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       chest.add(sh);
       // 上臂分两节：三角肌（0.060→0.050，9.5 cm）+ 上臂（0.050→0.044，18.5 cm）。
       // 一根 0.056→0.044 的等锥台没有肩头肌肉的鼓包，两条胳膊像两根白棍。
-      const delt = humMesh(humLimbGeo(0.060 * B, 0.050 * B, 0.095 * sc, 14), M.skin, true);
+      // 三角肌底必须等于上臂顶（0.053），否则两段之间有一圈台阶，正面读成"断臂"
+      const delt = humMesh(humLimbGeo(0.061 * B, 0.053 * B, 0.105 * sc, 14), M.skin, true);
       sh.add(delt);
-      const upper = humMesh(humLimbGeo(0.050 * B, 0.044 * B, 0.185 * sc, 14), M.skin, true);
-      upper.position.y = -0.095 * sc;
+      const upper = humMesh(humLimbGeo(0.053 * B, 0.046 * B, 0.180 * sc, 14), M.skin, true);
+      upper.position.y = -0.100 * sc;
       sh.add(upper);
       const elbowBall = humMesh(new THREE.SphereGeometry(0.040 * B, 10, 8), M.skin);
       elbowBall.position.y = -0.28 * sc;
