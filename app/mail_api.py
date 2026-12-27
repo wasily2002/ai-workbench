@@ -429,12 +429,13 @@ def mail_config():
     with get_conn() as c:
         accs = [dict(r) for r in c.execute(
             """SELECT id,label,email,provider,imap_host,imap_port,smtp_host,smtp_port,
-                      smtp_mode,username,created_at,last_sync_at,last_error
+                      smtp_mode,username,created_at,last_sync_at,last_error,
+                      length(secret_enc) AS seclen
                FROM mail_accounts ORDER BY id""").fetchall()]
         facts = [dict(r) for r in c.execute(
             "SELECT id,email,name,note,is_friend,friend_user_id FROM mail_contacts ORDER BY name,email")]
     for a in accs:
-        a["secret_set"] = True
+        a["secret_set"] = bool(a.pop("seclen", 0))
     return {"accounts": accs, "contacts": facts, "providers": PROVIDERS}
 
 
@@ -460,6 +461,23 @@ def mail_add_account(body: dict):
         c.commit()
     t = mail_test(acct_id)
     return {"ok": True, "id": acct_id, "test": t}
+
+
+@router.post("/api/mail/accounts/{acct_id}/secret")
+def mail_set_secret(acct_id: int, body: dict):
+    """补填 / 更换授权码：只改密文，改完立刻测一次。"""
+    secret = (body.get("secret") or "").strip()
+    if not secret:
+        return {"ok": False, "error": "授权码不能为空"}
+    with get_conn() as c:
+        r = c.execute("SELECT id FROM mail_accounts WHERE id=?", (acct_id,)).fetchone()
+        if not r:
+            return {"ok": False, "error": "账号不存在"}
+        c.execute("UPDATE mail_accounts SET secret_enc=?, last_error='' WHERE id=?",
+                  (_enc(secret), acct_id))
+        c.commit()
+    t = _probe(_acct(acct_id))  # _probe 自己会把 last_error 写回
+    return {"ok": True, "test": t}
 
 
 @router.delete("/api/mail/accounts/{acct_id}")

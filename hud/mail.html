@@ -77,7 +77,7 @@
     background: rgba(47,107,255,.16); border: 1px solid var(--line); border-radius: 999px;
     padding: 3px 9px; margin: 0 6px 6px 0; }
   .chip i { cursor: pointer; color: var(--ink-3); font-style: normal; }
-  .msg { font-size: 12px; margin-top: 8px; }
+  .msg { font-size: 12px; margin-top: 8px; white-space: pre-line; }
   .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
   .acts { margin: 12px 0 8px; display: flex; gap: 8px; flex-wrap: wrap; }
   .atthd { font-size: 11.5px; color: var(--ink-3); margin: 10px 0 6px; }
@@ -88,6 +88,17 @@
   .att a.btn { text-decoration: none; padding: 4px 10px; font-size: 11.5px; }
   .hdoc { width: 100%; border: 0; background: #0a1322; margin-top: 8px; border-radius: 8px;
     min-height: 180px; }
+  .guide { text-align: left; background: rgba(96,165,250,.06); border: 1px solid rgba(96,165,250,.22);
+    border-radius: 10px; padding: 12px 14px; }
+  .guide .gt { font-size: 12.5px; color: var(--ink); font-weight: 600; margin-bottom: 8px; }
+  .guide .gsteps { margin: 0; padding-left: 18px; font-size: 12px; color: var(--ink-2); line-height: 1.85; }
+  .guide .gsteps b { color: var(--ink); }
+  .guide .gw { color: var(--warn, #f3c969); }
+  .guide .glinks { margin-top: 9px; font-size: 11.5px; color: var(--ink-3); }
+  .guide .glinks a { color: #7fb0ff; margin: 0 6px 0 0; text-decoration: none; }
+  .guide .glinks a:hover { text-decoration: underline; }
+  .guide .gnote { margin-top: 8px; font-size: 11.5px; color: var(--ink-3); line-height: 1.75;
+    border-top: 1px dashed rgba(96,165,250,.18); padding-top: 8px; }
 </style>
 </head>
 <body>
@@ -114,7 +125,25 @@
     </div>
     <div class="pane rd">
       <div id="read"><div class="empty">
-        左侧还没有邮箱账号。<br>点右上「邮箱账号」填入你的邮箱和授权码，这里的信就是你真实邮箱里的信。
+        <div class="guide" id="readGuide">
+          <div class="gt">还没有邮箱账号 · 三步就能收到真实邮件</div>
+          <ol class="gsteps">
+            <li><b>开服务</b>：登录你的邮箱网页版，找到「POP3/SMTP/IMAP」，把 <b>IMAP/SMTP 服务</b>打开</li>
+            <li><b>拿授权码</b>：在同一个页面点「生成授权密码」，拿到一串 16 位左右字母。
+              <span class="gw">它不是登录密码，只在生成时显示一次，抄下来</span></li>
+            <li><b>填进来</b>：点右上「<a href="javascript:;" id="jumpAcc">邮箱账号</a>」→ 选服务商 → 填邮箱 + 授权码 →
+              点「添加并测试」，绿字即为连上</li>
+          </ol>
+          <div class="glinks">直达设置页：
+            <a href="https://mail.163.com" target="_blank" rel="noreferrer">163 邮箱</a>
+            <a href="https://mail.qq.com" target="_blank" rel="noreferrer">QQ 邮箱</a>
+            <a href="https://mail.126.com" target="_blank" rel="noreferrer">126 邮箱</a>
+            <a href="https://mail.google.com" target="_blank" rel="noreferrer">Gmail</a>
+            <a href="https://outlook.live.com" target="_blank" rel="noreferrer">Outlook</a>
+          </div>
+          <div class="gnote">例：163 → 设置 → POP3/SMTP/IMAP → 开启 IMAP/SMTP（可能要手机验证）→ 新增授权密码；
+            QQ → 设置 → 账号与安全 → 安全设置 → 生成授权码；Gmail/Outlook 用「应用专用密码」。</div>
+        </div>
       </div></div>
     </div>
   </div>
@@ -147,6 +176,7 @@
       <label>用户名</label><input id="aUser" placeholder="一般同邮箱，可空">
     </div>
     <div class="hint" id="aHint" style="margin-top:8px"></div>
+    <div class="guide" id="aGuide" style="margin-top:10px"></div>
     <div class="ft"><button class="btn main" id="aAdd">添加并测试</button></div>
     <div class="msg" id="aMsg"></div>
   </div>

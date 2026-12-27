@@ -220,30 +220,145 @@
   }
 
   /* ---------------- 账号 ---------------- */
+  // 各服务商「去哪拿授权码」的实操路径。弹层里按所选服务商切换，避免用户拿登录密码去试。
+  const GUIDE = {
+    '163': { name: '163 邮箱', url: 'https://mail.163.com',
+      steps: ['登录 mail.163.com（网页版，不是手机 App）',
+        '顶部「设置」→「POP3/SMTP/IMAP」',
+        '勾选开启 IMAP/SMTP 服务，按提示完成手机短信验证',
+        '点「新增授权密码」→ 验证后得到 16 位字母，只显示一次'],
+      note: '填进「授权码」的是这 16 位，不是邮箱登录密码。' },
+    '126': { name: '126 邮箱', url: 'https://mail.126.com',
+      steps: ['登录 mail.126.com 网页版', '「设置」→「POP3/SMTP/IMAP」',
+        '开启 IMAP/SMTP 服务（需短信验证）', '「新增授权密码」拿 16 位字母'],
+      note: '126 与 163 同一套后台，路径一模一样。' },
+    qq: { name: 'QQ 邮箱', url: 'https://mail.qq.com',
+      steps: ['登录 mail.qq.com 网页版', '顶部「设置」→「账号与安全」→「安全设置」',
+        '找到「IMAP/SMTP 服务」，点「开启」', '按提示发短信 / 扫码验证，得到 16 位授权码'],
+      note: 'QQ 邮箱的授权码在「安全设置」里，不在「账户」里。' },
+    gmail: { name: 'Gmail', url: 'https://myaccount.google.com/apppasswords',
+      steps: ['先给 Google 账号开启两步验证', '打开「应用专用密码」页面',
+        '应用选「邮件」，设备选「其他」，名字随便写', '生成 16 位密码（去掉空格填进来）'],
+      note: 'Gmail 必须走应用专用密码，普通密码会被拒；本机需能访问 Google。' },
+    outlook: { name: 'Outlook', url: 'https://account.live.com/proofs/AppPassword',
+      steps: ['登录 Microsoft 账户 →「安全」', '开启两步验证',
+        '在「应用密码」里新建一个', '把生成的密码填进授权码'],
+      note: '若账号已强制新式验证，可能需要在 Azure 侧允许 IMAP/SMTP。' },
+    aliyun: { name: '阿里企业邮箱', url: 'https://mail.aliyun.com',
+      steps: ['登录企业邮箱网页版', '「设置」→「客户端设置」',
+        '开启 IMAP/SMTP 服务', '生成客户端专用密码'],
+      note: '企业邮箱可能由管理员统一关闭客户端，需找 IT 开。' },
+    exmail: { name: '腾讯企业邮', url: 'https://exmail.qq.com',
+      steps: ['登录 exmail.qq.com', '「设置」→「收发信设置」→ 开启 IMAP/SMTP',
+        '「客户端专用密码」→ 新建', '复制生成的密码'],
+      note: '管理员若关闭了「客户端协议」，需要先让管理员打开。' },
+    custom: { name: '自定义服务器', url: '',
+      steps: ['向邮箱服务商确认 IMAP / SMTP 主机名与端口（一般 993 与 465）',
+        '确认是否需要授权码（多数国内邮箱都要）', '在上面几栏手填主机与端口',
+        '端口 993/465 用 SSL，587 用 STARTTLS'],
+      note: '自定义模式下用户名可能不是完整邮箱，按服务商说明填。' },
+  };
+
+  function guideHtml(prov) {
+    const g = GUIDE[prov] || GUIDE.custom;
+    const li = g.steps.map((t) => `<li>${esc(t)}</li>`).join('');
+    const link = g.url
+      ? `<div class="glinks">直达：<a href="${g.url}" target="_blank" rel="noreferrer">打开 ${esc(g.name)}</a></div>`
+      : '';
+    return `<div class="gt">在 ${esc(g.name)} 里怎么拿授权码</div>
+      <ol class="gsteps">${li}</ol>${link}
+      <div class="gnote">${esc(g.note)}</div>`;
+  }
+
+  function errHint(t) {
+    const s = (t || '').toLowerCase();
+    if (s.includes('login error') || s.includes('authentication failed') || s.includes('auth') ) {
+      return '多半是授权码不对，或邮箱里还没开启 IMAP/SMTP 服务';
+    }
+    if (s.includes('timed out') || s.includes('timeout')) return '连不上服务器，检查网络或端口';
+    if (s.includes('certificate')) return '证书校验失败，服务商已改主机名或端口';
+    return '';
+  }
+
   function renderAccList() {
-    if (!CFG.accounts.length) { $('accList').innerHTML = '<div class="hint">还没添加。</div>'; return; }
-    $('accList').innerHTML = CFG.accounts.map((a) => `
-      <div class="acc" style="border:1px solid var(--line);border-radius:10px;margin-bottom:8px">
-        <div class="em">${esc(a.email)} · ${esc(a.label || '')}</div>
+    if (!CFG.accounts.length) {
+      $('accList').innerHTML = '<div class="hint">还没添加。下面选一个服务商，按步骤拿授权码再填。</div>';
+      return;
+    }
+    $('accList').innerHTML = CFG.accounts.map((a) => {
+      const st = !a.secret_set ? '<span class="bad">未填授权码 · 现在收不了信</span>'
+        : a.last_error ? '<span class="bad">连接失败</span>' : '<span class="ok">连接正常</span>';
+      const eh = a.last_error ? errHint(a.last_error) : '';
+      return `
+      <div class="acc" data-card="${a.id}" style="border:1px solid var(--line);border-radius:10px;margin-bottom:8px">
+        <div class="em">${esc(a.email)} · ${esc(a.label || '')} ${st}</div>
         <div class="ms">IMAP ${esc(a.imap_host)}:${a.imap_port} / SMTP ${esc(a.smtp_host)}:${a.smtp_port} (${esc(a.smtp_mode)})</div>
-        <div class="ms">${a.last_error ? '<span class="bad">' + esc(a.last_error.slice(0, 160)) + '</span>' : '<span class="ok">连接正常</span>'}</div>
+        ${a.last_error ? `<div class="ms"><span class="bad">${esc(a.last_error.slice(0, 200))}</span></div>
+          ${eh ? `<div class="ms">${esc(eh)}</div>` : ''}` : ''}
         <div style="margin-top:6px;display:flex;gap:8px">
-          <button class="btn" data-test="${a.id}">测试连接</button>
+          <button class="btn ${a.secret_set ? 'ghost' : 'main'}" data-sec="${a.id}">${a.secret_set ? '更换授权码' : '补填授权码'}</button>
+          <button class="btn ghost" data-test="${a.id}">测试连接</button>
           <button class="btn ghost" data-del="${a.id}">删除</button>
         </div>
-      </div>`).join('');
+        <div data-secslot="${a.id}"></div>
+      </div>`;
+    }).join('');
     $('accList').querySelectorAll('[data-test]').forEach((b) => b.onclick = async () => {
       b.disabled = true; b.textContent = '测试中…';
       const r = await jpost('/api/mail/accounts/' + b.dataset.test + '/test', {});
       b.disabled = false; b.textContent = '测试连接';
-      alert(`IMAP：${r.imap}\nSMTP：${r.smtp}`);
+      $('aMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad');
+      $('aMsg').textContent = `IMAP：${r.imap}\nSMTP：${r.smtp}`;
       await boot(false);
+    });
+    $('accList').querySelectorAll('[data-sec]').forEach((b) => b.onclick = () => {
+      const slot = $('accList').querySelector(`[data-secslot="${b.dataset.sec}"]`);
+      if (slot.innerHTML) { slot.innerHTML = ''; return; }
+      slot.innerHTML = `<div style="display:flex;gap:8px;margin-top:8px">
+        <input type="password" data-sin="${b.dataset.sec}" placeholder="粘贴邮箱服务商给的授权码"
+          style="flex:1;padding:6px 9px;font-size:12px;border-radius:8px;border:1px solid var(--line);background:#0a1322;color:var(--ink)">
+        <button class="btn main" data-ssave="${b.dataset.sec}">保存并测试</button></div>
+        <div class="ms">授权码不是登录密码：163/126 在「设置 → POP3/SMTP/IMAP」生成，QQ 在「设置 → 账号与安全 → 安全设置」生成。</div>`;
+      slot.querySelector('[data-ssave]').onclick = async (ev) => {
+        const id = ev.target.dataset.ssave;
+        const inp = slot.querySelector(`[data-sin="${id}"]`);
+        const v = (inp.value || '').trim();
+        if (!v) { $('aMsg').className = 'msg bad'; $('aMsg').textContent = '授权码不能为空'; return; }
+        ev.target.disabled = true; ev.target.textContent = '测试中…';
+        const r = await jpost('/api/mail/accounts/' + id + '/secret', {secret: v});
+        ev.target.disabled = false; ev.target.textContent = '保存并测试';
+        if (!r.ok) { $('aMsg').className = 'msg bad'; $('aMsg').textContent = r.error; return; }
+        $('aMsg').className = 'msg ' + (r.test.ok ? 'ok' : 'bad');
+        $('aMsg').textContent = `IMAP：${r.test.imap}\nSMTP：${r.test.smtp}`;
+        await boot(false);
+        if (r.test.ok) await loadList();
+      };
     });
     $('accList').querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
       if (!confirm('删除这个邮箱账号？本地已收的信也会一起删。')) return;
       await fetch('/api/mail/accounts/' + b.dataset.del, {method: 'DELETE'});
       await boot(false);
     });
+  }
+
+  /* ---------------- 右侧首屏 ---------------- */
+  function renderReadHome() {
+    if (!CFG.accounts.length) return;  // 无账号时保留 HTML 里的三步引导
+    const bad = CFG.accounts.filter((a) => !a.secret_set || a.last_error);
+    if (bad.length) {
+      const a = bad[0];
+      $('read').innerHTML = `<div class="empty"><div class="guide">
+        <div class="gt">账号还没连通，暂时收不到信</div>
+        <ol class="gsteps">
+          <li>${esc(a.email)} — ${a.secret_set ? '<b>已填授权码但登录被拒</b>' : '<b>还没有填授权码</b>'}</li>
+          <li>点下面的链接补填 / 更换授权码，保存时会立刻测 IMAP 与 SMTP</li>
+        </ol>
+        <div class="glinks"><a href="javascript:;" id="jumpAcc2">打开邮箱账号，补填授权码</a></div>
+        <div class="gnote">${esc(errHint(a.last_error) || '授权码在邮箱网页版里生成，不是登录密码。')}</div>
+      </div></div>`;
+    } else {
+      $('read').innerHTML = '<div class="empty">左侧选一封信，正文与附件会显示在这里。<br>点上方「收信」从你的邮箱拉取最新邮件。</div>';
+    }
   }
 
   /* ---------------- 好友 ---------------- */
@@ -297,7 +412,14 @@
       $('aProv').innerHTML = Object.entries(CFG.providers)
         .map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('');
       $('aHint').textContent = CFG.providers[Object.keys(CFG.providers)[0]].hint;
-      $('aProv').onchange = () => { $('aHint').textContent = CFG.providers[$('aProv').value].hint; };
+      const synGuide = () => {
+        const p = $('aProv').value;
+        $('aHint').textContent = (CFG.providers[p] || {}).hint || '';
+        $('aGuide').innerHTML = guideHtml(p);
+      };
+      $('aProv').onchange = synGuide;
+      synGuide();
+      renderReadHome();
       await loadList();
     } else {
       renderSide(); accOptions(); renderAccList();
@@ -382,6 +504,13 @@
     if (r.saved_contact) { $('fName').value = ''; }
     await renderFriends();
   };
+
+  // 空态引导里的「邮箱账号」链接：统一跳到账号弹层
+  document.addEventListener('click', (e) => {
+    if (e.target && (e.target.id === 'jumpAcc' || e.target.id === 'jumpAcc2')) {
+      e.preventDefault(); $('accBtn').click();
+    }
+  });
 
   boot();
   window.__mail = {get cfg() { return CFG;}, get list() { return LIST;}, boot, openMsg, loadList};
