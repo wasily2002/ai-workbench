@@ -1,0 +1,24 @@
+R151：车流进物理世界（物理车不再穿车）
+
+车流 120 辆原本是纯视觉 InstancedMesh，物理车从它们身体里穿过去。现在每辆车
+配一个 kinematic 车身（cuboid 0.93×0.62×2.30），位置由 stepTraffic 每步写入；
+物理车撞上去被求解器挡住，被撞的那辆车急停 2.5 s。
+
+取证 scripts/r151_trf.py：
+  A 建立  120 车流 → 120 个 kinematic 刚体 / 120 个 collider
+  B 追尾  21 m/s 撞 8.6 m/s：最小间距 4.40 m（两车半长和 4.45，-1% 求解器容差），
+          穿过 = False，目标急停生效
+  C 让行  同车道 4 辆：2 停 / 1 减速 / 1 通过 —— 旧行为没被改坏
+  D 开销  120 辆同步 0.007 ms/步（120 Hz → 0.08% 帧预算）
+
+两个坑：
+  1 trfSync 用 surface.car 判 90 m 窗口，padPose/vehSync 后它是旧值 → 该同步的车
+    全被摁到地下 400 m，物理车照样穿且不报错。改读 VEH.chassis.translation()。
+  2 padPose 是空中实验台（y = pad 或 groundY+6），拿它在城里摆追尾位会让车悬在
+    14.94 m 飞过去，测出"间距 0.05 / 穿过 True"——是测试方法错，不是穿模。新增
+    __wbVeh.groundPose(x,z,yaw)。
+
+已知未做：行人（460 实例）仍纯视觉；街面构件无 collider；被撞车只有急停一种反应。
+
+文件：hud/universe3d.html（TRF 模块）、scripts/r151_trf.py、docs/R151_REPORT.md、
+docs/screenshots/r151-trf.png

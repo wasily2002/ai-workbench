@@ -8749,6 +8749,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       g.push(c);
     }
     for (const c of list) { c.v = c.v0; c.yieldingPed = false; }
+    // R151：刚被玩家车撞过的车先急停一会儿（否则 kinematic 车身会像火车一样把人顶着走）
+    for (const c of list) {
+      if (c.hitT > 0) { c.hitT -= dt; c.v = 0; }
+    }
     // 红灯停：算出到停车线的距离，红灯/黄灯就在线前刹住；绿灯正常走
     const ph = signalPhase(performance.now());
     for (const c of list) {
@@ -8807,8 +8811,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       const x = c.alongZ ? c.road + c.lane : c.t;
       const z = c.alongZ ? c.t : c.road + c.lane;
       const yaw = c.alongZ ? (c.dir > 0 ? Math.PI : 0) : (c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
       const gy = groundY(x, z);
+      // R151：物理世界要跟着这几辆车走（车流不再是纯视觉），位置必须留在数据里
+      c.x = x; c.z = z; c.yaw = yaw; c.gy = gy;
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
       m.compose(v3.set(x, gy + 0.02, z), q, one);
       body.setMatrixAt(i, m);
       m.compose(v3.set(x, gy + 0.02, z), q, one);
@@ -12983,6 +12989,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     if (!R) return;
     // 重建世界会把所有刚体一起销毁：车必须先收（否则 controller 指着已销毁的世界）
     try { if (typeof vehStop === 'function') vehStop(); } catch (_) {}
+    try { if (typeof trfStop === 'function') trfStop(); } catch (_) {}
     const world = new R.World({ x: 0, y: -PHY.g, z: 0 });
     world.timestep = PHY.fixedDt;
     const cx = SP_HOME.x, cz = SP_HOME.z, half = 30, n = 32;
@@ -13072,10 +13079,12 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     PHY.acc += Math.min(0.05, dt || 0.016);
     let n = 0;
     while (PHY.acc >= PHY.fixedDt && n < 10) {
+      trfSync();                        // R151：车流先把自己的位姿交给 kinematic 车身
       vehPreStep(PHY.fixedDt);          // 车：先把轮上的力写进去，再让世界推一步
       PHY.world.step();
       PHY.acc -= PHY.fixedDt; PHY.steps++; PHY.simSec += PHY.fixedDt; n++;
     }
+    if (n > 0) trfHitCheck();           // 这一步里有没有撞上车流
     const now = performance.now();
     for (const b of PHY.bodies) {
       // 拿在手里的物体：位姿由玩家（相机前方 2.2 m）决定，写 kinematic 目标，求解器负责推别人
@@ -13258,7 +13267,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     // 但 heightfield 在 64×64 格上插值，路面实际比 phyFloorY 采样点高出几厘米，
     // 车底就会"蹭地"——实测 coast（不踩刹车不踩油门）也在 1.0 s 内从 15 m/s 停住，
     // 相当于多了一层 1.5 g 的地面摩擦。抬高后底盘不参与接触，减速只剩轮胎。
-    PHY.world.createCollider(
+    VEH.col = PHY.world.createCollider(
       R.ColliderDesc.cuboid(VEH.W, VEH.H, VEH.L).setMass(VEH.mass)
         .setFriction(0.6).setRestitution(0.1).setTranslation(0, 0.12, 0), VEH.chassis);
     const ctrl = PHY.world.createVehicleController(VEH.chassis);
@@ -13280,6 +13289,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       ctrl.setWheelEngineForce(i, 0);
     }
     VEH.ctrl = ctrl; VEH.on = true; VEH.steer = 0;
+    trfStart();   // R151：车流进物理世界（迟到也不影响，phyTick 里 trfSync 自己判断）
     // 轮胎摩擦取后端「橡胶-干沥青」那一行，取不到就用工程值（不猜数）
     phyContact('rubber_asphalt_dry').then(c => {
       if (!c || c.src === '回退') return;
@@ -13298,7 +13308,72 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     if (!VEH.on) return;
     try { if (VEH.ctrl) PHY.world.removeVehicleController(VEH.ctrl); } catch (_) {}
     try { if (VEH.chassis) PHY.world.removeRigidBody(VEH.chassis); } catch (_) {}
-    VEH.ctrl = null; VEH.chassis = null; VEH.on = false;
+    VEH.ctrl = null; VEH.chassis = null; VEH.col = null; VEH.on = false;
+  }
+
+  // ---------- R151：车流也进物理世界 ----------
+  // R150 之前车流是 120~170 个实例矩阵，物理车会从它们身体里穿过去。
+  // 现在给每辆车一个 kinematic 车身（位置由 stepTraffic 的结果每步同步），
+  // 物理车撞上去会被挡住并被求解器减速；被撞的那辆车自己急停 2.5 s。
+  // 为什么不做成 dynamic：车流有 170 辆，全动态会让求解器在晚高峰时段掉帧，
+  // 而且它们本来就在"按剧本开"，被撞飞反而不像车流。
+  const TRF = { on: false, rigs: [], cols: [], map: [], q: null, up: null };
+  function trfStart() {
+    if (!PHY.ready || TRF.on || !surface.traffic) return false;
+    const R = PHY.R;
+    TRF.q = new THREE.Quaternion(); TRF.up = new THREE.Vector3(0, 1, 0);
+    for (const c of surface.traffic) {
+      const b = PHY.world.createRigidBody(
+        R.RigidBodyDesc.kinematicPositionBased().setTranslation(c.x || 0, -400, c.z || 0));
+      // 车流车体：半宽 0.93 / 半高 0.62 / 半长 2.30（与 carGeos 的轮廓同一套米）
+      const col = PHY.world.createCollider(
+        R.ColliderDesc.cuboid(0.93, 0.62, 2.30).setFriction(0.55).setRestitution(0.08), b);
+      TRF.rigs.push(b); TRF.cols.push(col); TRF.map.push(c);
+    }
+    TRF.on = true;
+    return true;
+  }
+  function trfStop() {
+    if (!TRF.on) return;
+    for (const b of TRF.rigs) { try { PHY.world.removeRigidBody(b); } catch (_) {} }
+    TRF.rigs = []; TRF.cols = []; TRF.map = []; TRF.on = false;
+  }
+  // 每步（world.step 之前）：把 90 m 内的车流位置写进 kinematic；
+  // 远的摁到地下 400 m —— 既不参与碰撞，也不用每帧算矩阵
+  function trfSync() {
+    if (!TRF.on) return;
+    if (!VEH.on) { return; }   // 步行时车流不进物理（省 170 次同步），只在开车时有意义
+    // 基准必须取**物理刚体**的位置：padPose/vehSync 之后 surface.car 可能还是旧值，
+    // 用它判 90 m 会把该同步的车全摁到地下 400 m —— 第一版就是这样，物理车照样穿车流。
+    let cx = 0, cz = 0;
+    if (VEH.chassis) { const t = VEH.chassis.translation(); cx = t.x; cz = t.z; }
+    else if (surface.car) { cx = surface.car.x; cz = surface.car.z; }
+    const q = TRF.q;
+    for (let i = 0; i < TRF.rigs.length; i++) {
+      const c = TRF.map[i], b = TRF.rigs[i];
+      if (c.x == null || Math.abs(c.x - cx) > 90 || Math.abs(c.z - cz) > 90) {
+        b.setNextKinematicTranslation({ x: c.x || 0, y: -400, z: c.z || 0 });
+        continue;
+      }
+      q.setFromAxisAngle(TRF.up, c.yaw || 0);
+      b.setNextKinematicTranslation({ x: c.x, y: (c.gy || 9) + 0.70, z: c.z });
+      b.setNextKinematicRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
+    }
+  }
+  // 撞上了吗？用求解器给的接触对判，不靠距离猜（平行会车时两车最近只有 2 m）
+  function trfHitCheck() {
+    if (!TRF.on || !VEH.col) return;
+    try {
+      PHY.world.contactPairsWith(VEH.col, (other) => {
+        const i = TRF.cols.indexOf(other);
+        if (i < 0) return;
+        const c = TRF.map[i];
+        if (!c || (c.hitT || 0) > 0) return;
+        c.hitT = 2.5;
+        c.v = 0;
+        addEvent('载具', '撞上车流 · 对方急停');
+      });
+    } catch (_) {}
   }
   // 每步：把驾驶员的输入写成轮上的力（Rapier 的 vehicle 要先 updateVehicle 再 world.step）
   function vehPreStep(dt) {
@@ -13446,6 +13521,19 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     },
     // 取证用：没有刚体时也能挪车（下车后重新上车的落点靠它）
     place: (x, z, yaw) => { if (surface.car) { surface.car.x = x; surface.car.z = z; surface.car.yaw = yaw || 0; } return 'ok'; },
+    // 取证用：把车**放到城区地面上**。padPose 是空中试验台定位器（y = pad 或 groundY+6），
+    // 在城里用它会把车放到 6 m 高空——R151 第一版追尾测试就是拿它在空中飞的，自然"穿"过车流。
+    groundPose: (x, z, yaw) => {
+      if (!VEH.chassis) return 'no-rig';
+      const y = phyFloorY(x, z) + VEH.chassisY;
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw || 0);
+      VEH.chassis.setTranslation({ x, y, z }, true);
+      VEH.chassis.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
+      VEH.chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      VEH.chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      if (surface.car) { surface.car.x = x; surface.car.z = z; surface.car.yaw = yaw || 0; }
+      return { x, y, z };
+    },
     // 取证用：车 mesh / 相机 / 位姿三者对齐情况（"车在画面里看不见"只能这样查）
     dbg: () => {
       const m = surface.carMesh;
@@ -13465,8 +13553,27 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     scan: (x, z, r) => (surface.buildings || [])
       .filter(b => Math.abs(b.x - x) < (r || 40) && Math.abs(b.z - z) < (r || 40))
       .map(b => ({ x: +b.x.toFixed(1), z: +b.z.toFixed(1), hw: b.hw, hd: b.hd, h: b.h })),
+    // R151 取证用：车流实时位置（在物理世界里是 kinematic 车身，会挡车）
+    traffic: (r) => {
+      const cx = surface.car ? surface.car.x : 0, cz = surface.car ? surface.car.z : 0;
+      const out = [];
+      for (let i = 0; i < (surface.traffic || []).length; i++) {
+        const c = surface.traffic[i];
+        if (c.x == null) continue;
+        if (Math.abs(c.x - cx) > (r || 120) || Math.abs(c.z - cz) > (r || 120)) continue;
+        out.push({ idx: i, x: +c.x.toFixed(2), z: +c.z.toFixed(2), yaw: +(c.yaw || 0).toFixed(2),
+                   v: +(c.v || 0).toFixed(2), hit: +(c.hitT || 0).toFixed(2),
+                   alongZ: !!c.alongZ, dir: c.dir });
+      }
+      return out;
+    },
+    trfStart: () => trfStart(),
+    trfSync: () => { trfSync(); return 'ok'; },
+    trfStop: () => { trfStop(); return 'ok'; },
+    trf: () => ({ on: TRF.on, n: TRF.rigs.length, cols: TRF.cols.length, active: TRF.map.filter(c => (c.hitT || 0) > 0).length }),
     stat: () => ({ on: VEH.on, mass: VEH.mass, slip: +VEH.slip.toFixed(2), mu: VEH.mu,
                    v: surface.car ? +(surface.car.v || 0).toFixed(2) : null,
+                   trf: TRF.rigs.length, trfOn: TRF.on,
                    y: surface.car && surface.car.y != null ? +surface.car.y.toFixed(2) : null,
                    wheels: VEH.ctrl ? [0, 1, 2, 3].map(i => ({
                      contact: VEH.ctrl.wheelIsInContact(i),
@@ -13512,6 +13619,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   }
   window.__wbPhy = {
     init: phyInit, test: phyTest, tick: phyTick, grab: phyGrab, throw: phyThrow,
+    world: () => PHY.world, R: () => PHY.R,
     setG: phySetG,
     throwTest: phyThrowTest, nearest: () => { const b = phyNearestGrabbable(6); return b ? b.spec : null; },
     // 取证用：抓不到时到底是"太远"还是"不在视野里"，不能靠猜
