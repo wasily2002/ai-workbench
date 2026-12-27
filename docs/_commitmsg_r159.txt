@@ -1,0 +1,27 @@
+R159：热更新——改文件即换代，人不挪窝
+
+用户指令「以热更新方式迭代」。此前每轮都要关页面→重启服务→重新进世界→走回原街角，
+R159 把这段全部砍掉：改 hud/universe3d.html 后 1–3 s 页面自己换代、自己把地表要回来、
+站回原坐标/朝向/俯角/车内状态，并弹「已热更新 · R159 · 站位已接上」。
+
+新增
+- app/hud_hot_api.py：GET /api/hud/version?path=&all=1，按内容 sha1 前 12 位作版本（不信 mtime），no-store。
+- scripts/serve_dev.ps1：uvicorn --reload --reload-dir app（只监控 app，改 html 不重启服务）。
+- scripts/r159_hot.py：两段场景验收（走 / 开车），判据含 URL 新 v=、reloads、settled、站位差、ver==apiVer。
+- docs/screenshots/r159-walk-before.png、r159-walk-after.png、r159-drive-after.png。
+
+改动
+- hud/universe3d.html：hotClient()——3 s 轮询版本；变更时把 planet/px/pz/pitch/yaw/driving 写 sessionStorage
+  再 location.replace 到 ?hot=1&v=<ver>；新页自己 enterSurface（?land=1 在 mid/high 档并不会自动落地），
+  落地后每 250 ms 用 U.pos()/U.view()/U.drive() 回填，直到引擎连续 6 帧不再抢（settled）才停。
+
+修掉的三个坑
+- ?land=1 不会自己落地：换代后页面会永远停在 mode: idle（实测 60 s），改为客户端自己落。
+- __uni3d.surface() 是快照副本：往它写 px/pz 全被丢弃（setter 陷阱抓到 0 次写入），改写 U.pos()/U.view()/U.drive()。
+- 同步 Playwright 里 time.sleep() 不 pump 连接，ctx.route 回调排队、页面 fetch 悬住，版本检测会拖到 40–120 s；
+  改用 page.wait_for_timeout()+evaluate() 后稳定 1–3 s。
+
+验收
+walk  2.1 s 换代，dpx/dpz/dyaw 全 0，ver==apiVer，toast 已热更新
+drive 1.0 s 换代，仍在车上，车位移 0.00 m，settled true
+RESULT {"ok": true, ...}

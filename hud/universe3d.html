@@ -11930,6 +11930,103 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   const LAND_FAST = !!driveQuery.get('land') || RWY_APPROACH || TAKEOFF_DEMO;
   let warpLeft = Math.max(0, Math.min(3600, Number(driveQuery.get('warp')) || 0));  // ?warp=N：快进 N 步
   const holdKeys = new Set();
+
+  // ---------- R159：热更新 ----------
+  // 改一行代码不必"关页面 → 重启服务 → 重新落地走回原地"：
+  //   ① 每 3 s 问一次 /api/hud/version（内容 sha1，静态挂载改完即生效，不用重启 uvicorn）；
+  //   ② 版本一变，先把"哪颗星 + 站位/视角/驾驶态"写进 sessionStorage，再 location.replace 到带新 v= 的地址；
+  //   ③ 回来后**自己把地表要回来**（`?land=1` 在 mid/high 档并不会自动落，实测停在 idle），
+  //      再在落地帧里连压 ~6 s 把站位压回去 —— 出生点 (0,96) 会被落地帧无条件写一次，压住才算接上。
+  const HOT_BUILD = 'R159';
+  const HOT = { on: false, ver: null, reloads: 0, skipped: 0, resumed: 0, puts: 0, settled: null, state: null, lastErr: null };
+  try { HOT.reloads = Number(sessionStorage.getItem('wb.hot.reloads') || 0) || 0; } catch (_) {}
+  (function hotClient() {
+    const local = /^(127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0)$/.test(location.hostname);
+    HOT.on = driveQuery.get('hot') === '1' || (driveQuery.get('hot') !== '0' && local);
+    // 接上上一轮留下的站位（超过 120 s 就当过期 —— 回到地表 + 建城本来就要几十秒，不能太短）
+    try {
+      const raw = sessionStorage.getItem('wb.hot.state');
+      if (raw) {
+        sessionStorage.removeItem('wb.hot.state');
+        const rec = JSON.parse(raw);
+        if (rec && rec.px != null && Date.now() - (rec.t || 0) < 120000) HOT.state = rec;
+      }
+    } catch (_) {}
+    if (HOT.state) {
+      const s0 = HOT.state;
+      let ticks = 0, onGround = 0, hold = 0;
+      const iv = setInterval(() => {
+        ticks++;
+        if (ticks > 1400) { HOT.state = null; clearInterval(iv); return; }   // 350 s 兜底
+        const U = window.__uni3d;
+        if (!U) return;
+        let S;
+        try { S = U.surface(); } catch (_) { return; }
+        if (!S || !S.active) {
+          // 还没回地表：按记下的星体自己落一次（世界生成要十几秒，targets() 才有货）
+          if (s0.planet && ticks % 2 === 0) {
+            let list = [];
+            try { list = U.targets() || []; } catch (_) {}
+            if (list.length) {
+              const t = list.find((x) => x.id === s0.planet)
+                || list.find((x) => x.kind === 'world' && x.planetKind !== 'gas');
+              if (t) { HOT.resumed++; try { U.enterSurface(t); } catch (_) {} }
+            }
+          }
+          return;
+        }
+        if (S.mode !== 'ground') return;                       // 还在下潜/建城
+        onGround++;
+        // `__uni3d.surface()` 返回的是**快照副本**（`() => ({...})`），往它身上写 px/pz 会被直接丢掉。
+        // 落位只能走真正改状态的两个出口：`U.pos(x, z)`（贴地并重算 py）与 `U.view(pitch, yaw)`。
+        const preX = +S.px.toFixed(2), preZ = +S.pz.toFixed(2);
+        if (Math.abs(preX - s0.px) < 0.1 && Math.abs(preZ - s0.pz) < 0.1) hold++; else hold = 0;
+        try {
+          U.pos(s0.px, s0.pz);
+          U.view(s0.pitch, s0.yaw);
+          if (s0.driving && !U.driving()) U.drive(true);
+        } catch (_) {}
+        HOT.puts++;
+        if (!HOT.trace) HOT.trace = [];
+        if (HOT.trace.length < 24) HOT.trace.push([Math.round(ticks), S.mode, preX, preZ, hold]);
+        if (hold >= 6 || onGround >= 120) {
+          HOT.state = null; clearInterval(iv);
+          HOT.settled = hold >= 6;
+          try { toast('已热更新 · ' + HOT_BUILD + (hold >= 6 ? ' · 站位已接上' : ' · 站位没压住')); } catch (_) {}
+        }
+      }, 250);
+    }
+    if (!HOT.on) return;
+    const poll = () => {
+      if (document.hidden) return;                       // 切后台不换代，回来再换
+      fetch('/api/hud/version?path=universe3d.html', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((v) => {
+          if (!v || !v.ver) return;
+          if (!HOT.ver) { HOT.ver = v.ver; return; }      // 第一次只当基线
+          if (v.ver === HOT.ver) return;
+          if (surface.mode !== 'ground' && surface.mode !== 'orbit') { HOT.skipped++; return; }
+          const st = {
+            t: Date.now(), ver: v.ver, build: HOT_BUILD, mode: surface.mode,
+            planet: (surface.planet && (surface.planet.id || surface.planet.name)) || null,
+            px: surface.px, pz: surface.pz, pitch: surface.pitch, yaw: surface.yaw,
+            driving: !!surface.driving,
+          };
+          try {
+            sessionStorage.setItem('wb.hot.state', JSON.stringify(st));
+            sessionStorage.setItem('wb.hot.reloads', String(HOT.reloads + 1));
+          } catch (_) {}
+          const u = new URL(location.href);
+          u.searchParams.set('hot', '1');
+          u.searchParams.set('v', v.ver);
+          location.replace(u.toString());
+        })
+        .catch((e) => { HOT.lastErr = String(e && e.message || e); });
+    };
+    setTimeout(() => { poll(); setInterval(poll, 3000); }, 2500);
+  })();
+  window.__wbHot = HOT;
+
   {
     const MAP = { up: 'up', down: 'down', left: 'left', right: 'right', boost: 'boost', jump: 'jump', fire: 'fire', brake: 'brake', yawl: 'yawL', yawr: 'yawR' };
     for (const p of (driveQuery.get('press') || '').split(',')) {
