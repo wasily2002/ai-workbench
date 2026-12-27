@@ -566,10 +566,12 @@ def plan(message: str) -> list[dict]:
     # 室内（中观）：导航优先于"列房间"，否则"带我去哪间房"会被"房间"抢走
     # R43：钉工位必须排在导航/列房间之前——「在房间5钉一张工位」含「房间」
     if "工位" in m:
-        rm = re.search(r"([^\s，。]{1,8})(?:钉|放|加|来)(?:一张|个)?工位", m)
-        room = re.sub(r"^(在|到|给|这间|这里|这)", "", (rm.group(1) or "").strip()).strip()
+        # R179：房间名前可能有空格（「在 302 钉个工位」），且 rm 可能为 None —— 以前直接
+        # rm.group(1) 会抛 AttributeError，把整句路由拖成空。
+        rm = re.search(r"([^，。]{1,10}?)\s*(?:钉|放|加|来)(?:一张|一个|个)?工位", m)
+        room = re.sub(r"^(在|到|给|这间|这里|这)\s*", "", (rm.group(1).strip() if rm else "")).strip()
         if not room:
-            rm2 = re.search(r"(主厅|房间\s*\d+)", m)
+            rm2 = re.search(r"(主厅|房间\s*\d+|\d{1,4}\s*(?:房|室))", m)
             room = rm2.group(1).replace(" ", "") if rm2 else ""
         calls.append({"tool": "bench.pin", "args": {"room": room} if room else {}})
         return calls
@@ -584,6 +586,21 @@ def plan(message: str) -> list[dict]:
         calls.append({"tool": "room.route", "args": args})
         return calls
     if any(k in m for k in ("房间", "室内", "楼里", "屋里", "几层楼", "户型")):
+        calls.append({"tool": "room.list", "args": {}})
+        return calls
+
+    # 经纬度：句子里有两个数、且像经纬（lat≤90, lon≤180）时优先于「世界/星球」列表。
+    # R179：以前这条排在 world.list 后面，于是「22.54 114.06 这个点在世界的哪」被
+    # 「世界」二字抢去列星体了 —— 规则给错，后面的模型连纠的机会都没有。
+    if len(nums) >= 2:
+        lat, lon = nums[0], nums[1]
+        looks = any("." in x for x in _NUM.findall(m)) or any(
+            k in m for k in ("世界", "坐标", "经纬", "位置", "在哪"))
+        if looks and abs(lat) <= 90 and abs(lon) <= 180:
+            calls.append({"tool": "world.locate", "args": {"lat": lat, "lon": lon}})
+            return calls
+
+    if re.search(r"(多少|几)\s*(户|间|层|套)|几个房间|多少房间", m):
         calls.append({"tool": "room.list", "args": {}})
         return calls
 
@@ -622,11 +639,16 @@ def plan(message: str) -> list[dict]:
         calls.append({"tool": "world.list", "args": {}})
         return calls
 
-    if any(k in m for k in ("概览", "总览", "有什么", "多少", "统计", "家底")):
+    if any(k in m for k in ("概览", "总览", "统计", "家底")) or (
+            "有什么" in m and any(k in m for k in ("工作台", "东西", "文件", "内容"))):
         calls.append({"tool": "workspace.overview", "args": {}})
         return calls
 
-    if any(k in m for k in ("时间", "几点", "日期", "今天")):
+    # 只在「问时间」而不是「提到时间」时命中：以前单个「今天」就触发，会让
+    # 「这台机器今天表现怎么样」被答成当前时间——答非所问比不答更糟。
+    if (any(k in m for k in ("几点", "几号", "星期几", "周几", "多少号", "日期"))
+            or ("现在" in m and "时间" in m)
+            or ("今天" in m and any(k in m for k in ("几", "号", "日期", "时间", "周几")))):
         calls.append({"tool": "time.now", "args": {}})
         return calls
 
@@ -694,6 +716,8 @@ def _attachment_calls(message: str) -> list[dict]:
 
 SYSTEM = ("你是「AI 工作台」里的助手，说话简短、只讲事实。"
           "下面给你已经执行过的工具结果，请用 1-2 句中文总结给用户，不要编造工具里没有的数字。")
+
+_LAST_CTX: dict = {"report": None}
 
 
 def run_one(session_id: int, call: dict) -> dict:
@@ -906,12 +930,28 @@ def _save_assistant(session_id: int, answer: str, meta: dict) -> dict:
 
 
 def _deep_messages(message: str, tools: list[dict], history: list[dict]) -> list[dict]:
-    ctx = "\n".join(f"- {t['tool']}: {t['text']}" for t in tools) or "（没有调用工具）"
-    msgs = [{"role": "system", "content": SYSTEM}]
-    for h in history[-4:]:
-        msgs.append({"role": h["role"], "content": (h["content"] or "")[:400]})
-    msgs.append({"role": "user", "content": f"用户说：{message}\n工具结果：\n{ctx}\n请总结。"})
-    return msgs
+    """深度回答的提示：走内核的预算编译，不是把 history 无脑取 4 条各截 400 字。
+
+    R179：旧版固定 SYSTEM + 4×400 字历史 + 全部工具结果，小模型常被无关旧对话带偏；
+    现在分「系统 / 历史摘要 / 工具结果 / 用户」四段，各段有上限，超预算由内核丢弃并记账。
+    """
+    ctx = "\n".join(f"- {t['tool']}: {(t.get('text') or '')[:280]}" for t in tools) or "（没有调用工具）"
+    hist = "\n".join(f"{h['role']}：{(h.get('content') or '')[:120]}" for h in (history or [])[-3:])
+    sections = [
+        ("sys", 1, SYSTEM),
+        ("history", 2, "近期对话：\n" + hist if hist else ""),
+        ("tools", 3, "工具结果：\n" + ctx),
+        ("user", 9, f"用户说：{message}\n请用 2-3 句中文总结上面的结果，不要编造工具里没有的数字。"),
+    ]
+    try:
+        from app import ai_kernel
+        body, rep = ai_kernel.compile_ctx(sections, 900)
+        _LAST_CTX["report"] = rep
+        return [{"role": "system", "content": body}, {"role": "user", "content": message}]
+    except Exception:
+        return [{"role": "system", "content": SYSTEM}] + [
+            {"role": h["role"], "content": (h["content"] or "")[:400]} for h in (history or [])[-4:]
+        ] + [{"role": "user", "content": f"用户说：{message}\n工具结果：\n{ctx}\n请总结。"}]
 
 
 def respond_events(session_id: int, message: str, deep: bool = False, confirm: bool = False,
@@ -933,10 +973,41 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
     # R53：群里给模型的 message 是带群上下文的整段提示，但**路由只能看用户这一句**，
     # 否则上下文里上一句「仓库现在什么状态」会把这一句「把 x 改成 y」也判成 git.status。
     calls, source = plan_any(route_text or message)
+    # R179：规则与历史路由都没给出调用时，交给 AI 内核（召回 + 小模型二分类 + 置信门）。
+    # 内核不猜：置信度不够就返回候选，宁可让用户点一下，也不要错命中一个不相关的技能。
+    clarify: list[dict] = []
+    kernel: dict = {}
+    if not calls:
+        try:
+            from app import ai_kernel
+            kr = ai_kernel.route(route_text or message)
+            kernel = {"source": kr.get("source"), "conf": kr.get("conf"),
+                      "ctx": kr.get("ctx"), "ms": kr.get("ms"), "model": kr.get("model")}
+            if kr.get("calls"):
+                calls, source = kr["calls"], kr.get("source") or "kernel"
+            elif kr.get("clarify"):
+                clarify = kr["clarify"]
+        except Exception as e:
+            kernel = {"error": f"{type(e).__name__}: {e}"}
+    if clarify:
+        # 文案要给中文名而不是技能 id：用户看到的应该是「看工作台里有什么」，
+        # 不是「workspace.overview」。
+        def _label(c: dict) -> str:
+            d = (c.get("desc") or "").strip()
+            return d.split("：")[0].split("（")[0][:14] if d else c["tool"]
+        names = "、".join(f"**{_label(c)}**" for c in clarify[:3])
+        answer = f"这句我不敢直接动手，你是想让我：{names}？点一下或者把话说具体点。"
+        meta = {"deep": False, "degraded": False, "tools": [], "clarify": clarify,
+                "kernel": kernel, "elapsed_ms": int((time.time() - t0) * 1000),
+                "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        reply = _save_assistant(session_id, answer, meta)
+        yield {"type": "clarify", "candidates": clarify}
+        yield {"type": "done", "reply": reply}
+        return
     # R54：群里的 AI 是有岗位的。花名册选的技能就是一堵墙：计划里不归它管的活直接挡回去，
     # 不要让它硬着头皮假装会（「图纸小哥」不该去改仓库代码）。
     blocked: list[str] = []
-    if allow_tools is not None:
+    if isinstance(allow_tools, (list, tuple)) and allow_tools:
         keep = [c for c in calls if c["tool"] in allow_tools]
         blocked = [c["tool"] for c in calls if c["tool"] not in allow_tools]
         calls = keep
@@ -991,10 +1062,20 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
     answer = _template_answer(route_text or message, tools)
     llm: dict = {}
     degraded = False
+    ctx_report = None
     if deep:
         msgs = _deep_messages(message, tools, history(session_id, limit=4))
+        ctx_report = _LAST_CTX.get("report")
         buf = []
-        kw: dict = {"max_tokens": int(max_tokens or 160), "model": want_model}
+        # R179：没指定模型时按角色取——写答案用 writer（3B），不再是「谁碰巧被选了用谁」。
+        want2 = want_model or ""
+        if not want2:
+            try:
+                from app import ai_kernel
+                want2 = ai_kernel._role_model("writer")
+            except Exception:
+                want2 = ""
+        kw: dict = {"max_tokens": int(max_tokens or 160), "model": want2}
         if temperature is not None:
             kw["temperature"] = max(0.0, min(1.5, float(temperature)))   # R61：成员自己的温度
         try:
@@ -1014,6 +1095,8 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
 
     meta = {"model": llm.get("model") if llm else None, "deep": bool(deep), "degraded": degraded,
             "model_want": want_model or None,
+            "route": {"source": source, "kernel": kernel or None},
+            "ctx": ctx_report,
             "tools": [{"tool": t["tool"], "ok": t["ok"], "elapsed_ms": t["elapsed_ms"],
                        "text": t["text"], "card": t["card"]} for t in tools],
             "refs": _collect_refs(tools),

@@ -228,6 +228,40 @@
   .mrow.cur{background:rgba(47,107,255,.16)}
   .mrow.dis{opacity:.45;cursor:default}
 
+  /* ---------- R179 内核面板（自绘窗体，页面内浮层，不是浏览器窗口） ---------- */
+  .kpanel{position:absolute;top:52px;right:16px;z-index:210;width:min(560px,calc(100vw - 32px));
+          max-height:calc(100vh - 96px);display:none;flex-direction:column;
+          border:1px solid var(--line);border-radius:12px;background:#060c18;
+          box-shadow:0 18px 50px rgba(0,0,0,.55);overflow:hidden}
+  .kpanel.on{display:flex}
+  .kpanel .kh{display:flex;align-items:baseline;gap:8px;padding:11px 14px;
+             border-bottom:1px solid var(--line);background:#080f1d}
+  .kpanel .kh b{font-size:13.5px}
+  .kpanel .kh span{font-size:11.5px;color:var(--muted)}
+  .kpanel .kh i{margin-left:auto;cursor:pointer;color:var(--muted);font-style:normal;font-size:14px}
+  .kpanel .kh i:hover{color:#fff}
+  .kpanel .kb{padding:12px 14px;overflow:auto;display:grid;gap:10px}
+  .kcard{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#080d18}
+  .kcard h4{margin:0 0 8px;font-size:11.5px;color:var(--muted);font-weight:500;letter-spacing:.4px}
+  .krow{display:flex;align-items:center;gap:8px;font-size:12.5px;padding:3px 0}
+  .krow b{font-weight:500}
+  .krow em{font-style:normal;font-size:11.5px;color:var(--muted);margin-left:auto;text-align:right}
+  .kdot{width:7px;height:7px;border-radius:50%;background:#2f6bff;flex:0 0 7px}
+  .kdot.off{background:#3a4257}
+  .knum{font-variant-numeric:tabular-nums}
+  .kbar{height:5px;border-radius:3px;background:#101827;overflow:hidden;margin:6px 0 2px}
+  .kbar i{display:block;height:100%;background:linear-gradient(90deg,#2f6bff,#5b8cff)}
+  .kacts{display:flex;gap:8px}
+  .kacts button{padding:6px 12px;font-size:12px}
+  .kin{flex:1;background:#0b1220;border:1px solid var(--line);border-radius:8px;
+       color:var(--ink);padding:7px 10px;font-size:12.5px;font-family:inherit}
+  .kout{font-size:12px;color:#cdd9ef;line-height:1.6;min-height:16px;white-space:pre-wrap}
+  .kout .src{color:#7ea8ff}
+  .ktag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:5px;
+        border:1px solid var(--line);color:#a9bbd8;margin-right:6px}
+  .ktag.ok{color:#7ee0a8;border-color:rgba(126,224,168,.45)}
+  .ktag.warn{color:#ffc977;border-color:rgba(255,201,119,.45)}
+
   .pill{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);border:1px solid var(--line);
         background:rgba(8,16,30,.95);border-radius:999px;padding:5px 12px;font-size:12px;color:#bfdbfe;
         cursor:pointer;display:none}
@@ -264,9 +298,15 @@
   <span class="badge" id="modelBadge">模型 · 探测中</span>
   <span class="badge" id="skillBadge">技能 · —</span>
   <div class="sp"></div>
+  <button id="kernelBtn" class="ghost" style="padding:4px 10px;font-size:12px"
+          title="AI 内核：多模型分工 / 最小上下文 / 自我迭代">内核</button>
   <button id="exportBtn" class="ghost" style="padding:4px 10px;font-size:12px" title="把这条会话导成 Markdown">导出</button>
   <div class="mpop" id="mpop"><div class="h">本机权重（切换后下一条消息生效，首次加载需要几十秒）</div>
     <div id="mlist"></div></div>
+  <div class="kpanel" id="kpanel">
+    <div class="kh"><b>AI 内核</b><span>多模型分工 · 最小上下文 · 自我迭代</span><i id="kX">✕</i></div>
+    <div class="kb" id="kbody"></div>
+  </div>
 </header>
 
 <main>
@@ -952,6 +992,111 @@
       $('input').value = c.textContent; autoGrow(); $('input').focus();
     }));
   }
+
+  /* ---------- R179 内核面板：把「AI 怎么想的、上下文多大、自学到哪」摊开给人看 ---------- */
+  let kTimer = 0;
+  function kToggle(on) {
+    const p = $('kpanel');
+    const want = on === undefined ? !p.classList.contains('on') : !!on;
+    p.classList.toggle('on', want);
+    if (want) { loadKernel(); clearInterval(kTimer); kTimer = setInterval(loadKernel, 8000); }
+    else clearInterval(kTimer);
+  }
+  function kFmt(n) { return Number(n || 0).toLocaleString('zh-CN'); }
+  async function loadKernel() {
+    try {
+      const d = await api('/api/ai/kernel/status');
+      const roleOrder = ['router', 'planner', 'writer', 'vision'];
+      const roles = roleOrder.map(k => {
+        const r = (d.roles || {})[k] || {};
+        return `<div class="krow"><i class="kdot${r.resolved ? '' : ' off'}"></i><b>${k}</b>
+          <em>${esc(r.model_like || '')} · ${r.resolved ? '可用' : '不可用'} · ctx ${kFmt(r.ctx)}</em></div>`;
+      }).join('');
+      const ka = d.keepalive || {}, b = d.budget || {};
+      const used = b.avg_used || 0, bud = b.avg_budget || 0;
+      const pct = bud > 0 ? Math.min(100, Math.round(used / bud * 100)) : 0;
+      const ca = d.cases || 0, av = d.active_version || 0;
+      $('kbody').innerHTML = `
+        <div class="kcard"><h4>角色分工（一句话只喂给该看的那一档模型）</h4>${roles}</div>
+        <div class="kcard"><h4>驻留与换载</h4>
+          <div class="krow"><b>当前驻留</b><em>${esc((ka.last_model || '未加载').replace('.gguf', ''))}</em></div>
+          <div class="krow"><b>调用 / 换载</b><em class="knum">${kFmt(ka.calls)} 次 / ${kFmt(ka.loads)} 次 · 换载 ${kFmt(ka.switch_ms)} ms</em></div>
+          <div class="krow"><b>最近角色</b><em>${esc(ka.last_role || '—')}</em></div>
+        </div>
+        <div class="kcard"><h4>上下文预算（按优先级装，超了就丢，不装无关内容）</h4>
+          <div class="krow"><b>平均用量</b><em class="knum">${kFmt(used)} / ${kFmt(bud)} tokens</em></div>
+          <div class="kbar"><i style="width:${pct}%"></i></div>
+          <div class="krow"><b>丢弃 / 采样</b><em class="knum">${kFmt(b.dropped)} tokens / ${kFmt(b.samples)} 次</em></div>
+        </div>
+        <div class="kcard"><h4>自我迭代</h4>
+          <div class="krow"><b>当前生效版本</b><em>${av ? 'v' + av : '内置规则'} · 样本 ${kFmt(ca)} 条</em></div>
+          <div class="kout" id="kIterOut">点一下「跑一轮自我迭代」：它会给答错的句子蒸馏 few-shot 与关键词，只有分数真涨才建版本并启用，不涨就回滚。</div>
+          <div class="kacts" style="margin-top:8px">
+            <button id="kIter" class="primary">跑一轮自我迭代</button>
+            <button id="kVers" class="ghost">看版本</button>
+          </div>
+        </div>
+        <div class="kcard"><h4>路由自检（这句会派给哪个技能）</h4>
+          <div class="kacts">
+            <input id="kq" class="kin" placeholder="例如：还有哪些代码没提交">
+            <button id="kRoute" class="ghost">试一下</button>
+          </div>
+          <div class="kout" id="kRouteOut" style="margin-top:8px"></div>
+        </div>`;
+      $('kIter').addEventListener('click', kIterate);
+      $('kVers').addEventListener('click', kVersions);
+      $('kRoute').addEventListener('click', () => kRoute($('kq').value.trim()));
+      $('kq').addEventListener('keydown', e => { if (e.key === 'Enter') kRoute($('kq').value.trim()); });
+    } catch (e) {
+      $('kbody').innerHTML = `<div class="kcard"><h4>内核未就绪</h4>
+        <div class="kout">${esc(e.message)} · 确认服务是本轮启动的（app/ai_kernel_api.py 已加载）</div></div>`;
+    }
+  }
+  async function kRoute(text) {
+    if (!text) return;
+    const box = $('kRouteOut');
+    box.innerHTML = '路由中…（走模型时约 4 秒上下）';
+    try {
+      const r = await api('/api/ai/kernel/route', { q: text, debug: false });
+      const calls = (r.calls || []).map(c => `${c.tool}(${JSON.stringify(c.args || {})})`).join('、') || '（空）';
+      const cl = (r.clarify || []).map(c =>
+        ((c.desc || '').split('：')[0].split('（')[0].slice(0, 14)) || c.tool).join(' / ') || '—';
+      box.innerHTML = `<div><span class="ktag ok">${esc(r.source)}</span>
+        <span class="ktag">conf ${esc(r.conf)}</span>
+        <span class="ktag">${r.ms} ms</span></div>
+        派给：<b>${esc(calls)}</b>\n模型：${esc(r.model || '未用模型')}\n候选反问：${esc(cl)}`;
+    } catch (e) { box.textContent = '失败：' + e.message; }
+  }
+  async function kIterate() {
+    const box = $('kIterOut');
+    box.innerHTML = '正在蒸馏…首次要加载模型，约 1–2 分钟。';
+    try {
+      const r = await api('/api/ai/kernel/iterate', { max_new: 8 });
+      const b = r.before || {}, a = r.after || {}, f = r.full || {};
+      const delta = (a.score || 0) - (b.score || 0);
+      box.innerHTML = `<div><span class="ktag ${r.promoted ? 'ok' : 'warn'}">${r.promoted ? '已启用 v' + r.version : '未涨分 · 已回滚'}</span>
+        <span class="ktag">Δ ${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(0)}%</span></div>
+        不用模型：${(b.hit || 0)}/${b.total || 0} → ${(a.hit || 0)}/${a.total || 0}（${(b.score * 100).toFixed(0)}% → ${(a.score * 100).toFixed(0)}%）\n
+        带模型：${(f.hit || 0)}/${f.total || 0}（${((f.score || 0) * 100).toFixed(0)}%）\n
+        新蒸馏：${r.new_shots || 0} 例 / ${r.new_hints || 0} 词`;
+      loadKernel();
+    } catch (e) { box.textContent = '失败：' + e.message; }
+  }
+  async function kVersions() {
+    const box = $('kIterOut');
+    try {
+      const d = await api('/api/ai/kernel/versions');
+      const rows = ((d.items || d.versions) || []).map(v =>
+        `<div class="krow"><b>v${v.id}</b><em>${(v.score * 100).toFixed(0)}% · ${v.hit}/${v.total} · ${v.active ? '生效中' : '历史'} · ${esc(v.note || '')}</em></div>`
+      ).join('') || '<div class="kout">还没有版本，先跑一轮迭代。</div>';
+      box.innerHTML = rows;
+    } catch (e) { box.textContent = '失败：' + e.message; }
+  }
+  $('kernelBtn').addEventListener('click', () => kToggle());
+  $('kX').addEventListener('click', () => kToggle(false));
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && $('kpanel').classList.contains('on')) kToggle(false);
+  });
 
   /* ---------- 附件 ---------- */
   let pending = [];            // [{name, path, size}]
