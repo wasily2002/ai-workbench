@@ -1,0 +1,23 @@
+R158：车轮回到路面上（铺装层 / 地形层分家）
+
+用户报「车轮子都跑地面下边去了」。不是轮子没画，是整车被放低了一层：
+城区铺装是独立一层 mesh（R107 后沥青在 cityY+0.34/0.38），而车流、停放车、
+玩家车物理地面、行人还都按 R105 的 groundY()+0.02 放 —— 埋进路面 0.32 m
+（玩家车 0.11 m），轮胎整个看不见。
+
+- 新增 deckY(x,z)：按 120 m 路口网格算「街面」高度（NS 路面 +0.34 / EW 路面
+  +0.38 / 人行道 +0.23），另加 standY = max(地形+0.02, deckY)；
+  onRoadOnly 让车流跨城界不掉层。
+- 车流：gy 改 deckY(x,z,true)；车身/车顶/后视镜矩阵去掉多余的 +0.02
+  （轮心 = gy+CAR_R、半径也是 CAR_R，轮底正好贴路面）。
+- 停放车：全局 y0=cityY+0.02 → 逐车 deckY(x,z,true)，车身/四轮/接触阴影同步。
+- 回放 applyHistory（车/人）、行人 pedY、phyFloorY（heightfield + 玩家车起车）、
+  玩家相机眼高、surface.carMesh 初始落位、精灵造车，全部改踩铺装层。
+- 新增取证出口 __wbVeh.decks() / deckAt()。
+
+验收 scripts/r158_deck.py：RESULT ok=true / badCar 0 / badPark 0 /
+deckNS 9.34 与 deckEW 9.38 均命中场景真实平面层 / 480 个车流轮胎 + 1840 个
+停放车轮胎的「轮底 = 轮心 − 轮胎半径」全部落在 9.345–9.385，偏离 >5 cm 的 0 个 /
+玩家物理车车身中心高出路面 0.547 m。截图 r158-deck-side / -close / -chase。
+
+报告：docs/R158_REPORT.md

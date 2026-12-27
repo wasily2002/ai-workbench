@@ -4069,6 +4069,32 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     return surfaceHeight(x, z);                    // 保留旧名，语义即 surfaceHeight
   }
 
+  // R158：**街面**高度 —— 车和人的脚该落在的那一层，不是地形那一层。
+  // 城区铺装是独立一层 mesh（buildStreet）：车行道 cityY+0.34（沿 x 的路再 +0.04 防路口叠层
+  // z-fighting）、人行道面 cityY+0.20。而 R105/R107 之后所有"站在街上的东西"都还在用
+  // groundY()+0.02：车流 0.32 m、停放车 0.32 m、物理地面 0.11 m 全埋进沥青里 ——
+  // 这就是"加了轮子却看不见轮子 / 车轮跑到路面下边"的根因。
+  // 路面 14 m 宽（半宽 7 m），中心线在 CITY_ROAD_STEP 的整数倍上。
+  const STREET_HALF = 7.0;
+  function deckY(x, z, onRoadOnly) {
+    const c = (typeof surface.cityY === 'number') ? surface.cityY : null;
+    if (c == null) return groundY(x, z) + 0.02;
+    const r = Math.hypot(x, z);
+    // 城外的地形上没有铺装；但**在路上的车**即使开过城区边界也还在铺装面上，
+    // 所以车流走 onRoadOnly=true 跳过这道门槛（否则车到边界会整辆掉 0.42 m）
+    if (!onRoadOnly && r > (surface.cityR || 900) * 1.08) return groundY(x, z) + 0.02;
+    const st = CITY_ROAD_STEP;
+    const dx = Math.abs(x - Math.round(x / st) * st);
+    const dz = Math.abs(z - Math.round(z / st) * st);
+    if (dz < STREET_HALF) return c + 0.38;         // 东西向路面（含路口：它压在南北向之上）
+    if (dx < STREET_HALF) return c + 0.34;         // 南北向路面
+    return c + 0.23;                               // 人行道（沿用行人/街面构件既有口径）
+  }
+  // 站在哪儿：脚下这一层的世界高度（地形 / 人行道 / 沥青，取高的那层）
+  function standY(x, z) {
+    return Math.max(groundY(x, z) + 0.02, deckY(x, z));
+  }
+
   // 地形顶点着色（极坐标网格和直角网格共用一份，避免两套颜色写歪）
   function terrainShade(x, z, base, kind, out) {
     const r = Math.hypot(x, z);
@@ -4580,7 +4606,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const need = Math.hypot(p.x, p.z);
     surface.roamR = Math.max(surface.cityR + 60, need + 600);
     surface.px = p.x; surface.pz = p.z;
-    surface.py = groundY(p.x, p.z) + surface.eye;
+    surface.py = standY(p.x, p.z) + surface.eye;
     surface.vy = 0; surface.grounded = true; surface.jump = false;
     if (surface.car) { surface.car.x = p.x; surface.car.z = p.z; surface.car.v = 0; surface.car.slip = 0; }
     surface.lastPlayerPos = { x: p.x, z: p.z };
@@ -8561,9 +8587,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const qq = new THREE.Quaternion();
     const upY = new THREE.Vector3(0, 1, 0);
     const mm = new THREE.Matrix4();
-    // R105：原来 y0 = cityY + 0.34 —— 而路面在 cityY + 0.02、人行道面 0.20。
+    // R105：原来 y0 = cityY + 0.34 —— 而当时路面在 cityY + 0.02、人行道面 0.20。
     // 停放车整体浮在路面上 0.32 m，轮子是悬空的：这就是"加了轮子却还是看不见轮子"的原因。
-    const y0 = surface.cityY + 0.02;
+    // R158：R107 把沥青抬到了 cityY+0.34（沿 x 的路 +0.38），停放车却留在 cityY+0.02，
+    // 于是反过来**埋进路面 0.32 m**（停放车位在路缘内 6.15 m，仍在 7 m 半宽的路面上）。
+    // 现在按 deckY(x,z) 逐车取路面层，不再有全局 y0。
     const RN = Math.max(3, Math.round(surface.cityR / CITY_ROAD_STEP) - 1);
     const roads = [];
     for (let i = -RN; i <= RN; i++) roads.push(i);
@@ -8583,21 +8611,23 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
           qq.setFromAxisAngle(upY, (axis === 0 ? 0 : Math.PI / 2) + (srnd() < 0.5 ? Math.PI : 0));
           // R118：几何自带绝对高度（车底 0.10 m、车顶 1.51 m），矩阵 y 直接放到路面，
           // 不能再像盒子那样 +0.68 —— 否则整车浮在半空。
-          mm.compose(new THREE.Vector3(x, y0, z), qq, ONE);
+          const yy = deckY(x, z, true);   // R158：踩沥青面，不是地形面
+          mm.compose(new THREE.Vector3(x, yy, z), qq, ONE);
           body.setMatrixAt(k, mm);
           top.setMatrixAt(k, mm);
           roofCap.setMatrixAt(k, mm);
           mirrors.setMatrixAt(k, mm);
           for (let w = 0; w < 4; w++) {
             wv.set(WOFF[w][0], CAR_R, WOFF[w][1]).applyQuaternion(qq);
-            mm.compose(new THREE.Vector3(x + wv.x, y0 + wv.y, z + wv.z), qq, ONE);
+            mm.compose(new THREE.Vector3(x + wv.x, yy + wv.y, z + wv.z), qq, ONE);
             wheels.setMatrixAt(wi, mm);
             rims.setMatrixAt(wi, mm);
             hubs.setMatrixAt(wi, mm);
             wi++;
           }
           // 车底接触阴影：停放车是静态的，一次写入即可
-          writeBlob(blobs, k, x, y0, z, qq, mm, wv, ONE);
+          writeBlob(blobs, k, x, yy, z, qq, mm, wv, ONE);
+          if (PARKED_DECK) PARKED_DECK.push({ x: +x.toFixed(2), z: +z.toFixed(2), y: +yy.toFixed(3) });
           col.setHex(palette[Math.floor(srnd() * palette.length)]);
           body.setColorAt(k, col);
           roofCap.setColorAt(k, col);
@@ -8650,6 +8680,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       if (h) h.setMatrixAt(i * 4 + k, mm);
     }
   }
+
+  // R158：停放车实际落位（取证用：核对轮底是否贴住沥青面）
+  const PARKED_DECK = [];
 
   function buildTraffic(tier, group) {
     // 车流密度跟着城市面积走：4× 街区的城市不能还是 54 辆车
@@ -8894,13 +8927,17 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       const x = c.alongZ ? c.road + c.lane + (c.avoid || 0) : c.t;
       const z = c.alongZ ? c.t : c.road + c.lane + (c.avoid || 0);
       const yaw = c.alongZ ? (c.dir > 0 ? Math.PI : 0) : (c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
-      const gy = groundY(x, z);
+      // R158：车流踩的是**沥青面**（cityY+0.34/0.38），不是地形面。用 groundY 会让整车
+      // 陷进路面 0.32 m —— 轮胎整个埋掉，看起来就是"车没有轮子"。
+      const gy = deckY(x, z, true);
       // R151：物理世界要跟着这几辆车走（车流不再是纯视觉），位置必须留在数据里
       c.x = x; c.z = z; c.yaw = yaw; c.gy = gy;
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-      m.compose(v3.set(x, gy + 0.02, z), q, one);
+      // R158：车身基准 = 沥青面本身。writeWheels 把轮心放在 gy+CAR_R、半径也是 CAR_R，
+      // 轮底正好贴住路面；车身若再 +0.02，四个轮子就埋进路面 2 cm（R157 之前是 0.32 m）。
+      m.compose(v3.set(x, gy, z), q, one);
       body.setMatrixAt(i, m);
-      m.compose(v3.set(x, gy + 0.02, z), q, one);
+      m.compose(v3.set(x, gy, z), q, one);
       top.setMatrixAt(i, m);
       if (surface.trafficRoof) surface.trafficRoof.setMatrixAt(i, m);
       if (surface.trafficMirrors) surface.trafficMirrors.setMatrixAt(i, m);
@@ -9209,7 +9246,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 躯干与头共用一套位姿：几何体已带偏移，头只是同一矩阵的另一个实例
     // R104：行人的 y 原来用 groundY()（地形高度），而人行道面在其上方 0.20 m。
     // 结果 170 个人全部埋在人行道板下 —— 这就是「HUD 显示 68/70 人但屏幕上一个都没有」。
-    const pedY = (x, z) => Math.max(groundY(x, z) + 0.02, surface.cityY + 0.23);
+    // R158：人行道 cityY+0.23，但过街时脚下是沥青面 cityY+0.38 —— 走同一套 deckY，
+    // 否则人一踏上斑马线就陷进路面 0.15 m。
+    const pedY = (x, z) => Math.max(groundY(x, z) + 0.02, deckY(x, z));
     // R135：swing = 单腿前后错位量（沿行进方向正负）。左腿 +swing、右腿 -swing，
     // 一个迈出另一个在后，才有「交替迈步」；站在原地等灯时传 0，不许原地滑步。
     const put = (i, x, y, z, yaw, bob, swing) => {
@@ -9663,9 +9702,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       for (let i = 0; i < n; i++) {
         const x = entry.cars[i * 3], z = entry.cars[i * 3 + 1], yaw = entry.cars[i * 3 + 2];
         q.setFromAxisAngle(up, yaw);
-        const gy = groundY(x, z);
-        m.compose(v3.set(x, gy + 0.02, z), q, one); body.setMatrixAt(i, m);
-        m.compose(v3.set(x, gy + 0.02, z), q, one); if (top) top.setMatrixAt(i, m);
+        const gy = deckY(x, z, true);
+        m.compose(v3.set(x, gy, z), q, one); body.setMatrixAt(i, m);
+        m.compose(v3.set(x, gy, z), q, one); if (top) top.setMatrixAt(i, m);
         if (surface.trafficRoof) surface.trafficRoof.setMatrixAt(i, m);
       if (surface.trafficMirrors) surface.trafficMirrors.setMatrixAt(i, m);
         writeWheels(i, x, gy, z, q, m, v3, one);
@@ -9686,7 +9725,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       for (let i = 0; i < n; i++) {
         const x = entry.peds[i * 3], z = entry.peds[i * 3 + 1], yaw = entry.peds[i * 3 + 2];
         q.setFromAxisAngle(up, yaw);
-        m.compose(v3.set(x, Math.max(groundY(x, z) + 0.02, surface.cityY + 0.23), z), q, one);
+        m.compose(v3.set(x, Math.max(groundY(x, z) + 0.02, deckY(x, z)), z), q, one);
         pm.setMatrixAt(i, m);
         if (ph) ph.setMatrixAt(i, m);
         if (surface.pedLegs) surface.pedLegs.setMatrixAt(i, m);
@@ -10487,7 +10526,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 玩家载具：停在右侧车道，走到旁边按 F 上车
     surface.car = { x: 3.6, z: 90, yaw: 0, v: 0, steer: 0 };
     surface.carMesh = carMesh(0x2f6bff);
-    surface.carMesh.position.set(surface.car.x, groundY(surface.car.x, surface.car.z), surface.car.z);
+    // R158：车停在车行道上，y 取沥青面（原来用 groundY 会陷进路面 0.32 m）
+    surface.carMesh.position.set(surface.car.x, deckY(surface.car.x, surface.car.z) + 0.02, surface.car.z);
     local.add(surface.carMesh);
     // 云层（地面仰望）。R50：主题的「云量」同时改层数与不透明度——贴一张万里无云的图，天就真干净
     const cloudMul = surface.theme ? clamp(Number(surface.theme.cloud) || 1, 0, 2.5) : 1;
@@ -10777,7 +10817,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       const lx = Math.cos(surface.car.yaw), lz = -Math.sin(surface.car.yaw);
       surface.px = surface.car.x + lx * 2.6;
       surface.pz = surface.car.z + lz * 2.6;
-      surface.py = groundY(surface.px, surface.pz) + surface.eye;
+      surface.py = standY(surface.px, surface.pz) + surface.eye;
       keys.clear();
     }
     const hint = $('surfHint');
@@ -12021,7 +12061,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                  pos: (x, z) => {
                    if (surface.mode !== 'ground') return;
                    if (surface.driving && surface.car) { surface.car.x = x; surface.car.z = z; }
-                   surface.px = x; surface.pz = z; surface.py = groundY(x, z) + surface.eye;
+                   surface.px = x; surface.pz = z; surface.py = standY(x, z) + surface.eye;
                  },
                  driving: () => surface.driving,
                  air: () => (air.on ? { on: true, x: +air.x.toFixed(1), y: +air.y.toFixed(1), z: +air.z.toFixed(1), v: +air.v.toFixed(1), vs: +air.vs.toFixed(2), pitch: +air.pitch.toFixed(3), roll: +air.roll.toFixed(3), stall: +air.stall.toFixed(2), thr: +air.thr.toFixed(2) } : { on: false }),
@@ -13092,7 +13132,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const m = carMesh(hex);
     const k = SP.cars.length;
     const x = 3.6, z = 76 - k * 8;
-    m.position.set(x, groundY(x, z), z);
+    m.position.set(x, deckY(x, z) + 0.02, z);
     m.rotation.y = 0;
     spAttach(m);
     SP.cars.push({ mesh: m, spec: spec });
@@ -13162,8 +13202,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   // 这里直接沿用行人那套口径，物理地面和视觉地面用同一个函数。
   function phyFloorY(x, z) {
     const g = groundY(x, z);
-    const c = (typeof surface.cityY === 'number') ? surface.cityY : g;
-    return Math.max(g + 0.02, c + 0.23);
+    return Math.max(g + 0.02, deckY(x, z));
   }
 
   // 世界重建：地面不能是一块平板。城区地形在 30 m 内有 0.2~0.3 m 起伏，
@@ -13819,7 +13858,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       for (let i = 0; i < D.length; i++) {
         const t = D[i].body.translation();
         if (!onLane(t.x, t.z)) continue;                  // 还在人行道上，不挡车
-        const gy = groundY(t.x, t.z);
+        const gy = deckY(t.x, t.z);
         if (t.y < gy - 1.5 || t.y > gy + 4) continue;      // 正飞在天上 / 已掉出世界
         out.push({ x: t.x, z: t.z, r: 0.55, k: 1 });
       }
@@ -13828,7 +13867,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       if (!(s.fly > 0)) continue;                          // 只有正在躺着的才算障碍
       const t = s.body.translation();
       if (!onLane(t.x, t.z)) continue;
-      const gy = groundY(t.x, t.z);
+      const gy = deckY(t.x, t.z);
       if (t.y < gy - 1 || t.y > gy + 2.5) continue;
       out.push({ x: t.x, z: t.z, r: 0.5, k: 2 });
     }
@@ -13945,6 +13984,30 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   window.__wbVeh = {
     start: vehStart, stop: vehStop,
     sync: vehSync, step: (dt) => { vehPreStep(dt || 1 / 120); },
+    // R158 取证：车/人到底站在哪一层。铺装层是独立 mesh，groundY 只是地形面，
+    // 两者差 0.34 m —— 整个 R105~R157 的车都埋在这 0.34 m 里。
+    decks: () => {
+      const cy = surface.cityY;
+      const half = Math.round(CITY_ROAD_STEP / 2);
+      const cars = (surface.traffic || []).slice(0, 8).map((c) => ({
+        x: +c.x.toFixed(2), z: +c.z.toFixed(2), gy: +(c.gy || 0).toFixed(3),
+        deck: +deckY(c.x, c.z).toFixed(3)
+      }));
+      return {
+        cityY: +cy.toFixed(3),
+        step: CITY_ROAD_STEP,
+        deckNS: +deckY(0, half).toFixed(3),          // 南北向路面
+        deckEW: +deckY(half, 0).toFixed(3),          // 东西向路面
+        deckWalk: +deckY(CITY_ROAD_STEP * 0.5, CITY_ROAD_STEP * 0.5).toFixed(3),
+        terrain: +groundY(half, 0).toFixed(3),
+        carR: CAR_R,
+        trafficN: (surface.traffic || []).length,
+        parked: PARKED_DECK,
+        parkedN: PARKED_DECK.length,
+        cars: cars
+      };
+    },
+    deckAt: (x, z) => +deckY(x, z, true).toFixed(3),
     // 取证用：直接给车身一个速度/读取刚体状态（不参与产品逻辑）
     setVel: (x, y, z) => { if (VEH.chassis) VEH.chassis.setLinvel({ x, y, z }, true); return 'ok'; },
     setPose: (x, z, yaw) => {
@@ -14904,7 +14967,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const src = renderer.domElement;
       const cw = w || 760, ch = Math.max(1, Math.round(cw * src.height / src.width));
       const cam = new THREE.PerspectiveCamera(40, src.width / Math.max(1, src.height), 0.1, 9000);
-      const gy = Math.max(groundY(px, pz) + 0.02, surface.cityY + 0.23);
+      const gy = Math.max(groundY(px, pz) + 0.02, deckY(px, pz));
       const d = Math.max(1.5, dist || 5);
       const ox = alongZ ? d : 0, oz = alongZ ? 0 : d;
       cam.position.set(px + ox, gy + 1.10, pz + oz);
