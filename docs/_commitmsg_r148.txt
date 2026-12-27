@@ -1,0 +1,36 @@
+R148：接 Rapier 刚体求解器，参数到运动这条链闭合
+
+诉求延续：用户要「系统里能实现真实世界所有物理参数」。R147 只做到常量可读 ——
+面板里摆着重力/摩擦/恢复系数，但世界里的东西根本不按这些数动（放物品 = 算个 lift 直接摆上去）。
+这一轮把求解器也换成开源（用开源 = 不再自研物理）。
+
+接入
+- @dimforge/rapier3d-compat 0.21.0（Apache-2.0），vendored 到 hud/vendor/rapier3d-compat/，
+  compat 版 wasm 以 base64 内联在 rapier.mjs 里，不需要额外 .wasm；动态 import，不进首屏，
+  进入地表并取回行星物理参数后才加载。
+- 世界重力 = surface.phys.g（来自 /api/physics/celestial）；摩擦/恢复 = contacts 表（PHY_PAIR 映射，
+  取不到才回退木-木并标注）；地面用 ColliderDesc.heightfield 32×32 采样覆盖 ±30 m + 远处兜底板。
+- 物品挂成动态刚体：按形态 cuboid/cylinder/ball，初始在落点上方 1.2 m，固定步长 1/120，
+  每帧最多追 10 步，落地 2 s 后停止逐帧写位姿。
+- 面板新增第 5 页「刚体」：引擎与许可、世界重力与来源、步长、步数、刚体数，
+  以及 实测落地时间 / 理论 sqrt(2h/g) / 相对误差 / 接触面。
+
+三个坑（都不是调参）
+1. 用墙钟测下落时间 → 地球测出 0.908 s（理论 0.639）。world.step() 只花几毫秒而仿真按 1/120 推进，
+   墙钟比仿真慢。改成「步数 × timestep」后 0.642 s，误差 0.5%。
+2. 落地判定用「速度归零」→ 算进了弹跳与阻尼：地球多 17%、火星多 35%（2.70 vs 0.80 s）。
+   改成「质心首次触到板顶」后 0.5% / 0.3%。
+3. 物理地面用 groundY（地形），而城区铺装是独立一层 mesh（车行道 cityY+0.34、人行道 cityY+0.20，
+   行人落脚本来就取 max(groundY+0.02, cityY+0.23)）。近景截图里箱底离沥青 0.2~0.3 m 悬空。
+   改用同一口径的 phyFloorY() 后箱底贴住路面。
+
+取证 scripts/r148_phy.py
+  earth t=0.6417 theo=0.6387 err=0.5%
+  mars  t=1.0333 theo=1.0368 err=0.3%   ratio 1.61（理论 1.623）
+  产品路径实测 0.525 s / 理论 0.4947 / 6.1%（帧率量化，面板如实显示）
+  RESULT RAPIER-OK
+对照实验结束会还原重力并重建世界，取证不污染产品状态。
+
+新增 hud/vendor/rapier3d-compat/{rapier.mjs,LICENSE}、scripts/r148_phy.py、docs/R148_REPORT.md、
+docs/screenshots/r148-{item-dropped,phys-rigid}.png、r148-item-near.jpg。
+jscheck 通过（blocks 1 / bad 0）。

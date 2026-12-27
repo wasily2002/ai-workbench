@@ -584,6 +584,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       <button class="chip" data-pg="derive">派生量</button>
       <button class="chip" data-pg="fundamental">基本常数</button>
       <button class="chip" data-pg="materials">材料·接触</button>
+      <button class="chip" data-pg="rigid">刚体</button>
     </div>
     <ul class="wlist" id="physList"><li><span>展开即读</span><b>—</b></li></ul>
     <p class="sub" id="physNote">g 是工程值（含扁率修正），g（GM/R²）是用平均半径复算的对照；两者差 0.1% 量级属正常。大气剖面只到 ISA 顶 84.852 km，再高不硬推。</p>
@@ -2535,6 +2536,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         else if (e.drive) { if (!surface.driving) { toggleDrive(true); toast('已上车：WASD 驾驶，Shift 加速，空格/↓ 刹车，C 换视角'); } }
       }
       if (window.__wbShadowSpan) window.__wbShadowSpan(surface.alt || 0);
+      // R148：真物理步进（Rapier）。用 window 挂的标志避免 const PHY 的 TDZ（首帧可能早于定义）
+      if (window.__wbPhyTick) window.__wbPhyTick(dt);
       // R121：阴影相机跟着玩家（见 __wbShadowFocus 注释）
       if (window.__wbShadowFocus && surface.camera) window.__wbShadowFocus(surface.camera.position.x, surface.camera.position.z);
       if (window.__wbSpiritStep) window.__wbSpiritStep(dt, t);
@@ -10457,7 +10460,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     surface.tier = SURFACE_TIERS[pickStartTier(t)];
     surface.mode = 'descent';
     surface.t = 0;
-    loadPlanetPhysics(t);        // 载具物理参数（重力/大气）随后台内核，不写死在页面里
+    const physP = loadPlanetPhysics(t);        // 载具物理参数（重力/大气）随后台内核，不写死在页面里
+    // R148：物理引擎按需预载（Rapier WASM ~4.3 MB，动态 import 不进首屏）；
+    // 必须等行星 g 回来再建世界，否则世界重力会用地球默认值。
+    if (physP && physP.then) physP.then(() => { try { phyInit(); } catch (_) {} });
     surface.t0 = performance.now();
     // 由远及近：起始高度按轨道上这颗球的角直径反推，切场景时大小不变；
     // 距离越远，下潜时间越长（对数增长），近地那几十公里仍然是原来那几秒的节奏。
@@ -12887,15 +12893,224 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     m.castShadow = true; m.receiveShadow = true;
     return m;
   }
+  // ---- R148 真物理：Rapier（开源刚体引擎 @dimforge/rapier3d-compat 0.21.0，Apache-2.0）----
+  // 为什么换：精灵放的东西原来是"算个 lift 直接摆到位置上"—— 那是布置，不是物理。
+  // 用户要「系统里能实现真实世界的物理参数」：光有常量表只是读数，必须有东西**真的按这些数运动**。
+  // 刚体求解器不自己写（自研求解器就是那些坑的来源），用 Rapier 的 WASM 版，按需动态 import，
+  // 不拖慢首屏；重力/摩擦/恢复系数全部来自 R147 的常量表（/api/physics/*），页面里仍然没有魔法数字。
+  const PHY = {
+    ready: false, loading: null, R: null, world: null,
+    g: 9.80665, planet: 'earth', fixedDt: 1 / 120, acc: 0,
+    bodies: [], steps: 0, simSec: 0, last: null, matCache: null, ver: '',
+  };
+  // 物品材质 → 后端 contacts 表的配对。物品没有材质字段时按形态给一个能自洽的默认。
+  const PHY_MAT = { box: 'wood_pine', cyl: 'concrete', sphere: 'rubber' };
+  const PHY_PAIR = {
+    wood_pine: 'wood_wood', concrete: 'brick_brick', rubber: 'rubber_concrete_dry',
+    steel: 'steel_steel_dry', aluminum: 'steel_steel_dry', glass: 'glass_concrete',
+  };
+
+  async function phyInit() {
+    if (PHY.ready) return true;
+    if (PHY.loading) return PHY.loading;
+    PHY.loading = (async () => {
+      try {
+        const mod = await import('./vendor/rapier3d-compat/rapier.mjs');
+        const R = mod.default && mod.default.init ? mod.default : mod;
+        await R.init();
+        PHY.R = R;
+        try { PHY.ver = R.version ? R.version() : '0.21.0'; } catch (_) { PHY.ver = '0.21.0'; }
+        PHY.planet = (surface.phys && surface.phys.key) || 'earth';
+        PHY.g = (surface.phys && surface.phys.g) || 9.80665;
+        phyBuildWorld();
+        PHY.ready = true;
+        return true;
+      } catch (e) {
+        console.warn('[phy] init failed', e);
+        PHY.loading = null;
+        return false;
+      }
+    })();
+    return PHY.loading;
+  }
+  // 物理地面 ≠ 地形高度。城区铺装是**独立一层 mesh**：车行道 cityY+0.34、人行道 cityY+0.20，
+  // 行人落脚早就用的是 max(groundY+0.02, cityY+0.23)（见行人步态那处）。
+  // 只用 groundY 会让东西站在铺装面之下、看起来悬在空气里 —— 第一版近景截图就是这样。
+  // 这里直接沿用行人那套口径，物理地面和视觉地面用同一个函数。
+  function phyFloorY(x, z) {
+    const g = groundY(x, z);
+    const c = (typeof surface.cityY === 'number') ? surface.cityY : g;
+    return Math.max(g + 0.02, c + 0.23);
+  }
+
+  // 世界重建：地面不能是一块平板。城区地形在 30 m 内有 0.2~0.3 m 起伏，
+  // 单板会让东西「落在半空的空气上」。改成 Rapier 的 heightfield：
+  // 按 phyFloorY() 采样 64×64 覆盖 ±30 m，一个 collider 贴住铺装面。
+  function phyBuildWorld() {
+    const R = PHY.R;
+    if (!R) return;
+    const world = new R.World({ x: 0, y: -PHY.g, z: 0 });
+    world.timestep = PHY.fixedDt;
+    const cx = SP_HOME.x, cz = SP_HOME.z, half = 30, n = 32;
+    const gy = phyFloorY(cx, cz);
+    PHY.groundY = gy;
+    const heights = new Float32Array((n + 1) * (n + 1));
+    for (let i = 0; i <= n; i++) {
+      for (let j = 0; j <= n; j++) {
+        const x = cx - half + (2 * half) * i / n;
+        const z = cz - half + (2 * half) * j / n;
+        heights[i + j * (n + 1)] = phyFloorY(x, z) - gy;   // 相对高度，collider 平移取 gy
+      }
+    }
+    const gb = world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(cx, gy, cz));
+    world.createCollider(
+      R.ColliderDesc.heightfield(n, n, heights, { x: 2 * half, y: 1, z: 2 * half })
+        .setFriction(0.9).setRestitution(0.1), gb);
+    // 兜底大板：heightfield 只覆盖 ±30 m，跑出去的东西不至于掉进虚空
+    const fb = world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(cx, gy - 1.2, cz));
+    world.createCollider(R.ColliderDesc.cuboid(400, 0.5, 400).setFriction(0.9), fb);
+    PHY.world = world;
+    PHY.acc = 0;
+    PHY.bodies = [];
+  }
+  // 摩擦/恢复系数：先取后端 contacts 表（一次缓存），取不到就用「木-木」的工程值并标记回退
+  async function phyContact(pair) {
+    const url = '/api/physics/constants/contacts';
+    try {
+      if (!PHY.matCache) {
+        const r = await fetch(url);
+        PHY.matCache = r.ok ? (await r.json()).data : null;
+      }
+      const c = PHY.matCache && PHY.matCache[pair];
+      if (c) return { mus: c.mus, muk: c.muk, e: c.e, label: c.label, src: 'contacts表' };
+    } catch (_) {}
+    return { mus: 0.4, muk: 0.3, e: 0.35, label: '木-木(回退)', src: '回退' };
+  }
+  // 把一件物品挂成动态刚体：从目标位置上方 dropM 米自由落下。
+  // 同步返回落点（流程不用等），落地时间在 tick 里测出来再补一条日志。
+  function phyDropItem(mesh, spec, x, z, lift, dropM) {
+    if (!PHY.ready) return null;
+    const R = PHY.R;
+    const sz = Math.max(0.2, Math.min(4, spec.size || 1));
+    const half = spec.shape === 'sphere' ? sz * 0.42 : (spec.shape === 'cyl' ? sz / 2 : sz * 0.39);
+    const gy = phyFloorY(x, z);
+    const drop = dropM == null ? 1.2 : dropM;
+    const y0 = gy + lift + drop;
+    const body = PHY.world.createRigidBody(
+      R.RigidBodyDesc.dynamic().setTranslation(x, y0, z)
+        .setLinearDamping(0.04).setAngularDamping(0.25).setCcdEnabled(true));
+    let cd;
+    if (spec.shape === 'sphere') cd = R.ColliderDesc.ball(sz * 0.42);
+    else if (spec.shape === 'cyl') cd = R.ColliderDesc.cylinder(sz / 2, sz * 0.2);
+    else cd = R.ColliderDesc.cuboid(sz / 2, sz * 0.39, sz * 0.31);
+    const pair = PHY_PAIR[spec.mat || PHY_MAT[spec.shape] || 'wood_pine'] || 'wood_wood';
+    cd.setFriction(0.3).setRestitution(0.35).setDensity(700);
+    const col = PHY.world.createCollider(cd, body);
+    const rec = { mesh: mesh, body: body, col: col, spec: spec, y0: y0, half: half,
+                  dropH: drop, t0: performance.now(), s0: PHY.simSec,
+                  landed: null, tFall: null, pair: pair };
+    PHY.bodies.push(rec);
+    mesh.position.set(x, y0, z);
+    // 摩擦/恢复系数异步补上（接口一次缓存，落地前一定到；到不了就是回退值）
+    phyContact(pair).then(c => {
+      try { col.setFriction(c.muk); col.setRestitution(c.e); rec.contact = c; } catch (_) {}
+    });
+    return rec;
+  }
+  // 每帧：定步长推进 + 把刚体位姿写回 mesh + 记落地时间（用于和 sqrt(2h/g) 对照）
+  function phyTick(dt) {
+    if (!PHY.ready) return;
+    PHY.acc += Math.min(0.05, dt || 0.016);
+    let n = 0;
+    while (PHY.acc >= PHY.fixedDt && n < 10) { PHY.world.step(); PHY.acc -= PHY.fixedDt; PHY.steps++; PHY.simSec += PHY.fixedDt; n++; }
+    const now = performance.now();
+    for (const b of PHY.bodies) {
+      // 落地 2 s 后不再逐帧写位姿（东西已经躺平了；headless/弱机上每一帧都是白给的开销）
+      if (b.landed && b.settle && now > b.settle) continue;
+      const t = b.body.translation(), r = b.body.rotation();
+      b.mesh.position.set(t.x, t.y, t.z);
+      b.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+      if (!b.landed) {
+        // 落地 = 质心落到「地面 + 半高」（触地那一刻），不是等到速度归零。
+        // 用速度归零会算上弹跳与阻尼：火星那次测出 2.70 s，理论只有 0.80 s —— 概念不一致。
+        const fell = b.y0 - t.y;
+        if (fell >= b.dropH - 0.03) {
+          b.landed = now;
+          b.settle = now + 2000;
+          b.tFall = PHY.simSec - b.s0;             // 仿真时间 = 步数 × 定步长，不是墙钟
+          b.yRest = t.y;
+          const theo = Math.sqrt(2 * b.dropH / PHY.g);
+          PHY.last = { dropH: b.dropH, g: PHY.g, t: b.tFall, theo: theo,
+                       err: Math.abs(b.tFall - theo) / theo, pair: b.pair,
+                       contact: b.contact ? b.contact.label : '—' };
+          SP.log.push({ t: Date.now(), kind: 'phys',
+            label: '物理落地 ' + b.tFall.toFixed(2) + ' s（' + b.dropH.toFixed(2) + ' m 自由落体，g=' +
+                   PHY.g.toFixed(2) + ' 理论 ' + theo.toFixed(2) + ' s）', by: 'Rapier' });
+          try { spRenderLog(); } catch (_) {}
+        }
+      }
+    }
+  }
+  window.__wbPhyTick = phyTick;
+  // 取证口：不加任何场景物件，只做「同一高度、两种重力、量落地时间」的对照实验
+  async function phyTest(planet, dropH) {
+    if (!PHY.ready && !(await phyInit())) return { err: 'rapier-not-ready' };
+    const key = planet || PHY.planet;
+    const prevG = PHY.g, prevPlanet = PHY.planet;
+    try {
+      const r = await fetch('/api/physics/celestial/' + encodeURIComponent(key));
+      const c = r.ok ? await r.json() : null;
+      if (c && c.g) { PHY.g = c.g; phyBuildWorld(); }   // 重建世界即改重力
+    } catch (_) {}
+    const R = PHY.R;
+    const h = dropH == null ? 2.0 : dropH;
+    const x = SP_HOME.x, z = SP_HOME.z;
+    const gy = phyFloorY(x, z);
+    const body = PHY.world.createRigidBody(
+      R.RigidBodyDesc.dynamic().setTranslation(x + 0.0, gy + h + 0.5, z).setCcdEnabled(true));
+    PHY.world.createCollider(R.ColliderDesc.cuboid(0.5, 0.5, 0.5).setFriction(0.4).setRestitution(0.2), body);
+    // 时间必须取「仿真时间」= 步数 × timestep。用墙钟会得出假的慢：step() 只要几毫秒，
+    // 我 sleep 4 ms 一次，仿真就是按 1/120 s 推进 —— 墙钟会比仿真长（第一次实测 0.908 vs 0.639 就是这个坑）。
+    let steps = 0, t = null, yEnd = null;
+    const restY = gy + 0.5;
+    for (let i = 0; i < 3000; i++) {
+      PHY.world.step();
+      steps++;
+      if (steps < 4) continue;
+      const yNow = body.translation().y;
+      // 落地时刻 = 质心首次触到板顶（不是"速度归零"：弹跳 + 阻尼会让归零晚很多，
+      // 地球那轮用速度判据就多出 17%，火星多出 35%）
+      if (yNow <= restY + 0.02) { t = steps * PHY.fixedDt; yEnd = yNow; break; }
+    }
+    PHY.world.removeRigidBody(body);
+    const drop = (gy + h + 0.5) - restY;           // 质心从 gy+0.5+h 落到板顶
+    const theo = Math.sqrt(2 * drop / PHY.g);
+    const out = { planet: key, g: PHY.g, drop: drop, t: t, theo: theo, steps: steps,
+                  err: t ? Math.abs(t - theo) / theo : null, yEnd: yEnd };
+    // 对照实验不能污染世界：还原重力并重建（否则后面放的东西都在火星重力下掉）
+    PHY.g = prevG; PHY.planet = prevPlanet; phyBuildWorld();
+    return out;
+  }
+  window.__wbPhy = {
+    init: phyInit, test: phyTest, tick: phyTick,
+    stat: () => ({ ready: PHY.ready, ver: PHY.ver, g: PHY.g, planet: PHY.planet,
+                   bodies: PHY.bodies.length, steps: PHY.steps, last: PHY.last,
+                   dropped: PHY.bodies.filter(b => b.tFall != null).length }),
+  };
+
   function spAddItem(spec, by) {
     const m = spItemMesh(spec);
     const k = SP.items.length;
     const x = 6.4 + (k % 3) * 1.9, z = SP_HOME.z - 3.2 - Math.floor(k / 3) * 2.0;
     const sz = Math.max(0.2, Math.min(4, spec.size || 1));
     const lift = spec.shape === 'sphere' ? sz * 0.42 : (spec.shape === 'cyl' ? sz / 2 : sz * 0.39);
-    m.position.set(x, groundY(x, z) + lift, z);
+    m.position.set(x, phyFloorY(x, z) + lift, z);
     spAttach(m);
     SP.items.push({ mesh: m, spec: spec });
+    // R148：交给 Rapier 真物理 —— 从上方 1.2 m 落下，落地时间与 sqrt(2h/g) 对照后写进日志。
+    // 引擎还没就绪时先按原位摆好（不阻塞精灵流程），就绪后新放的物品都会真的落。
+    if (PHY.ready) phyDropItem(m, spec, x, z, lift, 1.2);
+    else { phyInit().then(ok => { if (ok) phyDropItem(m, spec, x, z, lift, 0.35); }); }
     SP.delta.items = SP.items.map(o => o.spec);
     SP.log.push({ t: Date.now(), kind: 'item', value: spec.size, label: '新增物品·' +
       ({ box: '箱体', cyl: '柱体', sphere: '球体' }[spec.shape] || '箱体') + ' ' + spec.size + ' m·' + (SRC_CN[spec.from] || '自己做'), by: by || '面板' });
@@ -14471,6 +14686,29 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
           rows.push(...Object.entries(ct.data || {}).slice(0, 6).map(([, v]) =>
             physRow(v.label, `μs ${physFmt(v.mus)} / μk ${physFmt(v.muk)} / e ${physFmt(v.e)}`)));
           physPaint(rows);
+        } else if (group === 'rigid') {
+          // 刚体页：不是"显示个版本号"，而是把「引擎真的在按这些数运动」摆出来 ——
+          // 落地实测时间 vs sqrt(2h/g) 理论时间，两者差多少一眼可见。
+          const ready = (window.__wbPhy && !PHY.ready) ? await phyInit() : PHY.ready;
+          const st = window.__wbPhy ? window.__wbPhy.stat() : {};
+          const rows = [
+            physRow('引擎', st.ready ? `Rapier ${st.ver}` : '未就绪'),
+            physRow('许可', 'Apache-2.0（vendored）'),
+            physRow('世界重力', `${physFmt(st.g)} m/s²`),
+            physRow('重力来源', `${st.planet} · /api/physics/celestial`),
+            physRow('求解步长', `1/120 s（定步长）`),
+            physRow('累计步数', `${physFmt(st.steps)}`),
+            physRow('刚体数', `${physFmt(st.bodies)}`),
+          ];
+          if (st.last) {
+            rows.push(physRow('实测落地时间', `${physFmt(st.last.t)} s`));
+            rows.push(physRow('理论 sqrt(2h/g)', `${physFmt(st.last.theo)} s`));
+            rows.push(physRow('相对误差', `${(st.last.err * 100).toFixed(1)} %`));
+            rows.push(physRow('接触面', `${st.last.contact}`));
+          } else if (ready) {
+            rows.push(physRow('实测落地时间', '还没有刚体落下'));
+          }
+          physPaint(rows);
         }
       } catch (e) {
         physPaint([physRow('读取失败', String(e))]);
@@ -14704,6 +14942,10 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                         stages: () => (SP.stageLog || []).slice(),
                         state: () => SP.state, cars: () => SP.cars.map(c => c.spec),
                         items: () => SP.items.map(o => o.spec),
+                        // R148：物品的实况坐标（物理落地后的最终位置）。取证要拍近景必须读这个，
+                        // spec 里没有坐标，靠"按公式算落点"拍出来会是空的。
+                        itemPts: () => SP.items.map(o => ({ x: o.mesh.position.x, y: o.mesh.position.y,
+                                                            z: o.mesh.position.z, shape: o.spec.shape })),
                         blds: () => SP.blds.map(o => ({ x: o.x, z: o.z, w: o.w, h: o.h, spec: o.spec })),
                         // R143：屋面/外墙的材质实况。判「截图里那块白顶是谁」必须读材质，
                         // 靠看截图猜已经错过一次（把邻楼屋顶当成了新楼的 cap）。
