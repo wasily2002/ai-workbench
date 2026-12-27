@@ -1,0 +1,13 @@
+R149: 抓起来扔出去 —— 玩家接进 Rapier，抛物交给求解器
+
+- 按 Q 拿起眼前 6 m 内（56° 锥）最近的东西，再按 Q 沿视线扔出
+- 抓取切 KinematicPositionBased（位姿跟相机前 2.2 m），松手切回 Dynamic 给初速，
+  弧线/落地/滑行/休眠全由 Rapier 按当前行星重力算；拿着越久蓄力越大（6→18 m/s）
+- phySetG：换重力优先改 World.gravity 并读回校验，不再每次重建 heightfield（headless 崩溃率下降）
+- 落地表加 b.reported 门控：同一物体只报第一次自由落体，拾起再松手不再污染面板读数
+- 键位 Q（此前空闲），E/F 不动；#surfHint 与 updateHint 两处提示同步
+- 取证 scripts/r149_throw.py → RESULT THROW-OK：
+  地球 4.400 m / 理论 4.425 m（0.6%），火星 7.133 / 7.183（0.7%），
+  射程比 1.621 vs 理论 1.623；产品路径蓄力 18 m/s 飞出 11.51 m 后休眠
+- 三个真坑写进 docs/R149_REPORT.md：surface() 是快照副本、headless rAF 节流、
+  换重力别重建世界

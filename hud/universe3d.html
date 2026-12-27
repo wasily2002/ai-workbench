@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -834,7 +834,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       <button id="actCompute" class="act">算力（N）</button>
       <button id="actOrbit" class="act">回轨道（Esc）</button>
     </div>
-    <div class="snote" id="surfHint">WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · <b>T</b> 起飞 · <b>Y</b> 出太空 · <b>L</b> 坐标定位 · <b>N</b> 算力 · <b>O</b> 自适应 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道</div>
+    <div class="snote" id="surfHint">WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · <b>Q</b> 抓/扔 · <b>T</b> 起飞 · <b>Y</b> 出太空 · <b>L</b> 坐标定位 · <b>N</b> 算力 · <b>O</b> 自适应 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道</div>
   </div>
 
   <div class="geopanel" id="computePanel">
@@ -3419,6 +3419,22 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         scanForward(); e.preventDefault(); return;
       }
       if (e.code === 'KeyL' && surface.mode === 'ground') { toggleGeoPanel(); e.preventDefault(); return; }
+      // R149：Q = 抓起眼前的东西 / 再按一次按蓄力沿视线扔出去。
+      // 不占 E（进楼/扫街）、不占 F（上车），鼠标也不必再分一套模式。
+      if (e.code === 'KeyQ' && surface.mode === 'ground' && !air.on && !surface.driving) {
+        e.preventDefault();
+        if (!PHY.ready) { phyInit().then(ok => { if (ok) toast('物理引擎就绪，再按 Q 试试'); }); return; }
+        if (PHY.held) {
+          const r = phyThrow();
+          if (r && r.v) toast(`扔出去了 · 初速 ${r.v.toFixed(1)} m/s`);
+        } else {
+          const r = phyGrab();
+          if (r === 'ok') toast('拿起来了 · 再按 Q 扔出去（拿得越久扔得越远）');
+          else if (r === 'none-in-reach') toast('眼前 6 m 内没有能拿的东西');
+          else toast('拿不起来：' + r);
+        }
+        return;
+      }
       if (e.code === 'KeyV' && surface.mode === 'ground') { toggleReplay(); e.preventDefault(); return; }
       if (surface.replay && surface.replay.on) {
         if (e.code === 'KeyB') {
@@ -10540,7 +10556,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     }
     hint.textContent = surface.driving
       ? `WASD 驾驶 · Shift 加速 · 空格/↓ 刹车 · C 视角（${CAM_MODES[surface.camMode]}） · F 下车 · T 起飞`
-      : 'WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · T 起飞 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道';
+      : 'WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · Q 抓/扔 · T 起飞 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道';
   }
 
   function toggleDrive(on) {
@@ -10567,7 +10583,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const hint = $('surfHint');
     if (hint) hint.textContent = surface.driving
       ? 'WASD 驾驶 · Shift 加速 · 空格/↓ 刹车 · C 视角（第三人称追车） · F 下车 · T 起飞'
-      : 'WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · T 起飞 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道';
+      : 'WASD 移动 · Shift 疾跑 · 空格 跳 · F 上车 · Q 抓/扔 · T 起飞 · 鼠标/拖拽 转视角 · 滚轮 变焦 · Esc 回轨道';
     syncDriveBtn();
   }
 
@@ -12966,8 +12982,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     world.createCollider(
       R.ColliderDesc.heightfield(n, n, heights, { x: 2 * half, y: 1, z: 2 * half })
         .setFriction(0.9).setRestitution(0.1), gb);
-    // 兜底大板：heightfield 只覆盖 ±30 m，跑出去的东西不至于掉进虚空
-    const fb = world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(cx, gy - 1.2, cz));
+    // 兜底大板：heightfield 只覆盖 ±30 m，扔远了的东西还要有个地面接着。
+    // 顶面必须与 gy 齐平（原来是 gy-1.2，扔出去的箱子会掉进 1.2 m 深的坑里再停住，穿地）
+    const fb = world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(cx, gy - 0.5, cz));
     world.createCollider(R.ColliderDesc.cuboid(400, 0.5, 400).setFriction(0.9), fb);
     PHY.world = world;
     PHY.acc = 0;
@@ -13025,12 +13042,18 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     while (PHY.acc >= PHY.fixedDt && n < 10) { PHY.world.step(); PHY.acc -= PHY.fixedDt; PHY.steps++; PHY.simSec += PHY.fixedDt; n++; }
     const now = performance.now();
     for (const b of PHY.bodies) {
+      // 拿在手里的物体：位姿由玩家（相机前方 2.2 m）决定，写 kinematic 目标，求解器负责推别人
+      if (b.held) {
+        const p = phyHoldTarget();
+        b.body.setNextKinematicTranslation({ x: p.x, y: p.y, z: p.z });
+      }
       // 落地 2 s 后不再逐帧写位姿（东西已经躺平了；headless/弱机上每一帧都是白给的开销）
       if (b.landed && b.settle && now > b.settle) continue;
       const t = b.body.translation(), r = b.body.rotation();
       b.mesh.position.set(t.x, t.y, t.z);
       b.mesh.quaternion.set(r.x, r.y, r.z, r.w);
-      if (!b.landed) {
+      // 抛出物是斜抛，sqrt(2h/g) 那套公式不适用，只同步位姿不写"落地时间"日志
+      if (!b.landed && !b.held && !b.throwMode) {
         // 落地 = 质心落到「地面 + 半高」（触地那一刻），不是等到速度归零。
         // 用速度归零会算上弹跳与阻尼：火星那次测出 2.70 s，理论只有 0.80 s —— 概念不一致。
         const fell = b.y0 - t.y;
@@ -13040,13 +13063,18 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
           b.tFall = PHY.simSec - b.s0;             // 仿真时间 = 步数 × 定步长，不是墙钟
           b.yRest = t.y;
           const theo = Math.sqrt(2 * b.dropH / PHY.g);
-          PHY.last = { dropH: b.dropH, g: PHY.g, t: b.tFall, theo: theo,
-                       err: Math.abs(b.tFall - theo) / theo, pair: b.pair,
-                       contact: b.contact ? b.contact.label : '—' };
-          SP.log.push({ t: Date.now(), kind: 'phys',
-            label: '物理落地 ' + b.tFall.toFixed(2) + ' s（' + b.dropH.toFixed(2) + ' m 自由落体，g=' +
-                   PHY.g.toFixed(2) + ' 理论 ' + theo.toFixed(2) + ' s）', by: 'Rapier' });
-          try { spRenderLog(); } catch (_) {}
+          // 同一物体只报第一次自由落体：拾起再松手的落差已经不是 dropH 了，
+          // 再写一次会让面板的"实测 vs 理论"对不上（落到手里/抛出物都不该进这张表）
+          if (!b.reported) {
+            b.reported = true;
+            PHY.last = { dropH: b.dropH, g: PHY.g, t: b.tFall, theo: theo,
+                         err: Math.abs(b.tFall - theo) / theo, pair: b.pair,
+                         contact: b.contact ? b.contact.label : '—' };
+            SP.log.push({ t: Date.now(), kind: 'phys',
+              label: '物理落地 ' + b.tFall.toFixed(2) + ' s（' + b.dropH.toFixed(2) + ' m 自由落体，g=' +
+                     PHY.g.toFixed(2) + ' 理论 ' + theo.toFixed(2) + ' s）', by: 'Rapier' });
+            try { spRenderLog(); } catch (_) {}
+          }
         }
       }
     }
@@ -13091,11 +13119,142 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     PHY.g = prevG; PHY.planet = prevPlanet; phyBuildWorld();
     return out;
   }
+  // ---- R149 抓起来扔出去 ----
+  // 抛物不能写成"沿抛物线插值"—— 那又回到手工伪造。抓取用 Rapier 的 kinematic 刚体
+  // （玩家在"拿着"它，位姿由输入决定），松手切回 dynamic 并给一个初速，
+  // 之后完全交给求解器：地球还是火星的重力，自己会决定落点。
+  PHY.held = null; PHY.grabT = 0;
+  function phyNearestGrabbable(maxDist) {
+    const cam = surface.camera;
+    if (!cam) return null;
+    cam.updateMatrixWorld(true);   // headless/低帧率下 frame() 刚写完位姿但矩阵还没刷，这里自己刷一次
+    const o = new THREE.Vector3(); cam.getWorldPosition(o);
+    const d = new THREE.Vector3(); cam.getWorldDirection(d);
+    let best = null, bestScore = -1;
+    for (const b of PHY.bodies) {
+      const t = b.body.translation();
+      const v = new THREE.Vector3(t.x - o.x, t.y - o.y, t.z - o.z);
+      const dist = v.length();
+      if (dist > (maxDist || 6)) continue;
+      const cos = v.divideScalar(Math.max(1e-6, dist)).dot(d);
+      if (cos < 0.55) continue;                       // 只抓视野中心 56° 锥里的
+      const score = cos / Math.max(0.5, dist);
+      if (score > bestScore) { bestScore = score; best = b; }
+    }
+    return best;
+  }
+  function phyHoldTarget() {
+    const cam = surface.camera;
+    const o = new THREE.Vector3(); cam.getWorldPosition(o);
+    const d = new THREE.Vector3(); cam.getWorldDirection(d);
+    return o.addScaledVector(d, 2.2);                 // 拿到眼前 2.2 m
+  }
+  function phyGrab() {
+    if (!PHY.ready) return 'not-ready';
+    if (PHY.held) return 'already-held';
+    const b = phyNearestGrabbable(6);
+    if (!b) return 'none-in-reach';
+    b.body.setBodyType(PHY.R.RigidBodyType.KinematicPositionBased, true);
+    b.held = true; b.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    PHY.held = b; PHY.grabT = performance.now();
+    return 'ok';
+  }
+  function phyThrow(speed) {
+    const b = PHY.held;
+    if (!b) return 'nothing-held';
+    PHY.held = null; b.held = false;
+    const cam = surface.camera;
+    const d = new THREE.Vector3(); cam.getWorldDirection(d);
+    const heldSec = (performance.now() - PHY.grabT) / 1000;
+    const v = speed || Math.min(18, 6 + heldSec * 6);  // 拿着越久扔越远（蓄力）
+    b.body.setBodyType(PHY.R.RigidBodyType.Dynamic, true);
+    b.body.setLinvel({ x: d.x * v, y: d.y * v + 0.6, z: d.z * v }, true);
+    b.body.setAngvel({ x: (Math.random() - 0.5) * 5, y: (Math.random() - 0.5) * 5, z: (Math.random() - 0.5) * 5 }, true);
+    // 抛出物不再做"自由落体时间"统计（它是斜抛，公式不是 sqrt(2h/g)），只同步位姿
+    b.throwMode = true; b.landed = null; b.settle = 0;
+    b.t0 = performance.now(); b.s0 = PHY.simSec;
+    return { v: v, dir: [+d.x.toFixed(3), +d.y.toFixed(3), +d.z.toFixed(3)] };
+  }
+  // 取证口：同一初速、两种重力，量射程 —— 斜抛射程与 1/sqrt(g) 成正比，这是最难造假的证据
+  // 换重力：优先直接改 World.gravity（不重建世界，headless 下重建 heightfield 偶发崩渲染进程），
+  // 读回来对不上才退回 phyBuildWorld
+  function phySetG(g) {
+    PHY.g = g;
+    let ok = false;
+    try {
+      if (PHY.world) {
+        PHY.world.gravity = { x: 0, y: -g, z: 0 };
+        const gv = PHY.world.gravity;
+        ok = !!gv && Math.abs(gv.y + g) < 1e-6;
+      }
+    } catch (_) { ok = false; }
+    if (!ok) { phyBuildWorld(); return 'rebuild'; }
+    return 'setter';
+  }
+  async function phyThrowTest(planet, speed, dropH) {
+    if (!PHY.ready && !(await phyInit())) return { err: 'rapier-not-ready' };
+    const key = planet || PHY.planet;
+    const prevG = PHY.g, prevPlanet = PHY.planet;
+    let via = 'same';
+    try {
+      const r = await fetch('/api/physics/celestial/' + encodeURIComponent(key));
+      const c = r.ok ? await r.json() : null;
+      if (c && c.g) via = phySetG(c.g);
+    } catch (_) {}
+    const R = PHY.R;
+    const v0 = speed == null ? 8 : speed;
+    const H = dropH == null ? 1.5 : dropH;           // 质心离地落差
+    const x = SP_HOME.x, z = SP_HOME.z;
+    const gy = phyFloorY(x, z);
+    const body = PHY.world.createRigidBody(
+      R.RigidBodyDesc.dynamic().setTranslation(x, gy + 0.5 + H, z).setCcdEnabled(true));
+    PHY.world.createCollider(R.ColliderDesc.cuboid(0.5, 0.5, 0.5).setFriction(0.4).setRestitution(0.1), body);
+    body.setLinvel({ x: v0, y: 0, z: 0 }, true);
+    let steps = 0, t = null, xEnd = null;
+    for (let i = 0; i < 4000; i++) {
+      PHY.world.step();
+      steps++;
+      if (steps < 4) continue;
+      const yNow = body.translation().y;
+      if (yNow <= gy + 0.5 + 0.02) { t = steps * PHY.fixedDt; xEnd = body.translation().x; break; }
+    }
+    PHY.world.removeRigidBody(body);
+    const range = xEnd == null ? null : (xEnd - x);
+    const theo = Math.sqrt(2 * H / PHY.g);
+    const out = { planet: key, g: PHY.g, via: via, v0: v0, H: H, t: t, range: range,
+                  theo_t: theo, theo_range: v0 * theo, steps: steps,
+                  err: (t && range != null) ? Math.abs(range - v0 * theo) / (v0 * theo) : null };
+    phySetG(prevG); PHY.planet = prevPlanet;   // 必须还原，否则后面放进去的东西都在火星重力下掉
+    return out;
+  }
   window.__wbPhy = {
-    init: phyInit, test: phyTest, tick: phyTick,
+    init: phyInit, test: phyTest, tick: phyTick, grab: phyGrab, throw: phyThrow,
+    throwTest: phyThrowTest, nearest: () => { const b = phyNearestGrabbable(6); return b ? b.spec : null; },
+    // 取证用：抓不到时到底是"太远"还是"不在视野里"，不能靠猜
+    diag: () => {
+      const cam = surface.camera;
+      if (!cam) return { err: 'no-camera' };
+      const o = new THREE.Vector3(); cam.getWorldPosition(o);
+      const d = new THREE.Vector3(); cam.getWorldDirection(d);
+      return { mode: surface.mode, alt: +surface.alt.toFixed(2), ready: PHY.ready,
+               eye: [+o.x.toFixed(2), +o.y.toFixed(2), +o.z.toFixed(2)],
+               dir: [+d.x.toFixed(3), +d.y.toFixed(3), +d.z.toFixed(3)],
+               bodies: PHY.bodies.map(b => {
+                 const t = b.body.translation();
+                 const lv = b.body.linvel();
+                 const v = new THREE.Vector3(t.x - o.x, t.y - o.y, t.z - o.z);
+                 const dist = v.length();
+                 return { pos: [+t.x.toFixed(2), +t.y.toFixed(2), +t.z.toFixed(2)],
+                          vel: [+lv.x.toFixed(2), +lv.y.toFixed(2), +lv.z.toFixed(2)],
+                          rest: b.body.isSleeping ? b.body.isSleeping() : null,
+                          dist: +dist.toFixed(2),
+                          cos: +(v.divideScalar(Math.max(1e-6, dist)).dot(d)).toFixed(3) };
+               }) };
+    },
     stat: () => ({ ready: PHY.ready, ver: PHY.ver, g: PHY.g, planet: PHY.planet,
                    bodies: PHY.bodies.length, steps: PHY.steps, last: PHY.last,
-                   dropped: PHY.bodies.filter(b => b.tFall != null).length }),
+                   dropped: PHY.bodies.filter(b => b.tFall != null).length,
+                   held: !!PHY.held, heldLabel: PHY.held ? (PHY.held.spec.shape + ' ' + PHY.held.spec.size + ' m') : null }),
   };
 
   function spAddItem(spec, by) {
