@@ -1,0 +1,12 @@
+R166: 角色去玩具感（布壳/帽/肌肉/五官）+ 清掉 219 KB 孤儿代码
+
+- 清掉 hud/universe3d.html 在 </html> 之后的 4594 行旧代码（含作废的 humBuild 副本与旧 hem 半径），
+  文件 1.08 MB → 862 KB；备份在 D:\wbshots\_u3d_backup.html
+- 新增 humClothShell：逐顶点收腰 + 横向褶皱 + 下摆外张，T 恤/练功服/短裤全部换布壳
+- 删掉与衣身共面 z-fighting 的 hem 筒（腰部那条横贯锯齿带就是它）
+- 帽子改布料（M.hatCloth）+ 蓬冠 + 帽墙，帽檐 1.30→1.15
+- 上臂拆三角肌/上臂、小腿拆腓肠肌/胫，脖子 0.046→0.056
+- 眼白自发光、虹膜/瞳孔收到真人比、唇下移 14 mm、眉改发色、鼻改鼻梁+鼻头两件、耳加耳甲
+- 自建 64px CubeTexture 环境图（不走 PMREM，避开 SwiftShader 全黑），给高光材质一层天空
+- 取证脚本改轮询到关节到位（wait_joint），避免采到插值中间值
+- 取证 ok:true，九项全过，recolor_pixels 4.37，jscheck bad blocks 0

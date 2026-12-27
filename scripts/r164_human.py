@@ -12,6 +12,7 @@
 import base64
 import json
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(r"D:\wasily-work\ai-workbench")))
@@ -26,6 +27,23 @@ ERRS = []
 def J(s, code):
     r = s.js("(() => JSON.stringify(" + code + "))()")
     return json.loads(r) if isinstance(r, str) else r
+
+
+def wait_joint(s, cond, timeout_ms=4000, step=160):
+    """轮询关节角直到动作到位。
+
+    R166 之前是"act() 后固定 wait 800 ms 再采样"，在 SwiftShader 上偶发采到插值中间值
+    （实测 thRx 只走到 -1.98，判据 -2.0 就挂），同一份代码两次跑一次过一次不过。
+    改成轮询到条件成立或超时，判据本身不放宽。
+    """
+    t0 = time.time()
+    v = None
+    while (time.time() - t0) * 1000 < timeout_ms:
+        v = J(s, "window.__wbHuman.joints()")
+        if cond(v):
+            return v
+        s.page.wait_for_timeout(step)
+    return v
 
 
 def cam(s, px, pz, pitch, yaw, ms=700):
@@ -105,8 +123,7 @@ with wb_session(width=1280, height=800, tag="r164") as s:
     s.page.wait_for_timeout(600)
     portrait(s, "p-gi", 3.6, 0.16, 0.94, 640)
     J(s, "window.__wbHuman.act('kick')")
-    s.page.wait_for_timeout(800)
-    kick = J(s, "window.__wbHuman.joints()")
+    kick = wait_joint(s, lambda v: v["thRx"] < -2.0 and v["knR"] < 0.30)
     portrait(s, "p-kick", 3.4, 0.95, 1.10, 640)
     print("A1 kick 关节:", json.dumps(kick, ensure_ascii=False), flush=True)
     out["joints"]["kick"] = kick
@@ -119,8 +136,7 @@ with wb_session(width=1280, height=800, tag="r164") as s:
     J(s, "window.__wbHuman.act('idle')")
     s.page.wait_for_timeout(700)
     J(s, "window.__wbHuman.act('wave')")
-    s.page.wait_for_timeout(900)
-    wave = J(s, "window.__wbHuman.joints()")
+    wave = wait_joint(s, lambda v: v["shRz"] > 1.6)
     portrait(s, "p-wave", 3.6, 0.20, 0.94, 640)
     out["joints"]["wave"] = wave
     out["checks"]["wave_arm_up"] = bool(wave["shRz"] > 1.6)
