@@ -140,6 +140,52 @@ def _legs(w, d, h, r, m="wood", inset=0.06, square=True):
     return out
 
 
+def b_plate(P):
+    """板类加工件（铝板 / 钢板 / 底板 / 法兰板）：一块板 + 孔位。
+
+    孔不是真挖洞——three.js 前端没有 CSG，这里用**深色圆柱**标出孔位并在 notes 里写明
+    「N × φD」，让人看得出来这是要上 CNC/钻床的件，而不是一块实心板。
+    """
+    w, d, m = P["w"], P["d"], P["mat"]
+    t = max(0.002, P.get("t") or min(0.02, max(0.004, min(w, d) * 0.02)))
+    out = [B(w, t, d, 0, t / 2, 0, m)]                 # 板坐在地面上，不悬空
+    holes = int(P.get("holes") or 0)
+    if holes > 0:
+        hd = max(0.0015, min(w, d) * 0.05)             # 孔径：按板面短边 5%
+        inset = max(hd * 2.2, min(w, d) * 0.08)
+        xs = [-w / 2 + inset, w / 2 - inset]
+        zs = [-d / 2 + inset, d / 2 - inset]
+        up = holes >= 4
+        for x in xs:
+            for z in (zs if up else zs[:1]):
+                # 没有 CSG 挖不出真洞，就在**板顶面**贴一枚深色薄圆盘当孔口，
+                # 外面再压一圈金属细环当倒角——立一圈凸出板面的圆柱会被看成螺栓，那是另一种件。
+                out.append(CY(hd * 1.22, 0.0005, x, t + 0.0003, z, "metal", 20))
+                out.append(CY(hd, 0.0008, x, t + 0.0004, z, "rubber", 20))
+        P["hole_d"] = hd
+    return out
+
+
+def b_frame(P):
+    """铝型材框架：4 根立柱 + 上下各一圈横梁（截面按尺寸自适应，默认 20–40 mm 型材）。"""
+    w, d, h, m = P["w"], P["d"], P["h"], P["mat"]
+    prof = P.get("prof") or min(0.04, max(0.02, min(w, d) * 0.05))
+    g = prof / 2
+    out = []
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            out.append(B(prof, h, prof, sx * (w / 2 - g), h / 2, sz * (d / 2 - g), m))
+    for y in (g, h - g):                               # 上下横框：四边各一根，长度扣掉转角
+        out.append(B(w - prof * 2, prof, prof, 0, y, -d / 2 + g, m))
+        out.append(B(w - prof * 2, prof, prof, 0, y, d / 2 - g, m))
+        out.append(B(prof, prof, d - prof * 2, -w / 2 + g, y, 0, m))
+        out.append(B(prof, prof, d - prof * 2, w / 2 - g, y, 0, m))
+    for frac in (P.get("shelves") or []):              # 中间层板（按层数均分高度）
+        out.append(B(w - prof * 2, 0.008, d - prof * 2, 0, h * frac, 0, m))
+    P["prof"] = prof
+    return out
+
+
 def b_table(P):
     h, w, d, m = P["h"], P["w"], P["d"], P["mat"]
     t = max(0.03, h * 0.055)
@@ -460,6 +506,10 @@ def b_billboard(P):
 
 
 CATALOG = {
+    "plate":   {"names": ["铝板", "钢板", "法兰板", "底板", "垫板", "盖板", "平板", "安装板"],
+                "build": b_plate, "d": {"w": 0.60, "d": 0.40, "t": 0.008}, "mat": "metal"},
+    "frame":   {"names": ["铝型材框架", "型材框架", "铝型材", "龙门架", "框架", "机架", "支架", "架子"],
+                "build": b_frame, "d": {"w": 0.60, "d": 0.40, "h": 1.20}, "mat": "metal"},
     "table":   {"names": ["餐桌", "饭桌", "茶几", "咖啡桌", "圆桌", "方桌", "长桌", "矮桌",
                          "边几", "角几", "桌子", "桌"], "build": b_table,
                 "d": {"h": 0.75, "w": 1.20, "d": 0.70}, "mat": "wood"},
@@ -520,6 +570,7 @@ _NAMES = sorted(
 )
 
 CN_LABEL = {
+    "plate": "板件", "frame": "型材框架",
     "table": "餐桌", "desk": "办公桌", "chair": "椅子", "stool": "圆凳", "sofa": "沙发",
     "bed": "床", "cabinet": "柜子", "shelf": "书架", "lamp": "台灯", "floorlamp": "落地灯",
     "vase": "花瓶", "cup": "杯子", "stairs": "楼梯", "arch": "拱门", "railing": "栏杆",
@@ -532,6 +583,8 @@ CN_LABEL = {
 # ---------------------------------------------------------------- 尺寸与语义抽取
 
 _SIZE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(毫米|厘米|公分|米|mm|cm|m|公里|km)", re.I)
+# R189：不带单位的乘法串（600×400×10 / 60x40）
+_MUL_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)(?:\s*[×xX*]\s*(\d+(?:\.\d+)?))?")
 _DIM = {"高": "h", "高度": "h", "宽": "w", "宽度": "w", "长": "d", "长度": "d",
         "深": "d", "深度": "d", "直径": "r", "半径": "r"}
 
@@ -548,9 +601,18 @@ def _to_m(v, unit):
 
 
 def parse_sizes(text):
-    """抽出 {h/w/d/r: 米}。带前置维度词的优先绑到该维度，剩下的按构件默认序补。"""
+    """抽出 {h/w/d/r: 米}。带前置维度词的优先绑到该维度，剩下的按构件默认序补。
+
+    R189：补一条「不带单位的乘法串」（`600×400×10`）——家具的米制尺寸都远小于 20，
+    所以这种串里**任一数 > 20 就整体按毫米**；不这么判，一块 600×400 的铝板会变成 600 米。
+    """
     out = {}
     spare = []
+    taken = []
+
+    def _free(a, b):
+        return all(b <= x or a >= y for x, y in taken)
+
     for m in _SIZE_RE.finditer(text):
         v = _to_m(float(m.group(1)), m.group(2))
         head = text[max(0, m.start() - 4):m.start()]
@@ -567,6 +629,15 @@ def parse_sizes(text):
                 out[key] = v
         else:
             spare.append(v)
+        taken.append((m.start(), m.end()))
+
+    for m in _MUL_RE.finditer(text):
+        if not _free(m.start(), m.end()):
+            continue                                   # 被带单位的那段盖住了，别算两遍
+        vals = [float(m.group(i)) for i in (1, 2, 3) if m.group(i)]
+        k = 0.001 if any(v > 20 for v in vals) else 1.0
+        spare += [round(v * k, 4) for v in vals]
+        taken.append((m.start(), m.end()))
     return out, spare
 
 
@@ -628,6 +699,24 @@ def parse_degree(text):
     return k_all, k_h
 
 
+_CN_NUM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "八": 8}
+
+
+def parse_holes(text):
+    """孔数：四角各一个 / 4 个孔 / 六个孔。没提孔就 0——不能默认给孔，那是编出来的工艺。"""
+    if "孔" not in text and "螺孔" not in text and "螺丝" not in text:
+        return 0
+    if "四角" in text or "四个" in text or "4 个" in text or "4个" in text:
+        return 4
+    m = re.search(r"(\d+)\s*个\s*(?:孔|螺)", text)
+    if m:
+        return max(1, min(12, int(m.group(1))))
+    for cn, n in _CN_NUM.items():
+        if cn + "个" in text:
+            return n
+    return 4 if "孔" in text else 0
+
+
 def _params(kind, text):
     spec = CATALOG[kind]
     P = dict(spec["d"])
@@ -641,8 +730,16 @@ def _params(kind, text):
         else:
             P[k] = v
     if spare:
-        # 没带维度词的数值：按该构件的「主尺寸」一次填一个（高 → 宽 → 长 → 半径）
-        order = [k for k in ("h", "w", "d", "r") if k in P and k not in sized]
+        # 没带维度词的数值：按该构件的「主尺寸」一次填一个。
+        # R189：加工件的书写习惯是「长×宽×厚 / 长×宽×高」，家具是「高→宽→长」，两套不能混用，
+        # 否则 600×400×10 的板会立起来、800×600×1200 的框架会把 1200 当成进深。
+        if "t" in P:
+            keys = ("w", "d", "t")
+        elif kind == "frame":
+            keys = ("w", "d", "h")
+        else:
+            keys = ("h", "w", "d", "r")
+        order = [k for k in keys if k in P and k not in sized]
         for v in spare:
             if not order:
                 break
@@ -653,6 +750,8 @@ def _params(kind, text):
         P["mat"] = mm
     if cm:
         P["color"] = cm
+    if kind == "plate":
+        P["holes"] = parse_holes(text)
     P["count"] = parse_count(text)
     # 程度词：只压没被显式写数字的维度
     k_all, k_h = parse_degree(text)
@@ -780,8 +879,13 @@ def _reply(model, prompt):
     bb = _bbox(model["parts"])
     s = model["xf"]["s"]
     n = len(model["parts"])
-    return ("已建「%s」：%d 个部件，%.2f × %.2f × %.2f m%s。可以直接说「再高一点」「换成木头的」「腿细一点」。"
-            % (model["name"], n, bb["w"] * s[0], bb["h"] * s[1], bb["d"] * s[2],
+    holes = int((model.get("params") or {}).get("holes") or 0)
+    # 孔口在几何上是「圆盘 + 倒角环」两个件，但用户说的是「几个孔」——
+    # 报「9 个部件」会让人以为多了 4 个零件，这里按人话分开数。
+    what = ("板 1 件 + %d 个孔位（φ%.1f mm）" % (holes, (model["params"].get("hole_d") or 0) * 1000)
+            if holes else "%d 个部件" % n)
+    return ("已建「%s」：%s，%.2f × %.2f × %.2f m%s。可以直接说「再高一点」「换成木头的」「腿细一点」。"
+            % (model["name"], what, bb["w"] * s[0], bb["h"] * s[1], bb["d"] * s[2],
                "（" + model["notes"] + "）" if model.get("notes") else ""))
 
 

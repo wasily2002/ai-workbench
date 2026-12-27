@@ -19,6 +19,8 @@ body{
   font-size:13px;line-height:1.55;overflow:hidden;
 }
 #wrap{display:flex;height:100vh;padding-top:44px}
+html.embed body{padding-left:0 !important}
+html.embed #wrap{padding-top:0;height:100vh}
 #left{width:392px;min-width:328px;display:flex;flex-direction:column;
   border-right:1px solid var(--line);background:linear-gradient(180deg,#080f1e,#070d1b)}
 #right{flex:1;position:relative;min-width:0}
@@ -54,17 +56,18 @@ canvas{display:block;width:100%;height:100%}
 #send:disabled{opacity:.45;cursor:default}
 
 #hud{position:absolute;left:14px;top:14px;right:14px;display:flex;gap:8px;
-  align-items:flex-start;pointer-events:none}
-#hud .row{display:flex;gap:8px;flex-wrap:nowrap;min-width:0;overflow:hidden}
+  align-items:flex-start;pointer-events:none;flex-wrap:wrap}
+#hud .row{display:flex;gap:8px;flex-wrap:wrap;min-width:0}
 #hud .box{pointer-events:auto;background:rgba(9,17,32,.82);border:1px solid var(--line);
-  border-radius:8px;padding:7px 10px;backdrop-filter:blur(4px)}
+  border-radius:8px;padding:7px 10px;backdrop-filter:blur(4px);white-space:nowrap}
 #hud .k{color:var(--mute);font-size:11px}
 #hud .v{font-weight:600;font-size:12.5px}
 #hud .v.mono{font-variant-numeric:tabular-nums}
-#tools{display:flex;gap:6px;margin-left:auto}
+#tools{display:flex;gap:6px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end;max-width:62%}
 .tag.ai { color: #7ee0a0; border-color: rgba(126,224,160,.34); background: rgba(126,224,160,.08); }
 #tools button{background:rgba(9,17,32,.82);border:1px solid var(--line);color:#a9c2ea;
-  border-radius:8px;padding:7px 10px;font:inherit;font-size:12px;cursor:pointer;pointer-events:auto}
+  border-radius:8px;padding:7px 10px;font:inherit;font-size:12px;cursor:pointer;pointer-events:auto;
+  white-space:nowrap;flex:0 0 auto}
 #tools button.on{background:rgba(47,107,255,.24);border-color:rgba(47,107,255,.6);color:#eaf1ff}
 
 #dock{position:absolute;left:14px;bottom:14px;display:flex;flex-direction:column;gap:6px;
@@ -87,7 +90,12 @@ canvas{display:block;width:100%;height:100%}
 </head>
 <body class="hudnav-pad">
 <nav id="hudNav"></nav>
-<script src="nav.js" defer></script>
+<script>
+/* R189：被副驾塞进 iframe 时带 ?embed=1——不再加载工作台侧栏/顶栏，
+   否则窗体里会套两层导航，建模区被挤成一条缝。 */
+if (/[?&]embed=1/.test(location.search)) document.documentElement.classList.add('embed');
+else document.write('<script src="nav.js" defer><\/script>');
+</script>
 
 <div id="wrap">
   <div id="left">
@@ -369,6 +377,11 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
+// R189：被副驾塞进 iframe 时，布局是「先建窗体再填地址」，web 的 resize 事件不会替更尺寸，
+// 结果是画布停在 300×150 默认值、整个视图像空的一样。跟着容器尺寸走才算真渲染。
+if (window.ResizeObserver) {
+  try { new ResizeObserver(() => resize()).observe($('right')); } catch (e) {}
+}
 
 // 交互
 let drag = null;
@@ -574,6 +587,15 @@ $('t-json').onclick = () => {
 
 // ---------------------------------------------------------------- 恢复上次
 (function restore() {
+  // R189：从副驾的「打开三维视图」进来时带 ?prompt=...，直接按这句话建模，
+  // 不再恢复上次存档——用户是来看刚说的那个东西，不是看上一轮的桌子。
+  let qp = '';
+  try { qp = (new URLSearchParams(location.search).get('prompt') || '').trim(); } catch (e) {}
+  if (qp) {
+    bubble('a', '按你刚才那句建模：', '来自副驾');
+    ask(qp);
+    return;
+  }
   let st = null;
   try { st = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch (e) {}
   if (st && st.model && st.model.parts) {

@@ -83,6 +83,10 @@ PARAM_SPEC: dict[str, list[dict]] = {
     "files.search": [
         {"key": "query", "label": "关键词", "kind": "text", "ph": "报价"},
     ],
+    "model.build": [
+        {"key": "brief", "label": "要做什么、多大（一句话）", "kind": "text",
+         "ph": "做一个 1.2 米的餐桌"},
+    ],
     "room.route": [
         {"key": "room", "label": "房间（名字里的一段就行）", "kind": "text", "ph": "会议室"},
         {"key": "floor", "label": "楼层（可空=1 层）", "kind": "number", "ph": "1"},
@@ -682,6 +686,43 @@ def s_bench_pin(args: dict):
                 ("面积", f"{hit['area']} m²"), ("链接", link)])}
 
 
+@skill("model.build", "按一句话描述生成三维模型（家具/建筑构件，带真实尺寸），并给可打开的三维视图",
+       "brief", "◫")
+def s_model_build(args: dict):
+    """R189：把已经做好的建模内核接进副驾。
+
+    之前 `app/model3d.py` + `/api/model3d/compose` + `hud/model3d.html` 都在，但**副驾里没有任何
+    入口**——用户说「做个书架」时 AI 根本不知道有这能力，观感就是「工作台不能建模」。
+    这个技能只做三件事：解析 → 给尺寸 → 给一个能点开的地址；几何仍由 model3d 的确定性构造函数产出。
+    """
+    from urllib.parse import quote
+    from app import model3d
+    brief = (args.get("brief") or "").strip()
+    if not brief:
+        return {"text": "告诉我做什么、多大，例如「做一个 1.2 米的餐桌」或「做个书架，1.8 米高」。",
+                "card": None}
+    try:
+        model, reply = model3d.compose(brief)
+    except Exception as e:                                  # 建模内核异常不能拖垮整轮对话
+        return {"text": "没能建出来：%s" % e, "card": None}
+    parts = (model or {}).get("parts") or []
+    if not parts:
+        return {"text": "没认出要做什么。%s" % (reply or ""), "card": None}
+    bb = model3d._bbox(parts)
+    s = (model.get("xf") or {}).get("s") or [1, 1, 1]
+    size = "%.2f × %.2f × %.2f m" % (bb["w"] * s[0], bb["h"] * s[1], bb["d"] * s[2])
+    holes = int((model.get("params") or {}).get("holes") or 0)
+    body = ("板 1 件 · %d 个孔位" % holes) if holes else ("%d 件" % len(parts))
+    url = "/hud/model3d.html?prompt=" + quote(brief)
+    return {"text": reply,
+            "card": {"type": "model", "title": "三维模型 · %s" % (model.get("name") or ""),
+                     "brief": brief, "url": url,
+                     "items": [{"k": "物件", "v": model.get("name") or ""},
+                               {"k": "部件", "v": body},
+                               {"k": "外廓", "v": size},
+                               {"k": "打开", "v": url}]}}
+
+
 @skill("code.edit", "改仓库里的文件：把 find 那段换成 replace（自动备份 + 回 diff）",
        "path, find, replace", "✎", side_effect=True)
 def s_code_edit(args: dict):
@@ -760,6 +801,41 @@ def s_room_route(args: dict):
 _NUM = re.compile(r"-?\d+(?:\.\d+)?")
 
 
+_MODEL_ACT = re.compile(r"(?:做|建|造|画|生成|来)(?:一个|一张|一只|一台|一个|个|张|只|台|件|座|栋)?\s*")
+_MODEL_NAMES: dict = {"names": []}
+
+
+def _model_names() -> list:
+    """构件目录里的物件名，最长优先（延迟取，避免 import 环）。"""
+    if not _MODEL_NAMES["names"]:
+        try:
+            from app import model3d
+            _MODEL_NAMES["names"] = sorted(
+                [(n, k) for k, v in model3d.CATALOG.items() for n in v["names"]],
+                key=lambda kv: -len(kv[0]))
+        except Exception:
+            _MODEL_NAMES["names"] = []
+    return _MODEL_NAMES["names"]
+
+
+def _model_brief_of(m: str) -> str:
+    """「做个书架，1.8 米高」命中时返回整句，否则空串。
+
+    判据是「动作词之后、到第一个逗号之前，出现某个构件名」——只认紧邻关系，不做全文包含，
+    否则「这个桌子的问题怎么修」这种也会被当成建模。窗口给到 40 字：尺寸串
+    「600×400×10 的」本身就占十几个字，12 字窗口会把名字挤出去（本轮实测就是这么漏的）。
+    """
+    names = _model_names()
+    if not names:
+        return ""
+    for am in _MODEL_ACT.finditer(m):
+        tail = re.split(r"[，。；,;！!？?]", m[am.end():])[0][:40]
+        for n, _k in names:
+            if n in tail:
+                return m.strip()
+    return ""
+
+
 def plan(message: str) -> list[dict]:
     """把一句话映射成技能调用列表。顺序有讲究：先判断副作用动作，再判断只读查询。"""
     m = message.strip()
@@ -773,6 +849,11 @@ def plan(message: str) -> list[dict]:
             args["cx"], args["cz"] = nums[0], nums[1]
         calls.append({"tool": "compute.publish", "args": args})
         return calls
+
+    # R189：一句话建模。必须**动作词 + 构件目录里的物件名**同时出现，两条缺一条都不算：
+    # 只有「做一个」不算，光有「桌子」也不算，否则「做个总结」会被吞进建模。
+    if _model_brief_of(m):
+        return [{"tool": "model.build", "args": {"brief": m}}]
 
     # 本机文件：改文件是写库动作（需确认），读文件直接读
     if ("改" in m or "写" in m or "保存" in m) and re.search(r"(\.md|\.txt|\.json|\.py|\.html|\.js|\.css|\.csv|\.yml|\.yaml)", m):
@@ -961,8 +1042,10 @@ def plan_any(message: str) -> tuple[list[dict], str]:
     strong = plan(message)
     # R182：读文件 / 读文档也是明确指令——交给进化路由只会被改成 files.search，
     # 用户说「看看文件」结果得到一堆检索结果，那就是答非所问。
+    # R189：建模同理。「做一个铝板」这类话在进化路由里没有样本，会被降级成 clarify
+    # 让用户在「看工作台/检索文件」里选，那还不如直接按他的话说一句建出来。
     if any(c.get("tool") in ("bldg.enter", "bench.pin", "file.write", "image.see",
-                             "file.read", "doc.read") for c in strong):
+                             "file.read", "doc.read", "model.build") for c in strong):
         return strong, "rules:strong"
     try:
         from app import evolve

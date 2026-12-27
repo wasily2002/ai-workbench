@@ -196,6 +196,21 @@
   .tool .body a{color:#8fb8ff;text-decoration:none;border-bottom:1px dashed rgba(143,184,255,.5)}
   .md a{color:#8fb8ff;text-decoration:none;border-bottom:1px dashed rgba(143,184,255,.45)}
   .kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:5px 18px;margin-top:8px;white-space:normal}
+  .mopen{display:flex;align-items:center;gap:10px;margin-top:9px}
+  .mopen b{cursor:pointer;font-weight:500;font-size:12px;color:#dce9ff;padding:4px 11px;border-radius:7px;
+        background:rgba(47,107,255,.28);border:1px solid rgba(47,107,255,.65)}
+  .mopen b:hover{background:rgba(47,107,255,.45)}
+  .mopen i{font-style:normal;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mdlwin{position:fixed;z-index:420;display:none;flex-direction:column;background:#0a1424;
+        border:1px solid var(--line2);border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.55);overflow:hidden}
+  .mdlwin .mb{display:flex;align-items:center;gap:8px;padding:9px 12px;background:#101d33;cursor:move;
+        border-bottom:1px solid var(--line2);font-family:"Noto Sans SC",system-ui,-apple-system,sans-serif}
+  .mdlwin .mb b{font-weight:600;font-size:13px;line-height:18px;color:#ffffff;flex:1;overflow:hidden;
+        text-overflow:ellipsis;white-space:nowrap;display:block;min-width:0}
+  .mdlwin .mb .mx{cursor:pointer;color:#9fb3cc;padding:0 4px;font-style:normal}
+  .mdlwin .mb .mx{cursor:pointer;color:#9fb3cc;padding:0 4px}
+  .mdlwin .mb .mx:hover{color:#fff}
+  .mdlwin .mf{flex:1;border:0;width:100%;background:#0a1424}
   .kv .k{color:var(--muted)}
   .kv .v{color:#e0f2fe;font-variant-numeric:tabular-nums;word-break:break-all}
   .lst{margin-top:8px;display:flex;flex-direction:column;gap:6px;white-space:normal}
@@ -554,6 +569,15 @@
       `<div class="k">${esc(i.k)}</div><div class="v">${valHtml(i.v)}</div>`).join('')}</div>`;
     if (card.type === 'list') return `<div class="lst">${card.items.map(i =>
       `<div class="li"><em>${esc(i.tag || '')}</em><b>${esc(i.title)}</b><i>${esc(i.sub || '')}</i></div>`).join('')}</div>`;
+    if (card.type === 'model') {
+      // 「打开」这一项不铺在表里：一长串 percent-encoded 地址放在表里既占行又看不懂，
+      // 动作由下面那颗按钮承担。
+      const rows = (card.items || []).filter(i => i.k !== '打开');
+      return `<div class="kv">${rows.map(i =>
+        `<div class="k">${esc(i.k)}</div><div class="v">${valHtml(i.v)}</div>`).join('')}</div>` +
+        `<div class="mopen"><b data-mdl="${esc(card.url)}" data-title="${esc(card.title || '三维视图')}">◫ 打开三维视图</b>` +
+        `<i>${esc(card.brief || '')}</i></div>`;
+    }
     return '';
   };
   const toolHtml = (t) => `<div class="tool${t.ok ? '' : ' fail'}${t.card ? ' open' : ''}">
@@ -561,8 +585,72 @@
         <span class="st">${t.ok ? 'ok' : 'failed'}</span><span class="ms">${t.elapsed_ms} ms</span></div>
       <div class="body">${t.card ? cardHtml(t.card) : esc(t.text || '')}</div>
     </div>`;
-  const bindTools = (root) => root.querySelectorAll('.tool .th').forEach(h =>
-    h.addEventListener('click', () => h.parentElement.classList.toggle('open')));
+  const bindTools = (root) => {
+    root.querySelectorAll('.tool .th').forEach(h =>
+      h.addEventListener('click', () => h.parentElement.classList.toggle('open')));
+    bindMdl(root);
+  };
+
+  /* R189 三维视图的自绘窗体：不是浏览器新窗口，标题栏可以拖，右上角 ✕ 关。
+     所有模型共用一个窗体（换模型只换 iframe 地址），关掉就是统一关闭。 */
+  const mdl = (() => {
+    let el = null, frame = null, bar = null, titleEl = null;
+    const build = () => {
+      el = document.createElement('div');
+      el.className = 'mdlwin';
+      el.innerHTML = '<div class="mb"><b></b><span class="mx" title="关闭">✕</span></div>' +
+                     '<iframe class="mf" title="三维视图"></iframe>';
+      document.body.appendChild(el);
+      frame = el.querySelector('.mf');
+      bar = el.querySelector('.mb');
+      titleEl = bar.querySelector('b');
+      bar.querySelector('.mx').onclick = () => { el.style.display = 'none'; frame.src = 'about:blank'; };
+      let drag = null;
+      bar.addEventListener('mousedown', (e) => {
+        if (e.target.classList.contains('mx')) return;
+        const r = el.getBoundingClientRect();
+        drag = {dx: e.clientX - r.left, dy: e.clientY - r.top};
+        el.style.right = 'auto'; el.style.bottom = 'auto';
+        e.preventDefault();
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (!drag) return;
+        el.style.left = Math.max(-el.offsetWidth + 90,
+          Math.min(window.innerWidth - 90, e.clientX - drag.dx)) + 'px';
+        el.style.top = Math.max(0, Math.min(window.innerHeight - 40, e.clientY - drag.dy)) + 'px';
+      });
+      window.addEventListener('mouseup', () => { drag = null; });
+    };
+    return {
+      open(title, url) {
+        if (!el) build();
+        titleEl.textContent = title || '三维视图';
+        if (!el.dataset.placed) {                   // 第一次摆到「侧栏右侧、顶栏下方」，之后记住用户拖到的位置
+          // 侧栏宽 215：left 起在 232 就不会被侧栏盖住——第一版按视口 7% 摆，
+          // 窗体左半截压到侧栏底下，标题被裁得只剩一个「·」。
+          const left = window.innerWidth > 900 ? 232 : 8;
+          const top = 76;
+          el.style.left = left + 'px';
+          el.style.top = top + 'px';
+          el.style.width = Math.min(1280, window.innerWidth - left - 24) + 'px';
+          el.style.height = (window.innerHeight - top - 62) + 'px';
+          el.dataset.placed = '1';
+        }
+        // 先显示再给地址：iframe 在 display:none 的父里加载时，页面内的 clientWidth 是 0，
+        // three.js 会一直停在画布默认的 300×150，用户看到的就是一块空白。
+        el.style.setProperty('display', 'flex');
+        // 窗体自带标题栏，iframe 里就不用再画工作台侧栏/顶栏
+        frame.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'embed=1';
+      },
+      close() { if (el) { el.style.display = 'none'; frame.src = 'about:blank'; } }
+    };
+  })();
+
+  const bindMdl = (root) => root.querySelectorAll('[data-mdl]').forEach(b =>
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      mdl.open(b.dataset.title, b.dataset.mdl);
+    }));
 
   /* ---------- R63 来源芯片 ----------
      原则：只有后端真的带回了坐标（知识库 file/version/chunk，或本机路径）才出芯片。
