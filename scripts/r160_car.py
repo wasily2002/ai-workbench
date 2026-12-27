@@ -58,13 +58,26 @@ with wb_session(width=1280, height=800, tag="r160") as s:
     print("A 场景: draw calls %d / instanced %d / 三角 %d" % (stat["draws"], stat["instanced"], stat["tris"]), flush=True)
 
     # ---------- B：机位 ----------
+    # R170：机位必须避开行道树。R168 的树冠是 15 片 4.7–7.2 m 的叶卡，
+    # 站在车旁 3 m 时一片近处叶卡会糊在镜头上，屏幕上读成「车轮是一块白盘」——
+    # 那是采集事故，不是渲染 bug。这里先取树的位置，再挑离树最远的车。
     d = J(s, "window.__wbVeh.decks()")
+    trees = J(s, "(() => (window.__uni3d.trees ? window.__uni3d.trees() : [])"
+                 ".map(t => ({x: (t.x != null ? t.x : (t.px != null ? t.px : null)),"
+                 " z: (t.z != null ? t.z : (t.pz != null ? t.pz : null))}))"
+                 ".filter(t => t.x != null && t.z != null))()") or []
+
+    def tree_gap(p):
+        if not trees:
+            return 99.0
+        return min(math.hypot(p["x"] - t["x"], p["z"] - t["z"]) for t in trees)
+
     parked = [p for p in d["parked"] if 30 < math.hypot(p["x"], p["z"]) < 300]
-    parked.sort(key=lambda p: math.hypot(p["x"], p["z"]))
+    parked.sort(key=lambda p: (tree_gap(p) < 5.0, math.hypot(p["x"], p["z"])))
     shots = {}
     if parked:
         p = parked[0]
-        print("B 目标车:", json.dumps(p, ensure_ascii=False), flush=True)
+        print("B 目标车:", json.dumps(p, ensure_ascii=False), "树间距 %.1f m" % tree_gap(p), flush=True)
         # 停放车只有沿"垂直于路"方向 6.15 m 的偏移 —— 余量小的那个轴就是偏移轴
         dx = p["x"] - round(p["x"] / ROAD_STEP) * ROAD_STEP
         dz = p["z"] - round(p["z"] / ROAD_STEP) * ROAD_STEP

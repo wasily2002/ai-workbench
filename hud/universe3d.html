@@ -7376,7 +7376,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 让太阳在水平面（机盖、行李厢盖）上形成一个几乎镜面的 GGX 高光，ACES 之后整块面被打成纯白。
     // 真实车漆是"清漆层 + 底色"：反射很软、很宽，靠 Fresnel 边缘亮而不是中间爆亮。
     // 本机没有 clearcoat（Metalness 已被 clamp 到 0.35），用 roughness 0.36 + metalness 0.12 近似。
-    const paint = carPaintAO(new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.36, metalness: 0.12 }));
+    // R170：加清漆层。R121 把 roughness/metalness 压下来是为了躲「高光打成白板」，
+    // 但代价是整车变成哑光塑料 —— 真实车漆的辨识度来自「底色哑、最外面一层清漆很亮」。
+    // MeshPhysicalMaterial 的 clearcoat 就是这一层：基底 roughness 抬到 0.52（更哑），
+    // 清漆 roughness 0.24（软高光，不会像镜面那样爆白）。
+    const paint = carPaintAO(new THREE.MeshPhysicalMaterial({
+      color: colorHex, roughness: 0.52, metalness: 0.10,
+      clearcoat: 1.0, clearcoatRoughness: 0.22, envMapIntensity: 2.10 }));
     // R104：原来 0x8fa9bd + emissive 0.55 —— 追尾视角里那块后风挡是一块发光的浅蓝白，
     // 比车漆还亮，整辆车就变成「蓝盒子顶白条」。真实车玻璃是**深色**的：
     // 白天从外面看车厢是暗的，透光率只有 20–30%。
@@ -7384,7 +7390,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
                                                    roughness: 0.10, metalness: 0.18,
                                                    side: THREE.DoubleSide,
                                                    emissive: 0x060c12, emissiveIntensity: 0.16 });
-    const tyre = new THREE.MeshStandardMaterial({ color: 0x14171b, roughness: 0.95 });
+    // R170：轮胎压到 0x080a0c 并关掉环境反射（橡胶几乎不吃 IBL）。
+    // 原来 0x14171b 在 hemi + sun + 环境 cube 下渲染成 145/147/149，比白车漆还亮。
+    const tyre = new THREE.MeshStandardMaterial({ color: 0x080a0c, roughness: 1.0, metalness: 0.0,
+                                                  envMapIntensity: 0.12 });
     const head = new THREE.MeshStandardMaterial({ color: 0xfff6dc, emissive: 0xffe9b0, emissiveIntensity: 0.55 });
     // R119：尾灯原来是一整条高亮粉条，近景像贴纸。改成两段深红灯罩（低自发光、低粗糙度），
     // 中间留出牌照位，上面压一条镀铬饰条 —— 这是量产车正后方最常见的读法。
@@ -7395,7 +7404,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
                                                   roughness: 0.30, metalness: 0.18 });
     const plate = new THREE.MeshStandardMaterial({ color: 0xcfd6dc, roughness: 0.55, metalness: 0.1 });
     const hub = new THREE.MeshStandardMaterial({ map: carRimTex(), color: 0xffffff, roughness: 0.42, metalness: 0.45 });
-    const trim = new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.88, metalness: 0.02 });
+    const trim = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.95, metalness: 0.0,
+                                              envMapIntensity: 0.20, side: THREE.DoubleSide });
 
     // R119：车身用 carGeos() 的闭合侧轮廓（轮拱是轮廓里的真开口），
     // 玩家车在追尾视角里占画面最大，它的轮廓就是整条街的可信度基准。
@@ -8620,10 +8630,18 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       B(0.110, 0.075, 0.120, -0.540, 0.278, 2.250),
       // 轮腔：环形挡板（内径 > 轮胎半径，不挡轮子；外径 > 轮拱开口，挡住穿视）
       // R160c：挡板外移贴到漆面外（0.912 原来被轮拱内壁的车漆反光盖住，近景看是一圈白边）
-      { geo: new THREE.RingGeometry(0.352, 0.430, 20), x: 0.936, y: CAR_R, z: CAR_AXLE, rotY: Math.PI / 2 },
-      { geo: new THREE.RingGeometry(0.352, 0.430, 20), x: -0.936, y: CAR_R, z: CAR_AXLE, rotY: -Math.PI / 2 },
-      { geo: new THREE.RingGeometry(0.352, 0.430, 20), x: 0.936, y: CAR_R, z: -CAR_AXLE, rotY: Math.PI / 2 },
-      { geo: new THREE.RingGeometry(0.352, 0.430, 20), x: -0.936, y: CAR_R, z: -CAR_AXLE, rotY: -Math.PI / 2 },
+      // R170：轮腔挡板从「一片平面环」改成「一段短圆筒内衬」。
+      // 平面环是单面几何，从 3/4 机位看一半是背面被剔除，露出的就是轮拱内壁的白车漆 ——
+      // 屏幕上读成「轮胎是个白色甜甜圈」。筒壁把整个内腔包住，任何视角都是深色。
+      { geo: new THREE.CylinderGeometry(0.358, 0.358, 0.36, 20, 1, true), x: 0.760, y: CAR_R, z: CAR_AXLE, rotZ: Math.PI / 2 },
+      { geo: new THREE.CylinderGeometry(0.358, 0.358, 0.36, 20, 1, true), x: -0.760, y: CAR_R, z: CAR_AXLE, rotZ: Math.PI / 2 },
+      { geo: new THREE.CylinderGeometry(0.358, 0.358, 0.36, 20, 1, true), x: 0.760, y: CAR_R, z: -CAR_AXLE, rotZ: Math.PI / 2 },
+      { geo: new THREE.CylinderGeometry(0.358, 0.358, 0.36, 20, 1, true), x: -0.760, y: CAR_R, z: -CAR_AXLE, rotZ: Math.PI / 2 },
+      // 外圈封口环（挡住从斜上方看进去的穿视），双面由材质保证
+      { geo: new THREE.RingGeometry(0.352, 0.436, 20), x: 0.905, y: CAR_R, z: CAR_AXLE, rotY: Math.PI / 2 },
+      { geo: new THREE.RingGeometry(0.352, 0.436, 20), x: -0.905, y: CAR_R, z: CAR_AXLE, rotY: -Math.PI / 2 },
+      { geo: new THREE.RingGeometry(0.352, 0.436, 20), x: 0.905, y: CAR_R, z: -CAR_AXLE, rotY: Math.PI / 2 },
+      { geo: new THREE.RingGeometry(0.352, 0.436, 20), x: -0.905, y: CAR_R, z: -CAR_AXLE, rotY: -Math.PI / 2 },
       // 轮眉：拱口那一圈略深的硬边 —— 车身侧面原来是一整片平板，
       // 有这一圈之后轮拱才"挖进去"，车体才有块面
       { geo: new THREE.RingGeometry(0.386, 0.452, 18, 1, 0, Math.PI), x: 0.9345, y: CAR_R, z: CAR_AXLE, rotY: Math.PI / 2 },
@@ -8888,7 +8906,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   // R119 之前是 0.88 + 半个 0.25 胎宽 = 1.005 —— 四个轮子整体戳出车体 10 cm，是玩具越野车的读法。
   const CAR_TYRE_W = 0.24;
   const CAR_RIM_R = 0.20;
-  const CAR_HUB_X = 0.775;
+  const CAR_HUB_X = 0.790;
   let CAR_WHEEL = null;
   function carWheelGeos() {
     if (CAR_WHEEL) return CAR_WHEEL;
@@ -8969,7 +8987,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const CG = carGeos();
     // 注意：本机没有 scene.environment，metalness 高就只剩镜面黑 —— 车身会变成一排黑箱子。
     // 真实车漆的"亮"靠的是环境反射，这里只能用低金属度 + 中等粗糙度近似。
-    const bodyMat = carPaintAO(new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.18 }));
+    const bodyMat = carPaintAO(new THREE.MeshPhysicalMaterial({
+      roughness: 0.52, metalness: 0.10, clearcoat: 1.0, clearcoatRoughness: 0.22, envMapIntensity: 2.10 }));
     const topMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: carGlassTex(),
                                                     side: THREE.DoubleSide,
                                                     roughness: 0.12, metalness: 0.16 });
@@ -8980,7 +8999,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const mirrors = new THREE.InstancedMesh(CG.mirror, bodyMat, cap);
     // R160：街上停着的车补齐深色件（格栅/门缝/腰线/门把/窗台条/灯腔/排气）与前大灯罩。
     // 这两组和车身共用同一组矩阵，draw call 只多 2 个。
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.88, metalness: 0.02 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.95, metalness: 0.0,
+                                                    envMapIntensity: 0.20, side: THREE.DoubleSide });
     const headMat = new THREE.MeshStandardMaterial({ color: 0xf2f5f6, roughness: 0.20, metalness: 0.28,
                                                      emissive: 0x14181a, emissiveIntensity: 0.30 });
     const trims = new THREE.InstancedMesh(CG.trim, trimMat, cap);
@@ -9005,7 +9025,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // R119/R120：轮子分「轮胎 + 轮辋 + 轮心」三层，几何与玩家车共用 carWheelGeos()，
     // 轮心横向位置也统一到 CAR_HUB_X（胎面与翼子板齐平）。
     const WH = carWheelGeos();
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.92, metalness: 0.02 });
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x080a0c, roughness: 1.0, metalness: 0.0,
+                                                     envMapIntensity: 0.12 });
     const wheels = new THREE.InstancedMesh(WH.tyre, wheelMat, cap * 4);
     const rimMat = new THREE.MeshStandardMaterial({ map: carRimTex(), color: 0xd8dde3, roughness: 0.34, metalness: 0.62 });
     const rims = new THREE.InstancedMesh(WH.rim, rimMat, cap * 4);
@@ -9155,7 +9176,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // 至少 3–4 辆。车是纯实例化的（2 个 InstancedMesh），加数量几乎不增 draw call。
     const n = Math.round(({ low: 72, mid: 120, high: 170 }[tier.key] || 72) * Math.pow(surface.cityScale, 1.5));
     const CG = carGeos();
-    const bodyMat = carPaintAO(new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.18 }));
+    const bodyMat = carPaintAO(new THREE.MeshPhysicalMaterial({
+      roughness: 0.52, metalness: 0.10, clearcoat: 1.0, clearcoatRoughness: 0.22, envMapIntensity: 2.10 }));
     const topMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: carGlassTex(),
                                                     side: THREE.DoubleSide,
                                                     roughness: 0.12, metalness: 0.16 });
@@ -9164,7 +9186,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const roofCap = new THREE.InstancedMesh(CG.roof, bodyMat, n);
     const mirrors = new THREE.InstancedMesh(CG.mirror, bodyMat, n);
     // R160：车流同样补齐深色件与前大灯罩（与停放车、玩家车共用几何）
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.88, metalness: 0.02 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.95, metalness: 0.0,
+                                                    envMapIntensity: 0.20, side: THREE.DoubleSide });
     const headMat = new THREE.MeshStandardMaterial({ color: 0xf2f5f6, roughness: 0.20, metalness: 0.28,
                                                      emissive: 0x14181a, emissiveIntensity: 0.30 });
     const trims = new THREE.InstancedMesh(CG.trim, trimMat, n);
@@ -9172,7 +9195,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const seams = new THREE.InstancedMesh(CG.seam, new THREE.MeshBasicMaterial({ color: 0x0a0d10, side: THREE.DoubleSide }), n);
     // R119/R120：车流同样是「轮胎 + 轮辋 + 轮心」三层，几何与停放车、玩家车共用。
     const WH = carWheelGeos();
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.92, metalness: 0.02 });
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x080a0c, roughness: 1.0, metalness: 0.0,
+                                                     envMapIntensity: 0.12 });
     const wheels = new THREE.InstancedMesh(WH.tyre, wheelMat, n * 4);
     // R160c：轮辋原来纯白贴图，直射下过曝成"塑料风扇"；压到灰铝色
     const rimMat = new THREE.MeshStandardMaterial({ map: carRimTex(), color: 0xd8dde3, roughness: 0.34, metalness: 0.62 });

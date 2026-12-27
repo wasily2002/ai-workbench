@@ -1,0 +1,37 @@
+R170: 车轮与车漆 —— 胎侧 145 → 32，轮拱内衬，清漆层
+
+一、轮胎比白车漆还亮（像素实测）
+  r160-close.png 取像素：轮心 26/30/33、轮辋 29/32/35（正确），
+  胎侧 145/147/149、轮眉 150/152/155、车漆 120/128/132 —— 轮胎比白车还亮。
+  0x14161a 在 hemi + sun + 环境 cube 三层叠加后落到 145，轮子读成浅灰甜甜圈。
+  轮胎 albedo → 0x080a0c，roughness 1.0，metalness 0，envMapIntensity 0.12。
+  改后胎侧 32/36/39。
+
+二、轮拱内腔露白
+  R160c 的 4 片 RingGeometry(0.352,0.430) 挡板是单面几何，rotY ±π/2 只有一半朝向正确，
+  3/4 机位看到背面剔除 → 露出轮拱内壁车漆。
+  改成短圆筒内衬（CylinderGeometry(0.358,0.358,0.36, openEnded) + rotZ π/2），
+  外圈另留 RingGeometry(0.352,0.436) 封口；三处 trim 材质加 side: DoubleSide。
+
+三、轮胎被车身侧面盖住
+  轮心 0.775 时胎面 0.895，车身侧面 profW(0.345)=0.886，只露 9 mm。
+  轮心 0.775 → 0.790，胎面 0.910，外露 24 mm。
+
+四、车漆加清漆层
+  MeshStandardMaterial(rough 0.36 / metal 0.12) → MeshPhysicalMaterial：
+  基底 roughness 0.52 + clearcoat 1.0 / clearcoatRoughness 0.22 / envMapIntensity 2.10。
+  玩家车、停放车、车流三处共用同一段。
+
+五、「白盘」其实是树叶（取证事故，非渲染 bug）
+  raycaster 从相机穿轮心像素：命中三个 PlaneGeometry(1,1) + map 的实例化平面
+  （instanceId 5、距离 3.69 m）—— R168 行道树叶卡。站车旁 3 m 时一片叶子糊在镜头上，
+  叶形是椭圆，屏幕上读成「车轮是一块白盘」。
+  scripts/r160_car.py 加了树距过滤，但 __uni3d.trees() 返回项没有 x/z 字段，
+  过滤为空 → 仍选同一辆车。此过滤目前空转，待确认字段名后再接。
+
+六、实测
+  jscheck bad blocks 0；draw 531 / instanced 136 / 三角 2 423 652
+  （较 R169 的 2 313 256 增加 11 万，来自轮腔筒与封口环）。
+  街景 calls 151、可见楼 443/1156。
+
+七、附图 docs/screenshots/r170-{car-side,car-q34,car-r34,street}.png
