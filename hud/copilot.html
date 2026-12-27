@@ -164,9 +164,12 @@
   .need .pi.dim{cursor:default;color:var(--muted)}
   .need .pi.dim:hover{background:none}
   .need .pi.more{align-items:center;background:#12203a;border-top:1px solid var(--line2);
-        position:sticky;bottom:0;z-index:2}
+        position:sticky;bottom:0;z-index:2;flex-direction:row;flex-wrap:wrap;gap:6px}
   .need .pi.more b{color:#9dc0ff;font-size:11.5px}
   .need .pi.more:hover{background:#1b2f57}
+  .need .pi.more .pall{margin-left:auto;color:#8fb8ff;border:1px solid var(--line2);
+        border-radius:6px;padding:1px 7px;font-size:11px}
+  .need .pi.more .pall:hover{border-color:var(--wb-blue,#2f6bff);background:rgba(47,107,255,.18)}
   .tool{margin-top:10px;border:1px solid var(--line2);border-radius:10px;overflow:hidden;
          background:rgba(8,16,30,.8)}
   .tool .th{display:flex;align-items:center;gap:8px;padding:8px 11px;font-size:12px;cursor:pointer;white-space:nowrap}
@@ -890,12 +893,13 @@
           });
         };
 
-        const load = async (append) => {
+        const load = async (append, lim) => {
           const my = ++seq;                       // 每次请求发号，回来对不上号就丢弃
+          const pageLimit = lim || 120;
           if (!append) { offset = 0; shown = []; body.innerHTML = '<div class="pi dim">读取中…</div>'; }
           else { const m = body.querySelector('.pi.more'); if (m) m.remove(); }
           try {
-            const u = '/api/ai/browse?limit=120&offset=' + offset +
+            const u = '/api/ai/browse?limit=' + pageLimit + '&offset=' + offset +
               (curDir ? '&dir=' + encodeURIComponent(curDir) : '') +
               (want ? '&want=' + encodeURIComponent(want) : '') +
               (pq.value.trim() ? '&q=' + encodeURIComponent(pq.value.trim()) : '');
@@ -932,8 +936,11 @@
               const left = r.total - shown.length;
               const more = document.createElement('div');
               more.className = 'pi more';
-              more.innerHTML = `<b>还有 ${left} 项</b><span>点这里继续加载</span>`;
+              more.innerHTML = `<b>还有 ${left} 项</b><span>点这里继续加载</span>` +
+                `<span class="pall">全部加载</span>`;
               more.onclick = () => { offset = shown.length; load(true); };
+              const all = more.querySelector('.pall');
+              if (all) all.onclick = (ev) => { ev.stopPropagation(); offset = shown.length; load(true, 300); };
               body.appendChild(more);
             }
             if (r.mode === 'recent' && r.roots && r.roots.length) {

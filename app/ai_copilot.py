@@ -540,6 +540,7 @@ def s_file_write(args: dict):
         d = fs_edit.write_text(target, str(content), actor="copilot")
     except fs_edit.FsError as e:
         return {"text": f"写入失败：{e.message}", "card": None}
+    invalidate_dir_cache(os.path.dirname(d["path"]))   # 刚写的文件要立刻能在浏览器里挑到
     return {"text": f"{'已创建' if d['created'] else '已保存'} {d['path']}（{d['bytes']} 字节，摘要 {d['digest']}，"
                     f"备份 {'有' if d['backup'] else '无'}）。",
             "card": _kv("文件写入", [("路径", d["path"]), ("字节", d["bytes"]),
@@ -1616,6 +1617,7 @@ def save_upload(session_id: int, filename: str, data: bytes) -> dict:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     target = d / f"{stamp}_{name}"
     target.write_bytes(data)
+    invalidate_dir_cache(str(d))               # 附件刚落地，立刻要能在「最近/目录」里挑到
     return {"name": name, "path": str(target), "size": len(data)}
 
 
@@ -1667,6 +1669,43 @@ def _human_size(n: int) -> str:
     return "?"
 
 
+# R185：目录扫描缓存。`total` 要扫全量才能算出来，每次按键都重扫几万条目不可接受。
+# 只缓存「已经过 fs_edit 授权校验」的结果，校验失败的永远不会进缓存——
+# 安全边界仍然只在 fs_edit 里，缓存不能成为绕过它的后门。
+_DIR_CACHE: dict[str, tuple[float, dict]] = {}
+DIR_CACHE_TTL = 8.0
+
+
+def _list_dir_cached(path: str) -> tuple[dict, bool]:
+    """返回 (list_dir 结果, 是否命中缓存)。越界/不存在照样抛给调用方。"""
+    from app import fs_edit
+    key = str(path or "")
+    now = time.time()
+    hit = _DIR_CACHE.get(key)
+    if hit and now - hit[0] < DIR_CACHE_TTL:
+        return hit[1], True
+    d = fs_edit.list_dir(key)                 # 授权根校验在这里，失败不写缓存
+    _DIR_CACHE[key] = (now, d)
+    if len(_DIR_CACHE) > 64:                  # 别让缓存一直长
+        for k in sorted(_DIR_CACHE, key=lambda k: _DIR_CACHE[k][0])[:16]:
+            _DIR_CACHE.pop(k, None)
+    return d, False
+
+
+def invalidate_dir_cache(path: str = "") -> int:
+    """清缓存（写文件/传附件后调用，保证「刚写的文件马上能挑到」）。传空=全清。"""
+    if not path:
+        n = len(_DIR_CACHE)
+        _DIR_CACHE.clear()
+        return n
+    key = str(path)
+    hit = [k for k in _DIR_CACHE if k == key or k.startswith(key.rstrip("\\/") + "\\")
+           or k.startswith(key.rstrip("\\/") + "/")]
+    for k in hit:
+        _DIR_CACHE.pop(k, None)
+    return len(hit)
+
+
 def browse_paths(dir_path: str = "", q: str = "", want: str = "", limit: int = 200,
                  offset: int = 0) -> dict:
     """路径字段的浏览接口（R183）：`dir` 为空给「最近」，给了目录就翻目录。
@@ -1685,10 +1724,10 @@ def browse_paths(dir_path: str = "", q: str = "", want: str = "", limit: int = 2
     if not (dir_path or "").strip():
         return {"mode": "recent", "path": "", "parent": None, "crumbs": [],
                 "items": recent_paths(limit=12, q=q, want=want),
-                "total": None, "has_more": False, "offset": 0,
+                "total": None, "has_more": False, "offset": 0, "cached": False,
                 "roots": [str(r) for r in fs_edit.roots()]}
 
-    d = fs_edit.list_dir(dir_path)            # 越界/不存在在这里就抛错
+    d, cached = _list_dir_cached(dir_path)    # 越界/不存在在 fs_edit 里就抛错
     cur = Path(d["path"])
     # 上一级只在授权根内可用：根的外面（比如 D:\）不该给出入口
     parent = None
@@ -1732,9 +1771,14 @@ def browse_paths(dir_path: str = "", q: str = "", want: str = "", limit: int = 2
 
     total = len(all_items)
     items = all_items[offset:offset + limit]
+    if cached:
+        # 缓存只用来省扫描，不能拿它违反「只列此刻真实存在的文件」：切片内的逐条验真
+        # （只验这一屏，最多 limit 条，不是全量）。
+        items = [x for x in items if os.path.exists(x["path"])]
     return {"mode": "dir", "path": d["path"], "parent": parent, "crumbs": crumbs,
             "items": items, "total": total, "has_more": offset + limit < total,
-            "offset": offset, "roots": [str(r) for r in fs_edit.roots()]}
+            "offset": offset, "cached": cached,
+            "roots": [str(r) for r in fs_edit.roots()]}
 
 
 def recent_paths(limit: int = 10, q: str = "", want: str = "") -> list[dict]:
