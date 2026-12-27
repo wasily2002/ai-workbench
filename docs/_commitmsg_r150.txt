@@ -1,0 +1,22 @@
+R150: 车辆接 Rapier 真悬挂物理（车轮真的压在路面上）
+
+驾驶从"自写运动学 + 撞墙反弹系数"换成 Rapier 的 RayCastVehicleController：
+四个带悬挂的轮子，后驱油门、制动系数标定到 μg、前轮转向靠轮胎侧偏。
+
+- VEH 模块：vehStart/vehStop/vehPreStep/vehSync，phyTick 定步长里推进
+- 建筑生成静态 cuboid 碰撞体（撞墙停住，不再穿楼）
+- 驾驶分支补 phyTick（原来提前 return，上车后车根本不动）
+- 追车相机跟着 groundRef 走；carMesh 四轮按 wheelRotation/steering 动
+
+取证（scripts/r150_veh.py，在离城 600 m 的空中平板上做，城区路面有路缘/箱子会污染直线测量）：
+  A 静置   四轮 contact，悬挂 0.132 m
+  B 加速   a(0-1s)=4.35 m/s²
+  C 制动   15 m/s 停距 15.95 m vs 理论 15.93 m（+0.1%）
+  D 侧向   a_lat 0.61~0.68 g，上限 μg=0.72（已在打滑，R 实测 31.8 m vs 几何 6.9 m）
+  E 低重力 23.3 m vs 理论 42 m：Rapier 纵向摩擦不等于 slip，如实记录
+  F 撞墙   14.5 m/s 撞 12 m 墙，车心停在墙面+半车长，没穿
+
+四个坑：驾驶分支 return 导致 phyTick 不跑；engineForce 符号反（挂倒档）；brake 不是牛顿
+（60 就能刹死）；车身碰撞盒蹭 heightfield 插值多出 1.5 g 摩擦。
+
+报告 docs/R150_REPORT.md；截图 docs/screenshots/r150-drive.png、r150-turn.png

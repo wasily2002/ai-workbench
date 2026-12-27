@@ -7203,6 +7203,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // R120：车轮换成三层（轮胎 / 轮辋 / 轮心），轮心收到 0.775 让胎面与翼子板齐平。
     const WH = carWheelGeos();
     const hubcap = new THREE.MeshStandardMaterial({ color: 0x1c1f24, roughness: 0.55, metalness: 0.3 });
+    const whl = [];   // R150：物理车要用 Rapier 的 wheelRotation/steering 驱动这四个轮的视觉
     for (const [wx, wz] of [[-CAR_HUB_X, -CAR_AXLE], [CAR_HUB_X, -CAR_AXLE],
                             [-CAR_HUB_X, CAR_AXLE], [CAR_HUB_X, CAR_AXLE]]) {
       const w = new THREE.Mesh(WH.tyre, tyre);
@@ -7215,7 +7216,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       const hc = new THREE.Mesh(WH.hub, hubcap);
       hc.position.set(wx, CAR_R, wz);
       g.add(hc);
+      // order=YXZ：先绕 Y 打方向，再绕 X 滚动 —— 反了就成了"轮胎绕着车身轴向侧躺滚"
+      for (const o of [w, r, hc]) { o.rotation.order = 'YXZ'; whl.push(o); }
     }
+    g.userData.whl = whl;
     // 车底接触阴影：跟着车身一起走，车轮与路面的"咬合"全靠它
     g.add(contactMesh());
     // 车头朝 -Z（与 yaw=0 的前进方向一致）
@@ -10570,10 +10574,16 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       surface.car.v = 0;
       surface.px = surface.car.x; surface.pz = surface.car.z;
       keys.clear();
-      addEvent('载具', '已上车 · WASD 驾驶');
+      // R150：物理引擎就绪时，车交给 Rapier 的悬挂/轮胎模型；未就绪（弱机/接口慢）退回旧运动学
+      const phys = (typeof vehStart === 'function') && vehStart();
+      surface.car.phys = !!phys;
+      addEvent('载具', phys ? '已上车 · Rapier 悬挂/轮胎物理（后驱）' : '已上车 · WASD 驾驶');
     } else {
       surface.driving = false;
       surface.car.v = 0;
+      // 下车：物理车要把刚体收回，否则它会留在世界里继续被重力推着走
+      try { if (typeof vehStop === 'function') vehStop(); } catch (_) {}
+      surface.car.phys = false;
       const lx = Math.cos(surface.car.yaw), lz = -Math.sin(surface.car.yaw);
       surface.px = surface.car.x + lx * 2.6;
       surface.pz = surface.car.z + lz * 2.6;
@@ -10923,7 +10933,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       }
       if (surface.driving && surface.car) {
         const car = surface.car;
-        const gy = groundY(car.x, car.z);
+        // 物理车会腾空/侧倾：相机高度跟车身走，不能再用地形高度（否则飞跃时相机还在路面高度）
+        const gy = (car.phys && car.groundRef != null) ? car.groundRef : groundY(car.x, car.z);
         const sp = Math.abs(car.v);
         const yaw = car.yaw + surface.lookYaw;
         const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
@@ -11349,7 +11360,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     }
 
     if (surface.driving) {
-      if (!holdSim) stepCar(dt);
+      // R150：物理车由 phyTick 推进（定步长 + 悬挂 + 碰撞），自写运动学只在没有物理引擎时兜底。
+      // 注意驾驶分支会提前 return —— 不在这里调 phyTick，上车后车根本不会被推（phyTick 只在下面走到）
+      if (!holdSim) {
+        if (surface.car && surface.car.phys) phyTick(dt);
+        else stepCar(dt);
+      }
       applySurfaceCamera();
       stepTraffic(dt); stepPeds(dt); updateSignals(performance.now());
       recordHistory();
@@ -12965,6 +12981,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   function phyBuildWorld() {
     const R = PHY.R;
     if (!R) return;
+    // 重建世界会把所有刚体一起销毁：车必须先收（否则 controller 指着已销毁的世界）
+    try { if (typeof vehStop === 'function') vehStop(); } catch (_) {}
     const world = new R.World({ x: 0, y: -PHY.g, z: 0 });
     world.timestep = PHY.fixedDt;
     const cx = SP_HOME.x, cz = SP_HOME.z, half = 30, n = 32;
@@ -12986,6 +13004,20 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     // 顶面必须与 gy 齐平（原来是 gy-1.2，扔出去的箱子会掉进 1.2 m 深的坑里再停住，穿地）
     const fb = world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(cx, gy - 0.5, cz));
     world.createCollider(R.ColliderDesc.cuboid(400, 0.5, 400).setFriction(0.9), fb);
+    // R150：楼也要有碰撞体。没有它，物理车会直接穿楼而过 ——
+    // 之前是 stepCar 里用 collideRadius() 把车推离，那是"看不见的圆柱墙"，撞上去没有速度损失也没有侧滑。
+    // 现在按 buildings 数据里已有的 (x,z,hw,hd,h,base) 生成静态 cuboid，数量由画质档决定。
+    let nb = 0;
+    for (const b of (surface.buildings || [])) {
+      if (!b || !(b.hw > 0) || !(b.hd > 0)) continue;
+      const h = Math.max(2, b.h || 12), base = b.base == null ? gy : b.base;
+      const bb = world.createRigidBody(
+        R.RigidBodyDesc.fixed().setTranslation(b.x, base + h / 2, b.z));
+      world.createCollider(
+        R.ColliderDesc.cuboid(b.hw, h / 2, b.hd).setFriction(0.8).setRestitution(0.05), bb);
+      nb++;
+    }
+    PHY.buildingColliders = nb;
     PHY.world = world;
     PHY.acc = 0;
     PHY.bodies = [];
@@ -13039,7 +13071,11 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     if (!PHY.ready) return;
     PHY.acc += Math.min(0.05, dt || 0.016);
     let n = 0;
-    while (PHY.acc >= PHY.fixedDt && n < 10) { PHY.world.step(); PHY.acc -= PHY.fixedDt; PHY.steps++; PHY.simSec += PHY.fixedDt; n++; }
+    while (PHY.acc >= PHY.fixedDt && n < 10) {
+      vehPreStep(PHY.fixedDt);          // 车：先把轮上的力写进去，再让世界推一步
+      PHY.world.step();
+      PHY.acc -= PHY.fixedDt; PHY.steps++; PHY.simSec += PHY.fixedDt; n++;
+    }
     const now = performance.now();
     for (const b of PHY.bodies) {
       // 拿在手里的物体：位姿由玩家（相机前方 2.2 m）决定，写 kinematic 目标，求解器负责推别人
@@ -13078,6 +13114,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         }
       }
     }
+    vehSync();                       // 车身位姿回填（下车后仍用旧运动学，这里判 VEH.on）
   }
   window.__wbPhyTick = phyTick;
   // 取证口：不加任何场景物件，只做「同一高度、两种重力、量落地时间」的对照实验
@@ -13191,6 +13228,252 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     if (!ok) { phyBuildWorld(); return 'rebuild'; }
     return 'setter';
   }
+  // ---------- R150：车辆改成 Rapier 的 RayCastVehicleController ----------
+  // 上一版驾驶是自写运动学：纵向速度 + 转向几何 + 摩擦圆，能开，但没有"质量"——
+  // 撞墙只是把 v 乘 -0.22，坡道只改纵向速度，车身姿态靠四轮高差凑。
+  // 这一轮车是世界里的一个 dynamic 刚体 + 4 条悬挂射线：油门/刹车/转向都写成轮上的力，
+  // 侧倾、点头、单轮悬空、被扔过来的箱子撞歪，全部由求解器算，不再手写。
+  const VEH = {
+    on: false, ctrl: null, chassis: null, steer: 0,
+    mass: 1200,                                  // 整备质量 kg（紧凑级轿车）
+    W: 0.90, H: 0.55, L: 2.15,                   // 车身碰撞盒半尺寸（宽 1.8 / 高 1.1 / 长 4.3）
+    axle: 1.45, track: 0.775, R: 0.345,          // 与 carMesh 同一套米：轴距 2.9、轮距 1.55、胎半径
+    connY: -0.15, rest: 0.205, chassisY: 0.70,   // rest 状态下轮心离地 0.345 m
+    slip: 0.72, mu: 0.95,                        // Rapier 的 frictionSlip 本身就是"μ"（力 = slip × 该轮法向力），
+                                                  // 最初按 1.7 设，实测制动 37 m/s²（3.8 g）、侧向 1.17 g，明显是 μ 错觉
+    fmax: 3600, bmax: 17,                        // 驱动力（每侧后轮，实测起步 ≈4.0 m/s²）
+                                                 // 制动力是 Rapier 的"制动系数"不是牛顿：空中平板标定表
+                                                 // 12→5.3 / 15→6.5 / 18→7.7 / 25→9.2 / 40→11.4 m/s²，
+                                                 // 取 17 得 0.72g，正好对上 v²/(2μg)=15.9 m 的停距
+    vmax: 34,                                    // 期望极速 m/s（约 122 km/h）
+  };
+  function vehStart() {
+    if (!PHY.ready || !surface.car || VEH.on) return false;
+    const R = PHY.R, car = surface.car;
+    const y = phyFloorY(car.x, car.z) + VEH.chassisY;
+    VEH.chassis = PHY.world.createRigidBody(
+      R.RigidBodyDesc.dynamic().setTranslation(car.x, y, car.z)
+        .setLinearDamping(0.05).setAngularDamping(0.4).setCcdEnabled(true).setCanSleep(false));
+    // 碰撞盒整体上抬 12 cm：车身底面（半高 0.55）本来离地 0.70−0.55=0.15 m，
+    // 但 heightfield 在 64×64 格上插值，路面实际比 phyFloorY 采样点高出几厘米，
+    // 车底就会"蹭地"——实测 coast（不踩刹车不踩油门）也在 1.0 s 内从 15 m/s 停住，
+    // 相当于多了一层 1.5 g 的地面摩擦。抬高后底盘不参与接触，减速只剩轮胎。
+    PHY.world.createCollider(
+      R.ColliderDesc.cuboid(VEH.W, VEH.H, VEH.L).setMass(VEH.mass)
+        .setFriction(0.6).setRestitution(0.1).setTranslation(0, 0.12, 0), VEH.chassis);
+    const ctrl = PHY.world.createVehicleController(VEH.chassis);
+    // 左前 / 右前 / 左后 / 右后：前两轮转向，后两轮驱动
+    const cs = [[-VEH.track, -VEH.axle], [VEH.track, -VEH.axle],
+                [-VEH.track, VEH.axle], [VEH.track, VEH.axle]];
+    for (const [x, z] of cs) {
+      ctrl.addWheel({ x: x, y: VEH.connY, z: z }, { x: 0, y: -1, z: 0 }, { x: -1, y: 0, z: 0 },
+                     VEH.rest, VEH.R);
+    }
+    for (let i = 0; i < 4; i++) {
+      ctrl.setWheelSuspensionStiffness(i, 34);
+      ctrl.setWheelMaxSuspensionTravel(i, 0.24);
+      ctrl.setWheelSuspensionCompression(i, 0.7);
+      ctrl.setWheelSuspensionRelaxation(i, 0.9);
+      ctrl.setWheelFrictionSlip(i, VEH.slip);
+      ctrl.setWheelSideFrictionStiffness(i, 1.0);
+      ctrl.setWheelBrake(i, 0);
+      ctrl.setWheelEngineForce(i, 0);
+    }
+    VEH.ctrl = ctrl; VEH.on = true; VEH.steer = 0;
+    // 轮胎摩擦取后端「橡胶-干沥青」那一行，取不到就用工程值（不猜数）
+    phyContact('rubber_asphalt_dry').then(c => {
+      if (!c || c.src === '回退') return;
+      VEH.mu = c.muk;
+      // frictionSlip 直接等于附着系数：Rapier 每轮摩擦上限 = slip × 该轮法向力，
+      // 所以 slip=μ 才得到合理的侧向极限；不要乘 2（那是把 μ 当"滑移比"了）
+      VEH.slip = clamp(c.muk, 0.25, 1.4);
+      // 制动力跟着路面走：bmax 是制动系数，实测 1 单位 ≈ 0.45 m/s²，
+      // 要让制动减速度 ≈ μg 就得 bmax ≈ μ·9.80665/0.45 ≈ 21.8·μ
+      VEH.bmax = clamp(Math.round(21.8 * VEH.mu), 10, 40);
+      for (let i = 0; i < 4; i++) { try { ctrl.setWheelFrictionSlip(i, VEH.slip); } catch (_) {} }
+    }).catch(() => {});
+    return true;
+  }
+  function vehStop() {
+    if (!VEH.on) return;
+    try { if (VEH.ctrl) PHY.world.removeVehicleController(VEH.ctrl); } catch (_) {}
+    try { if (VEH.chassis) PHY.world.removeRigidBody(VEH.chassis); } catch (_) {}
+    VEH.ctrl = null; VEH.chassis = null; VEH.on = false;
+  }
+  // 每步：把驾驶员的输入写成轮上的力（Rapier 的 vehicle 要先 updateVehicle 再 world.step）
+  function vehPreStep(dt) {
+    const ctrl = VEH.ctrl;
+    if (!ctrl) return;
+    const th = keys.has('up') ? 1 : 0;
+    const br = keys.has('down') ? 1 : 0;
+    const st = (keys.has('left') ? 1 : 0) - (keys.has('right') ? 1 : 0);
+    const boost = keys.has('boost') ? 1 : 0;
+    const v = VEH.chassis.linvel();   // 用车身速度投影（currentVehicleSpeed 的符号与"前进"相反）
+    const q0 = VEH.chassis.rotation();
+    const f0 = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(q0.x, q0.y, q0.z, q0.w));
+    const vF = v.x * f0.x + v.y * f0.y + v.z * f0.z;
+    // 转向：低速给满 0.55 rad，高速收到 0.2 左右，否则 30 m/s 打死方向直接甩出去
+    const lim = 0.55 - Math.min(0.35, Math.abs(vF) * 0.011);
+    const want = st * lim;
+    VEH.steer += (want - VEH.steer) * Math.min(1, dt * 9);
+    for (let i = 0; i < 2; i++) ctrl.setWheelSteering(i, VEH.steer);
+    // 驱动：后驱 + 随速衰减（到 vmax 归零，不是硬夹速度）
+    // 符号：Rapier 轮轴向为 +Z 时正 engineForce 推动车尾向 +Z 走（= 倒车），
+    // 本世界车头朝 −Z，所以前进要给负值（探针实测：正号会让车倒着走）
+    const vmax = VEH.vmax + boost * 8;
+    const decay = Math.max(0, 1 - Math.max(0, vF) / vmax);
+    const f = th ? -VEH.fmax * (0.65 + 0.35 * boost) * decay : 0;
+    ctrl.setWheelEngineForce(0, 0); ctrl.setWheelEngineForce(1, 0);
+    ctrl.setWheelEngineForce(2, f); ctrl.setWheelEngineForce(3, f);
+    const brake = br ? VEH.bmax : 0;   // 松油门不再给"发动机制动"：Rapier 的 brake 不是牛顿，
+                                       // 60 就能在 1 s 内把 15 m/s 的车刹死（滑行变成了急刹）
+    for (let i = 0; i < 4; i++) ctrl.setWheelBrake(i, brake);
+    ctrl.updateVehicle(dt);
+  }
+  // 把刚体位姿写回 car（HUD/相机/车流都读这几个字段，下游零改动）
+  function vehSync() {
+    if (!VEH.on || !VEH.chassis || !surface.car) return;
+    const car = surface.car;
+    const t = VEH.chassis.translation(), q = VEH.chassis.rotation();
+    const qv = new THREE.Quaternion(q.x, q.y, q.z, q.w);
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(qv);
+    const yaw = Math.atan2(-fwd.x, -fwd.z);       // 与 f = (-sin yaw, -cos yaw) 同口径
+    const lv = VEH.chassis.linvel();
+    const vF = lv.x * fwd.x + lv.y * fwd.y + lv.z * fwd.z;
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(qv);
+    const vR = lv.x * right.x + lv.y * right.y + lv.z * right.z;
+    car.x = t.x; car.z = t.z; car.y = t.y;
+    // 先读四轮悬挂：接地高度、车身视觉位置、轴荷都要它，读一次到处用
+    const susp = [VEH.rest, VEH.rest, VEH.rest, VEH.rest];
+    const whlRot = [0, 0, 0, 0], whlSteer = [0, 0, 0, 0];
+    if (VEH.ctrl) {
+      for (let i = 0; i < 4; i++) {
+        try {
+          susp[i] = VEH.ctrl.wheelSuspensionLength(i);
+          whlRot[i] = VEH.ctrl.wheelRotation(i);
+          whlSteer[i] = VEH.ctrl.wheelSteering(i);
+        } catch (_) {}
+      }
+    }
+    const avgSusp = (susp[0] + susp[1] + susp[2] + susp[3]) / 4;
+    // 接地面 = 车心 −(连接点偏移 + 悬挂长度 + 胎半径)。写死 chassisY 时静止会沉进路面 7 cm
+    const dropY = -(VEH.connY) + avgSusp + VEH.R;
+    car.groundRef = t.y - dropY;
+    car.yaw = yaw; car.v = vF; car.vLat = vR;
+    car.pitch = Math.asin(clamp(-fwd.y, -1, 1));  // 车头朝上为正（与旧 car.pitch 同号）
+    car.roll = Math.atan2(right.y, Math.cos(car.pitch));
+    car.slip = clamp(Math.abs(vR) / Math.max(1.5, Math.abs(vF)), 0, 1);
+    car.latG = Math.abs(vF * (VEH.steer || 0)) / Math.max(0.1, PHY.g);   // 仅供 HUD 参考
+    // 四轮：视觉滚动 + 前轮打方向（轮子不转的车一眼假）；顺带按悬挂压缩量给 HUD 补轴荷
+    {
+      const whl = surface.carMesh && surface.carMesh.userData.whl;
+      const comp = susp.map(s => clamp(VEH.rest - s, 0, 0.3));
+      if (whl) {
+        for (let i = 0; i < 4; i++) {
+          for (let j = 0; j < 3; j++) {
+            const o = whl[i * 3 + j];
+            if (o) o.rotation.set(whlRot[i], i < 2 ? whlSteer[i] : 0, 0);
+          }
+        }
+      }
+      const csum = comp[0] + comp[1] + comp[2] + comp[3] || 1;
+      car.frontShare = (comp[0] + comp[1]) / csum;
+      car.leftShare = (comp[0] + comp[2]) / csum;
+      car.slope = car.pitch;
+      car.rig = { slope: car.slope, frontShare: car.frontShare, leftShare: car.leftShare,
+                  loads: comp, body: car.groundRef };
+    }
+    // mesh 原点在车轮着地面，刚体原点在车身中心：把"车心"对齐，别让车绕地面点转
+    const off = new THREE.Vector3(0, dropY, 0).applyQuaternion(qv);
+    if (surface.carMesh) {
+      surface.carMesh.position.set(t.x - off.x, t.y - off.y, t.z - off.z);
+      surface.carMesh.quaternion.copy(qv);
+    }
+    surface.px = car.x; surface.pz = car.z;
+    surface.py = (car.groundRef) + surface.eye;
+  }
+  window.__wbVeh = {
+    start: vehStart, stop: vehStop,
+    sync: vehSync, step: (dt) => { vehPreStep(dt || 1 / 120); },
+    // 取证用：直接给车身一个速度/读取刚体状态（不参与产品逻辑）
+    setVel: (x, y, z) => { if (VEH.chassis) VEH.chassis.setLinvel({ x, y, z }, true); return 'ok'; },
+    setPose: (x, z, yaw) => {
+      if (!VEH.chassis) return 'no-rig';
+      const y = phyFloorY(x, z) + VEH.chassisY;
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw || 0);
+      VEH.chassis.setTranslation({ x, y, z }, true);
+      VEH.chassis.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
+      VEH.chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      VEH.chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      return { x, y, z };
+    },
+    rig: () => {
+      if (!VEH.chassis) return null;
+      const t = VEH.chassis.translation(), lv = VEH.chassis.linvel();
+      return { x: t.x, y: t.y, z: t.z, vx: lv.x, vy: lv.y, vz: lv.z };
+    },
+    // 取证用：标定轮胎摩擦（Rapier 的 frictionSlip 实际效果不是 1:1 的 μ，必须实测标定）
+    setSlip: (v) => {
+      VEH.slip = v;
+      if (VEH.ctrl) for (let i = 0; i < 4; i++) VEH.ctrl.setWheelFrictionSlip(i, v);
+      return v;
+    },
+    setBrake: (v) => { VEH.bmax = v; return v; },
+    // 取证用：空中试验台。城区里到处是路缘/箱子/树，任何直线测量跑 5 m 就撞上，
+    // 标定轮胎与刹车必须在干净平板上做（这里离城区 600 m，无任何物体）
+    platform: () => {
+      const R = PHY.R;
+      if (!R || !PHY.world) return null;
+      const top = PHY.groundY + 6;
+      const b = PHY.world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(600, top - 0.5, 600));
+      PHY.world.createCollider(R.ColliderDesc.cuboid(120, 0.5, 120).setFriction(0.9), b);
+      // 一面 40 m 宽 × 12 m 高的墙（z=520）：撞墙实验要能判"停住 vs 穿墙"，
+      // 城里的楼旁边还有路缘/树，撞停的原因是哪个说不清
+      const wb = PHY.world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(600, top + 6, 520));
+      PHY.world.createCollider(R.ColliderDesc.cuboid(20, 6, 0.5).setFriction(0.8), wb);
+      PHY.pad = top;
+      return { top, wallZ: 520 };
+    },
+    padPose: (x, z, yaw) => {
+      if (!VEH.chassis) return 'no-rig';
+      const y = (PHY.pad == null ? PHY.groundY + 6 : PHY.pad) + VEH.chassisY;
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw || 0);
+      VEH.chassis.setTranslation({ x, y, z }, true);
+      VEH.chassis.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
+      VEH.chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      VEH.chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      return { x, y, z };
+    },
+    // 取证用：没有刚体时也能挪车（下车后重新上车的落点靠它）
+    place: (x, z, yaw) => { if (surface.car) { surface.car.x = x; surface.car.z = z; surface.car.yaw = yaw || 0; } return 'ok'; },
+    // 取证用：车 mesh / 相机 / 位姿三者对齐情况（"车在画面里看不见"只能这样查）
+    dbg: () => {
+      const m = surface.carMesh;
+      const c = window.__wbLast && window.__wbLast.camera;
+      const d = (o) => o ? { x: +o.x.toFixed(2), y: +o.y.toFixed(2), z: +o.z.toFixed(2) } : null;
+      return {
+        driving: surface.driving, camMode: surface.camMode,
+        car: surface.car ? { x: +surface.car.x.toFixed(2), z: +surface.car.z.toFixed(2),
+                             y: +surface.car.y.toFixed(2), v: +(surface.car.v || 0).toFixed(2),
+                             phys: !!surface.car.phys, groundRef: surface.car.groundRef } : null,
+        mesh: m ? { pos: d(m.position), vis: m.visible, scale: d(m.scale), kids: m.children.length } : null,
+        cam: d(c && c.position), fov: c ? c.fov : null,
+        rig: surface.car && surface.car.rig ? surface.car.rig.frontShare : null,
+      };
+    },
+    // 取证用：车周围 r 米内的建筑（判断测试路线是否畅通、撞墙实验找目标）
+    scan: (x, z, r) => (surface.buildings || [])
+      .filter(b => Math.abs(b.x - x) < (r || 40) && Math.abs(b.z - z) < (r || 40))
+      .map(b => ({ x: +b.x.toFixed(1), z: +b.z.toFixed(1), hw: b.hw, hd: b.hd, h: b.h })),
+    stat: () => ({ on: VEH.on, mass: VEH.mass, slip: +VEH.slip.toFixed(2), mu: VEH.mu,
+                   v: surface.car ? +(surface.car.v || 0).toFixed(2) : null,
+                   y: surface.car && surface.car.y != null ? +surface.car.y.toFixed(2) : null,
+                   wheels: VEH.ctrl ? [0, 1, 2, 3].map(i => ({
+                     contact: VEH.ctrl.wheelIsInContact(i),
+                     susp: +VEH.ctrl.wheelSuspensionLength(i).toFixed(3),
+                     steer: +VEH.ctrl.wheelSteering(i).toFixed(3),
+                   })) : null }),
+  };
   async function phyThrowTest(planet, speed, dropH) {
     if (!PHY.ready && !(await phyInit())) return { err: 'rapier-not-ready' };
     const key = planet || PHY.planet;
@@ -13229,6 +13512,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   }
   window.__wbPhy = {
     init: phyInit, test: phyTest, tick: phyTick, grab: phyGrab, throw: phyThrow,
+    setG: phySetG,
     throwTest: phyThrowTest, nearest: () => { const b = phyNearestGrabbable(6); return b ? b.spec : null; },
     // 取证用：抓不到时到底是"太远"还是"不在视野里"，不能靠猜
     diag: () => {
