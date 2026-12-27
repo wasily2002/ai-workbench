@@ -1620,14 +1620,20 @@ def save_upload(session_id: int, filename: str, data: bytes) -> dict:
 
 
 def _ago(ts: float) -> str:
-    d = max(0.0, time.time() - float(ts or 0))
+    """相对时间只用在 1 天内；更早的给日期——「137 天前」没人能换算。"""
+    t = float(ts or 0)
+    d = max(0.0, time.time() - t)
     if d < 60:
         return "刚刚"
     if d < 3600:
         return f"{int(d // 60)} 分钟前"
     if d < 86400:
         return f"{int(d // 3600)} 小时前"
-    return f"{int(d // 86400)} 天前"
+    try:
+        dt = datetime.fromtimestamp(t)
+    except Exception:
+        return "?"
+    return dt.strftime("%m-%d") if dt.year == datetime.now().year else dt.strftime("%Y-%m-%d")
 
 
 _TEXT_EXT = (".md", ".txt", ".json", ".py", ".html", ".js", ".css", ".csv",
@@ -1661,19 +1667,25 @@ def _human_size(n: int) -> str:
     return "?"
 
 
-def browse_paths(dir_path: str = "", q: str = "", want: str = "", limit: int = 200) -> dict:
+def browse_paths(dir_path: str = "", q: str = "", want: str = "", limit: int = 200,
+                 offset: int = 0) -> dict:
     """路径字段的浏览接口（R183）：`dir` 为空给「最近」，给了目录就翻目录。
 
     目录合法性**完全交给 `fs_edit.list_dir`**（它只认授权根，越界直接抛 FsError）——
     安全边界只能有一处，这里绝不自己拼路径再判断。
+
+    R184：加了 `offset` 与 `total/has_more`。目录条目一次列不完时（`app` 有 183 条），
+    前端不再被截断成「看不见的那部分不存在」，而是显示「还有 N 项 · 加载更多」。
     """
     from app import fs_edit
     limit = max(1, min(300, int(limit or 200)))
+    offset = max(0, int(offset or 0))
     q = (q or "").strip().lower()
 
     if not (dir_path or "").strip():
         return {"mode": "recent", "path": "", "parent": None, "crumbs": [],
                 "items": recent_paths(limit=12, q=q, want=want),
+                "total": None, "has_more": False, "offset": 0,
                 "roots": [str(r) for r in fs_edit.roots()]}
 
     d = fs_edit.list_dir(dir_path)            # 越界/不存在在这里就抛错
@@ -1701,7 +1713,7 @@ def browse_paths(dir_path: str = "", q: str = "", want: str = "", limit: int = 2
                 crumbs.append({"name": part, "path": str(walk)})
             break
 
-    items = []
+    all_items = []
     for e in d["entries"]:
         name = e["name"]
         if name in _SKIP_DIRS or name.startswith("."):
@@ -1709,18 +1721,20 @@ def browse_paths(dir_path: str = "", q: str = "", want: str = "", limit: int = 2
         if q and q not in name.lower():
             continue
         if e["dir"]:
-            items.append({"name": name, "path": e["path"], "dir": True, "kind": "目录", "sub": ""})
+            all_items.append({"name": name, "path": e["path"], "dir": True, "kind": "目录", "sub": ""})
         else:
             if not _fits_want(e["path"], want):
                 continue
             ext = (e.get("ext") or "").lower()
             kind = "图片" if ext in _IMG_EXT else ("文档" if ext in _DOC_EXT else "文本" if ext in _TEXT_EXT else "文件")
-            items.append({"name": name, "path": e["path"], "dir": False, "kind": kind,
-                          "sub": f"{_human_size(e.get('size'))} · {_ago(e.get('mtime'))}"})
-        if len(items) >= limit:
-            break
+            all_items.append({"name": name, "path": e["path"], "dir": False, "kind": kind,
+                              "sub": f"{_human_size(e.get('size'))} · {_ago(e.get('mtime'))}"})
+
+    total = len(all_items)
+    items = all_items[offset:offset + limit]
     return {"mode": "dir", "path": d["path"], "parent": parent, "crumbs": crumbs,
-            "items": items, "roots": [str(r) for r in fs_edit.roots()]}
+            "items": items, "total": total, "has_more": offset + limit < total,
+            "offset": offset, "roots": [str(r) for r in fs_edit.roots()]}
 
 
 def recent_paths(limit: int = 10, q: str = "", want: str = "") -> list[dict]:

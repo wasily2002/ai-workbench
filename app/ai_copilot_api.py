@@ -63,10 +63,10 @@ def recent_files(limit: int = 10, q: str = "", want: str = ""):
 
 
 @router.get("/browse")
-def browse(dir: str = "", q: str = "", want: str = "", limit: int = 200):
+def browse(dir: str = "", q: str = "", want: str = "", limit: int = 200, offset: int = 0):
     """R183 路径浏览器：dir 为空=「最近」，给目录=翻目录（合法性由 fs_edit 的授权根把关）。"""
     try:
-        return ai_copilot.browse_paths(dir_path=dir, q=q, want=want, limit=limit)
+        return ai_copilot.browse_paths(dir_path=dir, q=q, want=want, limit=limit, offset=offset)
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:

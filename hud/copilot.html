@@ -163,6 +163,10 @@
   .need .pi span{color:var(--muted);font-size:11px}
   .need .pi.dim{cursor:default;color:var(--muted)}
   .need .pi.dim:hover{background:none}
+  .need .pi.more{align-items:center;background:#12203a;border-top:1px solid var(--line2);
+        position:sticky;bottom:0;z-index:2}
+  .need .pi.more b{color:#9dc0ff;font-size:11.5px}
+  .need .pi.more:hover{background:#1b2f57}
   .tool{margin-top:10px;border:1px solid var(--line2);border-radius:10px;overflow:hidden;
          background:rgba(8,16,30,.8)}
   .tool .th{display:flex;align-items:center;gap:8px;padding:8px 11px;font-size:12px;cursor:pointer;white-space:nowrap}
@@ -859,6 +863,7 @@
   }
 
   // R182：路径候选（最近）。R183：升级成可翻目录的浏览器——最近 / 进目录 / 上一级 / 搜文件名。
+  // R184：分页（还有 N 项 · 加载更多）+ 请求序号（旧响应不许覆盖新结果）。
   function bindPicker(box) {
     box.querySelectorAll('[data-pick]').forEach(btn => {
       btn.onclick = async () => {
@@ -874,51 +879,77 @@
         const body = list.querySelector('.pbody');
         const crumb = list.querySelector('.pcrumb');
         const pq = list.querySelector('.pq');
-        let curDir = '', timer = 0;
+        let curDir = '', timer = 0, seq = 0, offset = 0, shown = [];
 
-        const load = async () => {
-          body.innerHTML = '<div class="pi dim">读取中…</div>';
+        const rows = () => {
+          body.querySelectorAll('.pi[data-i]').forEach(row => row.onclick = () => {
+            const f = shown[Number(row.dataset.i)];
+            if (!f) return;
+            if (f.dir) { curDir = f.path; pq.value = ''; load(false); }
+            else { inp.value = f.path; list.hidden = true; }
+          });
+        };
+
+        const load = async (append) => {
+          const my = ++seq;                       // 每次请求发号，回来对不上号就丢弃
+          if (!append) { offset = 0; shown = []; body.innerHTML = '<div class="pi dim">读取中…</div>'; }
+          else { const m = body.querySelector('.pi.more'); if (m) m.remove(); }
           try {
-            const u = '/api/ai/browse?limit=120' +
+            const u = '/api/ai/browse?limit=120&offset=' + offset +
               (curDir ? '&dir=' + encodeURIComponent(curDir) : '') +
               (want ? '&want=' + encodeURIComponent(want) : '') +
               (pq.value.trim() ? '&q=' + encodeURIComponent(pq.value.trim()) : '');
             const r = await api(u);
+            if (my !== seq) return;               // 打字快时的旧响应，丢掉
             const items = r.items || [];
-            if (r.mode === 'recent') {
-              crumb.innerHTML = '<b>最近</b><span>附件 / 文件库 / 工作区</span>';
-            } else {
-              const tail = (r.path || '').split(/[\\/]/).filter(Boolean).pop() || r.path;
-              crumb.innerHTML = `<b>${esc(tail)}</b>` +
-                (r.parent ? '<span class="pup" data-up>↑ 上一级</span>'
-                          : '<span class="pup dim">已到根</span>');
-              const up = crumb.querySelector('[data-up]');
-              if (up) up.onclick = () => { curDir = r.parent; pq.value = ''; load(); };
+            shown = append ? shown.concat(items) : items;
+            if (!append) {
+              if (r.mode === 'recent') {
+                crumb.innerHTML = '<b>最近</b><span>附件 / 文件库 / 工作区</span>';
+              } else {
+                const tail = (r.path || '').split(/[\\/]/).filter(Boolean).pop() || r.path;
+                crumb.innerHTML = `<b>${esc(tail)}</b>` +
+                  (r.parent ? '<span class="pup" data-up>↑ 上一级</span>'
+                            : '<span class="pup dim">已到根</span>');
+                const up = crumb.querySelector('[data-up]');
+                if (up) up.onclick = () => { curDir = r.parent; pq.value = ''; load(false); };
+              }
+              body.innerHTML = '';
             }
-            body.innerHTML = items.length ? items.map((f, i) =>
-              `<div class="pi${f.dir ? ' dir' : ''}" data-i="${i}">` +
+            if (!shown.length) {
+              body.innerHTML = '<div class="pi dim">这里没有可用的文件</div>';
+              return;
+            }
+            const frag = document.createElement('div');
+            frag.innerHTML = items.map((f, i) =>
+              `<div class="pi${f.dir ? ' dir' : ''}" data-i="${shown.length - items.length + i}">` +
               `<b>${f.dir ? '▸ ' : ''}${esc(f.name)}</b>` +
               `<span>${esc(f.kind)}${f.sub ? ' · ' + esc(f.sub) : ''}</span></div>`
-            ).join('') : '<div class="pi dim">这里没有可用的文件</div>';
-            body.querySelectorAll('.pi[data-i]').forEach(row => row.onclick = () => {
-              const f = items[Number(row.dataset.i)];
-              if (!f) return;
-              if (f.dir) { curDir = f.path; pq.value = ''; load(); }
-              else { inp.value = f.path; list.hidden = true; }
-            });
+            ).join('');
+            while (frag.firstChild) body.appendChild(frag.firstChild);
+            rows();
+            if (r.has_more) {
+              const left = r.total - shown.length;
+              const more = document.createElement('div');
+              more.className = 'pi more';
+              more.innerHTML = `<b>还有 ${left} 项</b><span>点这里继续加载</span>`;
+              more.onclick = () => { offset = shown.length; load(true); };
+              body.appendChild(more);
+            }
             if (r.mode === 'recent' && r.roots && r.roots.length) {
               const rootRow = document.createElement('div');
               rootRow.className = 'pi dir';
               rootRow.innerHTML = `<b>▸ 打开工作区</b><span>${esc(r.roots[0])}</span>`;
-              rootRow.onclick = () => { curDir = r.roots[0]; pq.value = ''; load(); };
+              rootRow.onclick = () => { curDir = r.roots[0]; pq.value = ''; load(false); };
               body.insertBefore(rootRow, body.firstChild);
             }
           } catch (e) {
+            if (my !== seq) return;
             body.innerHTML = `<div class="pi dim">读不到：${esc(e.message)}</div>`;
           }
         };
-        pq.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 250); };
-        load();
+        pq.oninput = () => { clearTimeout(timer); timer = setTimeout(() => load(false), 250); };
+        load(false);
       };
     });
   }
