@@ -1,0 +1,16 @@
+R164 世界里的写实人形角色：可换装 / 换物种 / 做动作 / 对话
+
+- 新增 HUM 系统（约 740 行，插在 spBuild 之前）：真人骨骼（1.68 m / 7.3 头身）、
+  服装层（tee/gi × shorts/pants、帽、墨镜、斜挎包、鞋袜）、动作库（idle/walk/run/wave/kick/bow/phone/sit）、
+  换装换物种（human/cat/dog/bear/rabbit 四组兽耳 + 吻部 + 尾巴）、头顶 3D 气泡对话（复用 spHandle 真改世界）、
+  特写相机 portrait()、出口 window.__wbHuman。
+- 站位修正：humStep 从 groundY 改 standY —— 之前城区铺装高 0.23~0.38 m，
+  整个人陷进沥青里，小腿以下全被路面吃掉（"没有脚"）。
+- 几何口径修正：humLimbGeo 是 top 锚定，服装/躯干位置全部按顶边重排；
+  圆台平顶盖换成球面收口（领口里的"米色托盘"）；服装筒改开口 + DoubleSide + 圆领环收边；
+  肩关节补"袖山"扁球出斜肩线；鞋加大底；接地阴影换柔化 blob。
+- 兽耳按构建时 kind 生成导致切物种后永远空组 —— 改四组全建、按 kind 显隐；
+  耳/尾改吃 M.head 与头同色，耳根埋进头壳。
+- bbox() 只统计 visible 网格（Box3 会把隐藏的耳/尾也算进去，虚增身高）。
+- 取证 scripts/r164_human.py：9 项判据全 ok（身高 1.687 / 脚贴站位面 / 踢腿 -2.39 / 挥手 2.119 /
+  换猫兽耳尾在 / 换装像素差 6.9 / 对话回帖），17 张截图入库 docs/screenshots。
