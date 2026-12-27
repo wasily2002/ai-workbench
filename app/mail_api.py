@@ -14,18 +14,23 @@ import email.header
 import email.policy as email_policy
 import email.utils
 import imaplib
+import ipaddress
 import os
 import re
 import smtplib
+import socket
 import sqlite3
 import ssl
 import time
+import urllib.request
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
+from urllib.parse import quote, urlparse
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter
+from fastapi.responses import FileResponse, Response
 
 from app.db import get_conn
 
@@ -89,6 +94,12 @@ CREATE TABLE IF NOT EXISTS mail_friend_req(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   from_user INTEGER, to_user INTEGER, status TEXT DEFAULT 'pending',
   created_at TEXT DEFAULT (datetime('now')), decided_at TEXT);
+
+CREATE TABLE IF NOT EXISTS mail_atts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  msg_id INTEGER, idx INTEGER, filename TEXT, mime TEXT, size INTEGER,
+  path TEXT, is_inline INTEGER DEFAULT 0,
+  UNIQUE(msg_id, idx));
 """
 
 
@@ -96,6 +107,11 @@ def _ensure():
     with get_conn() as c:
         for stmt in [s.strip() for s in _SCHEMA.split(";") if s.strip()]:
             c.execute(stmt)
+        # 旧库可能已经建过 mail_atts（没有 cid 列）：补一列，失败就算了
+        try:
+            c.execute("ALTER TABLE mail_atts ADD COLUMN cid TEXT")
+        except sqlite3.Error:
+            pass
         c.commit()
 
 
@@ -178,15 +194,43 @@ def _first_addr(v):
     return ""
 
 
+ATT_MAX_SINGLE = 25 * 1024 * 1024     # 单个附件上限
+ATT_MAX_TOTAL = 40 * 1024 * 1024      # 单封附件总量上限
+
+
 def _body_of(msg):
-    """取纯文本优先，没有就退回 HTML 去标签。附件不落盘，只标 has_att。"""
+    """取纯文本优先，没有就退回 HTML 去标签；顺手把附件收出来。
+
+    附件不塞数据库：解码后落盘到 ~/.ai-workbench/mail_atts/<msg_id>/，库里只存路径与元信息。
+    超大附件跳过（只标记 has_att），避免一封 100MB 的信把工作区撑爆。
+    """
     text, html = "", ""
-    has_att = False
+    atts = []
+    total = 0
+    idx = 0
     for part in msg.walk():
+        if part.is_multipart():
+            continue
         ctype = part.get_content_type()
         disp = str(part.get("Content-Disposition") or "")
-        if "attachment" in disp:
-            has_att = True
+        fname = part.get_filename()
+        if fname:
+            try:
+                fname = _dh(fname)
+            except Exception:
+                pass
+        is_att = bool(fname) or ("attachment" in disp.lower())
+        if is_att:
+            try:
+                data = part.get_payload(decode=True) or b""
+            except Exception:
+                data = b""
+            if data and total + len(data) <= ATT_MAX_TOTAL and len(data) <= ATT_MAX_SINGLE:
+                total += len(data)
+                raw_cid = str(part.get("Content-ID") or "").strip().strip("<>")
+                atts.append((fname or f"attachment-{idx + 1}", ctype, data,
+                             1 if "inline" in disp.lower() else 0, raw_cid))
+                idx += 1
             continue
         if ctype == "text/plain" and not text:
             try:
@@ -201,12 +245,86 @@ def _body_of(msg):
                 payload = part.get_payload(decode=True) or b""
                 html = payload.decode(part.get_content_charset() or "utf-8", "replace")
     if not text and html:
-        text = re.sub(r"<(script|style)[\s\S]*?</\1>", "", html, flags=re.I)
-        text = re.sub(r"<br\s*/?>|</p>", "\n", text, flags=re.I)
-        text = re.sub(r"<[^>]+>", "", text)
-        text = re.sub(r"&nbsp;", " ", text)
-        text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    return text, html, has_att
+        text = _html_to_text(html)
+    return text, html, atts
+
+
+def _html_to_text(h):
+    t = re.sub(r"<(script|style)[\s\S]*?</\1>", "", h, flags=re.I)
+    t = re.sub(r"<br\s*/?>|</p>", "\n", t, flags=re.I)
+    t = re.sub(r"<[^>]+>", "", t)
+    t = re.sub(r"&nbsp;", " ", t)
+    return re.sub(r"\n{3,}", "\n\n", t).strip()
+
+
+_DANGER_TAGS = re.compile(r"<(script|iframe|object|embed|form|meta|link)\b[\s\S]*?</\1>", re.I)
+_DANGER_OPEN = re.compile(r"<(script|iframe|object|embed|form|meta|link)\b[^>]*>", re.I)
+
+
+def _safe_name(name: str) -> str:
+    name = re.sub(r"[\\/:*?\"<>|\r\n\t]", "_", name or "").strip() or "file"
+    return name[:120]
+
+
+def _sanitize_html(h: str, msg_id: int, show_imgs: bool = False) -> str:
+    """给 iframe 用的 HTML：去脚本/表单/框架，去 on* 事件与 javascript:，
+    外链图片一律改走本机代理（挡掉追踪像素，也不泄露你的 IP）。"""
+    if not h:
+        return ""
+    h = _DANGER_TAGS.sub("", h)
+    h = _DANGER_OPEN.sub("", h)
+    h = re.sub(r"\son[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", "", h, flags=re.I)
+    h = re.sub(r"(href|src)\s*=\s*([\"'])\s*javascript:[^\"']*\2", r"\1=\"#\"", h, flags=re.I)
+
+    def _img(mm):
+        url = (mm.group(2) or "").strip()
+        if url.startswith("cid:"):
+            cid = url[4:].strip().strip("<>")
+            return f'src="/api/mail/cid?m={msg_id}&cid={quote(cid, safe="")}"'
+        if url.startswith("data:"):
+            return 'src="" data-blocked="1"'
+        if url.startswith(("http://", "https://")):
+            return f'src="/api/mail/img?m={msg_id}&u={quote(url, safe="")}"'
+        return 'src="" data-blocked="1"'
+
+    h = re.sub(r'src\s*=\s*(["\'])([^"\']*)\1', _img, h, flags=re.I)
+    h = re.sub(r'\ssrcset\s*=\s*(["\'])[^"\']*\1', "", h, flags=re.I)
+    if not show_imgs:
+        # 默认不加载任何图片：追踪像素靠这个挡掉；用户点「显示图片」才走 imgs=1 重渲染
+        h = re.sub(r"<img\b", '<img data-hide="1"', h, flags=re.I)
+    inject = ('<style>body{background:#0a1322;color:#e6eefc;font:13px/1.8 "Noto Sans SC",'
+              'system-ui,sans-serif;word-break:break-word;margin:0;padding:2px 4px}'
+              'a{color:#7fb0ff}img{max-width:100%;height:auto}img[data-hide="1"]{display:none}'
+              'table{max-width:100%}blockquote{border-left:2px solid #2b3a52;margin:6px 0;'
+              'padding-left:10px;color:#a9b8d0}</style>'
+              '<base target="_blank">')
+    return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" + inject + "</head><body>" + h + "</body></html>"
+
+
+def _att_dir(msg_id: int) -> Path:
+    d = HOME / "mail_atts" / str(msg_id)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _ingest_atts(msg_id: int, atts) -> int:
+    if not atts:
+        return 0
+    d = _att_dir(msg_id)
+    with get_conn() as c:
+        for i, (name, mime, data, inline, cid) in enumerate(atts):
+            safe = _safe_name(name)
+            p = d / f"{i:02d}-{safe}"
+            try:
+                p.write_bytes(data)
+            except OSError:
+                continue
+            c.execute("""INSERT OR REPLACE INTO mail_atts(msg_id, idx, filename, mime, size, path, is_inline, cid)
+                         VALUES (?,?,?,?,?,?,?,?)""",
+                      (msg_id, i, safe, mime, len(data), str(p), inline, cid or ""))
+        c.commit()
+    return len(atts)
+
 
 
 def _sync_account(acc, limit=30, folder="INBOX"):
@@ -229,13 +347,13 @@ def _sync_account(acc, limit=30, folder="INBOX"):
                 if typ != "OK" or not raw or not isinstance(raw[0], tuple):
                     continue
                 msg = email.message_from_bytes(raw[0][1], policy=email_policy.default)
-                text, html, has_att = _body_of(msg)
+                text, html, atts = _body_of(msg)
                 try:
                     dt = email.utils.parsedate_to_datetime(msg.get("Date"))
                     sent = dt.astimezone(timezone.utc).isoformat(timespec="seconds")
                 except Exception:
                     sent = datetime.now(timezone.utc).isoformat(timespec="seconds")
-                c.execute(
+                cur = c.execute(
                     """INSERT OR IGNORE INTO mail_msgs(account_id, folder, uid, msgid, from_addr,
                        from_name, to_addrs, subject, sent_at, snippet, body_text, body_html,
                        seen, flagged, has_att, size)
@@ -245,7 +363,9 @@ def _sync_account(acc, limit=30, folder="INBOX"):
                      _dh(email.utils.parseaddr(str(msg.get("From") or ""))[0]),
                      _addr_list(msg.get("To")), _dh(msg.get("Subject")), sent,
                      re.sub(r"\s+", " ", text)[:240], text, html,
-                     0, 0, 1 if has_att else 0, len(raw[0][1])))
+                     0, 0, 1 if atts else 0, len(raw[0][1])))
+                if cur.lastrowid:
+                    _ingest_atts(cur.lastrowid, atts)
                 added += 1
             c.execute("UPDATE mail_accounts SET last_sync_at=?, last_error=NULL WHERE id=?",
                       (datetime.now(timezone.utc).isoformat(timespec="seconds"), acc["id"]))
@@ -436,14 +556,117 @@ def mail_list(q: str = "", account_id: int = 0, limit: int = 80, folder: str = "
 
 
 @router.get("/api/mail/msg/{msg_id}")
-def mail_msg(msg_id: int):
+def mail_msg(msg_id: int, imgs: int = 0):
     with get_conn() as c:
         r = c.execute("SELECT * FROM mail_msgs WHERE id=?", (msg_id,)).fetchone()
         if not r:
             return {"ok": False, "error": "not_found"}
         c.execute("UPDATE mail_msgs SET seen=1 WHERE id=?", (msg_id,))
+        atts = [dict(a) for a in c.execute(
+            "SELECT id,filename,mime,size,is_inline FROM mail_atts WHERE msg_id=? ORDER BY idx",
+            (msg_id,)).fetchall()]
         c.commit()
-    return {"ok": True, **dict(r)}
+    d = dict(r)
+    d["body_html_safe"] = _sanitize_html(d.get("body_html") or "", msg_id, show_imgs=bool(imgs))
+    d["atts"] = atts
+    return {"ok": True, **d}
+
+
+@router.get("/api/mail/att/{att_id}")
+def mail_att(att_id: int):
+    with get_conn() as c:
+        a = c.execute("SELECT * FROM mail_atts WHERE id=?", (att_id,)).fetchone()
+    if not a:
+        return Response("not found", status_code=404, media_type="text/plain; charset=utf-8")
+    p = Path(a["path"])
+    if not p.exists():
+        return Response("附件文件不在磁盘上（可能已被清理），请对该邮件重新拉取",
+                        status_code=410, media_type="text/plain; charset=utf-8")
+    return FileResponse(str(p), filename=a["filename"], media_type=a["mime"] or "application/octet-stream")
+
+
+@router.get("/api/mail/cid")
+def mail_cid(m: int = 0, cid: str = ""):
+    """正文里 cid:xxx 的内嵌图，从附件里按 Content-ID 找。"""
+    if not cid:
+        return Response("", status_code=404)
+    with get_conn() as c:
+        a = c.execute("SELECT * FROM mail_atts WHERE msg_id=? AND lower(cid)=lower(?)",
+                      (m, cid)).fetchone()
+    if not a or not Path(a["path"]).exists():
+        return Response("", status_code=404)
+    return FileResponse(a["path"], media_type=a["mime"] or "image/png")
+
+
+def _is_public_host(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(socket.gethostbyname(host))
+        return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved)
+    except Exception:
+        return False
+
+
+@router.get("/api/mail/img")
+def mail_img(m: int = 0, u: str = ""):
+    """图片代理：正文里外链图片走本机拉，挡追踪像素（对方拿不到你的 IP）。"""
+    parsed = urlparse(u)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return Response("bad url", status_code=400, media_type="text/plain; charset=utf-8")
+    # http://127.0.0.1 这类内网地址一律拒绝，避免被拿来当跳板
+    if not _is_public_host(parsed.hostname):
+        return Response("blocked", status_code=403, media_type="text/plain; charset=utf-8")
+    try:
+        req = urllib.request.Request(u, headers={
+            "User-Agent": "Mozilla/5.0 (compatible; AIWorkbench/176)",
+            "Accept": "image/*"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            ct = resp.headers.get("Content-Type", "image/png")
+            data = resp.read(8 * 1024 * 1024 + 1)
+        if len(data) > 8 * 1024 * 1024:
+            return Response("too large", status_code=413, media_type="text/plain; charset=utf-8")
+        if not ct.lower().startswith("image/"):
+            return Response("not an image", status_code=415, media_type="text/plain; charset=utf-8")
+        return Response(data, media_type=ct, headers={"Cache-Control": "max-age=86400"})
+    except Exception as e:
+        return Response(f"fetch failed: {e}", status_code=502, media_type="text/plain; charset=utf-8")
+
+
+@router.post("/api/mail/msg/{msg_id}/refetch")
+def mail_refetch(msg_id: int):
+    """对已收过的信再拉一次原始报文：补附件、补 HTML 正文（旧版本收的信没有落附件）。"""
+    with get_conn() as c:
+        mm = c.execute("SELECT * FROM mail_msgs WHERE id=?", (msg_id,)).fetchone()
+    if not mm:
+        return {"ok": False, "error": "not_found"}
+    if mm["folder"] != "inbox":
+        return {"ok": False, "error": "只有收件箱里的信能重新拉取"}
+    acc = _acct(mm["account_id"])
+    if not acc:
+        return {"ok": False, "error": "这个信的邮箱账号已被删除"}
+    try:
+        conn = _imap_open(acc)
+    except Exception as e:
+        return {"ok": False, "error": f"连不上邮箱：{type(e).__name__}: {e}"}
+    try:
+        conn.select("INBOX", readonly=True)
+        typ, raw = conn.uid("fetch", str(mm["uid"]).encode(), "(RFC822)")
+        if typ != "OK" or not raw or not isinstance(raw[0], tuple):
+            return {"ok": False, "error": "服务器上没有这封了（可能已在邮箱里被删除）"}
+        msg = email.message_from_bytes(raw[0][1], policy=email_policy.default)
+        text, html, atts = _body_of(msg)
+    finally:
+        try:
+            conn.logout()
+        except Exception:
+            pass
+    with get_conn() as c:
+        c.execute("""UPDATE mail_msgs SET body_text=?, body_html=?, has_att=?,
+                     snippet=CASE WHEN snippet='' OR snippet IS NULL THEN ? ELSE snippet END
+                     WHERE id=?""",
+                  (text, html, 1 if atts else 0, re.sub(r"\s+", " ", text)[:240], msg_id))
+        c.commit()
+    n = _ingest_atts(msg_id, atts)
+    return {"ok": True, "atts": n, "has_html": bool(html)}
 
 
 @router.delete("/api/mail/msg/{msg_id}")

@@ -1,0 +1,28 @@
+R177 邮件：附件下载 + HTML 正文安全渲染
+
+R176 的邮件只能读纯文本、附件只留一句「去客户端下载」。本轮把这两块补全：
+
+附件
+- mail_atts 表（含 cid 列，旧库 ALTER 兼容），收信即解码落盘 ~/.ai-workbench/mail_atts/<msg_id>/，
+  单附件 25MB / 单封 40MB 上限，库里只存路径与元信息
+- 修 _body_of：内嵌图（inline + Content-ID）此前被整段丢弃，现在与 attachment 一起收，
+  is_inline / cid 落库，正文里的示意图不再缺块
+- GET /api/mail/att/{att_id} 带 Content-Disposition 下载；文件被清过回 410
+- POST /api/mail/msg/{id}/refetch：R176 期收的老信按 UID 回服务器重取原始报文，补附件与 HTML
+
+HTML 正文
+- GET /api/mail/msg/{id} 返回 atts + body_html_safe
+- _sanitize_html：删 script/iframe/object/embed/form/meta/link，删 on* 与 javascript:，
+  srcset 一并删；cid → /api/mail/cid，http(s) → /api/mail/img 本机代理，data: 与其余抹空
+- 默认给所有 img 加 data-hide=1，追踪像素一个请求都不发；点「显示图片」用 ?imgs=1 重渲染
+- /api/mail/img 只放行 image/*、上限 8MB，内网/回环/保留地址一律 403（不做内网跳板）
+- 前端 iframe sandbox=allow-same-origin allow-popups（脚本不执行），高度按正文实测自适应、
+  轮询 5s 兜住晚到图片；加「显示图片 / 纯文本」切换、附件列表、缺附件时自动露「补拉附件」按钮
+
+实测 scripts/r177_check.py：自造真实 multipart（HTML + xlsx + cid png + 追踪像素 + script +
+javascript: 链接 + onclick）走同一条解析落盘接口——script/on*/javascript: 全清，外链图改代理、
+cid 改内嵌、默认隐图、?imgs=1 放开、两个附件下载 200 且字节数与文件名正确、图片代理打自家内网接口 403。
+UI 实测 scripts/r177_shot.py：附件区读出 2 条（964B / 1.0KB 内嵌），显示图片后 cid 徽标真实显形，
+iframe 高度自适应 444px，纯文本与 HTML 可来回切。
+
+限制：真收发的最后一公里仍缺用户自己的邮箱授权码；附件刻意不入库，换机需 refetch。

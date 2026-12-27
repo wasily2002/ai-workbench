@@ -106,23 +106,83 @@
   }
 
   /* ---------------- 正文 ---------------- */
-  async function openMsg(id) {
+  function fmtSize(n) {
+    if (n == null) return '';
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1024 / 1024).toFixed(2) + ' MB';
+  }
+
+  function attRow(a) {
+    return `<div class="att" data-att="${a.id}">
+      <span class="an">${esc(a.filename)}</span>
+      <span class="as">${fmtSize(a.size)}${a.is_inline ? ' · 内嵌' : ''}</span>
+      <a class="btn" href="/api/mail/att/${a.id}" download="${esc(a.filename)}">下载</a></div>`;
+  }
+
+  async function openMsg(id, showImgs) {
     CUR = id;
     $('read').innerHTML = '<div class="empty">读取中…</div>';
-    const m = await jget('/api/mail/msg/' + id);
+    const m = await jget('/api/mail/msg/' + id + (showImgs ? '?imgs=1' : ''));
     if (!m.ok) { $('read').innerHTML = '<div class="empty">这封信读不到：' + esc(m.error) + '</div>'; return; }
+
+    const hasHtml = !!(m.body_html_safe || '').trim();
+    const atts = m.atts || [];
+    const needFetch = m.has_att && !atts.length;
+
     $('read').innerHTML = `
       <h3>${esc(m.subject || '(无主题)')}</h3>
       <div class="meta">发件人：${esc(m.from_name ? m.from_name + ' <' + m.from_addr + '>' : m.from_addr)}<br>
         收件人：${esc(m.to_addrs || '')}<br>
-        时间：${esc((m.sent_at || '').replace('T', ' ').slice(0, 19))}
-        ${m.has_att ? ' · 含附件（本页只读正文，附件请到邮箱客户端下载）' : ''}</div>
-      <div style="margin-top:12px;display:flex;gap:8px">
+        时间：${esc((m.sent_at || '').replace('T', ' ').slice(0, 19))}</div>
+      <div class="acts">
         <button class="btn" id="rReply">回复</button>
+        ${hasHtml ? `<button class="btn ghost" id="rImg">${showImgs ? '不显示图片' : '显示图片'}</button>
+                     <button class="btn ghost" id="rPlain">纯文本</button>` : ''}
+        ${needFetch ? '<button class="btn ghost" id="rRefetch">补拉附件</button>' : ''}
         <button class="btn ghost" id="rDel">删除本地副本</button>
       </div>
-      <div class="bd">${esc(m.body_text || '(没有正文)')}</div>`;
+      <div id="atts">${atts.length
+        ? `<div class="atthd">附件 ${atts.length} 个</div>` + atts.map(attRow).join('')
+        : ''}</div>
+      ${hasHtml
+        ? `<iframe class="hdoc" id="rFrame" sandbox="allow-same-origin allow-popups"
+             referrerpolicy="no-referrer"></iframe>
+           <div class="bd" id="rText" style="display:none">${esc(m.body_text || '(没有正文)')}</div>`
+        : `<div class="bd">${esc(m.body_text || '(没有正文)')}</div>`}
+      <div class="msg" id="rMsg"></div>`;
+
+    if (hasHtml) {
+      const f = $('rFrame');
+      const fitFrame = () => {
+        try {
+          const b = f.contentDocument && f.contentDocument.body;
+          if (!b) return;
+          const h = Math.max(b.scrollHeight, b.offsetHeight);
+          if (h > 40) f.style.height = Math.max(200, Math.min(1600, h + 10)) + 'px';
+        } catch (e) {}
+      };
+      f.onload = fitFrame;
+      f.srcdoc = m.body_html_safe;
+      // srcdoc 的 load 有时早于 onload 绑定、图片也会晚到：轮询几秒兜住
+      let n = 0;
+      const tk = setInterval(() => { fitFrame(); if (++n > 24) clearInterval(tk); }, 220);
+      $('rImg').onclick = () => openMsg(id, !showImgs);
+      let plain = false;
+      $('rPlain').onclick = () => {
+        plain = !plain;
+        $('rText').style.display = plain ? 'block' : 'none';
+        f.style.display = plain ? 'none' : 'block';
+        $('rPlain').textContent = plain ? '显示 HTML' : '纯文本';
+      };
+    }
     $('rReply').onclick = () => composeTo(m.from_addr, 'Re: ' + (m.subject || ''));
+    if ($('rRefetch')) $('rRefetch').onclick = async () => {
+      $('rMsg').className = 'msg'; $('rMsg').textContent = '正在从邮箱重新拉这封…';
+      const r = await jpost('/api/mail/msg/' + id + '/refetch', {});
+      if (r.ok) openMsg(id, showImgs);
+      else { $('rMsg').className = 'msg bad'; $('rMsg').textContent = '补拉失败：' + r.error; }
+    };
     $('rDel').onclick = async () => {
       await fetch('/api/mail/msg/' + id, {method: 'DELETE'});
       $('read').innerHTML = '<div class="empty">已删除本地副本（不影响你邮箱服务器上的信）。</div>';

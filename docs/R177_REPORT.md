@@ -1,0 +1,68 @@
+# R177 邮件：附件下载 + HTML 正文安全渲染
+
+承接 R176「邮件」收尾时我自问的下一步（用户回「需要」）。R176 只能读纯文本正文，附件只标了一句「含附件，请到客户端下载」。本轮把这两块补成真能用。
+
+## 一、附件
+
+- 新表 `mail_atts`（`msg_id / idx / filename / mime / size / path / is_inline / cid`），旧库用 `ALTER TABLE` 补 `cid` 列，老数据不丢。
+- 收信时附件解码落盘：`~/.ai-workbench/mail_atts/<msg_id>/<序号>-<安全文件名>`，库里只存路径与元信息。单附件上限 25 MB、单封合计 40 MB，超了只置 `has_att=1` 不落盘。
+- **内嵌图（`Content-Disposition: inline` + `Content-ID`）现在也收**：老逻辑只认 `attachment`，带 `filename` 的内嵌图会被整段丢掉，正文里的示意图就永远缺一块。现在 `fname 或 attachment` 都收，`inline` 记 `is_inline=1`，`Content-ID` 记 `cid`。
+- 下载：`GET /api/mail/att/{att_id}`，`FileResponse` 带 `Content-Disposition: attachment; filename=...`；文件被清理过则回 410 并提示重新拉取。
+- **补拉**：`POST /api/mail/msg/{id}/refetch`。R176 时期收进来的信没有附件记录，点一下就按 UID 回服务器重取原始报文、重解析正文与附件，不用把信删了重收。
+
+## 二、HTML 正文
+
+- `GET /api/mail/msg/{id}` 新增返回：`atts` 列表 + `body_html_safe`（已清洗、可直接喂 iframe）。
+- 清洗口径（`_sanitize_html`）：
+  - 整块删 `<script>/<iframe>/<object>/<embed>/<form>/<meta>/<link>`；
+  - 删所有 `on*` 事件属性、把 `href/src="javascript:..."` 改 `#`；
+  - 图片三分类改写：`cid:` → `/api/mail/cid?m=&cid=`（读本地落盘的内嵌图）；`http(s)` → `/api/mail/img?m=&u=` 走本机代理；`data:` 及其余一律抹成空 src 并标 `data-blocked=1`；
+  - 删 `srcset`（否则代理白改）；
+  - 注入深蓝底 + Noto Sans SC 的样式和 `<base target="_blank">`。
+- **默认不加载图片**：所有 `<img>` 加 `data-hide="1"`，追踪像素一个请求都不发。点「显示图片」用 `?imgs=1` 重渲染才放出来。
+- 图片代理 `GET /api/mail/img`：本机去拉图（对方拿不到你的 IP），只放行 `image/*`、上限 8 MB、**内网/回环/保留地址一律 403**（防止被拿来当内网跳板）。
+- 前端 `hud/mail.js` + `hud/mail.html`：iframe `sandbox="allow-same-origin allow-popups"`（同源可量高度、弹窗可开，但脚本一律不执行）；iframe 高度按正文实测 `scrollHeight` 自适应并轮询 5 秒兜住晚到的图片；「显示图片 / 不显示图片」「纯文本 / 显示 HTML」两个切换；附件区列出文件名 + 大小 + 内嵌标记 + 下载按钮；`has_att` 但 `atts` 为空时自动露出「补拉附件」。
+
+## 三、实测（`scripts/r177_check.py`，输出 `D:\wbshots\r177-check.txt`）
+
+自造一封真实 multipart 报文（HTML 正文 + xlsx 附件 + cid 内嵌 png + 追踪像素 + `<script>` + `javascript:` 链接 + `onclick`），走同一条解析/落盘/接口路径：
+
+| 检查点 | 结果 |
+|---|---|
+| `_body_of` 解析 | text 8 字，html 307 B，附件 2 个：`quote-2026.xlsx`(33 B, 非内嵌) + `logo.png`(70 B, cid=`logo123`) |
+| 落盘 | `~/.ai-workbench/mail_atts/<id>/` 2 个文件，库里 `is_inline` 分别为 0 / 1 |
+| `<script>` 是否残留 | False |
+| `on*` 事件残留 | False |
+| `javascript:` 链接残留 | False |
+| 外链图改代理 | True（`/api/mail/img?m=…`） |
+| cid 图改内嵌 | True（`/api/mail/cid?m=…&cid=logo123`） |
+| 默认隐图 | True（`<img data-hide`） |
+| `?imgs=1` 后隐图 | False（放出来） |
+| 附件下载 | 200，33 B / 70 B，`Content-Disposition` 带原文件名 |
+| 图片代理打自家接口 | 403（内网地址被拦） |
+
+UI 实测（`scripts/r177_shot.py`，造样本信后截图再清理）：
+- 附件区读出 2 条：`本季度报价单.xlsx 964 B 下载`、`logo.png 1.0 KB · 内嵌 下载`；
+- 「显示图片」后内嵌徽标从 `cid:` 落到 `/api/mail/cid` 真实显示；
+- iframe 高度自适应实测 444 px（正文自然高度）；
+- 「纯文本」切过去只剩正文文本，再切回来 HTML 恢复。
+
+## 四、已知限制
+
+- 真收发的最后一公里仍缺**你自己的邮箱授权码**——没有它 `sync` 只能回「未配置邮箱账号」。加了账号后这轮的附件/正文链路才在真信上跑。
+- 附件不落数据库是刻意的（避免库被撑爆），所以换机器就看不到旧附件，需要 `refetch` 重新从邮箱拉。
+- HTML 里的 CSS 只做了必要的收敛（宽度、字号、表格不溢出），复杂的营销邮件排版不会百分百还原，这是安全换来的代价。
+
+## 五、改动文件
+
+- `app/mail_api.py`：`mail_atts` 表 + `_ingest_atts`（收 inline/cid）+ `_body_of` 收内嵌图 + `_sanitize_html(show_imgs)` + `/api/mail/att/{id}`、`/api/mail/cid`、`/api/mail/img`、`/api/mail/msg/{id}/refetch`、`mail_msg` 返回 `atts` + `body_html_safe`。
+- `hud/mail.js`：`openMsg(id, showImgs)` 全文重写（附件事/iframe/切图片/切纯文本/补拉）。
+- `hud/mail.html`：`.acts/.att/.atthd/.hdoc` 样式。
+- `scripts/r177_check.py`、`scripts/r177_shot.py`、`scripts/r177_clean.py`。
+- 截图：`docs/screenshots/r177-{a-html,b-imgs,c-plain}.png`。
+
+## 六、截图
+
+- `r177-a-html.png`：默认态，附件两条 + HTML 正文（表格/加粗/引用）已渲染，图片段留白。
+- `r177-b-imgs.png`：点「显示图片」后内嵌徽标显形。
+- `r177-c-plain.png`：切「纯文本」，回到只有文字的版本。
