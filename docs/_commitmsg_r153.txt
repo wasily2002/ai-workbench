@@ -1,0 +1,29 @@
+R153：街面构件（垃圾桶/消防栓）进物理世界
+
+车不再穿过垃圾桶和消防栓。25 km/h 正撞，车头与桶面差 2 cm 贴住、反弹
+0.85 m/s；消防栓 1 cm 贴住、反弹 0.67 m/s；3 m/s 低速同样不穿。井盖与
+路牌杆刻意不做（贴地 2 cm 圆盘 / Ø0.1 m 细杆，做成挡车的墙比不做更假）。
+
+改动：
+- buildStreetProps 记账 surface.streetProps（188 件，k=1 桶 / k=2 栓）
+- phyBuildWorld 按它建 fixed cuboid（桶 0.35/0.47、栓 0.21/0.39，摩擦 0.7、
+  恢复 0.12），计数 PHY.propColliders，并把 {c,k,x,y,z} 存进 PHY.propColl
+- 新出口 __wbVeh.propDbg(i, r)：回读 collider 在 Rapier 里的真实位置/尺寸/
+  sensor/父体类型
+- __wbPhy.stat() 增 props / buildings / trf / peds 字段
+
+取证 scripts/r153_props.py（真实城区 tier=mid，非空中实验台）：
+  A 188 == 188，楼 1156，建世界 7.23 s
+  B 撞桶 minGap −0.02 m，穿透 False，反弹 0.85 m/s，横向偏差 0.000
+  B2 3 m/s minGap +0.04，反弹 0.37
+  C 撞栓 minGap +0.01，穿透 False，反弹 0.67
+  D 同车道 3 s 走 25.26 m（井盖/路牌不挡车）
+
+坑（写进 docs/R153_REPORT.md 第 5 节）：
+1. Rapier 0.21 JS 没有 world.forEachCollider，得自己存 handle
+2. yaw=−π/2 时车头朝 +X，setVel(−v) 是倒车 —— 先接触的是车尾，第一版
+   "车心越过件心 0.6 m"判据整段失效，测出"挡住了"其实已插进去 1 m
+3. 城区边缘物理地形没铲平（车 4.02 m / 桶 9.22 m），车从桶底下飞过去；
+   取证必须先校验落点高差、按 |x|+|z| 挑靠城中心的件
+4. 0.05 s 采样 = 0.35 m/帧 > 接触窗口，必须用 minGap + 反弹速度作证据
+5. groundPose 后要 drive(false)→drive(true) 才切第三人称相机

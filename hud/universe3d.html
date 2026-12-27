@@ -9193,6 +9193,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const up = new THREE.Vector3(0, 1, 0);
     const q = new THREE.Quaternion(), m = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1);
     const col = new THREE.Color();
+    const props = [];     // R153：{k:1 垃圾桶 / 2 消防栓, x, y, z}
 
     // 井盖：路面上，沿车辙走 —— 每 45 m 一个，横向 ±2.2 m
     // R136：12 段圆柱 + 纯深灰 = 3 m 内一块多边形灰饼。真实井盖近景可读的是**盘面花纹**：
@@ -9415,6 +9416,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
           if (mesh === man && propAt.man.length < 4) propAt.man.push({ x, y, z });
           else if (mesh === bin && propAt.bin.length < 4) propAt.bin.push({ x, y, z });
           else if (mesh === hyd && propAt.hyd.length < 4) propAt.hyd.push({ x, y, z });
+          // R153：垃圾桶(1)/消防栓(2) 的全部位置都记下来，物理世界要按这些建静态碰撞体。
+          // 井盖和路牌杆刻意不记：井盖是贴地 2 cm 的圆盘（建了等于在路面上撒小坎），
+          // 路牌杆 Ø0.1 m —— 真车撞杆是撞断，做成一堵挡车的墙比不做更假。
+          if (mesh === bin) props.push({ k: 1, x, y, z });
+          else if (mesh === hyd) props.push({ k: 2, x, y, z });
           if (mesh === pole) {
             // 牌面挂在同一根杆上：姿态一致，只是另写一个实例
             m.compose(new THREE.Vector3(x, y, z), q, one);
@@ -9436,6 +9442,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       group.add(mm);
     }
     surface.propCount = iMan + iBin + iHyd + iSign;
+    surface.streetProps = props;      // R153：垃圾桶/消防栓位置，物理世界按它建碰撞体
     surface.signAt = signAt;
     surface.propAt = propAt;
   }
@@ -13032,6 +13039,21 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       nb++;
     }
     PHY.buildingColliders = nb;
+    // R153：街面构件（垃圾桶 Ø0.70×0.94、消防栓 Ø0.42×0.78）也要有碰撞体。
+    // 井盖不做：它是贴柏油 2 cm 的圆盘，建了等于在车道上撒小坎。
+    // 路牌杆不做：Ø0.1 m 的细杆，真车撞上去是撞断，做成一堵挡车的墙比不做更假。
+    let np = 0;
+    PHY.propColl = [];
+    for (const s of (surface.streetProps || [])) {
+      const rb = s.k === 1 ? 0.35 : 0.21, rh = s.k === 1 ? 0.47 : 0.39;
+      const bb = world.createRigidBody(
+        R.RigidBodyDesc.fixed().setTranslation(s.x, s.y + rh, s.z));
+      const cc = world.createCollider(
+        R.ColliderDesc.cuboid(rb, rh, rb).setFriction(0.7).setRestitution(0.12), bb);
+      PHY.propColl.push({ c: cc, k: s.k, x: s.x, y: s.y, z: s.z });   // R153：留 handle，取证要回读真实位置与尺寸
+      np++;
+    }
+    PHY.propColliders = np;
     PHY.world = world;
     PHY.acc = 0;
     PHY.bodies = [];
@@ -13741,6 +13763,35 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     // 取证用：headless 里 rAF 会被节流，行人的 px/pz 要靠手动推一帧才有
     stepPeds: (dt) => { stepPeds(dt || 1 / 60); return 'ok'; },
     pdrSync: () => { pdrSync(); return 'ok'; },
+    // R153 取证用：车周围 r 米内的街面构件（k:1 垃圾桶 / 2 消防栓）
+    props: (r) => {
+      const cx = surface.car ? surface.car.x : 0, cz = surface.car ? surface.car.z : 0;
+      const out = [];
+      for (const s of (surface.streetProps || [])) {
+        if (Math.abs(s.x - cx) > (r || 60) || Math.abs(s.z - cz) > (r || 60)) continue;
+        out.push({ k: s.k, x: +s.x.toFixed(2), y: +s.y.toFixed(2), z: +s.z.toFixed(2) });
+      }
+      return out;
+    },
+    // R153 取证用：回读每个街面构件 collider 在 Rapier 里的真实位置/尺寸/父体类型
+    propDbg: (i, r) => {
+      const cx = surface.car ? surface.car.x : 0, cz = surface.car ? surface.car.z : 0;
+      const list = PHY.propColl || [];
+      const one = (it) => {
+        const c = it.c, t = c.translation(), h = c.halfExtents();
+        return { k: it.k, x: +t.x.toFixed(2), y: +t.y.toFixed(2), z: +t.z.toFixed(2),
+                 mx: +it.x.toFixed(2), my: +it.y.toFixed(2), mz: +it.z.toFixed(2),
+                 he: [+h.x.toFixed(2), +h.y.toFixed(2), +h.z.toFixed(2)],
+                 sensor: c.isSensor(), bt: c.parent() ? c.parent().bodyType() : -1 };
+      };
+      if (typeof i === 'number' && i >= 0 && list[i]) return { n: list.length, one: one(list[i]) };
+      const out = [];
+      for (const it of list) {
+        if (Math.abs(it.x - cx) > (r || 6) || Math.abs(it.z - cz) > (r || 6)) continue;
+        out.push(one(it));
+      }
+      return { n: list.length, near: out };
+    },
     trfStop: () => { trfStop(); return 'ok'; },
     trf: () => ({ on: TRF.on, n: TRF.rigs.length, cols: TRF.cols.length, active: TRF.map.filter(c => (c.hitT || 0) > 0).length }),
     stat: () => ({ on: VEH.on, mass: VEH.mass, slip: +VEH.slip.toFixed(2), mu: VEH.mu,
@@ -13818,7 +13869,9 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     stat: () => ({ ready: PHY.ready, ver: PHY.ver, g: PHY.g, planet: PHY.planet,
                    bodies: PHY.bodies.length, steps: PHY.steps, last: PHY.last,
                    dropped: PHY.bodies.filter(b => b.tFall != null).length,
-                   held: !!PHY.held, heldLabel: PHY.held ? (PHY.held.spec.shape + ' ' + PHY.held.spec.size + ' m') : null }),
+                   held: !!PHY.held, heldLabel: PHY.held ? (PHY.held.spec.shape + ' ' + PHY.held.spec.size + ' m') : null,
+                   props: PHY.propColliders || 0, buildings: PHY.buildingColliders || 0,
+                   trf: TRF.rigs.length, peds: PDR.slots.length }),
   };
 
   function spAddItem(spec, by) {
