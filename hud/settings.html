@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>设置 · AI 工作台</title>
+<link rel="stylesheet" href="/hud/side.css">
+<style>
+  .split { display: grid; grid-template-columns: 1fr 320px; gap: 14px; }
+  @media (max-width: 1000px) { .split { grid-template-columns: 1fr; } }
+  .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+  .seg button { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line);
+    background: transparent; color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button.on { background: rgba(47,107,255,.18); border-color: rgba(47,107,255,.5); color: #fff; }
+  .hint { color: var(--ink-3); font-size: 11.5px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<nav id="hudNav"></nav>
+<script src="/hud/nav.js"></script>
+
+<div class="wrap">
+  <h1>设置</h1>
+  <div class="sub">改完立即生效，配置落在服务端（换浏览器进来还是同一份）。</div>
+
+  <div class="split">
+    <div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="hd"><h2>工作台主页</h2><i class="dot" id="dot"></i><span class="sp"></span>
+          <span class="pill" id="probePill">未探测</span></div>
+        <div class="muted" style="font-size:12px;margin-bottom:4px">
+          世界里的第一块屏显示的就是这个地址：别人访问世界，看到的是你的工作台。</div>
+
+        <label class="f">主页来源</label>
+        <div class="seg" id="seg">
+          <button data-m="github">GitHub Pages</button>
+          <button data-m="local">本机工作台</button>
+          <button data-m="custom">自定义地址</button>
+          <button data-m="off">不启用</button>
+        </div>
+
+        <label class="f">地址</label>
+        <input type="url" id="url" placeholder="https://wasily2002.github.io/ai-workbench/">
+        <div class="hint">允许 https:// 、http:// ，或以 / 开头的本站相对路径。</div>
+
+        <label class="f">标题（世界里那块屏的标题）</label>
+        <input type="text" id="title" maxlength="60" placeholder="工作台主页">
+
+        <div class="row" style="margin-top:14px">
+          <button class="btn" id="probe">探测连通性</button>
+          <button class="btn primary" id="save">保存</button>
+          <button class="btn" id="reset">恢复默认</button>
+        </div>
+        <div class="hint" id="msg"></div>
+      </div>
+
+      <div class="card">
+        <div class="hd"><h2>外观</h2></div>
+        <div class="kv"><b>左侧菜单</b><span>
+          <button class="btn" id="rail">切换为纯图标栏</button></span></div>
+        <div class="hint">图标栏在鼠标移上去时自动展开，小屏或多看内容时用。</div>
+        <div class="kv" style="margin-top:10px"><b>「更多入口」面板</b><span>
+          <button class="btn" id="fold">收起 / 展开</button></span></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="hd"><h2>AI 引擎</h2><span class="sp"></span><span class="pill" id="ePill">—</span></div>
+        <div class="kv"><b>规则编译</b><span>可用 · 0 ms</span></div>
+        <div class="kv"><b>本机权重</b><span id="eModel" class="mono">—</span></div>
+        <div class="kv"><b>可用权重</b><span id="eCount">—</span></div>
+        <div class="kv"><b>已加载</b><span id="eLoaded">—</span></div>
+        <div class="kv"><b>运行时</b><span id="eRt" class="mono">—</span></div>
+        <div class="row" style="margin-top:10px"><button class="btn" id="warm">预热权重</button></div>
+        <div class="hint">预热只是把权重建进内存，第一句话不必现等 3.5 s。规则永远先跑、秒回。</div>
+      </div>
+
+      <div class="card">
+        <div class="hd"><h2>服务</h2></div>
+        <div class="kv"><b>地址</b><span id="sOrigin" class="mono">—</span></div>
+        <div class="kv"><b>端口</b><span id="sPort" class="mono">—</span></div>
+        <div class="kv"><b>页面</b><span id="sPath" class="mono">—</span></div>
+        <div class="hint">新接口报 404 而代码明明写好了：多半是旧进程留下的孤儿 socket 在吃请求。换端口重启，别用 --reload。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="/hud/settings.js"></script>
+</body>
+</html>

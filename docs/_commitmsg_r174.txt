@@ -1,0 +1,32 @@
+R174：世界成为统一入口，左侧四项菜单常驻，工作台主页进世界
+
+一、信息架构
+- 根路径 `/` 改成首页（世界入口 + 主页卡片 + 豆包式提问框），工作台概览挪到 /static/app.html
+- hud/nav.js 重写：左侧首页/文件/收件箱/设置四项常驻 + 「更多入口」折叠 16 个旧入口 + 底部状态栏五项（悬停提示、点击展开面板）
+- hud/side.css：首页/收件箱/设置共用骨架
+
+二、世界里的工作台主页
+- hud/worldsite.js：世界里一块 3D 屏，内容全部读 /api/site/home，谁进世界看到的是同一块屏
+- hud/site.html：对外主页（品牌 + 能力 + 入口 + 只读节点状态），默认主页指向它
+- app/site_api.py：GET/POST /api/site/home、GET /api/site/probe，落 sqlite wb_site_home
+
+三、自己的窗体，不用浏览器窗口
+- hud/win.js：自绘标题栏/地址栏/缩放手柄，可拖、可缩放、可最小化、双击最大化
+- 统一关闭：标题栏「全部关闭」/ Ctrl+Shift+W 全关 / Esc 关最上层；wins[] + closeAll + count
+- 「放进工作台」→ 回首页成为卡片（localStorage wb_docked）
+
+四、豆包式多功能输入框
+- hud/composer.js：＋附件（真上传）、/ 命令、@ 引用、模型下拉、深想开关、Enter/Shift+Enter、SSE 流式、停止
+
+五、这一轮修掉的真 bug
+- 根路径渲染时相对路径全 404（资源与链接统一 /hud/ 绝对前缀）
+- 屏挂在相机下永不渲染（相机不在 scene 图里）→ scene + 每帧跟随
+- 输入框只认 delta，非流式回答在 done.reply.content → 之前显示「没有返回内容」
+- 「尚未登录，页面数据为空」红带不是事实（本地信任模式），改为仅 token 过期提示
+- 默认主页指向 404 的 GitHub Pages → 改成本机 /hud/site.html
+
+六、实测
+- nav = ['首页','文件','收件箱','设置']；底栏 = 5 项
+- / 命令 7 条、@ 引用 4 条；一句普通问题 0.4 s 答出
+- 世界 canvas 4（含主页屏）；自绘窗体开 3 个 count=3，全部关闭后 {n:0, dom:0}
+- 主页 mode=local url=/hud/site.html；引擎「规则秒回 + 本机 AI（已加载）」

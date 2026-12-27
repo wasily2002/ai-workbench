@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 工作台 · 主页</title>
+<style>
+  :root{--bg:#070b14;--card:#0e1626;--line:rgba(96,165,250,.18);--ink:#eaf1ff;--ink2:#93a4c4;
+    --blue:#2f6bff;--ok:#34d399}
+  *{box-sizing:border-box}
+  body{margin:0;background:
+      radial-gradient(900px 500px at 12% -8%,rgba(47,107,255,.22),transparent 62%),
+      radial-gradient(700px 420px at 92% 4%,rgba(29,78,216,.16),transparent 60%),
+      var(--bg);
+    color:var(--ink);font:14px/1.65 "Noto Sans SC",system-ui,-apple-system,"Microsoft YaHei",sans-serif}
+  .wrap{max-width:980px;margin:0 auto;padding:56px 22px 64px}
+  .brand{display:flex;align-items:center;gap:10px;margin-bottom:26px}
+  .logo{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;font-size:14px;
+    background:linear-gradient(135deg,var(--blue),#1d4ed8);color:#fff;font-weight:600}
+  .brand b{font-size:15px;letter-spacing:.4px}
+  .brand span{color:var(--ink2);font-size:12px}
+  h1{font-size:34px;line-height:1.25;margin:0 0 12px;letter-spacing:-.4px}
+  .lead{color:var(--ink2);max-width:56ch;margin:0 0 26px}
+  .acts{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:38px}
+  .btn{display:inline-flex;align-items:center;height:38px;padding:0 16px;border-radius:10px;
+    border:1px solid var(--line);color:var(--ink);text-decoration:none;font-size:13px}
+  .btn.primary{background:var(--blue);border-color:var(--blue)}
+  .btn:hover{border-color:rgba(96,165,250,.5)}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  @media (max-width:760px){.grid{grid-template-columns:1fr}h1{font-size:26px}}
+  .c{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .c b{display:block;font-size:13px;margin-bottom:4px}
+  .c span{color:var(--ink2);font-size:12px}
+  .kv{display:flex;justify-content:space-between;gap:12px;padding:7px 0;
+    border-bottom:1px dashed rgba(96,165,250,.12);font-size:12.5px}
+  .kv:last-child{border:0}
+  .kv i{color:var(--ink2);font-style:normal}
+  .kv em{font-style:normal;color:var(--ink)}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:6px}
+  footer{margin-top:40px;color:#6d7d99;font-size:11.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><i class="logo">AI</i><b>AI 工作台</b><span>世界主页</span></div>
+
+  <h1>这是这台机器的工作台主页</h1>
+  <p class="lead">
+    别人访问这个世界时，看到的就是这一页。它由工作台自己托管：文件、对话、三维建模都在本机节点上跑，
+    不依赖某个中心服务器。要换成 GitHub Pages 或你自己的站点，在「设置 → 工作台主页」里改一处，世界里的那块屏跟着变。
+  </p>
+
+  <div class="acts">
+    <a class="btn primary" href="/hud/universe3d.html?enter=1">进入 3D 世界</a>
+    <a class="btn" href="/hud/home.html">打开工作台</a>
+    <a class="btn" href="/hud/model3d.html">对话式三维建模</a>
+    <a class="btn" href="/hud/copilot.html">AI 副驾</a>
+  </div>
+
+  <div class="grid">
+    <div class="c"><b>文件</b><span>上传、分块索引、版本与回收站，全文检索在本机。</span></div>
+    <div class="c"><b>对话</b><span>带工具的副驾：找文件、列世界、算账，写操作先确认。</span></div>
+    <div class="c"><b>三维</b><span>一句话建出可旋转的模型，规则先答、本机模型兜底。</span></div>
+  </div>
+
+  <div class="grid" style="margin-top:12px;grid-template-columns:1fr">
+    <div class="c">
+      <b style="margin-bottom:8px">节点状态</b>
+      <div class="kv"><i>AI 引擎</i><em id="kEngine">读取中…</em></div>
+      <div class="kv"><i>本机权重</i><em id="kModel">—</em></div>
+      <div class="kv"><i>服务地址</i><em id="kHost" class="mono">—</em></div>
+      <div class="kv"><i>主页来源</i><em id="kSite">—</em></div>
+    </div>
+  </div>
+
+  <footer>R174 · 世界统一入口。这块主页的地址可在工作台设置里改成本机 / GitHub Pages / 任意站点。</footer>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const MODE = {github: 'GitHub Pages', local: '本机工作台', custom: '自定义站点', off: '未启用'};
+(async () => {
+  $('kHost').textContent = location.origin;
+  try {
+    const e = await fetch('/api/model3d/engine').then(r => r.json());
+    $('kEngine').textContent = e.usable ? ('规则秒回 + 本机 AI ' + (e.loaded ? '（已加载）' : '')) : '仅规则';
+    $('kModel').textContent = e.model || '—';
+  } catch (err) {
+    $('kEngine').textContent = '接口无响应';
+  }
+  try {
+    const s = await fetch('/api/site/home').then(r => r.json());
+    $('kSite').textContent = MODE[s.mode] || s.mode || '—';
+  } catch (err) { $('kSite').textContent = '—'; }
+})();
+</script>
+</body>
+</html>

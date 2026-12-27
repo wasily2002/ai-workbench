@@ -200,6 +200,15 @@ if os.path.isdir(WEB_DIR):
 
     @app.get("/")
     def root():
+        """R174：根路径进「世界统一入口」首页。
+
+        以前 `/` 直接是工作台概览（app.html），用户从浏览器输地址只能看到一堆卡片，
+        进不去世界。现在先给 home.html（世界入口 + 工作台主页卡片 + 快捷入口），
+        概览挪到 /static/app.html，左侧菜单和底栏在所有页面都在。
+        """
+        home_html = os.path.join(HUD_DIR, "home.html")
+        if os.path.exists(home_html):
+            return FileResponse(home_html)
         app_html = os.path.join(WEB_DIR, "app.html")
         if os.path.exists(app_html):
             return FileResponse(app_html)

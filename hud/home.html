@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>首页 · AI 工作台</title>
+<link rel="stylesheet" href="/hud/side.css">
+<style>
+  .hero { display: grid; grid-template-columns: 1.05fr 1fr; gap: 14px; margin-bottom: 14px; }
+  @media (max-width: 1000px) { .hero { grid-template-columns: 1fr; } }
+  .world { position: relative; overflow: hidden; border-radius: 12px; border: 1px solid var(--line);
+    background: radial-gradient(120% 120% at 20% 10%, #16305c 0%, #0a1526 45%, #05080f 100%);
+    padding: 18px; min-height: 208px; display: flex; flex-direction: column; justify-content: space-between; }
+  .world .tag { display: inline-block; font-size: 11px; color: #9fc0ff; border: 1px solid rgba(96,165,250,.34);
+    border-radius: 999px; padding: 1px 9px; margin-bottom: 10px; }
+  .world h2 { font-size: 20px; margin: 0 0 6px; }
+  .world p { color: #9fb2d2; font-size: 12.5px; margin: 0 0 14px; max-width: 42ch; }
+  .world .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .glow { position: absolute; right: -60px; top: -60px; width: 240px; height: 240px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(47,107,255,.34), transparent 68%); pointer-events: none; }
+  .sitebar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .sitebar .u { min-width: 0; flex: 1; color: var(--ink-2); font-size: 12px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .entries { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  @media (max-width: 700px) { .entries { grid-template-columns: 1fr; } }
+
+  /* 豆包式提问区：头像位 + 大输入框 + 对话流 */
+  .ask { margin: 0 0 16px; }
+  .ask .thread { max-height: 300px; overflow: auto; margin-bottom: 10px; padding-right: 4px; }
+  .ask .thread:empty { display: none; }
+  .ask .lead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .ask .lead b { font-size: 13px; font-weight: 500; }
+  .ask .lead span { color: var(--ink-3); font-size: 11.5px; }
+</style>
+</head>
+<body>
+<nav id="hudNav"></nav>
+<script src="/hud/nav.js"></script>
+
+<div class="wrap">
+  <h1>首页</h1>
+  <div class="sub">从这里进世界；世界里的第一块屏就是你的工作台主页。左侧菜单在所有页面都在。</div>
+
+  <div class="ask">
+    <div class="lead"><b>有什么要做的</b><span>附件 / 斜杠命令 / @ 引用 / 深想 / 选模型，和豆包一样</span></div>
+    <div class="thread" id="thread"></div>
+    <div id="ask"></div>
+  </div>
+
+  <div class="hero">
+    <div class="world">
+      <div class="glow"></div>
+      <div>
+        <span class="tag">统一入口</span>
+        <h2>进入世界</h2>
+        <p>三维世界里有一块「工作台主页」屏，其他人访问的就是它——可以是这台机器的工作台，
+           也可以是你托管的 GitHub 主页或任意自定义站点。</p>
+      </div>
+      <div class="acts">
+        <a class="btn primary" href="/hud/universe3d.html?enter=1">进入 3D 世界</a>
+        <a class="btn" href="/hud/world.html">图书馆</a>
+        <a class="btn" href="/hud/index.html">驾驶舱</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="hd">
+        <h2>工作台主页</h2>
+        <i class="dot" id="siteDot"></i>
+        <span class="sp"></span>
+        <a class="btn" href="/hud/settings.html">配置</a>
+      </div>
+      <div class="sitebar">
+        <span class="u mono" id="siteUrl">读取中…</span>
+        <a class="btn" id="siteOpen" href="#" target="_blank" rel="noopener">打开</a>
+      </div>
+      <div id="siteOwner" class="muted" style="font-size:11.5px;margin-bottom:8px"></div>
+      <iframe class="frame" id="siteFrame" referrerpolicy="no-referrer" loading="lazy"></iframe>
+      <div class="muted" id="siteHint" style="font-size:11.5px;margin-top:8px"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px">
+    <div class="hd"><h2>放进来的窗口</h2><span class="sp"></span>
+      <button class="btn" id="dockAdd">开一个可拖窗口</button></div>
+    <div class="muted" style="font-size:11.5px;margin-bottom:8px">
+      世界里的主页屏点开是可拖浮窗，右上角「放进工作台」就收到这里；关掉浏览器也还在。</div>
+    <div class="entries" id="docked"></div>
+  </div>
+
+  <div class="grid g2">
+    <div class="card">
+      <div class="hd"><h2>快捷入口</h2></div>
+      <div class="entries">
+        <a class="entry" href="/hud/files.html"><i class="ic">文</i><span class="tx"><b>文件</b><span>上传、版本、回收站</span></span></a>
+        <a class="entry" href="/hud/inbox.html"><i class="ic">收</i><span class="tx"><b>收件箱</b><span>抓取与通知</span></span></a>
+        <a class="entry" href="/hud/model3d.html"><i class="ic">模</i><span class="tx"><b>AI 三维建模</b><span>一句话建出可旋转模型</span></span></a>
+        <a class="entry" href="/hud/copilot.html"><i class="ic">副</i><span class="tx"><b>副驾</b><span>带工具的对话</span></span></a>
+        <a class="entry" href="/hud/group.html"><i class="ic">群</i><span class="tx"><b>群聊</b><span>把 AI 拉进群干活</span></span></a>
+        <a class="entry" href="/hud/universe.html"><i class="ic">星</i><span class="tx"><b>星图</b><span>宏观分布</span></span></a>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="hd"><h2>运行状态</h2><span class="sp"></span><span class="pill" id="stPill">—</span></div>
+      <div class="kv"><b>AI 引擎</b><span id="stEngine">—</span></div>
+      <div class="kv"><b>本机权重</b><span id="stModel" class="mono">—</span></div>
+      <div class="kv"><b>服务端口</b><span id="stPort" class="mono">—</span></div>
+      <div class="kv"><b>登录</b><span id="stUser">—</span></div>
+      <div class="kv"><b>主页来源</b><span id="stSite">—</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="/hud/win.js"></script>
+<script src="/hud/composer.js"></script>
+<script src="/hud/home.js"></script>
+</body>
+</html>

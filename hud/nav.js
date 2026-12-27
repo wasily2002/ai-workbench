@@ -1,82 +1,130 @@
-/* 全站统一导航（R35）
+/* 全站统一导航（R174）—— 左侧竖向菜单 + 底部状态栏
  *
- * 之前 14 个页面各写一条 <nav>：入口集合不一样（有的缺副驾、有的缺进化）、
- * 当前项样式三种写法（active / on / 无）、有的页面连导航都没有。
- * 这段脚本负责吐出一条固定顺序的导航，页面里只留 <nav id="hudNav"></nav>。
+ * 页面里只留 <nav id="hudNav"></nav>，其余由本脚本注入：
+ *   左侧：首页 / 文件 / 收件箱 / 设置 + 更多（旧入口全折进去）
+ *   底部：状态栏，每项 hover 出 tooltip、点击展开面板
  *
- * 视觉跟工作台一致：深蓝底、#2f6bff 主色、无阴影无渐变。
+ * 全站生效靠的是「每个页面都已经引了 nav.js」这件事，所以任何新页面只要引一次，
+ * 菜单与底栏就自动有，不需要逐页复制 DOM。
  */
 (() => {
   'use strict';
 
-  const CORE = [
-    ['index.html', '驾驶舱'],
-    ['universe.html', '星图'],
-    ['universe3d.html', '星图 3D'],
-    ['planet.html', '我的星球'],
-    ['world.html', '图书馆'],
-    ['copilot.html', '副驾'],
-    ['group.html', '群聊'],
-    ['indoor.html', '室内'],
-    ['micro.html', '微观'],
-    ['model3d.html', '建模'],
-    ['entity.html', '意识体'],
-    ['files.html', '文件'],
-    ['evolve.html', '进化'],
+  // R174b：菜单链接一律用 /hud/ 绝对前缀。根路径 `/` 现在就是首页（世界统一入口），
+  // 用相对 href 时浏览器会把 'home.html' 解析成 /home.html —— 首页点菜单全 404。
+  const HUD = '/hud/';
+  const MAIN = [
+    ['home.html', '首页', 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z'],
+    ['files.html', '文件', 'M3 6h6l2 2h10v11H3z'],
+    ['inbox.html', '收件箱', 'M3 5h18v10H3zM3 15l3 4h12l3-4'],
+    ['settings.html', '设置', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 12h2m12 0h2M12 4v2m0 12v2'],
   ];
+  // 旧入口：不占主菜单，全部折进「更多」，按原分组保留
   const MORE = [
-    ['/static/app.html', '工作台'],
-    ['plugins.html', '插件'],
-    ['market.html', '市场'],
-    ['control.html', 'PC 控制'],
+    ['index.html', '驾驶舱'], ['universe.html', '星图'], ['universe3d.html', '星图 3D'],
+    ['planet.html', '我的星球'], ['world.html', '图书馆'], ['copilot.html', '副驾'],
+    ['group.html', '群聊'], ['indoor.html', '室内'], ['micro.html', '微观'],
+    ['model3d.html', '建模'], ['entity.html', '意识体'], ['evolve.html', '进化'],
+    ['plugins.html', '插件'], ['market.html', '市场'], ['control.html', 'PC 控制'],
+    ['/static/app.html', '工作台概览'],
   ];
 
-  const here = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
+  const here = (location.pathname.split('/').pop() || 'home.html').toLowerCase();
   const isOn = (href) => href.indexOf('/') < 0 && href.toLowerCase() === here;
 
   const CSS = `
-#hudNav{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:2px;
-  background:#070d1b;border-bottom:1px solid rgba(96,165,250,.22);padding:0 14px;height:44px;
+:root{--wb-side-w:208px;--wb-rail-w:56px;--wb-bar-h:44px;--wb-ink:#93a4c4;--wb-ink-hi:#eaf1ff;--wb-blue:#2f6bff;}
+#hudNav{position:fixed;top:0;left:0;bottom:0;width:var(--wb-side-w);z-index:400;
+  display:flex;flex-direction:column;background:#070d1b;border-right:1px solid rgba(96,165,250,.20);
   font-family:"Noto Sans SC",system-ui,-apple-system,sans-serif;font-size:13px;
-  z-index:400;overflow:visible;flex-wrap:nowrap}
-#hudNav a{color:#93a4c4;text-decoration:none;padding:0 10px;line-height:42px;
-  border-bottom:2px solid transparent;white-space:nowrap}
-#hudNav a:hover{color:#dbe6ff}
-#hudNav a.on{color:#eaf1ff;border-bottom-color:#2f6bff}
-#hudNav .brand{color:#eaf1ff;font-weight:600;letter-spacing:.3px;margin-right:10px;
-  padding:0;border:0;line-height:42px}
-#hudNav .brand em{font-style:normal;color:#2f6bff}
-#hudNav .more{position:relative;margin-left:2px}
-#hudNav .more>span{color:#93a4c4;padding:0 10px;line-height:42px;cursor:default;white-space:nowrap}
-#hudNav .more>span:hover{color:#dbe6ff}
-#hudNav .menu{display:none;position:absolute;left:0;top:100%;min-width:132px;
-  background:#0b1526;border:1px solid rgba(96,165,250,.26);z-index:470;padding:4px 0}
-#hudNav .more:hover .menu{display:block}
-#hudNav .menu a{display:block;line-height:32px;border:0;padding:0 14px}
-#hudNav .menu a.on{background:rgba(47,107,255,.16);color:#eaf1ff}
-#hudNav .spacer{flex:1}
-#hudNav .tip{color:#5f7396;font-size:12px;padding-right:4px}
-body.hudnav-pad{padding-top:44px !important}
-html.hudnav-shrink body{height:calc(100vh - 44px) !important;box-sizing:border-box}
-@media (max-width:1180px){#hudNav .tip{display:none}}
+  transition:width .16s ease}
+#hudNav .brand{display:flex;align-items:center;gap:8px;height:var(--wb-bar-h);padding:0 14px;
+  color:var(--wb-ink-hi);font-weight:600;letter-spacing:.3px;text-decoration:none;white-space:nowrap}
+#hudNav .brand em{font-style:normal;color:var(--wb-blue)}
+#hudNav .brand .logo{width:18px;height:18px;flex:0 0 18px;border-radius:5px;
+  background:linear-gradient(135deg,#2f6bff,#7ee0a0)}
+#hudNav .sec{padding:8px 10px 4px;color:#5b6d8c;font-size:11px;letter-spacing:.6px}
+#hudNav a.item{display:flex;align-items:center;gap:10px;height:38px;margin:1px 8px;padding:0 10px;
+  border-radius:8px;color:var(--wb-ink);text-decoration:none;white-space:nowrap;overflow:hidden}
+#hudNav a.item svg{flex:0 0 18px;width:18px;height:18px;stroke:currentColor;fill:none;
+  stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#hudNav a.item:hover{background:rgba(96,165,250,.10);color:var(--wb-ink-hi)}
+#hudNav a.item.on{background:rgba(47,107,255,.18);color:#fff}
+#hudNav a.item.on svg{stroke:#8ab4ff}
+#hudNav .grow{flex:1;overflow:auto}
+#hudNav .morebox{margin:2px 8px 6px;border-top:1px solid rgba(96,165,250,.14);padding-top:4px}
+#hudNav .morebox>b{display:block;color:#5b6d8c;font-size:11px;font-weight:400;
+  letter-spacing:.6px;padding:6px 10px 2px}
+#hudNav .morebox a{display:block;height:30px;line-height:30px;padding:0 10px;border-radius:7px;
+  color:#7f92b2;text-decoration:none;white-space:nowrap;overflow:hidden}
+#hudNav .morebox a:hover{background:rgba(96,165,250,.08);color:var(--wb-ink-hi)}
+#hudNav .morebox a.on{color:#cfe0ff}
+#hudNav .fold{margin:0 8px 10px;height:28px;border:1px solid rgba(96,165,250,.22);
+  border-radius:7px;background:transparent;color:#7f92b2;font-size:12px;cursor:pointer;
+  font-family:inherit}
+#hudNav .fold:hover{color:var(--wb-ink-hi);border-color:rgba(96,165,250,.4)}
+#hudNav[data-fold='1'] .morebox{display:none}
+/* 收起态：只留图标，鼠标移上去自己展开 */
+#hudNav[data-rail='1']{width:var(--wb-rail-w)}
+#hudNav[data-rail='1'] .brand span.t,#hudNav[data-rail='1'] .sec,
+#hudNav[data-rail='1'] .item span,#hudNav[data-rail='1'] .morebox,
+#hudNav[data-rail='1'] .fold{display:none}
+#hudNav[data-rail='1'] .item{justify-content:center;padding:0}
+#hudNav[data-rail='1']:hover{width:var(--wb-side-w)}
+#hudNav[data-rail='1']:hover .brand span.t,#hudNav[data-rail='1']:hover .sec,
+#hudNav[data-rail='1']:hover .item span,#hudNav[data-rail='1']:hover .morebox,
+#hudNav[data-rail='1']:hover .fold{display:block}
+#hudNav[data-rail='1']:hover .item{justify-content:flex-start;padding:0 10px}
+
+/* 页面让位：左侧栏宽度 */
+body.hudnav-pad{padding-left:var(--wb-side-w) !important;transition:padding-left .16s ease}
+body.hudnav-rail{padding-left:var(--wb-rail-w) !important}
+html.hudnav-shrink body{width:auto !important}
+html.hudnav-shrink body.hudnav-pad{width:calc(100% - var(--wb-side-w)) !important}
+html.hudnav-shrink body.hudnav-rail{width:calc(100% - var(--wb-rail-w)) !important}
+
+/* 底栏 */
+#wbStatus{position:fixed;left:0;right:0;bottom:0;height:26px;z-index:399;display:flex;
+  align-items:center;gap:2px;padding:0 8px 0 calc(var(--wb-side-w) + 8px);
+  background:#060a14;border-top:1px solid rgba(96,165,250,.16);color:#7f92b2;
+  font-family:"Noto Sans SC",system-ui,sans-serif;font-size:11.5px;
+  transition:padding-left .16s ease}
+body.hudnav-rail #wbStatus{padding-left:calc(var(--wb-rail-w) + 8px)}
+#wbStatus .st{display:flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:5px;
+  cursor:pointer;white-space:nowrap}
+#wbStatus .st:hover{background:rgba(96,165,250,.12);color:#dbe6ff}
+#wbStatus .st .dot{width:6px;height:6px;border-radius:50%;background:#4b5f80}
+#wbStatus .st .dot.ok{background:#3ddc97}
+#wbStatus .st .dot.warn{background:#ffb020}
+#wbStatus .st .dot.bad{background:#ff5c5c}
+#wbStatus .sp{flex:1}
+#wbStatus .panel{position:fixed;bottom:26px;left:calc(var(--wb-side-w) + 8px);min-width:260px;
+  max-width:420px;max-height:60vh;overflow:auto;background:#0b1526;
+  border:1px solid rgba(96,165,250,.26);border-radius:8px;padding:10px 12px;display:none;
+  color:#c8d6ee;font-size:12px;line-height:1.7;box-shadow:0 12px 32px rgba(0,0,0,.45)}
+#wbStatus .panel.on{display:block}
+#wbStatus .panel h4{margin:0 0 6px;font-size:12px;color:#eaf1ff;font-weight:600}
+#wbStatus .panel .kv{display:flex;justify-content:space-between;gap:14px}
+#wbStatus .panel .kv b{font-weight:400;color:#8fa4c8}
+#wbStatus .panel code{background:rgba(96,165,250,.10);padding:1px 5px;border-radius:4px;
+  font-family:ui-monospace,Consolas,monospace;font-size:11px}
+@media (max-width:900px){
+  :root{--wb-side-w:var(--wb-rail-w)}
+  #hudNav .brand span.t,#hudNav .sec,#hudNav .item span,#hudNav .morebox,#hudNav .fold{display:none}
+  #hudNav .item{justify-content:center;padding:0}
+}
 `;
 
-  // ---- R93：外壳公共层只在这里引一次 -------------------------------------------------
-  // shell.css 放"行为"（44px 可点区域、焦点环、溢出工具类、登录过期条），
-  // 皮肤仍在各页。走 nav.js 注入而不是逐页加 <link>，是为了不出现"某页忘了引"。
   (function shell() {
     if (!document.querySelector('link[data-wb-shell]')) {
       const l = document.createElement('link');
       l.rel = 'stylesheet';
-      l.href = 'shell.css';
+      l.href = HUD + 'shell.css';
       l.dataset.wbShell = '1';
       document.head.appendChild(l);
     }
   })();
 
-  // ---- R93：登录态过期不再静默 ------------------------------------------------------
-  // 以前坏 token 时页面照常渲染，数字全 0、列表全空，看起来像"数据丢了"。
-  // 现在：任何接口回 401 就在顶部钉一条"登录已过期 + 重新登录"，只钉一条。
   const LOGIN_URL = '/login.html';
   function authBad(msg) {
     if (document.getElementById('wbAuthBar')) return;
@@ -97,74 +145,173 @@ html.hudnav-shrink body{height:calc(100vh - 44px) !important;box-sizing:border-b
       }, (err) => { throw err; });
     };
   }
-  if (!localStorage.getItem('wb_token')) {
-    // 注意：HUD 的**读**接口在本地单用户模式下是放行的（本地信任模型），坏 token 也回 200、
-    // 只是数据为空。所以"等 401 再报错"根本等不到——必须主动问一次 /api/auth/me，
-    // 这是唯一会真的判 401 的端点。一次请求，10 ms 内回。
-    authBad('尚未登录，页面数据为空');
-  } else {
-    fetch('/api/auth/me', { headers: { Authorization: 'Bearer ' + localStorage.getItem('wb_token') } })
-      .catch(() => {})
-      .then((r) => { if (r && r.status === 401) return r.json().catch(() => ({})); return null; })
-      .then((j) => { if (j) authBad('登录已过期，请重新登录'); })
-      .catch(() => {});
-  }
   window.wbAuthBad = authBad;
 
-  // 全屏页（canvas / overflow:hidden）不能给 body 加内边距，改为把贴顶的固定层整体下移
-  function shiftTopLayers() {
-    const H = 44;
-    let shifted = 0;
-    for (const el of document.body.querySelectorAll('header,.topbar,.top,.layer,#hud,.hud')) {
+  const token = () => localStorage.getItem('wb_token') || '';
+  const H = (() => {
+    // R174b：没 token 不再弹那条红带。本地工作台是「本地信任」模式 ——
+    // /api/auth/me 确实回 401，但 site / model3d / inbox 这些接口都照常读，
+    // 一条「尚未登录，页面数据为空」压在最顶上，既不是事实，也把首屏挤掉了。
+    // 现在只处理「本来有 token、结果过期」这一种真异常；未登录状态在底栏「用户」里说明。
+    const tk = token();
+    if (!tk) return;
+    fetch('/api/auth/me', { headers: { Authorization: 'Bearer ' + tk } })
+      .then((r) => (r.status === 401 ? authBad('登录已过期，请重新登录') : null))
+      .catch(() => {});
+  })();
+
+  // 贴左边/顶边的固定层要跟着让位，否则全屏 3D 页会被侧栏压住
+  function shiftEdgeLayers() {
+    let n = 0;
+    for (const el of document.body.querySelectorAll('header,.topbar,.top,.layer,#hud,.hud,nav')) {
+      if (el.id === 'hudNav' || el.closest('#hudNav')) continue;
       const st = getComputedStyle(el);
       if (st.position !== 'fixed' && st.position !== 'absolute') continue;
-      if (parseFloat(st.top || '0') !== 0) continue;
-      el.style.top = H + 'px';
-      shifted += 1;
+      if (parseFloat(st.left || '0') === 0) { el.style.left = 'var(--wb-side-w)'; n += 1; }
     }
-    return shifted;
+    return n;
   }
+
+  const svg = (d) => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
 
   function build() {
     const el = document.getElementById('hudNav');
     if (!el || el.dataset.ready === '1') return;
     el.dataset.ready = '1';
-
-    // 窄屏（手机/竖屏平板）放不下 11 个入口：只在前排留 3 个最常用，
-    // 其余全部折进「更多」。以前是直接溢出屏幕被裁掉——群聊、副驾在手机上根本点不到。
-    const narrow = window.innerWidth <= 900;
-    el.dataset.narrow = narrow ? '1' : '0';
-    const front = narrow ? CORE.slice(0, 3) : CORE;
-    const rest = narrow ? CORE.slice(3) : [];
+    el.dataset.fold = localStorage.getItem('wb_more_folded') === '1' ? '1' : '0';
+    el.dataset.rail = localStorage.getItem('wb_rail') === '1' ? '1' : '0';
 
     const style = document.createElement('style');
     style.textContent = CSS;
     document.head.appendChild(style);
 
-    const link = (href, text) =>
-      `<a href="${href}" class="${isOn(href) ? 'on' : ''}">${text}</a>`;
-
     el.innerHTML =
-      `<a class="brand" href="/hud/index.html">AI <em>工作台</em></a>` +
-      front.map(([h, t]) => link(h, t)).join('') +
-      `<span class="more"><span>更多 ▾</span><div class="menu">` +
-      rest.map(([h, t]) => link(h, t)).join('') +
-      MORE.map(([h, t]) => link(h, t)).join('') + `</div></span>` +
-      `<span class="spacer"></span><span class="tip">工作台 — 宇宙 — 世界</span>`;
+      `<a class="brand" href="/hud/home.html" title="AI 工作台 · 首页"><i class="logo"></i>` +
+      `<span class="t">AI <em>工作台</em></span></a>` +
+      `<div class="sec">导航</div>` +
+      MAIN.map(([h, t, d]) =>
+        `<a class="item ${isOn(h) ? 'on' : ''}" href="${HUD}${h}" title="${t}">${svg(d)}<span>${t}</span></a>`
+      ).join('') +
+      `<div class="grow"></div>` +
+      `<button class="fold" id="wbFold">更多入口</button>` +
+      `<div class="morebox"><b>其他页面</b>` +
+      MORE.map(([h, t]) => `<a href="${h.charAt(0) === '/' ? h : HUD + h}" class="${isOn(h) ? 'on' : ''}">${t}</a>`).join('') +
+      `</div>`;
 
-    // 先移走贴顶层，再决定要不要给 body 让位：
-    // ① 有贴顶固定层的全屏页（星图 3D / 世界 3D / 星球）→ 只下移那些层，画面不被压；
-    // ② 其余页面（含 overflow:hidden 的流式满高页，如图书馆）→ 让出 44px，必要时连高度一起减。
-    const shifted = shiftTopLayers();
-    if (!shifted) {
+    // 让位
+    if (!shiftEdgeLayers()) {
       document.body.classList.add('hudnav-pad');
       const bs = getComputedStyle(document.body);
-      const fixedHeight = /^(100%|100vh)$/.test((document.body.style.height || '').trim());
-      if (bs.overflow === 'hidden' || fixedHeight) {
+      if (bs.overflow === 'hidden' || /^(100%|100vh)$/.test((document.body.style.height || '').trim())) {
         document.documentElement.classList.add('hudnav-shrink');
       }
     }
+    if (el.dataset.rail === '1') {
+      document.body.classList.remove('hudnav-pad');
+      document.body.classList.add('hudnav-rail');
+    }
+
+    const fold = document.getElementById('wbFold');
+    fold.onclick = () => {
+      const on = el.dataset.fold === '1';
+      el.dataset.fold = on ? '0' : '1';
+      localStorage.setItem('wb_more_folded', on ? '0' : '1');
+      fold.textContent = on ? '收起入口' : '更多入口';
+    };
+    fold.textContent = el.dataset.fold === '1' ? '收起入口' : '更多入口';
+
+    buildStatus();
   }
+
+  // ---------------------------------------------------------------- 底部状态栏
+  const PANELS = {};
+  function buildStatus() {
+    if (document.getElementById('wbStatus')) return;
+    const bar = document.createElement('div');
+    bar.id = 'wbStatus';
+    bar.innerHTML =
+      `<span class="st" data-p="engine" title="点击查看 AI 引擎：规则编译器与本机模型的真实状态">` +
+      `<i class="dot"></i><span>引擎</span></span>` +
+      `<span class="st" data-p="store" title="点击查看存储：模型库、世界增量、上传文件的落盘位置与占用">` +
+      `<i class="dot ok"></i><span>存储</span></span>` +
+      `<span class="st" data-p="ver" title="点击查看版本：当前前后端版本号与最近一次提交">` +
+      `<i class="dot ok"></i><span>版本</span></span>` +
+      `<span class="st" data-p="net" title="点击查看服务：当前端口、启动方式与孤儿端口提示">` +
+      `<i class="dot"></i><span>服务</span></span>` +
+      `<span class="sp"></span>` +
+      `<span class="st" data-p="user" title="点击查看当前登录身份与令牌状态">` +
+      `<i class="dot ok"></i><span>${token() ? '已登录' : '未登录'}</span></span>` +
+      `<div class="panel" id="wbStPanel"></div>`;
+    document.body.appendChild(bar);
+    document.body.style.paddingBottom = '28px';
+
+    const panel = bar.querySelector('#wbStPanel');
+    const close = () => panel.classList.remove('on');
+    bar.querySelectorAll('.st').forEach((s) => {
+      s.onclick = async () => {
+        const p = s.dataset.p;
+        if (panel.classList.contains('on') && panel.dataset.p === p) return close();
+        panel.dataset.p = p;
+        panel.innerHTML = '<h4>读取中…</h4>';
+        panel.classList.add('on');
+        panel.innerHTML = await (PANELS[p] || (async () => '<h4>无此面板</h4>'))();
+      };
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#wbStatus')) close();
+    }, true);
+  }
+
+  const kv = (k, v) => `<div class="kv"><b>${k}</b><span>${v}</span></div>`;
+  const jfetch = (u) => fetch(u, { headers: { Authorization: 'Bearer ' + token() } })
+    .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+
+  PANELS.engine = async () => {
+    const j = await jfetch('/api/model3d/engine');
+    if (!j) return '<h4>AI 引擎</h4>接口无响应';
+    const dot = j.usable ? 'ok' : 'warn';
+    return `<h4>AI 引擎 <i class="dot ${dot}" style="display:inline-block;vertical-align:middle"></i></h4>` +
+      kv('规则编译', '可用 · 0 ms') +
+      kv('本机权重', j.model || '未选') +
+      kv('可用权重', (j.models || 0) + ' 个') +
+      kv('已加载', j.loaded ? '是' : '否') +
+      kv('运行时', j.runtime || '—') +
+      (j.error ? kv('错误', j.error) : '') +
+      `<div style="margin-top:6px;color:#7f92b2">规则先跑、秒回；只有认不出构件时才问本机模型（2–4 s）。</div>`;
+  };
+  PANELS.store = async () => {
+    const j = await jfetch('/api/hud/dirs');
+    const rows = j && (j.dirs || j.items) ? (j.dirs || j.items) : [];
+    return '<h4>存储</h4>' +
+      (rows.length ? rows.map((d) => kv(d.name || d.path, (d.exists === false ? '不存在' : '在位') +
+        (d.files != null ? ' · ' + d.files + ' 个文件' : ''))).join('')
+        : kv('模型库', 'D:\\wasily_models') + kv('截图', 'docs/screenshots')) +
+      `<div style="margin-top:6px;color:#7f92b2">建模模型与对话存在浏览器 localStorage，不占服务端空间。</div>`;
+  };
+  PANELS.ver = async () => {
+    const j = await jfetch('/api/hud/version');
+    return '<h4>版本</h4>' +
+      kv('前端', (j && (j.frontend || j.hud)) || 'R174') +
+      kv('后端', (j && (j.backend || j.app)) || '—') +
+      kv('导航', '左侧四项 + 更多入口') +
+      kv('底栏', '悬停提示 · 点击展开');
+  };
+  PANELS.net = async () => {
+    const o = location.origin;
+    return '<h4>服务</h4>' +
+      kv('当前地址', `<code>${o}</code>`) +
+      kv('端口', location.port || '80') +
+      kv('页面', location.pathname) +
+      `<div style="margin-top:6px;color:#7f92b2">若新接口报 404、代码却明明写好了，
+       多半是旧进程的孤儿 socket 在吃请求：换端口重启，别用 <code>--reload</code>。</div>`;
+  };
+  PANELS.user = async () => {
+    const j = await jfetch('/api/auth/me');
+    return '<h4>登录身份</h4>' +
+      kv('用户', (j && (j.username || j.email || j.user)) || '本地单用户') +
+      kv('令牌', token() ? '已持有' : '无') +
+      kv('模式', '本地信任（读接口放行）');
+  };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', build, { once: true });
@@ -172,20 +319,13 @@ html.hudnav-shrink body{height:calc(100vh - 44px) !important;box-sizing:border-b
     build();
   }
 
-  // 转屏/拉窗跨过 900px 时重建一次，否则会停留在另一种布局
   let rt = 0;
   window.addEventListener('resize', () => {
-    const el = document.getElementById('hudNav');
-    if (!el) return;
-    const wasNarrow = el.dataset.narrow === '1';
-    if (wasNarrow === (window.innerWidth <= 900)) return;
     clearTimeout(rt);
     rt = setTimeout(() => {
-      el.dataset.ready = '0';
-      el.innerHTML = '';
-      document.body.classList.remove('hudnav-pad');
-      document.documentElement.classList.remove('hudnav-shrink');
-      build();
-    }, 150);
+      const el = document.getElementById('hudNav');
+      if (el && el.dataset.ready === '1' && !document.body.classList.contains('hudnav-pad')
+          && !document.body.classList.contains('hudnav-rail')) build();
+    }, 200);
   });
 })();

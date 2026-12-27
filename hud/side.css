@@ -1,0 +1,88 @@
+/* R174：左侧菜单体系下的通用页样式（首页 / 收件箱 / 设置共用）
+ * 只放「页面骨架 + 卡片 + 表单」，不含 nav 与底栏（那两块由 nav.js 注入）。 */
+:root {
+  --ink: #e6eefc; --ink-2: #93a4c4; --ink-3: #5f7396;
+  --bg: #05080f; --card: #0b1526; --line: rgba(96,165,250,.20);
+  --blue: #2f6bff; --ok: #3ddc97; --warn: #ffb020; --bad: #ff5c5c;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--ink);
+  font-family: "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  font-size: 13px; line-height: 1.65;
+  min-height: 100vh;
+}
+a { color: #8ab4ff; text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 1180px; padding: 22px 26px 40px; }
+h1 { font-size: 19px; font-weight: 600; margin: 0 0 2px; letter-spacing: .2px; }
+.sub { color: var(--ink-3); font-size: 12px; margin-bottom: 18px; }
+h2 { font-size: 13px; font-weight: 600; color: var(--ink); margin: 0 0 10px; }
+.muted { color: var(--ink-3); }
+.mono { font-family: ui-monospace, Consolas, monospace; }
+
+.grid { display: grid; gap: 14px; }
+.g2 { grid-template-columns: 1.45fr 1fr; }
+.g3 { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 1000px) { .g2, .g3 { grid-template-columns: 1fr; } }
+
+.card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 14px 16px; min-width: 0;
+}
+.card .hd { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.card .hd h2 { margin: 0; }
+.card .hd .sp { flex: 1; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); display: inline-block; }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+
+.btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px;
+  border-radius: 8px; border: 1px solid var(--line); background: transparent;
+  color: #cfe0ff; font: inherit; font-size: 12px; cursor: pointer;
+}
+.btn:hover { border-color: rgba(96,165,250,.45); background: rgba(96,165,250,.08); }
+.btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+.btn.primary:hover { background: #3d78ff; }
+.btn:disabled { opacity: .5; cursor: default; }
+
+input[type=text], input[type=url], select, textarea {
+  width: 100%; height: 32px; padding: 0 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: #060d1a; color: var(--ink);
+  font: inherit; font-size: 12.5px;
+}
+textarea { height: auto; padding: 8px 10px; line-height: 1.6; resize: vertical; }
+label.f { display: block; color: var(--ink-3); font-size: 11.5px; margin: 10px 0 4px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+.frame {
+  width: 100%; height: 300px; border: 1px solid var(--line); border-radius: 10px;
+  background: #04070d;
+}
+.pill { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
+  border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); font-size: 11px; }
+.pill.on { color: #bff3d8; border-color: rgba(61,220,151,.35); background: rgba(61,220,151,.08); }
+
+.kv { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; font-size: 12.5px; }
+.kv b { font-weight: 400; color: var(--ink-3); }
+.kv + .kv { border-top: 1px dashed rgba(96,165,250,.10); }
+
+.entry { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: #070f1d; }
+.entry:hover { border-color: rgba(96,165,250,.4); background: #0a1729; text-decoration: none; }
+.entry .ic { width: 30px; height: 30px; flex: 0 0 30px; border-radius: 8px;
+  background: rgba(47,107,255,.16); display: grid; place-items: center; color: #8ab4ff; font-size: 13px; }
+.entry .tx { min-width: 0; }
+.entry .tx b { display: block; color: var(--ink); font-weight: 500; font-size: 12.5px; }
+.entry .tx span { color: var(--ink-3); font-size: 11.5px; }
+
+.list { display: flex; flex-direction: column; }
+.item { padding: 9px 2px; border-bottom: 1px solid rgba(96,165,250,.10); display: flex; gap: 10px; }
+.item:last-child { border-bottom: 0; }
+.item .t { color: var(--ink-3); font-size: 11px; white-space: nowrap; }
+.toast { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%);
+  background: #12203a; border: 1px solid var(--line); color: #dbe8ff; padding: 8px 14px;
+  border-radius: 8px; font-size: 12.5px; z-index: 900; opacity: 0; transition: opacity .18s;
+  pointer-events: none; }
+.toast.on { opacity: 1; }

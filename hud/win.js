@@ -1,0 +1,220 @@
+/* R174：可拖浮窗 + 「放进工作台」。
+ *
+ * 用户原话：「进入世界为统一入口（弹窗也可以拖动放入到工作台里）」。
+ * 这里落地的是两件事：
+ *   1) 任意页面（含 3D 世界）都能开一个可拖、可缩放、可最小化的浮窗，窗口里装 iframe；
+ *   2) 窗口右上角「放进工作台」把这个窗口记进 localStorage，首页会把它渲染成一张卡片，
+ *      点卡片直接再打开 —— 这就是"拖进工作台"的稳定落地形态（跨页面传 DOM 不成立，
+ *      传地址与标题才成立）。
+ *
+ * 用法：
+ *   WBWin.open({title:'工作台主页', url:'https://...'})
+ *   WBWin.open({title:'收件箱', url:'/hud/inbox.html'})
+ *   WBWin.dock()            // 当前列表
+ *   WBWin.undock(i)         // 从工作台移除
+ */
+(function () {
+  'use strict';
+  if (window.WBWin) return;
+
+  const KEY = 'wb_docked';
+  const CSS = `
+  .wbw{position:fixed;z-index:900;background:#0b1220;border:1px solid rgba(96,165,250,.30);
+    border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.55);display:flex;flex-direction:column;
+    overflow:hidden;font-family:"Noto Sans SC",system-ui,sans-serif;min-width:260px;min-height:160px}
+  .wbw .h{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px;cursor:move;
+    background:linear-gradient(180deg,#111c30,#0c1524);border-bottom:1px solid rgba(96,165,250,.18);
+    user-select:none}
+  .wbw .h b{flex:1;font-size:12px;font-weight:500;color:#eaf1ff;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  .wbw .h button{width:22px;height:22px;border:0;border-radius:6px;background:transparent;
+    color:#93a4c4;font:inherit;font-size:12px;cursor:pointer;display:flex;align-items:center;
+    justify-content:center}
+  .wbw .h button:hover{background:rgba(96,165,250,.18);color:#fff}
+  .wbw .h .dock{width:auto;padding:0 8px;font-size:11px;gap:4px}
+  .wbw .h .all{width:auto;padding:0 8px;font-size:11px;color:#ffb0b3;
+    border:1px solid rgba(229,72,77,.32)}
+  .wbw .h .all:hover{background:rgba(229,72,77,.22);color:#fff}
+  .wbw .h .sp{flex:1}
+  .wbw.max{border-radius:8px}
+  .wbw iframe{flex:1;border:0;background:#fff;width:100%}
+  .wbw .fb{height:22px;display:flex;align-items:center;padding:0 8px;color:#6d7d99;font-size:10.5px;
+    background:#0a1120;border-top:1px solid rgba(96,165,250,.14);gap:8px}
+  .wbw .fb a{color:#8fb4ff;text-decoration:none}
+  .wbw .fb .tip{margin-left:auto;color:#55637d}
+  .wbw.min{height:34px !important}
+  .wbw.min iframe,.wbw.min .fb{display:none}
+  .wbw .rz{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize}
+  .wbw .rz:after{content:'';position:absolute;right:3px;bottom:3px;width:7px;height:7px;
+    border-right:2px solid rgba(147,164,196,.6);border-bottom:2px solid rgba(147,164,196,.6)}
+  `;
+
+  function css() {
+    if (document.getElementById('wbwCss')) return;
+    const st = document.createElement('style');
+    st.id = 'wbwCss'; st.textContent = CSS;
+    document.head.appendChild(st);
+  }
+
+  let z = 900;
+  let n = 0;
+  // 打开着的窗口。用户要求「关闭的时候可以统一关闭」——所有窗口都在这个数组里，
+  // 一次清空即可，不依赖浏览器标签页，所以也不会留下关不掉的残留。
+  const wins = [];
+
+  function closeAll() {
+    let c = 0;
+    while (wins.length) { try { wins.pop().remove(); c += 1; } catch (e) { /* 已移除 */ } }
+    if (c) toast('已关闭 ' + c + ' 个窗口');
+    return c;
+  }
+
+  function toggleMax(el) {
+    if (!el._rect) {
+      el._rect = {l: el.style.left, t: el.style.top, w: el.style.width, h: el.style.height};
+      el.classList.add('max');
+      el.style.left = '8px'; el.style.top = '44px';
+      el.style.width = (innerWidth - 16) + 'px';
+      el.style.height = (innerHeight - 96) + 'px';
+    } else {
+      el.classList.remove('max');
+      const r = el._rect; el._rect = null;
+      el.style.left = r.l; el.style.top = r.t; el.style.width = r.w; el.style.height = r.h;
+    }
+  }
+
+  // 统一关闭的键盘口子：Esc 关最上层，Ctrl+Shift+W 全关
+  addEventListener('keydown', (e) => {
+    if (!wins.length) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) &&
+        e.code !== 'KeyW') return;   // 在输入框里按 Esc 是取消输入，不该关窗
+    if (e.code === 'Escape') {
+      const top = wins[wins.length - 1];
+      if (top && !top.classList.contains('min')) { wins.pop(); top.remove(); e.preventDefault(); }
+    } else if (e.ctrlKey && e.shiftKey && e.code === 'KeyW') {
+      closeAll(); e.preventDefault();
+    }
+  });
+
+  function toast(t) {
+    let e = document.getElementById('wbwToast');
+    if (!e) {
+      e = document.createElement('div'); e.id = 'wbwToast';
+      e.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:80px;z-index:1200;' +
+        'background:#0d1526;border:1px solid rgba(96,165,250,.3);color:#eaf1ff;padding:7px 14px;' +
+        'border-radius:9px;font:12px "Noto Sans SC",sans-serif;opacity:0;transition:.2s;pointer-events:none';
+      document.body.appendChild(e);
+    }
+    e.textContent = t; e.style.opacity = '1';
+    clearTimeout(e._t); e._t = setTimeout(() => e.style.opacity = '0', 1600);
+  }
+
+  function dock(entry) {
+    let a = [];
+    try { a = JSON.parse(localStorage.getItem(KEY) || '[]') || []; } catch (e) { a = []; }
+    if (!a.some((x) => x.url === entry.url)) a.push(entry);
+    localStorage.setItem(KEY, JSON.stringify(a.slice(-12)));
+    return a;
+  }
+  function list() {
+    try { return JSON.parse(localStorage.getItem(KEY) || '[]') || []; } catch (e) { return []; }
+  }
+  function undock(i) {
+    const a = list(); a.splice(i, 1);
+    localStorage.setItem(KEY, JSON.stringify(a));
+    return a;
+  }
+
+  function open(opt) {
+    opt = opt || {};
+    css();
+    n += 1;
+    const w = Math.min(opt.w || 560, innerWidth - 40);
+    const h = Math.min(opt.h || 380, innerHeight - 80);
+    const x = opt.x != null ? opt.x : Math.max(16, innerWidth - w - 24 - (n - 1) * 26);
+    const y = opt.y != null ? opt.y : Math.max(56, 90 + (n - 1) * 28);
+
+    const el = document.createElement('div');
+    el.className = 'wbw';
+    el.style.cssText = 'left:' + x + 'px;top:' + y + 'px;width:' + w + 'px;height:' + h + 'px;z-index:' + (++z);
+    el.innerHTML =
+      '<div class="h"><b></b><span class="sp"></span>' +
+        '<button class="all" title="关闭全部窗口（Ctrl+Shift+W）">全部关闭</button>' +
+        '<button class="dock" title="放进工作台首页">放进工作台</button>' +
+        '<button data-a="max" title="最大化 / 还原（双击标题栏）">□</button>' +
+        '<button data-a="min" title="最小化">—</button>' +
+        '<button data-a="close" title="关闭（Esc）">×</button></div>' +
+      (opt.url ? '<iframe referrerpolicy="no-referrer" loading="lazy"></iframe>' : '') +
+      '<div class="fb"><span class="u"></span><span class="tip">双击标题栏最大化 · Esc 关闭本窗 · Ctrl+Shift+W 全关</span></div>' +
+      '<i class="rz"></i>';
+    document.body.appendChild(el);
+    wins.push(el);
+
+    el.querySelector('.h b').textContent = opt.title || '窗口';
+    const ifr = el.querySelector('iframe');
+    const uEl = el.querySelector('.fb .u');
+    if (opt.url) {
+      ifr.src = opt.url;
+      uEl.textContent = opt.url.length > 62 ? opt.url.slice(0, 61) + '…' : opt.url;
+    } else {
+      uEl.textContent = '（无地址）';
+    }
+
+    el.addEventListener('pointerdown', () => { el.style.zIndex = ++z; }, true);
+
+    // 拖动
+    const hd = el.querySelector('.h');
+    let drag = null;
+    hd.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      drag = {x: e.clientX, y: e.clientY, l: parseFloat(el.style.left), t: parseFloat(el.style.top)};
+      hd.setPointerCapture(e.pointerId);
+    });
+    hd.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      el.style.left = Math.max(0, Math.min(innerWidth - 80, drag.l + e.clientX - drag.x)) + 'px';
+      el.style.top = Math.max(0, Math.min(innerHeight - 40, drag.t + e.clientY - drag.y)) + 'px';
+    });
+    hd.addEventListener('pointerup', () => { drag = null; });
+    hd.addEventListener('dblclick', (e) => { if (!e.target.closest('button')) toggleMax(el); });
+
+    // 缩放
+    const rz = el.querySelector('.rz');
+    let rs = null;
+    rz.addEventListener('pointerdown', (e) => {
+      rs = {x: e.clientX, y: e.clientY, w: el.offsetWidth, h: el.offsetHeight};
+      rz.setPointerCapture(e.pointerId);
+      e.stopPropagation();
+    });
+    rz.addEventListener('pointermove', (e) => {
+      if (!rs) return;
+      el.style.width = Math.max(260, rs.w + e.clientX - rs.x) + 'px';
+      el.style.height = Math.max(160, rs.h + e.clientY - rs.y) + 'px';
+    });
+    rz.addEventListener('pointerup', () => { rs = null; });
+
+    el.querySelector('[data-a="min"]').onclick = () => el.classList.toggle('min');
+    el.querySelector('[data-a="max"]').onclick = () => toggleMax(el);
+    el.querySelector('[data-a="close"]').onclick = () => {
+      const i = wins.indexOf(el); if (i >= 0) wins.splice(i, 1);
+      el.remove();
+    };
+    el.querySelector('.all').onclick = () => closeAll();
+    el.querySelector('.dock').onclick = () => {
+      dock({title: opt.title || '窗口', url: opt.url || '', ts: Date.now()});
+      toast('已放进工作台首页：「' + (opt.title || '窗口') + '」');
+    };
+
+    // 窗口被别的途径移除时（closeAll / 页面卸载），从集合里摘掉
+    el.addEventListener('webkitTransitionEnd', () => {});
+    const mo = new MutationObserver(() => {
+      if (!document.body.contains(el)) { const i = wins.indexOf(el); if (i >= 0) wins.splice(i, 1); mo.disconnect(); }
+    });
+    mo.observe(document.body, {childList: true});
+
+    return el;
+  }
+
+  window.WBWin = {open, closeAll, dock: list, undock, addDock: dock, toast, count: () => wins.length};
+})();
