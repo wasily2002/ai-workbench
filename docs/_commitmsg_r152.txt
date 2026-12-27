@@ -1,0 +1,25 @@
+R152：行人进物理世界（撞人不再从人身上穿过去）
+
+行人 170/330/460 个按画质档，全建刚体不现实：只给物理车 26 m 内最近的 32 个人
+各配一个 kinematic 胶囊（半圆柱 0.59 + 半径 0.28，总高 1.74 m，70 kg）。撞上那一刻
+人从 kinematic 切 dynamic —— 真的被撞飞翻滚，躺 3.2 s 后切回 kinematic 回人行道。
+必须切 dynamic 的原因：kinematic 的人会把 25 km/h 的车硬顶停，撞人像撞柱子。
+
+取证 scripts/r152_ped.py：
+  A 池    32 个 slot 按距离绑定
+  B 撞人  25 km/h：hits 0→1、down=true、接触 t=0.35 s
+  C 飞行  水平位移 1.6~3.8 m（μ=0.7 拖停在 1 m 内，被撞摔 2~3 m 是对的）
+  D 复位  3.2 s 后 down=false，y 回到人行道面 9.23
+  E 开销  候选重算节流前 0.19 ms/步 → 节流后 0.0035 ms/步
+
+三个坑：
+  1 被撞的人 px/pz/py 只在 stepPeds 的 put() 里写，人 down 后被跳过 → 字段冻在撞击
+    瞬间，取证读出"位移 0.09 m"。改由 pdrWriteVisual 每步从刚体回写。
+  2 330~460 人逐帧算距离+排序 = 0.19 ms/步（2.3% 帧预算）。候选集改 6 步重算一次。
+  3 行人几何原点在脚底、胶囊原点在腰 0.87 m，人躺下后偏移跟着旋转 —— 矩阵必须
+    compose(pos,quat) × T(0,-0.87,0)，直接减 y 会让人躺平时浮空 0.6 m。
+
+已知未做：路灯/消防栓/树仍无 collider；行人不会躲车；倒地的人仍被 kinematic 车流穿过。
+
+文件：hud/universe3d.html（PDR 模块）、scripts/r152_ped.py、docs/R152_REPORT.md、
+docs/screenshots/r152-ped-hit.png

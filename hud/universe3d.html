@@ -9097,6 +9097,10 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     // R135：swing = 单腿前后错位量（沿行进方向正负）。左腿 +swing、右腿 -swing，
     // 一个迈出另一个在后，才有「交替迈步」；站在原地等灯时传 0，不许原地滑步。
     const put = (i, x, y, z, yaw, bob, swing) => {
+      // R152：把每个人的世界位姿留在数据里 —— 行人进了物理世界（PDR 模块）之后，
+      // 车的碰撞池每步要按这几个数把人挪到 kinematic 胶囊上，不能靠 mesh 反推矩阵。
+      const pp = surface.peds[i];
+      if (pp) { pp.px = x; pp.pz = z; pp.py = y; pp.pyaw = yaw; }
       q.setFromAxisAngle(up, yaw);
       m.compose(v3.set(x, y + (bob || 0), z), q, one);
       mesh.setMatrixAt(i, m);
@@ -9118,6 +9122,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     };
     for (let i = 0; i < surface.peds.length; i++) {
       const p = surface.peds[i];
+      // R152：被车撞倒的人由物理世界接管位姿（PDR.pdrWriteVisual），这里不许再摆
+      if (p.down) continue;
       const axis = p.alongZ ? 'z' : 'x';
       // 正在过街：横向从这一侧人行道走到对面，走的是斑马线存在的路口中间
       if (p.cross) {
@@ -12990,6 +12996,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     // 重建世界会把所有刚体一起销毁：车必须先收（否则 controller 指着已销毁的世界）
     try { if (typeof vehStop === 'function') vehStop(); } catch (_) {}
     try { if (typeof trfStop === 'function') trfStop(); } catch (_) {}
+    try { if (typeof pdrStop === 'function') pdrStop(); } catch (_) {}
     const world = new R.World({ x: 0, y: -PHY.g, z: 0 });
     world.timestep = PHY.fixedDt;
     const cx = SP_HOME.x, cz = SP_HOME.z, half = 30, n = 32;
@@ -13080,11 +13087,13 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     let n = 0;
     while (PHY.acc >= PHY.fixedDt && n < 10) {
       trfSync();                        // R151：车流先把自己的位姿交给 kinematic 车身
+      pdrSync();                        // R152：最近 32 个行人 → kinematic 胶囊
       vehPreStep(PHY.fixedDt);          // 车：先把轮上的力写进去，再让世界推一步
       PHY.world.step();
+      pdrStep(PHY.fixedDt);             // 撞飞中的人：推进落地/翻滚计时
       PHY.acc -= PHY.fixedDt; PHY.steps++; PHY.simSec += PHY.fixedDt; n++;
     }
-    if (n > 0) trfHitCheck();           // 这一步里有没有撞上车流
+    if (n > 0) { trfHitCheck(); pdrHitCheck(); }   // 这一步里撞到车流/行人了吗
     const now = performance.now();
     for (const b of PHY.bodies) {
       // 拿在手里的物体：位姿由玩家（相机前方 2.2 m）决定，写 kinematic 目标，求解器负责推别人
@@ -13290,6 +13299,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     }
     VEH.ctrl = ctrl; VEH.on = true; VEH.steer = 0;
     trfStart();   // R151：车流进物理世界（迟到也不影响，phyTick 里 trfSync 自己判断）
+    pdrStart();   // R152：行人碰撞池
     // 轮胎摩擦取后端「橡胶-干沥青」那一行，取不到就用工程值（不猜数）
     phyContact('rubber_asphalt_dry').then(c => {
       if (!c || c.src === '回退') return;
@@ -13360,6 +13370,145 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       b.setNextKinematicRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
     }
   }
+  // ---------- R152：行人进物理世界 ----------
+  // 行人 330~460 个（按画质档），全建刚体不现实。做法是**固定容量的池**：
+  // 只给物理车周围 26 m 内最近的 32 个人各配一个 kinematic 胶囊，其余人没有刚体。
+  // 撞上那一刻把人从 kinematic 切成 dynamic —— 人真的被撞飞、翻滚、躺下，
+  // 1.4 s 后切回 kinematic 由 stepPeds 接管（沿街坐标按落点改回最近的人行道位置）。
+  // 为什么必须切 dynamic：kinematic 的人会把 30 km/h 的车硬顶停，撞人像撞柱子，比穿人还假。
+  const PDR = { on: false, n: 32, r: 26, slots: [], q: null, up: null, off: null,
+                m: null, v: null, one: null, qq: null, hits: 0, recalc: 0 };
+  function pdrStart() {
+    if (!PHY.ready || PDR.on || !surface.peds) return false;
+    const R = PHY.R;
+    PDR.q = new THREE.Quaternion(); PDR.up = new THREE.Vector3(0, 1, 0);
+    PDR.m = new THREE.Matrix4(); PDR.v = new THREE.Vector3();
+    PDR.one = new THREE.Vector3(1, 1, 1); PDR.qq = new THREE.Quaternion();
+    // 行人几何原点在脚底，胶囊原点在身体中心：中心离地 0.87 m（真人腰线 0.88）
+    PDR.off = new THREE.Matrix4().makeTranslation(0, -0.87, 0);
+    for (let i = 0; i < PDR.n; i++) {
+      const b = PHY.world.createRigidBody(
+        R.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -400, 0));
+      // 0.59 半圆柱高 + 0.28 半径 → 总高 1.74 m，与 1.68 m 的视觉身高同一量级
+      const c = PHY.world.createCollider(
+        R.ColliderDesc.capsule(0.59, 0.28).setMass(70).setFriction(0.7).setRestitution(0.05), b);
+      PDR.slots.push({ body: b, col: c, pi: -1, fly: 0 });
+    }
+    PDR.on = true;
+    return true;
+  }
+  function pdrStop() {
+    if (!PDR.on) return;
+    for (const s of PDR.slots) { try { PHY.world.removeRigidBody(s.body); } catch (_) {} }
+    PDR.slots = []; PDR.on = false;
+  }
+  // 每步（world.step 之前）：最近的 32 个人 → 胶囊；正被撞飞的 slot 保持绑定不动
+  // 候选集每 6 步（0.05 s）重算一次：人一秒才走 1.5 m，没必要每步扫 330~460 个
+  function pdrSync() {
+    if (!PDR.on || !VEH.on || !VEH.chassis) return;
+    const t = VEH.chassis.translation();
+    const list = surface.peds || [];
+    if (PDR.recalc <= 0) {
+      PDR.recalc = 6;
+      const cand = [];
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        if (p.px == null || p.down) continue;
+        const dx = p.px - t.x, dz = p.pz - t.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < PDR.r * PDR.r) cand.push([d2, i]);
+      }
+      cand.sort((a, b) => a[0] - b[0]);
+      const used = new Set();
+      for (const s of PDR.slots) if (s.fly > 0 && s.pi >= 0) used.add(s.pi);
+      let ci = 0;
+      for (const s of PDR.slots) {
+        if (s.fly > 0) continue;
+        while (ci < cand.length && used.has(cand[ci][1])) ci++;
+        s.pi = ci < cand.length ? cand[ci++][1] : -1;
+      }
+    }
+    PDR.recalc--;
+    for (const s of PDR.slots) {
+      if (s.fly > 0) continue;
+      if (s.pi < 0) {
+        s.body.setNextKinematicTranslation({ x: 0, y: -400, z: 0 });
+        continue;
+      }
+      const p = list[s.pi];
+      if (!p || p.px == null) { s.pi = -1; continue; }
+      PDR.q.setFromAxisAngle(PDR.up, p.pyaw || 0);
+      s.body.setNextKinematicTranslation({ x: p.px, y: p.py + 0.87, z: p.pz });
+      s.body.setNextKinematicRotation({ x: PDR.q.x, y: PDR.q.y, z: PDR.q.z, w: PDR.q.w });
+    }
+  }
+  function pdrHitCheck() {
+    if (!PDR.on || !VEH.col || !VEH.chassis) return;
+    const lv = VEH.chassis.linvel();
+    const sp = Math.hypot(lv.x, lv.z);
+    if (sp < 2.5) return;              // 慢车蹭人不转 dynamic，免得人在车头前抽动
+    try {
+      PHY.world.contactPairsWith(VEH.col, (other) => {
+        for (const s of PDR.slots) {
+          if (s.col !== other || s.fly > 0 || s.pi < 0) continue;
+          const p = surface.peds[s.pi];
+          if (!p) return;
+          s.fly = 3.2;                 // 躺 3.2 s 再爬起来：真人被撞不会 1.4 s 就站直
+          p.down = true;
+          s.body.setBodyType(PHY.R.RigidBodyType.Dynamic, true);
+          // 人的初速取车速的一半、向上 3.0 m/s：被 25~30 km/h 车撞到大约飞 1.5~2 m 远、离地 0.3 m
+          s.body.setLinvel({ x: lv.x * 0.55, y: 3.0, z: lv.z * 0.55 }, true);
+          s.body.setAngvel({ x: (Math.random() - 0.5) * 7, y: (Math.random() - 0.5) * 2,
+                             z: (Math.random() - 0.5) * 7 }, true);
+          PDR.hits++;
+          addEvent('行人', '被撞倒 · ' + Math.round(sp * 3.6) + ' km/h');
+        }
+      });
+    } catch (_) {}
+  }
+  // 撞飞中的人：位姿由物理世界决定，写回三个实例网格（躯干/头/两条腿同一矩阵）
+  function pdrWriteVisual(i, bp, bq) {
+    const mesh = surface.pedMesh;
+    if (!mesh) return;
+    // 位姿写回数据：取证要看"飞了多远/多高"，站起来时也要按落点改沿街坐标
+    const p = surface.peds[i];
+    if (p) { p.px = bp.x; p.py = bp.y - 0.87; p.pz = bp.z; }
+    PDR.qq.set(bq.x, bq.y, bq.z, bq.w);
+    PDR.m.compose(PDR.v.set(bp.x, bp.y, bp.z), PDR.qq, PDR.one);
+    PDR.m.multiply(PDR.off);
+    mesh.setMatrixAt(i, PDR.m);
+    if (surface.pedHead) surface.pedHead.setMatrixAt(i, PDR.m);
+    if (surface.pedLegs) surface.pedLegs.setMatrixAt(i, PDR.m);
+    if (surface.pedLegsR) surface.pedLegsR.setMatrixAt(i, PDR.m);
+    mesh.instanceMatrix.needsUpdate = true;
+    if (surface.pedHead) surface.pedHead.instanceMatrix.needsUpdate = true;
+    if (surface.pedLegs) surface.pedLegs.instanceMatrix.needsUpdate = true;
+    if (surface.pedLegsR) surface.pedLegsR.instanceMatrix.needsUpdate = true;
+  }
+  function pdrStep(dt) {
+    if (!PDR.on) return;
+    for (const s of PDR.slots) {
+      if (s.fly <= 0) continue;
+      s.fly -= dt;
+      const p = s.pi >= 0 ? surface.peds[s.pi] : null;
+      const bp = s.body.translation(), bq = s.body.rotation();
+      if (p) pdrWriteVisual(s.pi, bp, bq);
+      if (s.fly <= 0) {
+        s.body.setBodyType(PHY.R.RigidBodyType.KinematicPositionBased, true);
+        if (p) {
+          // 站起来的位置：沿街坐标按落点改回，横向仍回到人行道（人爬回路缘）
+          const lim = surface.cityR * 0.94;
+          const tt = p.alongZ ? bp.z : bp.x;
+          p.t = Math.max(-lim, Math.min(lim, tt));
+          p.cross = null; p.wait = 0;
+          if (p.alongZ) p.pz = p.t; else p.px = p.t;
+          p.down = false;
+        }
+        s.pi = -1;
+      }
+    }
+  }
+
   // 撞上了吗？用求解器给的接触对判，不靠距离猜（平行会车时两车最近只有 2 m）
   function trfHitCheck() {
     if (!TRF.on || !VEH.col) return;
@@ -13569,6 +13718,29 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     },
     trfStart: () => trfStart(),
     trfSync: () => { trfSync(); return 'ok'; },
+    // R152 取证用
+    peds: (r) => {
+      const cx = surface.car ? surface.car.x : 0, cz = surface.car ? surface.car.z : 0;
+      const out = [];
+      const list = surface.peds || [];
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        if (p.px == null) continue;
+        if (Math.abs(p.px - cx) > (r || 60) || Math.abs(p.pz - cz) > (r || 60)) continue;
+        out.push({ idx: i, x: +p.px.toFixed(2), z: +p.pz.toFixed(2), y: +p.py.toFixed(2),
+                   down: !!p.down, alongZ: !!p.alongZ });
+      }
+      return out;
+    },
+    pdr: () => ({ on: PDR.on, n: PDR.slots.length, hits: PDR.hits,
+                  bound: PDR.slots.filter(s => s.pi >= 0).length,
+                  flying: PDR.slots.filter(s => s.fly > 0).length,
+                  fly: PDR.slots.filter(s => s.fly > 0).map(s => ({
+                    pi: s.pi, t: +s.fly.toFixed(2),
+                    y: +s.body.translation().y.toFixed(2) })) }),
+    // 取证用：headless 里 rAF 会被节流，行人的 px/pz 要靠手动推一帧才有
+    stepPeds: (dt) => { stepPeds(dt || 1 / 60); return 'ok'; },
+    pdrSync: () => { pdrSync(); return 'ok'; },
     trfStop: () => { trfStop(); return 'ok'; },
     trf: () => ({ on: TRF.on, n: TRF.rigs.length, cols: TRF.cols.length, active: TRF.map.filter(c => (c.hitT || 0) > 0).length }),
     stat: () => ({ on: VEH.on, mass: VEH.mass, slip: +VEH.slip.toFixed(2), mu: VEH.mu,
