@@ -9105,6 +9105,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         t: (srnd() - 0.5) * 2 * lim,
         v: 1.1 + srnd() * 0.6,
         wait: 0,
+        av: 0,          // R156：躲车时往人行道里让的横向偏移（米）
       });
       const hex = palette[Math.floor(srnd() * palette.length)];
       inst.setColorAt(i, col.setHex(hex));
@@ -9161,6 +9162,25 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       }
       // 摆臂随手臂一起回退（见 buildPeds 注释）
     };
+    // R156：行人躲车。玩家开着车冲上人行道时，人不能还照直走 —— 真人会侧身让一步。
+    // 只对「玩家车」做：车流那边已经有 R155 的反向避让（车让人），两条链路各管一头，
+    // 不重复也不冲突。330 个人逐帧算一次距离是几千次浮点，比 R152 的碰撞池便宜。
+    let hx = 0, hz = 0, hvx = 0, hvz = 0, hon = false;
+    // 不许用 surface.driving 当门槛：物理车在「走路相机」下也能被 setVel/碰撞推着跑
+    // （R152 就是走路态撞飞人的），按 driving 判会漏掉整类情形。只认「车在动」。
+    if (surface.car && PHY.ready && VEH && VEH.chassis) {
+      hx = surface.car.x; hz = surface.car.z;
+      try {
+        const lv = VEH.chassis.linvel();
+        hvx = lv.x; hvz = lv.z;
+        const cp = VEH.chassis.translation();
+        if (cp) { hx = cp.x; hz = cp.z; }
+      } catch (_) {}
+      hon = Math.hypot(hvx, hvz) > 1.2;
+    }
+    // R156 取证出口：危险源 + 最近一个人的判定中间量
+    surface._pedHaz = { hx: +hx.toFixed(2), hz: +hz.toFixed(2), hvx: +hvx.toFixed(2),
+                        hvz: +hvz.toFixed(2), hon };
     for (let i = 0; i < surface.peds.length; i++) {
       const p = surface.peds[i];
       // R152：被车撞倒的人由物理世界接管位姿（PDR.pdrWriteVisual），这里不许再摆
@@ -9200,11 +9220,41 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       }
       const v = p.v;
       p.wait = 0;
-      p.t += v * p.dir * dt;
+      const x0 = p.alongZ ? p.road + p.lane : p.t;
+      const z0 = p.alongZ ? p.t : p.road + p.lane;
+      // R156：车逼近 → 往人行道里侧让开并加快脚步（真实的人会侧身 + 小跑两步）。
+      // 阈值 12 m + 「车确实朝我开过来」（车速度在「车→人」方向上的投影 > 0.35v），
+      // 只判距离的话，人在车正后方也会莫名让开，比不让更怪。
+      let avT = 0, run = 1;
+      // 让开之后要「保持一会儿」再回位：车贴身时速度投影会变小，只看瞬时判据的话
+      // 人会在车头正前方突然往车道里收回 0.75 m，正好被撞（R156 实测就是这么倒的）。
+      p._hold = p._hold || 0;
+      if (hon) {
+        const dxp = x0 - hx, dzp = z0 - hz;
+        const dist = Math.hypot(dxp, dzp);
+        // 让位量 1.9 m：车半宽 0.90 + 人胶囊半径 0.28 = 1.18 m 是几何擦碰线，
+        // 1.4 m 实测仍被车头擦倒（车在跑，横向有余摆），留 0.7 m 余量。
+        if (dist < 12.0) {
+          const sp = Math.hypot(hvx, hvz) || 1;
+          const closing = (hvx * dxp + hvz * dzp) / sp;
+          if (closing > 0.5) { avT = p.side * 1.9; run = 1.7; p._hold = 1.5; }
+        }
+      }
+      if (!avT && p._hold > 0) { avT = p.side * 1.9; run = 1.2; p._hold -= dt; }
+      p.av = p.av == null ? 0 : p.av;
+      // 证据量只在「车真在动」时写，省掉每帧 330~460 个临时对象的分配
+      if (hon) p._d = (function () {
+        const dxp = x0 - hx, dzp = z0 - hz, dist = Math.hypot(dxp, dzp);
+        const sp = Math.hypot(hvx, hvz) || 1;
+        return { dist: +dist.toFixed(2), closing: +((hvx * dxp + hvz * dzp) / sp).toFixed(2), sp: +sp.toFixed(2) };
+      })();
+      const dv = avT - p.av;
+      p.av += Math.abs(dv) < 0.02 ? dv : clamp(dv, -3.0 * dt, 3.0 * dt);
+      p.t += v * run * p.dir * dt;
       if (p.t > lim) p.t = -lim;
       if (p.t < -lim) p.t = lim;
-      const x = p.alongZ ? p.road + p.lane : p.t;
-      const z = p.alongZ ? p.t : p.road + p.lane;
+      const x = (p.alongZ ? p.road + p.lane + p.av : p.t);
+      const z = (p.alongZ ? p.t : p.road + p.lane + p.av);
       const yaw = p.alongZ ? (p.dir > 0 ? 0 : Math.PI) : (p.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
       put(i, x, pedY(x, z), z, yaw, Math.abs(Math.sin(clock * 5.2 + i)) * 0.035,
           Math.sin(clock * 5.2 + i) * 0.13);
@@ -13933,8 +13983,42 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       }
       return out;
     },
-    pdr: () => ({ on: PDR.on, n: PDR.slots.length, hits: PDR.hits,
-                  bound: PDR.slots.filter(s => s.pi >= 0).length,
+    // R156：行人躲车取证 —— 只吐「已经让开的」人（av 非 0），加上他的 lane/side，
+    // 判据是「侧向离开原位 ≥ 0.7 m 以后没被撞倒」。
+    pedAvoid: () => {
+      const out = [];
+      const list = surface.peds || [];
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        if (!p.av || Math.abs(p.av) < 0.05) continue;
+        out.push({ idx: i, av: +p.av.toFixed(2), side: p.side, lane: p.lane,
+                   x: +(p.px || 0).toFixed(2), z: +(p.pz || 0).toFixed(2), down: !!p.down });
+      }
+      return out;
+    },
+    pedHaz: () => surface._pedHaz || null,
+    // R156 取证用：把 1 个行人摆到指定街段（与 R155 的 propPlace 同一思路 ——
+    // 人行道 20 m 内常有桶/栓/灯杆，车冲不到人身边，靠摆位把场景做成可控的）
+    pedPlace: (i, alongZ, road, lane, t, dir) => {
+      const p = (surface.peds || [])[i];
+      if (!p) return null;
+      p.alongZ = !!alongZ; p.road = road;
+      p.side = lane >= 0 ? 1 : -1; p.lane = lane;
+      p.t = t; p.dir = dir || 1; p.cross = null; p.wait = 0; p.av = 0; p.lo = -1e5; p.hi = 1e5;
+      return 'ok';
+    },
+    pedDbg: (i) => {
+      const p = (surface.peds || [])[i];
+      return p ? (p._d || null) : null;
+    },
+    pedOne: (i) => {
+      const p = (surface.peds || [])[i];
+      if (!p) return null;
+      return { idx: i, av: +(p.av || 0).toFixed(2), side: p.side, lane: p.lane,
+               t: +(p.t || 0).toFixed(2), dir: p.dir, down: !!p.down,
+               x: +(p.px || 0).toFixed(2), z: +(p.pz || 0).toFixed(2), y: +(p.py || 0).toFixed(2) };
+    },
+    pdr: () => ({ on: PDR.on, n: PDR.slots.length, hits: PDR.hits,                  bound: PDR.slots.filter(s => s.pi >= 0).length,
                   flying: PDR.slots.filter(s => s.fly > 0).length,
                   fly: PDR.slots.filter(s => s.fly > 0).map(s => ({
                     pi: s.pi, t: +s.fly.toFixed(2),
