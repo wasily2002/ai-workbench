@@ -1,0 +1,34 @@
+R154：垃圾桶变成真刚体（撞得飞、会躺倒、会自己归位）
+
+R153 把街面构件接进物理世界，但桶和消防栓都是 fixed —— 车顶上去只是撞到一堵墙。
+R154 把垃圾桶改成 15 kg 动态刚体：车 25 km/h 顶上去会被掀起、翻倒、滚出去，落地躺平；
+掉出世界或推出 60 m 自动归位。
+
+改动
+- 桶 fixed → dynamic：setMassProperties(15kg, 质心 +0.15m, I=(1.56,0.92,1.56))、
+  friction 0.7 / restitution 0.16、linearDamping 0.55 / angularDamping 1.35、开 CCD。
+- 消防栓保持 fixed（铸铁埋地，撞上去是撞断栓或撞坏车头，做成能飞更假）。
+- 每只桶下垫一块 0.25 m 静态底座（顶面 = 视觉人行道面）：人行道比柏油高 0.23 m，
+  物理地形只有柏油层，不垫桶会陷进人行道。
+- 新增 propStep()：只回写醒着的桶，矩阵 = compose(pos,quat,scale) × T(0,−0.47,0)。
+- 兜底：掉落 groundY−6 以下或离位 60 m → 归位、清零速度、sleep()。
+- bin.frustumCulled = false（InstancedMesh 包围球按初始实例算，飞出 18 m 会整批被剔除）。
+- 新出口 __wbVeh.propDyn/propOne/propKick；__wbPhy.stat() 增 propsDyn/propErr。
+
+两个真 bug
+1) Matrix4.compose(p,q) 少给 scale → TypeError 被 try/catch 吞掉 → 实例矩阵一次都没回写
+   （刚体在跑、画面不动）。用 propErr 里 e.stack 定位。
+2) 人行道面 9.22 vs heightfield 柏油面 9.01，差 0.23 m，桶悬空 → 永远不睡（v=2.29 持续下落）。
+
+取证（真实城区，scripts/r154_bin.py）
+- A 记账 dynProps 117 == 桶记录 117、propColliders 188、楼 1156、建世界 4.9–6.7 s
+- 单桶质量 15.0 kg
+- B 撞飞 桶峰值 6.38 m/s，车 6.88 → 5.38 m/s
+- C 落定 位移 17.9 m、tilt 90°、asleep true、v=0、桶心 y=9.58 不穿地
+- E 单步 0.28 ms（全链路），活跃桶 0
+- F 1200 N·s 踢飞后归位 dx=0、y=9.70
+三次重跑 17.78 / 18.10 / 17.92 / 17.97 m，tilt 全 90°、全 asleep，可复现。
+
+截图 docs/screenshots/r154-bin-fly.png（车 24 km/h 顶着桶）、r154-bin-down.png（桶横躺人行道）。
+
+遗留：桶与 kinematic 车流/行人的二次碰撞未验证；行人倒地时车流仍会穿过。

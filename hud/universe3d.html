@@ -9416,11 +9416,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
           if (mesh === man && propAt.man.length < 4) propAt.man.push({ x, y, z });
           else if (mesh === bin && propAt.bin.length < 4) propAt.bin.push({ x, y, z });
           else if (mesh === hyd && propAt.hyd.length < 4) propAt.hyd.push({ x, y, z });
-          // R153：垃圾桶(1)/消防栓(2) 的全部位置都记下来，物理世界要按这些建静态碰撞体。
+          // R153：垃圾桶(1)/消防栓(2) 的全部位置都记下来，物理世界要按这些建碰撞体。
           // 井盖和路牌杆刻意不记：井盖是贴地 2 cm 的圆盘（建了等于在路面上撒小坎），
           // 路牌杆 Ø0.1 m —— 真车撞杆是撞断，做成一堵挡车的墙比不做更假。
-          if (mesh === bin) props.push({ k: 1, x, y, z });
-          else if (mesh === hyd) props.push({ k: 2, x, y, z });
+          // R154：桶要做成动态刚体，飞起来之后得把刚体位姿写回实例矩阵 —— 所以要带实例号 mi。
+          if (mesh === bin) props.push({ k: 1, x, y, z, mi: idx });
+          else if (mesh === hyd) props.push({ k: 2, x, y, z, mi: idx });
           if (mesh === pole) {
             // 牌面挂在同一根杆上：姿态一致，只是另写一个实例
             m.compose(new THREE.Vector3(x, y, z), q, one);
@@ -9439,10 +9440,15 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       mm.instanceMatrix.needsUpdate = true;
       if (mm.instanceColor) mm.instanceColor.needsUpdate = true;
       if (tier.shadow) mm.castShadow = true;
+      // R154：桶会被撞飞几十米，而 InstancedMesh 的包围球是按初始实例算的 ——
+      // 出了包围球整批实例会被视锥剔除，画面里桶就"消失"了。这批实例一共一个 draw call，
+      // 关掉剔除没有额外代价；不关的话撞飞 = 隐身。
+      if (mm === bin) mm.frustumCulled = false;
       group.add(mm);
     }
     surface.propCount = iMan + iBin + iHyd + iSign;
     surface.streetProps = props;      // R153：垃圾桶/消防栓位置，物理世界按它建碰撞体
+    surface.propMesh = { bin, hyd };  // R154：桶要动态回写，得留着 InstancedMesh 本体
     surface.signAt = signAt;
     surface.propAt = propAt;
   }
@@ -13042,18 +13048,55 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     // R153：街面构件（垃圾桶 Ø0.70×0.94、消防栓 Ø0.42×0.78）也要有碰撞体。
     // 井盖不做：它是贴柏油 2 cm 的圆盘，建了等于在车道上撒小坎。
     // 路牌杆不做：Ø0.1 m 的细杆，真车撞上去是撞断，做成一堵挡车的墙比不做更假。
-    let np = 0;
+    //
+    // R154：垃圾桶改成**动态**刚体。R153 里它是 fixed，车撞上去硬停 —— 动量守恒一算就知道不对：
+    // 空塑料桶 15 kg（240 L 桶空重就是这个量级）。真车 25 km/h 蹭一下，桶会被撞飞、翻滚、
+    // 落到车道或草坪上，再被下一辆撞。消防栓**保持固定**：铸铁栓是埋在地里的，真车撞上去
+    // 是车损或栓断，做成能飞比不做更假（真要做得做"栓断 + 水柱"，那是另一轮的活）。
+    let np = 0, nd = 0;
     PHY.propColl = [];
+    PHY.dynProps = [];
     for (const s of (surface.streetProps || [])) {
-      const rb = s.k === 1 ? 0.35 : 0.21, rh = s.k === 1 ? 0.47 : 0.39;
-      const bb = world.createRigidBody(
-        R.RigidBodyDesc.fixed().setTranslation(s.x, s.y + rh, s.z));
-      const cc = world.createCollider(
-        R.ColliderDesc.cuboid(rb, rh, rb).setFriction(0.7).setRestitution(0.12), bb);
-      PHY.propColl.push({ c: cc, k: s.k, x: s.x, y: s.y, z: s.z });   // R153：留 handle，取证要回读真实位置与尺寸
+      const { rb, rh } = s.k === 1 ? { rb: 0.35, rh: 0.47 } : { rb: 0.21, rh: 0.39 };
+      const cyy = s.y + rh;
+      let bb, cc;
+      if (s.k === 1) {
+        // 人行道台面比柏油路面高约 0.23 m，而物理地形只有「柏油面」那一层 ——
+        // 桶直接放上去会往下掉 0.23 m，视觉上就陷进人行道小半个桶（R154 第一版实测
+        // 桶心一路落到 9.39 还在继续掉）。给每只桶垫一块静态底座，顶面 = 视觉人行道面。
+        const pb = world.createRigidBody(
+          R.RigidBodyDesc.fixed().setTranslation(s.x, s.y - 0.125, s.z));
+        world.createCollider(
+          R.ColliderDesc.cuboid(rb * 0.92, 0.125, rb * 0.92).setFriction(0.7), pb);
+        bb = world.createRigidBody(
+          R.RigidBodyDesc.dynamic()
+            .setTranslation(s.x, cyy, s.z)
+            .setLinearDamping(0.55)       // 塑料桶在地上滚两下就停：R154 第一版 0.12，撞飞后滚了 43 m
+            .setAngularDamping(1.35)
+            .setCcdEnabled(true));        // 6.9 m/s 撞 0.7 m 的桶，不开 CCD 会穿
+        // 体积 0.70×0.94×0.70 = 0.4606 m³。质量 15 kg 是 240 L 塑料空桶的实测量级。
+        // 质心故意抬高到桶心上方 0.15 m（真实空桶的重心在 ~0.62 m 高，不在 0.47）——
+        // R154 第一版用 setDensity 让质心落在几何中心，结果桶被车"平推"了 18 m 还不倒，
+        // 像推箱子。抬高质心后横向推力才有足够的倾覆力矩，桶会被撞翻而不是被推着走。
+        // 惯量按薄壁圆柱近似：Ixx=Izz=m(3r²+h²)/12，Iyy=mr²/2。
+        cc = world.createCollider(
+          R.ColliderDesc.cuboid(rb, rh, rb)
+            .setMassProperties(15, { x: 0, y: 0.15, z: 0 },
+                               { x: 1.56, y: 0.92, z: 1.56 },
+                               { x: 0, y: 0, z: 0, w: 1 })
+            .setFriction(0.7).setRestitution(0.16), bb);
+        PHY.dynProps.push({ body: bb, mi: s.mi, x0: s.x, y0: s.y, z0: s.z, live: false });
+        nd++;
+      } else {
+        bb = world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(s.x, cyy, s.z));
+        cc = world.createCollider(
+          R.ColliderDesc.cuboid(rb, rh, rb).setFriction(0.7).setRestitution(0.12), bb);
+      }
+      PHY.propColl.push({ c: cc, k: s.k, x: s.x, y: s.y, z: s.z, mi: s.mi });
       np++;
     }
     PHY.propColliders = np;
+    PHY.propDynamic = nd;
     PHY.world = world;
     PHY.acc = 0;
     PHY.bodies = [];
@@ -13113,6 +13156,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       vehPreStep(PHY.fixedDt);          // 车：先把轮上的力写进去，再让世界推一步
       PHY.world.step();
       pdrStep(PHY.fixedDt);             // 撞飞中的人：推进落地/翻滚计时
+      propStep();                       // R154：被撞飞的垃圾桶：回写实例矩阵 + 归位
       PHY.acc -= PHY.fixedDt; PHY.steps++; PHY.simSec += PHY.fixedDt; n++;
     }
     if (n > 0) { trfHitCheck(); pdrHitCheck(); }   // 这一步里撞到车流/行人了吗
@@ -13531,6 +13575,49 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     }
   }
 
+  // R154：被打过的垃圾桶 —— 把刚体位姿回写到实例矩阵，掉出世界/飞太远就归位。
+  // 只回写「醒着」的桶：Rapier 动态体自动睡眠，87 个桶里有事的通常 0~3 个；
+  // 全量逐帧写 87 个矩阵也不算贵，但没必白给（R151/R152 已经吃过逐帧扫全场的亏）。
+  function propStep() {
+    try { propStepInner(); } catch (e) { PHY.propErr = (e && e.message || String(e)) + ' @ ' + (e && e.stack ? String(e.stack).split('\n')[1] : ''); }
+  }
+  function propStepInner() {
+    const D = PHY.dynProps;
+    if (!D || !D.length) return;
+    const mesh = surface.propMesh && surface.propMesh.bin;
+    if (!mesh) return;
+    const m = PHY._pm || (PHY._pm = new THREE.Matrix4());
+    const q = PHY._pq || (PHY._pq = new THREE.Quaternion());
+    const p = PHY._pp || (PHY._pp = new THREE.Vector3());
+    const off = PHY._pom || (PHY._pom = new THREE.Matrix4().makeTranslation(0, -0.47, 0));
+    const sc = PHY._ps || (PHY._ps = new THREE.Vector3(1, 1, 1));   // compose 必须给 scale，漏了会读 undefined.x
+    let dirty = false;
+    for (const d of D) {
+      const b = d.body;
+      const asleep = b.isSleeping();
+      if (asleep && !d.live) continue;
+      const t = b.translation(), r = b.rotation();
+      // 掉出世界 / 被撞到离原位 150 m 外：归位。真实世界不会有人把桶撞出城，
+      // 但物理世界里一次穿透就可能把它送到 y=−400，那样它就一直挂在半空。
+      if (t.y < PHY.groundY - 6 || Math.abs(t.x - d.x0) + Math.abs(t.z - d.z0) > 60) {
+        b.setTranslation({ x: d.x0, y: d.y0 + 0.47, z: d.z0 }, true);
+        b.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+        b.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        b.setAngvel({ x: 0, y: 0, z: 0 }, true);
+        b.sleep();
+        d.live = false;
+        continue;
+      }
+      p.set(t.x, t.y, t.z);
+      q.set(r.x, r.y, r.z, r.w);
+      m.compose(p, q, sc).multiply(off);   // 实例原点在桶底，刚体原点在桶心
+      mesh.setMatrixAt(d.mi, m);
+      dirty = true;
+      d.live = !asleep;
+    }
+    if (dirty) mesh.instanceMatrix.needsUpdate = true;
+  }
+
   // 撞上了吗？用求解器给的接触对判，不靠距离猜（平行会车时两车最近只有 2 m）
   function trfHitCheck() {
     if (!TRF.on || !VEH.col) return;
@@ -13769,7 +13856,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       const out = [];
       for (const s of (surface.streetProps || [])) {
         if (Math.abs(s.x - cx) > (r || 60) || Math.abs(s.z - cz) > (r || 60)) continue;
-        out.push({ k: s.k, x: +s.x.toFixed(2), y: +s.y.toFixed(2), z: +s.z.toFixed(2) });
+        out.push({ k: s.k, x: +s.x.toFixed(2), y: +s.y.toFixed(2), z: +s.z.toFixed(2), mi: s.mi });
       }
       return out;
     },
@@ -13791,6 +13878,56 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
         out.push(one(it));
       }
       return { n: list.length, near: out };
+    },
+    // R154 取证用：动态桶的实时状态（位移、倾角、是否睡、质量）
+    propDyn: () => {
+      const D = PHY.dynProps || [];
+      let live = 0, maxD = 0, maxTilt = 0;
+      const moved = [];
+      for (const d of D) {
+        const t = d.body.translation(), r = d.body.rotation();
+        const dd = Math.hypot(t.x - d.x0, t.z - d.z0);
+        // 桶的轴是 +Y：倾斜角 = acos(up'.y)，up'.y = 1 − 2(x²+z²)
+        const tilt = Math.acos(Math.max(-1, Math.min(1, 1 - 2 * (r.x * r.x + r.z * r.z)))) * 180 / Math.PI;
+        const asleep = d.body.isSleeping();
+        if (!asleep) live++;
+        maxD = Math.max(maxD, dd); maxTilt = Math.max(maxTilt, tilt);
+        if (dd > 0.8 || tilt > 25) {
+          moved.push({ mi: d.mi, d: +dd.toFixed(2), tilt: +tilt.toFixed(1),
+                       y: +t.y.toFixed(2), y0: +d.y0.toFixed(2), asleep,
+                       m: +d.body.mass().toFixed(1),
+                       v: +Math.hypot(d.body.linvel().x, d.body.linvel().z).toFixed(2) });
+        }
+      }
+      return { n: D.length, live, maxD: +maxD.toFixed(2), maxTilt: +maxTilt.toFixed(1),
+               mass0: D.length ? +D[0].body.mass().toFixed(2) : null, moved };
+    },
+    // 单元测试口：给某只桶一脚（不在产品路径上，只给取证用）
+    propKick: (mi, vx, vy, vz) => {
+      const d = (PHY.dynProps || []).find(o => o.mi === mi);
+      if (!d) return 'no such bin';
+      d.body.wakeUp();
+      d.body.applyImpulse({ x: vx, y: vy, z: vz }, true);
+      return 'ok';
+    },
+    propOne: (mi) => {
+      const d = (PHY.dynProps || []).find(o => o.mi === mi);
+      if (!d) return null;
+      const t = d.body.translation(), v = d.body.linvel();
+      // 顺手把实例矩阵里的位置也读出来：刚体动了但矩阵没动 = 回写没跑
+      let im = null;
+      const mm = surface.propMesh && surface.propMesh.bin;
+      if (mm) {
+        const M = PHY._qm || (PHY._qm = new THREE.Matrix4());
+        mm.getMatrixAt(mi, M);
+        const e = M.elements;
+        im = { x: +e[12].toFixed(2), y: +e[13].toFixed(2), z: +e[14].toFixed(2) };
+      }
+      return { mi, x: +t.x.toFixed(2), y: +t.y.toFixed(2), z: +t.z.toFixed(2), y0: +d.y0.toFixed(2),
+               dx: +Math.hypot(t.x - d.x0, t.z - d.z0).toFixed(2),
+               v: +Math.hypot(v.x, v.y, v.z).toFixed(2), asleep: d.body.isSleeping(),
+               im, culled: mm ? mm.frustumCulled : null,
+               live: d.live };
     },
     trfStop: () => { trfStop(); return 'ok'; },
     trf: () => ({ on: TRF.on, n: TRF.rigs.length, cols: TRF.cols.length, active: TRF.map.filter(c => (c.hitT || 0) > 0).length }),
@@ -13871,6 +14008,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                    dropped: PHY.bodies.filter(b => b.tFall != null).length,
                    held: !!PHY.held, heldLabel: PHY.held ? (PHY.held.spec.shape + ' ' + PHY.held.spec.size + ' m') : null,
                    props: PHY.propColliders || 0, buildings: PHY.buildingColliders || 0,
+                   propsDyn: PHY.propDynamic || 0, propErr: PHY.propErr || null,
                    trf: TRF.rigs.length, peds: PDR.slots.length }),
   };
 
