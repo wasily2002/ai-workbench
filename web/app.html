@@ -551,15 +551,23 @@ VIEWS.search = async (main) => {
     try {
       const r = await api('/api/search?q='+encodeURIComponent(q)+'&limit=20');
       const hits = r.hits || [];
-      box.innerHTML = hits.length ? `<div class="muted">命中 ${hits.length} 个分块</div>` + hits.map(hh=>`
+      const MODE = {fts:'字面', vec:'语义', hybrid:'字面+语义'};
+      const SRC = {fts:'字面', vec:'语义', both:'两路都中'};
+      const v = r.vec || {};
+      const sig = `<div class="muted" style="font-size:12px;margin:6px 0 2px">
+        召回方式：<b>${esc(MODE[r.mode]||r.mode||'字面')}</b>
+        ${v.enabled ? `· 向量库 ${esc(v.rows||0)} 段 · 向量检索 ${(v.total_ms||0) < 1 ? '&lt;1' : Math.round(v.total_ms)} ms` : '· 向量索引未启用（只用字面）'}
+      </div>`;
+      box.innerHTML = hits.length ? sig + `<div class="muted">命中 ${hits.length} 个分块</div>` + hits.map(hh=>`
         <div class="list-item">
           <div style="flex:1">
             <div><b>${esc(hh.title||('文件 #'+hh.file_id))}</b>
-              <span class="badge">chunk ${esc(hh.chunk_index!=null?hh.chunk_index:'-')}</span></div>
+              <span class="badge">chunk ${esc(hh.chunk_index!=null?hh.chunk_index:'-')}</span>
+              <span class="badge" title="这条是按什么被召回的">${esc(SRC[hh.matched_by]||'-')}</span></div>
             <div class="snippet">${esc(hh.chunk_text||'')}</div>
           </div>
           <span class="muted mono">#${esc(hh.file_id)}</span>
-        </div>`).join('') : '<p class="muted">没有命中。换个词，或先把资料导入「文件」。</p>';
+        </div>`).join('') : sig + '<p class="muted">没有命中。换个词，或先把资料导入「文件」。</p>';
     } catch(e){ box.innerHTML = '检索失败：'+esc(e.message); }
   };
   document.getElementById('s-btn').onclick = run;

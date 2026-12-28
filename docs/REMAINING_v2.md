@@ -34,9 +34,13 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
 
 ## P2
 
-- [ ] **向量检索（混合召回）**：MVP 基线 = FTS5 + jieba，向量作为 P2 增强。
-      接入顺序：`LanceDB > Qdrant`。空表期间 `embeddings` 表保留但不查，
-      `/api/search` 的 `matched_by` 字段返回 `fts`。
+- [x] **向量检索（混合召回）** — R201 落地。不走 LanceDB/Qdrant（要额外服务进程，本机 4 GB 内存吃不下），
+      改成**进程内 SQLite 存 int8 量化向量 + numpy 矩阵乘**：`app/chunk_index.py`（表 `cvec` + `meta`）、
+      FTS 与向量两路 **RRF(k=60)** 融合（`app/search_api.py::hybrid_search`）、每条命中带
+      `matched_by=fts|vec|both`，响应带 `mode` 与 `vec{rows,median,query_ms}`。门槛用**对比度**
+      不用余弦原值（这族模型 cosine 中位数 0.8+，绝对阈值失效）。索引未建/`WB_CHUNKVEC=0`/
+      模型不可用时自动退回纯 FTS，旧调用方零改动。`?mode=fts` 可强制只看字面。
+      `docs/R201_REPORT.md`。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

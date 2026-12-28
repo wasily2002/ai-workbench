@@ -49,5 +49,15 @@ def import_file(path, source_type="manual", tenant_id="default", world_id=None):
     index_filename(file_id, os.path.basename(path), path)
     text = parse_any(path, mime)
     chunks = index_file(file_id, version_id, sha, text) if text else 0
+    # R201：新入库的文件顺便进向量索引（后台线程，单文件 3–4 段约 1–2 s，不挂上传响应）。
+    # 索引未建/模型不可用/被显式关掉时静默跳过——检索退回纯 FTS，不影响导入。
+    try:
+        from app import chunk_index
+        if chunks and chunk_index.enabled():
+            import threading
+            threading.Thread(target=chunk_index.build, kwargs={"log": lambda *_: None},
+                             daemon=True).start()
+    except Exception:
+        pass
     return {"ok": True, "file_id": file_id, "version_id": version_id, "sha": sha,
             "chunks": chunks, "tenant_id": tenant_id or "default", "world_id": world_ref}
