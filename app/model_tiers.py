@@ -99,15 +99,39 @@ def status() -> dict:
         models = ai_local.list_models()
     except Exception:
         models = []
+    dflt = default_executor(models)
+    pick = (cfg.get("executor") or {}).get("model") or ""
     return {"ok": True, "planner": {**mask(cfg)["planner"], "ready": ok, "why": why},
             "executor": {**ex, "kind": "local_gguf",
                          "ready": bool(ex.get("enabled")) and ex.get("runtime") != "missing",
                          "model": ex.get("model"),
-                         "pick": (cfg.get("executor") or {}).get("model") or "",
+                         "pick": pick,
+                         "default": dflt,
+                         "effective": pick or dflt,
                          "choices": [{"name": m.get("name"), "gb": m.get("gb"),
                                       "vision": bool(m.get("vision")), "lora": bool(m.get("lora"))}
                                      for m in models]},
             "rule": "拆解层出步骤，执行层照步骤做；两层互不替代"}
+
+
+# R198D：执行层默认权重钉在基础 instruct 权重上，不跟会话 pin 的 LoRA。
+# 理由（实测）：同一组步骤 wb-sft-v2 跑 21.7 s，qwen2.5-1.5b 跑 4.0 s；
+# LoRA 是为「说话方式」训的，拿它当通用执行器既慢又不是它的强项。
+DEFAULT_EXEC = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+
+
+def default_executor(models: list | None = None) -> str:
+    """挑一个本机真有的基础权重当执行层默认；优先钉死的那只，其次 1.5b 档，最后任取非 LoRA。"""
+    from app import ai_local
+    try:
+        names = [str(m.get("name")) for m in (models if models is not None else ai_local.list_models())]
+    except Exception:
+        names = []
+    if DEFAULT_EXEC in names:
+        return DEFAULT_EXEC
+    base = [n for n in names if not n.startswith("lora:")]
+    small = [n for n in base if "1.5b" in n.lower()]
+    return (small or base or [""])[0]
 
 
 PLAN_SYS = (
@@ -212,12 +236,17 @@ def run_plan(steps: list[dict], need: str = "", max_tokens: int = 192) -> dict:
     out, t0 = [], time.time()
     warn = ""
     asked = use_model
+    # 没指定就用钉死的默认：不跟会话 pin 的 LoRA 走
+    if not use_model:
+        use_model = default_executor()
     if use_model:
         try:
             names = {m.get("name") for m in ai_local.list_models()}
             if use_model not in names:
-                warn = "指定的执行权重 %s 不在本机清单里，已退回默认权重" % use_model
-                use_model = ""
+                fallback = default_executor()
+                warn = "指定的执行权重 %s 不在本机清单里，已退回默认权重 %s" % (
+                    use_model, fallback or "（本机无基础权重）")
+                use_model = fallback
         except Exception:
             use_model = ""
     used = ""

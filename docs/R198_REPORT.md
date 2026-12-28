@@ -135,12 +135,56 @@
    正文永远等不到。改成先等 `.confirm`、点它、再等结果——这就是「确认卡先出」这条设计的代价，
    测试必须按真实交互走。
 
-## 四、还没做
+## 四、R198-D：执行层默认权重钉在基础 instruct 权重（用户答「要」）
+
+R198-C 末尾留给用户拍板的那一条：「执行层默认值要不要直接钉成 `qwen2.5-1.5b`（比 LoRA 快 5 倍），
+而不是跟着会话 pin 走 LoRA」。用户回「要」，这轮做掉。
+
+### 改了什么
+
+- 新增常量 `DEFAULT_EXEC = "qwen2.5-1.5b-instruct-q4_k_m.gguf"` 与 `default_executor()`：
+  优先钉死的那只 → 其次本机任意 `1.5b` 档 → 再其次任取非 LoRA 权重。
+- `run_plan()`：**没指定权重就走 `default_executor()`**，不再落到 `ai_local` 的会话 pin。
+  指定了不存在的权重，退回的也是这只（原来退到「空」，等于又落回 pin 的 LoRA），
+  并且 warn 里写清退到哪一个，不只是「已退回默认权重」。
+- `status()` 多返回 `default`（钉死的默认）与 `effective`（`pick or default`）：
+  设置页于是能分开说「当前加载是谁 / 执行层默认是谁」——这两个本来就不是一回事。
+- 设置页（`hud/settings.html` / `settings.js`）：执行层那行改成
+  `可用 · 当前加载 lora:wb-sft-v2 · 执行层默认 qwen2.5-1.5b-instruct-q4_k_m.gguf`；
+  下拉首项「执行层权重：跟默认（qwen2.5-1.5b…）」；卡里加一句说明为什么不用 LoRA 当执行器。
+
+### 实测
+
+**`scripts/r198d_be.py`（15 项全过）**，会话 pin 实测是 `lora:wb-sft-v2`：
+
+- `default_executor()` → `qwen2.5-1.5b-instruct-q4_k_m.gguf`，不是 LoRA
+- 配置空时 `status()`：`pick=''`、`effective=qwen2.5-1.5b`、`加载=lora:wb-sft-v2`（三者分开报）
+- 不指定权重真跑一步：`ok=true`，`model=qwen2.5-1.5b`，`asked=''`，耗时 3.4 s——
+  **会话 pin 是 LoRA，但执行没用它**
+- 用户明确指定 `lora:wb-sft-v2` 时：不给退回警告，`asked` 记下指定，尊重用户
+- 指定 `不存在的权重.gguf`：warn = 「指定的执行权重 不存在的权重.gguf 不在本机清单里，
+  已退回默认权重 qwen2.5-1.5b-instruct-q4_k_m.gguf」，而退回后真跑的就是 qwen1.5b
+
+**`scripts/r198d_ui.py`（8 项全过）**：
+
+- 设置页执行层行文本：`可用 · 当前加载 lora:wb-sft-v2 · 执行层默认 qwen2.5-1.5b-instruct-q4_k_m.gguf · llama-cpp-python`
+- 下拉首项：`执行层权重：跟默认（qwen2.5-1.5b-instruct-q4_k_m.gguf）`
+- 选「跟默认」保存 → `pick=''`、`effective=qwen2.5-1.5b`
+- 副驾发「帮我拆开做…」→ 确认 → `拆成 2 步，逐步做完了（拆解 58 ms / 执行 5.1 s，执行权重 qwen2.5-1.5b-instruct-q4_k_m.gguf）`，
+  回话里没有出现 `lora`
+
+### 边界（说清楚，别以为 LoRA 废了）
+
+- 这是**执行层（分层拆解里的逐步执行）**的默认，不是全局默认模型。副驾平时的聊天、写作、路由
+  仍跟着会话 pin 走 LoRA，这条没动。
+- 用户在下拉里显式选 LoRA，就按选的跑（自检第 4 组验过），只是不再是「没选就等于 LoRA」。
+
+## 五、还没做
 
 - **向量库长记忆**：这轮没动。判断是先有「拆解层把上下文裁小」，长记忆才有意义；
   否则一个库再大，模型也不知道该取哪一段。等分层跑顺了再接。
-- **执行层不该拿 LoRA 当通用执行器**：现在默认仍跟着会话 pin 走。建议把 `executor.model` 直接设成
-  `qwen2.5-1.5b-instruct-q4_k_m.gguf`（跑得快 5 倍），要不要改默认值，等你定。
+- **执行层不该拿 LoRA 当通用执行器**：已在 R198-D 落地（默认钉 `qwen2.5-1.5b`），
+  用户显式选 LoRA 时仍尊重。
 - **拆解层的 JSON 容错还剩一种**：模型回了「数组嵌在解释文字里」可以解，回了「对象裹数组」不行。
   真接上大模型后按实际输出再补。
 
@@ -151,11 +195,13 @@
 - **向量库长记忆**：这轮没动。判断是先有「拆解层把上下文裁小」，长记忆才有意义；
   否则一个库再大，模型也不知道该取哪一段。
 
-## 五、文件清单
+## 六、文件清单
 
 新增：`app/model_tiers.py`、`app/model_tiers_api.py`、`scripts/r198_ui.py`、`scripts/r198b_be.py`、
-`scripts/r198b_ui.py`、`scripts/r198c_be.py`、`scripts/r198c_ui.py`
-改动：`hud/plugins.html`（自绘确认窗 + promote 串联）、`hud/settings.html`（分层卡 + 执行层权重下拉）、
-`hud/settings.js`、`app/ai_copilot.py`（技能 `tiers.do` + 拆解规则 + 剥动作词）
+`scripts/r198b_ui.py`、`scripts/r198c_be.py`、`scripts/r198c_ui.py`、`scripts/r198d_be.py`、
+`scripts/r198d_ui.py`
+改动：`hud/plugins.html`（自绘确认窗 + promote 串联）、`hud/settings.html`（分层卡 + 执行层权重下拉 +
+默认权重说明）、`hud/settings.js`、`app/ai_copilot.py`（技能 `tiers.do` + 拆解规则 + 剥动作词）
 截图：`docs/screenshots/r198-a-confirm.png`、`r198-b-tiers-empty.png`、`r198-c-tiers-ready.png`、
-`r198-d-exec-pick.png`、`r198-e-confirm.png`、`r198-f-tiers-in-chat.png`
+`r198-d-exec-pick.png`、`r198-e-confirm.png`、`r198-f-tiers-in-chat.png`、`r198-g-exec-default.png`、
+`r198-h-tiers-default-chat.png`

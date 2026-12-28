@@ -132,6 +132,10 @@
                   border:1px solid var(--line);border-radius:8px;padding:6px 9px">
             <option value="">执行层权重：跟当前默认</option>
           </select>
+          <div class="hint" style="line-height:1.7">
+            执行层默认钉在<b>基础 instruct 权重</b>（qwen2.5-1.5b），<b>不跟会话 pin 的 LoRA</b>：
+            LoRA 是训「说话方式」的，当通用执行器既慢又不是它的强项（实测同一组步骤 21.7 s vs 4.0 s）。
+          </div>
           <div class="row" style="gap:6px;justify-content:flex-start">
             <button class="btn" id="mtSave">保存</button>
             <button class="btn" id="mtTest">试拆一句</button>

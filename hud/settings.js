@@ -239,15 +239,15 @@ async function mtLoad() {
     ? ((p.model || '—') + ' @ ' + (p.base_url || '').replace(/^https?:\/\//, '')
        + (p.has_key ? ' · key' + (p.key_tail || '') : ''))
     : ('未配置 — ' + (p.why || ''));
-  $('mtExec').textContent = (e.ready ? '可用' : '未就绪') + ' · ' + (e.model || '无权重')
-    + (e.runtime ? ' · ' + e.runtime : '');
+  $('mtExec').textContent = (e.ready ? '可用' : '未就绪') + ' · 当前加载 ' + (e.model || '无权重')
+    + ' · 执行层默认 ' + (e.effective || '—') + (e.runtime ? ' · ' + e.runtime : '');
   if (p.base_url) $('mtUrl').value = p.base_url;
   if (p.model) $('mtModel').value = p.model;
   // 执行层权重下拉：只列本机真有的，选「跟默认」就等于不指定
   const sel = $('mtExecModel');
   if (sel && (e.choices || []).length) {
     const cur = e.pick || '';
-    sel.innerHTML = '<option value="">执行层权重：跟当前默认（' + (e.model || '—') + '）</option>'
+    sel.innerHTML = '<option value="">执行层权重：跟默认（' + (e.effective || e.model || '—') + '）</option>'
       + e.choices.map(m => '<option value="' + m.name + '">' + m.name
         + '（' + (m.gb || 0) + ' GB' + (m.lora ? ' · LoRA' : '') + (m.vision ? ' · 视觉' : '') + '）'
         + '</option>').join('');
