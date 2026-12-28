@@ -778,18 +778,58 @@ VIEWS.compliance = async (main) => {
         <button id="pk-build">构建</button>
         <span class="muted">构建后可用「校验」验证双哈希（内容哈希 + 包内 manifest 摘要）。</span>
       </div>
-      ${packs.length?`<table><thead><tr><th>#</th><th>订单</th><th>状态</th><th>manifest 摘要</th><th>创建</th><th>操作</th></tr></thead><tbody>
+      ${packs.length?`<table><thead><tr><th>#</th><th>订单</th><th>状态</th><th>正本 / 回执</th><th>manifest 摘要</th><th>创建</th><th>操作</th></tr></thead><tbody>
         ${packs.map(p=>`<tr><td>${p.id}</td><td>${p.order_id}</td><td><span class="badge">${esc(p.status)}</span></td>
+          <td>${p.pdf_pages?`<span class="badge">正本 ${p.pdf_pages} 页</span>`:'<span class="muted">无正本</span>'}
+            ${p.notary_cert_no?`<span class="badge" title="${esc(p.notary_provider||'')}">回执 ${esc(p.notary_cert_no)}</span>`:''}</td>
           <td class="mono muted">${esc((p.manifest_hash||'').slice(0,18))}…</td><td class="muted">${dt(p.created_at)}</td>
-          <td><button class="ghost" data-verify="${p.id}">校验</button></td></tr>`).join('')}
+          <td><button class="ghost" data-dl="${p.id}">正本 PDF</button>
+            <button class="ghost" data-pdf="${p.id}">重排复本</button>
+            <button class="ghost" data-notary="${p.id}">回执</button>
+            <button class="ghost" data-verify="${p.id}">校验</button></td></tr>`).join('')}
       </tbody></table>`:'<p class="muted">还没有证据包。</p>'}
+      <div class="row" id="nk-row" style="display:none;margin-top:10px">
+        <span class="muted">回填公证回执 · 包 <b id="nk-id-txt">-</b></span>
+        <input id="nk-prov" placeholder="机构，例如 中证司法链" style="width:180px">
+        <input id="nk-cert" placeholder="回执编号（必填）" style="width:170px">
+        <input id="nk-at" placeholder="回执时间（可空，UTC ISO）" style="width:200px">
+        <button id="nk-save">回填并重排正本</button>
+      </div>
       <p class="muted" style="margin-top:10px">校验失败会累加指标 <span class="mono">wb_pack_failure_total</span>，可在 <a href="/metrics" target="_blank">/metrics</a> 观察。</p>
+      <p class="muted" style="margin-top:4px">正本是派生物：由包内 <span class="mono">manifest.json</span> 排版生成，页脚印着包的 zip 摘要与 manifest 摘要；回填回执后必须重排一次，正本上才会出现回执编号。</p>
     </div>`;
   document.getElementById('pk-build').onclick = async ()=>{
     const oid = document.getElementById('pk-order').value.trim();
     if (!oid) return toast('填订单 id', true);
     try { const r = await api('/api/compliance/packs/'+oid+'/build', {method:'POST', body:{}});
-      toast('已构建：'+ (r.zip_path||'').split('\\').pop()); go('compliance');
+      const pg = r.pdf && r.pdf.pages ? `（正本 ${r.pdf.pages} 页）` : '';
+      toast('已构建'+pg+'：'+ (r.zip_path||'').split('\\').pop()); go('compliance');
+    } catch(e){ toast(e.message,true); }
+  };
+  let nkId = null;
+  main.querySelectorAll('[data-dl]').forEach(b=>b.onclick = ()=>{
+    window.open('/api/compliance/packs/'+b.dataset.dl+'/pdf', '_blank');
+  });
+  main.querySelectorAll('[data-pdf]').forEach(b=>b.onclick = async ()=>{
+    try { const r = await api('/api/compliance/packs/'+b.dataset.pdf+'/pdf', {method:'POST', body:{force:true}});
+      toast(r.ok ? `已重排：${r.pages} 页 · ${(r.sha256||'').slice(0,12)}…` : ('失败：'+(r.reason||'')), !r.ok);
+      if (r.ok) setTimeout(()=>go('compliance'), 900);
+    } catch(e){ toast(e.message,true); }
+  });
+  main.querySelectorAll('[data-notary]').forEach(b=>b.onclick = ()=>{
+    nkId = Number(b.dataset.notary);
+    document.getElementById('nk-id-txt').textContent = '#'+nkId;
+    document.getElementById('nk-row').style.display = 'flex';
+    document.getElementById('nk-cert').focus();
+  });
+  document.getElementById('nk-save').onclick = async ()=>{
+    const cert = document.getElementById('nk-cert').value.trim();
+    if (!nkId || !cert) return toast('回执编号必填', true);
+    const body = {cert_no: cert, provider: document.getElementById('nk-prov').value.trim(),
+                  notarized_at: document.getElementById('nk-at').value.trim()};
+    try { const r = await api('/api/compliance/packs/'+nkId+'/notary', {method:'POST', body});
+      toast(r.ok ? `回执已回填，正本重排 ${r.pdf&&r.pdf.pages||''} 页` : ('失败：'+(r.reason||'')), !r.ok);
+      if (r.ok) setTimeout(()=>go('compliance'), 900);
     } catch(e){ toast(e.message,true); }
   };
   main.querySelectorAll('[data-verify]').forEach(b=>b.onclick = async ()=>{

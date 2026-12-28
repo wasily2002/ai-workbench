@@ -12,7 +12,11 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
 
 - [ ] 真实支付通道联调（`providers/alipay.py`、`providers/wechat.py` 的签名与验签在真实密钥下回归）
 - [ ] 真实电子签 / 开票 / 实名 / 登记 / 公证通道（当前为 mock 或未配置即降级，状态见 `GET /api/providers/status`）
-- [ ] 证据包 PDF 化与公证回执回填
+- [x] **证据包 PDF 化与公证回执回填** — R202 落地。每个包自带正本 `evidence-pack.pdf`（A4 八节，
+      页数/摘要/路径落库）；`POST .../pdf` 重排、`GET .../pdf` 下载、`POST .../notary` 回填回执后**强制重排**；
+      正本唯一输入是包内 `manifest.json` + 包摘要，所以「正本与包同源」可自证。
+      `snapshot_api` 的旧建包路径已收口到 `compliance_api.create_pack`（不再有两套 manifest）。
+      供应商仍是人工回填，未接真实公证/时间戳服务（要凭据）。`docs/R202_REPORT.md`。
 
 ## P1
 
