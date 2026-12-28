@@ -11,7 +11,16 @@ router = APIRouter(prefix="/api/skills/sandbox", tags=["skills-sandbox"])
 
 @router.get("/list")
 def listing():
-    return {"ok": True, "items": skill_sandbox.listing()}
+    return {"ok": True, "items": skill_sandbox.listing(),
+            "home": str(skill_sandbox.SKILL_HOME),
+            "store": str(skill_sandbox.STORE),
+            "keep_days": skill_sandbox.KEEP_DAYS}
+
+
+@router.post("/gc")
+def gc():
+    """清 7 天没动过的沙箱目录。UI 上有个「清沙箱」按钮，手动点也行。"""
+    return skill_sandbox.gc()
 
 
 @router.post("/fetch")

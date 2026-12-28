@@ -85,7 +85,7 @@
     <div style="border-top:1px solid var(--line);margin:14px 0 12px"></div>
     <div class="meta" style="line-height:1.7">
       <b>R197 · 沙箱实测</b>：描述好看不等于能跑。点一条候选的「体检」，会把它下到
-      <code>~/.ai-workbench/sandbox</code>，本机实测：全部 .py 逐个编译、扫危险调用
+      <code>D:\ai-workbench\sandbox</code>（D 盘，不占系统盘），本机实测：全部 .py 逐个编译、扫危险调用
       （shell / 删盘 / 动态执行 / 外发 / 碰私钥）、依赖里有没有装不上的重型库，
       自带入口的还会在<b>断网子进程</b>里真跑 30 秒。结论只有三种：
       <span class="pill" style="color:#3ddc97">usable 可用</span>
@@ -471,11 +471,23 @@ async function loadBoxes() {
   try {
     const r = await api('/api/skills/sandbox/list');
     const items = r.items || [];
-    $('boxList').innerHTML = items.length
+    $('boxList').innerHTML = (items.length
       ? '<div class="meta">沙箱里现在有 ' + items.length + ' 份：' + items.map(x =>
           esc(x.slug) + '（' + (x.bytes / 1048576).toFixed(2) + ' MB）').join(' · ') + '</div>'
-      : '';
+      : '<div class="meta">沙箱是空的。</div>')
+      + '<div class="meta" style="margin-top:4px">位置 <code>' + esc(r.home || '')
+      + '</code>（D 盘，不占系统盘）· 超 ' + (r.keep_days || 7) + ' 天自动清 '
+      + '<button class="ghost" style="padding:1px 7px;font-size:11px" onclick="gcBoxes()">立即清</button></div>';
   } catch (_) {}
+}
+
+async function gcBoxes() {
+  try {
+    const r = await api('/api/skills/sandbox/gc', { method: 'POST', body: {} });
+    toast(r.removed && r.removed.length ? '清了 ' + r.removed.length + ' 份，释放 '
+      + (r.freed / 1048576).toFixed(1) + ' MB' : '没有过期的，不用清');
+    loadBoxes();
+  } catch (err) { toast(err.message, false); }
 }
 
 function renderExt(items) {

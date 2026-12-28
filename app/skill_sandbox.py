@@ -37,8 +37,14 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-BOX = Path.home() / ".ai-workbench" / "sandbox" / "skills"
-STORE = Path.home() / ".ai-workbench" / "skills"
+# 沙箱与正式技能库都放 D 盘（R197.1 用户要求）：C 盘常态只剩 0.5 GB 左右，而第三方仓库
+# 一解压就是几十 MB，继续留在 C 盘迟早把系统盘撑爆（R197 就撞过一次 no space on device）。
+# 要换位置设 WB_SKILL_HOME，例如外接盘或网络盘。
+SKILL_HOME = Path(os.getenv("WB_SKILL_HOME") or r"D:\ai-workbench")
+BOX = SKILL_HOME / "sandbox" / "skills"
+STORE = SKILL_HOME / "skills"
+# 沙箱里的东西只是「体检过的半成品」，留 7 天足够回看，超期自动清（见 gc()）
+KEEP_DAYS = 7
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
 
@@ -105,6 +111,7 @@ def fetch(repo: str, force: bool = False) -> dict:
     """下载并解压到沙箱。返回 {ok, slug, dir, files, bytes, msgs}。"""
     if not re.match(r"^[\w.-]+/[\w.-]+$", repo or ""):
         return {"ok": False, "error": "bad_repo", "detail": "repo 要写成 owner/name"}
+    gc(silent=True)          # 每次要下载前先清过期货：沙箱是临时区，不是档案库
     slug = slug_of(repo)
     dst = BOX / slug
     msgs: list[str] = []
@@ -495,6 +502,31 @@ def auto(need: str, k: int = 6, tries: int = 3) -> dict:
     return {"ok": False, "error": "none_usable", "tried": tried, "log": log,
             "detail": "试了 %d 个都不合格（%s）" % (len(tried),
                                                 "；".join("%s:%s" % (t["repo"], t["why"]) for t in tried[:2]))}
+
+
+def gc(silent: bool = False) -> dict:
+    """清掉沙箱里超过 KEEP_DAYS 天没动过的目录，返回释放了多少。
+
+    为什么不问用户就删：沙箱里全是「体检过的半成品」，真正的成品已经在 STORE 里了，
+    留着它们唯一的作用是占空间。要留证据的话，verdict 的结论文本在库里，不在目录里。
+    """
+    freed = 0
+    gone = []
+    if not BOX.exists():
+        return {"ok": True, "freed": 0, "removed": []}
+    cutoff = time.time() - KEEP_DAYS * 86400
+    for d in BOX.iterdir():
+        try:
+            if d.is_dir() and d.stat().st_mtime < cutoff:
+                freed += _dir_bytes(d)
+                shutil.rmtree(d, ignore_errors=True)
+                gone.append(d.name)
+        except Exception:
+            continue
+    if gone and not silent:
+        return {"ok": True, "freed": freed, "removed": gone,
+                "detail": "清了 %d 份（%d 天没动）：%s" % (len(gone), KEEP_DAYS, "、".join(gone))}
+    return {"ok": True, "freed": freed, "removed": gone}
 
 
 def listing() -> list[dict]:

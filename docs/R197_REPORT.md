@@ -123,13 +123,48 @@ tanmuhittin/laravel-google-translate → reject：既没有 Python 代码也没�
 - **「多个小模型拆分 + 向量库长记忆」没开工**：判断是单机内存与 1.5B 的判解质量撑不住，
   需要先接一个能写代码的云端大模型当「拆解者」，否则拆出来的子任务互相不认。
   这条要不要做、用什么模型，等你定。
-- **沙箱目录还在 C 盘**：现在跑完 UI 自检会清，但手动点的会攒着。建议改到 `D:\` 并加
-  「超过 N 天自动清」，要不要改等你一句话。
+- **沙箱目录还在 C 盘** → 已在 R197.1 解决（见下节）。
 - **promote 的二次确认**：后端强制 `confirm`，前端按钮文案「体检+装上」算不算过了确认，
   没跟你确认过——如果你觉得不够，我再加一个弹窗。
 
-## 六、文件清单
+## 七、R197.1：沙箱搬到 D 盘（用户要求「移动到D盘」）
 
-新增：`app/skill_sandbox.py`、`app/skill_sandbox_api.py`、`scripts/r197_be.py`、`scripts/r197_ui.py`
+上节「还没做」里第一条就是「沙箱还在 C 盘」——用户直接回了「移动到D盘」，本轮落地：
+
+| 项 | 改前 | 改后 |
+| --- | --- | --- |
+| 沙箱 | `C:\Users\...\.ai-workbench\sandbox\skills` | **`D:\ai-workbench\sandbox\skills`** |
+| 正式技能库 | `C:\Users\...\.ai-workbench\skills` | **`D:\ai-workbench\skills`** |
+| 清理策略 | 无（手动点的会一直攒） | **超 7 天自动清**，每次 `fetch` 前顺手 gc 一次 + 界面「立即清」按钮 |
+
+- `app/skill_sandbox.py`：`SKILL_HOME = Path(os.getenv("WB_SKILL_HOME") or r"D:\ai-workbench")`，
+  `BOX = SKILL_HOME/"sandbox"/"skills"`、`STORE = SKILL_HOME/"skills"`、`KEEP_DAYS = 7`，
+  新增 `gc()`（按目录 mtime 判，超 7 天删，返回释放字节与删了谁），`fetch()` 开头调 `gc(silent=True)`。
+  换位置只需设环境变量 `WB_SKILL_HOME`，不用改代码。
+- `app/skill_sandbox_api.py`：新增 `POST /api/skills/sandbox/gc`；`GET /list` 多返回
+  `home`、`store`、`keep_days`，界面据此显示「位置 D:\ai-workbench（D 盘，不占系统盘）· 超 7 天自动清」。
+- `hud/plugins.html`：说明文案里的路径改成 D 盘；沙箱行加「立即清」按钮。
+- 迁移：C 盘 `skills\t-good` 已搬到 `D:\ai-workbench\skills\t-good`，旧 `sandbox`/`skills`
+  两个空目录已删除。
+
+**实测 `scripts/r197p_be.py`（10 项全过）**：
+
+- 沙箱 / 正式库都在 D 盘；C 盘旧沙箱目录已不存在；`t-good` 已搬过来（SKILL.md 在）
+- 造一个 9 天没动的目录 → `gc()` 清掉，`freed` 有值，理由「清了 1 份（7 天没动）」；新下的不误清
+- 真下一个仓库 → 落 `D:\ai-workbench\sandbox\skills\ManojKumarPatnaik__Major-project-list`，
+  9 文件 / 1.55 MB，判定仍是 **reject**（搬盘没动到判定逻辑）
+- 收尾清空沙箱，C 盘 0.51 GB / D 盘 14.83 GB
+
+界面自检 `scripts/r197_ui.py` 搬盘后重跑：15 项仍全过。
+
+**细节坑**：改完 `listing()` 的 docstring 时不小心把换行删了，函数体粘在字符串后面，
+编译直接 `SyntaxError: invalid syntax`——`py_compile` 一跑就抓到，没有带到运行期。
+
+
+## 八、文件清单
+
+新增：`app/skill_sandbox.py`、`app/skill_sandbox_api.py`、`scripts/r197_be.py`、`scripts/r197_ui.py`、
+`scripts/r197p_be.py`、`scripts/r197p_shot.py`
 改动：`hud/plugins.html`、`app/ai_copilot.py`
-截图：`docs/screenshots/r197-a-sandbox-ui.png`、`r197-b-auto-dryrun.png`、`r197-c-cand-check.png`
+截图：`docs/screenshots/r197-a-sandbox-ui.png`、`r197-b-auto-dryrun.png`、`r197-c-cand-check.png`、
+`r197-d-box-on-d.png`

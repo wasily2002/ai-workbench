@@ -12,12 +12,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT))
 from wb_shot import wb_session       # noqa: E402
+from app import skill_sandbox as S  # noqa: E402
 
 BASE = "http://127.0.0.1:8013"
 SHOT = ROOT / "docs/screenshots"
-BOX = Path.home() / ".ai-workbench" / "sandbox" / "skills"
-STORE = Path.home() / ".ai-workbench" / "skills"
+BOX = S.BOX
+STORE = S.STORE
 OUT, ok_all = [], True
 
 
