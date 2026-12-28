@@ -1100,6 +1100,25 @@ def _attachment_calls(message: str) -> list[dict]:
 SYSTEM = ("你是「AI 工作台」里的助手，说话简短、只讲事实。"
           "下面给你已经执行过的工具结果，请用 1-2 句中文总结给用户，不要编造工具里没有的数字。")
 
+_PERSONA_CACHE: dict = {"at": 0.0, "text": ""}
+
+
+def system_prompt() -> str:
+    """系统提示 = 基础口径 + 用户在对话里设过的说话方式（R194，走 self_upgrade.persona）。
+
+    15 s 缓存：每次生成都查库没必要，又不能缓存太久——用户刚点「确认生效」就期待下一句变。
+    """
+    import time as _t
+    if _t.time() - _PERSONA_CACHE["at"] > 15:
+        try:
+            from app import self_upgrade
+            _PERSONA_CACHE.update({"at": _t.time(), "text": self_upgrade.persona_text()})
+        except Exception:
+            _PERSONA_CACHE.update({"at": _t.time(), "text": ""})
+    extra = (_PERSONA_CACHE.get("text") or "").strip()
+    return SYSTEM + (("\n用户的额外要求：" + extra) if extra else "")
+
+
 _LAST_CTX: dict = {"report": None}
 
 
@@ -1110,8 +1129,17 @@ def run_one(session_id: int, call: dict) -> dict:
         return {"tool": call["tool"], "ok": False, "elapsed_ms": 0,
                 "text": "没有这个技能", "card": None}
     t0 = time.time()
+    args = dict(call.get("args") or {})
+    # R194：用户用对话设过的默认参数在这里兜底（用户显式给了值就不覆盖）。
     try:
-        r = s["run"](call.get("args") or {})
+        from app import self_upgrade as _SU
+        for k, v in (_SU.default_args(call["tool"]) or {}).items():
+            if args.get(k) in (None, ""):
+                args[k] = v
+    except Exception:
+        pass
+    try:
+        r = s["run"](args)
         ok = True
     except Exception as e:
         r, ok = {"text": f"执行失败：{type(e).__name__}: {e}", "card": None}, False
@@ -1259,7 +1287,7 @@ def _template_answer(message: str, tools: list[dict]) -> str:
 def _deep_answer(message: str, tools: list[dict], history: list[dict],
                  model: str = "") -> tuple[str, dict]:
     ctx = "\n".join(f"- {t['tool']}: {t['text']}" for t in tools) or "（没有调用工具）"
-    msgs = [{"role": "system", "content": SYSTEM}]
+    msgs = [{"role": "system", "content": system_prompt()}]
     for h in history[-4:]:
         msgs.append({"role": h["role"], "content": (h["content"] or "")[:400]})
     msgs.append({"role": "user", "content": f"用户说：{message}\n工具结果：\n{ctx}\n请总结。"})
@@ -1321,7 +1349,7 @@ def _deep_messages(message: str, tools: list[dict], history: list[dict]) -> list
     ctx = "\n".join(f"- {t['tool']}: {(t.get('text') or '')[:280]}" for t in tools) or "（没有调用工具）"
     hist = "\n".join(f"{h['role']}：{(h.get('content') or '')[:120]}" for h in (history or [])[-3:])
     sections = [
-        ("sys", 1, SYSTEM),
+        ("sys", 1, system_prompt()),
         ("history", 2, "近期对话：\n" + hist if hist else ""),
         ("tools", 3, "工具结果：\n" + ctx),
         ("user", 9, f"用户说：{message}\n请用 2-3 句中文总结上面的结果，不要编造工具里没有的数字。"),
@@ -1332,7 +1360,7 @@ def _deep_messages(message: str, tools: list[dict], history: list[dict]) -> list
         _LAST_CTX["report"] = rep
         return [{"role": "system", "content": body}, {"role": "user", "content": message}]
     except Exception:
-        return [{"role": "system", "content": SYSTEM}] + [
+        return [{"role": "system", "content": system_prompt()}] + [
             {"role": h["role"], "content": (h["content"] or "")[:400]} for h in (history or [])[-4:]
         ] + [{"role": "user", "content": f"用户说：{message}\n工具结果：\n{ctx}\n请总结。"}]
 
@@ -1354,6 +1382,25 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
     """
     t0 = time.time()
     want_model = session_model(session_id)      # R51：会话级模型；空 = 跟随全局默认
+    # R194：先看这是不是一条「改我自己」的指令。升级必须由用户确认才生效，所以这里只
+    # 产出一条提案卡（proposal 事件），不落任何改动；用户点确认才走 /api/ai/selfup/apply。
+    try:
+        from app import self_upgrade
+        prop = self_upgrade.propose(message, session_id)
+    except Exception as e:
+        prop = None
+        log_err = f"{type(e).__name__}: {e}"
+    if prop:
+        answer = ("我拟了一条对自己的改动，**还没生效**。\n\n"
+                  f"· 改什么：{prop['title']}\n· 为什么：{prop['why']}\n\n"
+                  "点「确认生效」我就改，点「不要」就当没提过。")
+        meta = {"deep": False, "degraded": False, "tools": [], "proposal": prop,
+                "elapsed_ms": int((time.time() - t0) * 1000),
+                "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        reply = _save_assistant(session_id, answer, meta)
+        yield {"type": "proposal", "proposal": prop}
+        yield {"type": "done", "reply": reply}
+        return
     # R53：群里给模型的 message 是带群上下文的整段提示，但**路由只能看用户这一句**，
     # 否则上下文里上一句「仓库现在什么状态」会把这一句「把 x 改成 y」也判成 git.status。
     calls, source = plan_any(route_text or message)

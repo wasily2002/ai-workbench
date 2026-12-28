@@ -13,6 +13,18 @@
     background: transparent; color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer; }
   .seg button.on { background: rgba(47,107,255,.18); border-color: rgba(47,107,255,.5); color: #fff; }
   .hint { color: var(--ink-3); font-size: 11.5px; margin-top: 6px; }
+  .su .row2 { border-top: 1px solid var(--line); padding: 8px 0; font-size: 12px; }
+  .su .row2:first-child { border-top: 0; }
+  .su .top { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .su .k { font-size: 10.5px; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; color: var(--ink-3); }
+  .su .st { font-size: 10.5px; }
+  .su .st.applied { color: #3ddc97; }
+  .su .st.proposed { color: #ffb02e; }
+  .su .st.rejected, .su .st.rolled_back { color: var(--ink-3); }
+  .su .why { color: var(--ink-3); font-size: 11.5px; margin-top: 3px; line-height: 1.55; }
+  .su button.mini { height: 22px; padding: 0 8px; font-size: 11px; border-radius: 6px;
+    border: 1px solid var(--line); background: transparent; color: var(--ink-2); cursor: pointer; }
+  .su button.mini:hover { border-color: rgba(47,107,255,.55); color: #fff; }
 </style>
 </head>
 <body>
@@ -75,6 +87,19 @@
           <a href="/hud/mail.html" style="color:#7fb0ff">去邮件页看每步的直达入口</a>
         </div>
       </div>
+      <div class="card" style="margin-top:14px">
+        <div class="hd"><h2>自我升级</h2><span class="sp"></span><span class="pill" id="suPill">—</span></div>
+        <div class="muted" style="font-size:12px;margin-bottom:8px">
+          在副驾里说「我要给你升级：以后我说 X 就是 Y」，会先出<b>提案卡</b>；点确认才生效，任何时候能一键回滚。
+          这里列出全部提案与生效结果。</div>
+        <div class="kv"><b>说话方式（已生效）</b><span id="suPersona">—</span></div>
+        <div class="kv"><b>默认参数（已生效）</b><span id="suDefaults" class="mono">—</span></div>
+        <div class="su" id="suList"><div class="hint">读取中…</div></div>
+        <div class="hint" style="margin-top:8px">能立刻生效的三类：<b>改说法路由</b>（「以后我说找文件就是检索文件」）、
+          <b>改说话方式</b>（「说话再简短点」）、<b>改默认参数</b>（「以后读文件默认 lines=200」）。
+          要装新技能去「插件」页的「从 GitHub 找技能」。</div>
+      </div>
+
     </div>
 
     <div>
@@ -95,6 +120,23 @@
         <div class="kv"><b>端口</b><span id="sPort" class="mono">—</span></div>
         <div class="kv"><b>页面</b><span id="sPath" class="mono">—</span></div>
         <div class="hint">新接口报 404 而代码明明写好了：多半是旧进程留下的孤儿 socket 在吃请求。换端口重启，别用 --reload。</div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <div class="hd"><h2>版本与升级</h2><span class="sp"></span><span class="pill" id="vPill">—</span></div>
+        <div class="kv"><b>当前版本</b><span id="vShort" class="mono">—</span></div>
+        <div class="kv"><b>提交时间</b><span id="vDate" class="mono">—</span></div>
+        <div style="margin-top:10px">
+          <div style="color:var(--ink-3);font-size:11px">这版做了什么</div>
+          <div id="vSubj" style="font-size:12px;line-height:1.5;margin-top:3px;color:var(--ink-1)">—</div>
+        </div>
+        <div class="kv"><b>未提交改动</b><span id="vDirty">—</span></div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn" id="vCheck">检查更新</button>
+          <button class="btn primary" id="vApply" disabled>应用更新</button>
+        </div>
+        <div class="hint" id="vMsg">应用更新用快进合并（--ff-only）；工作区有未提交改动时不会动。</div>
+        <div class="hint" id="vNotes"></div>
       </div>
     </div>
   </div>

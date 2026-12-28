@@ -279,17 +279,51 @@
   .chip{font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--line2);
         color:#bfdbfe;background:rgba(30,64,175,.12);cursor:pointer}
   .chip:hover{border-color:var(--accent)}
-  .inputrow{border:1px solid var(--line);border-radius:12px;background:rgba(8,16,30,.92);padding:9px 10px}
+  .inputrow{border:1px solid var(--line);border-radius:14px;background:rgba(8,16,30,.92);padding:9px 10px;
+            position:relative;transition:border-color .15s}
+  .inputrow:focus-within{border-color:rgba(47,107,255,.65)}
+  .inputrow.drag{border-color:var(--accent);background:rgba(30,64,175,.16)}
   textarea{width:100%;min-height:26px;max-height:200px;resize:none;border:0;outline:none;background:transparent;
            color:var(--txt);font:inherit;line-height:1.6;display:block;overflow:auto}
-  .actions{display:flex;align-items:center;gap:10px;margin-top:6px}
+  .toolbar{display:flex;align-items:center;gap:8px;margin-top:8px}
+  .tool{width:30px;height:30px;border-radius:9px;border:1px solid var(--line2);background:transparent;
+        color:#bfdbfe;font-size:15px;line-height:1;display:grid;place-items:center;cursor:pointer}
+  .tool:hover{border-color:var(--accent);background:rgba(30,64,175,.18)}
+  .tool.stop{border-color:rgba(248,113,113,.45);color:#fecaca}
+  .send{width:34px;height:34px;border-radius:50%;border:0;background:rgba(255,255,255,.14);color:#0b1220;
+        font-size:17px;font-weight:700;display:grid;place-items:center;cursor:pointer;transition:.15s}
+  .send.on{background:var(--accent);color:#fff}
+  .send:hover{filter:brightness(1.12)}
+  .pmenu{position:absolute;left:10px;bottom:52px;z-index:80;width:262px;display:none;
+         border:1px solid var(--line);border-radius:12px;background:#0b1526;padding:8px;
+         box-shadow:0 18px 42px rgba(0,0,0,.5)}
+  .pmenu.show{display:block}
+  .pmenu b{display:block;font-size:10.5px;color:#5f7794;font-weight:500;padding:6px 8px 4px;letter-spacing:.04em}
+  .pmenu button{display:block;width:100%;text-align:left;padding:8px 9px;border-radius:8px;border:0;
+                background:transparent;color:#dbeafe;font:inherit;font-size:12.5px;cursor:pointer}
+  .pmenu button:hover{background:rgba(47,107,255,.18)}
+  .acts b.on{color:#a7f3d0;border-color:rgba(52,211,153,.5)}
   .toggle{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer;user-select:none}
   .toggle input{accent-color:var(--accent)}
-  .actions .sp{flex:1}
+  .toolbar .sp{flex:1}
   .hint{max-width:820px;margin:8px auto 0;padding:0 22px;font-size:11px;color:#5f7794}
   #stop{display:none}
-  body.busy #stop{display:inline-block}
+  body.busy #stop{display:grid}
   body.busy #send{display:none}
+
+  /* R194：自我升级提案卡 */
+  .upc{margin-top:10px;border:1px solid rgba(47,107,255,.45);border-radius:12px;
+       background:linear-gradient(180deg,rgba(30,64,175,.22),rgba(10,18,34,.65));padding:11px 13px;max-width:520px}
+  .upc-h{display:flex;align-items:baseline;gap:8px;margin-bottom:6px}
+  .upc-h b{font-size:13px;color:#dbeafe}
+  .upc-h em{font-style:normal;font-size:11px;color:#93c5fd;border:1px solid rgba(147,197,253,.35);
+            border-radius:6px;padding:1px 6px}
+  .upc-t{font-size:13px;color:#e0f2fe;margin-bottom:4px}
+  .upc-w{font-size:12px;color:var(--muted);line-height:1.55;margin-bottom:9px}
+  .upc-b{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .upc-s{font-size:12px;color:var(--muted)}
+  .upc-ok{color:#a7f3d0}
+  .upc button.sm{padding:5px 11px;font-size:12px}
 
   /* 附件条 */
   .files{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
@@ -422,18 +456,30 @@
       <div class="files" id="files"></div>
       <div class="usage" id="usage"><div class="ubar"><i id="ubarFill"></i></div>
         <b id="usageTxt">上下文 —</b><span class="nb" id="usageNew">新开会话</span></div>
-      <div class="inputrow">
+      <div class="inputrow" id="inputrow">
         <textarea id="input" rows="1" placeholder="问点什么，或直接让我去做：读一下 README.md / 工作台里有什么 / 定位 22.5431 114.0579"></textarea>
-        <div class="actions">
-          <button id="attach" class="ghost" title="加附件（也可拖进来）" style="padding:5px 10px">📎</button>
+        <div class="toolbar">
+          <button id="plus" class="tool" title="更多：上传图片 / 文件 / 截图">+</button>
+          <div class="pmenu" id="pmenu">
+            <b>上传</b>
+            <button data-k="img">🖼 图片（截图也能直接粘贴）</button>
+            <button data-k="any">📄 任意文件</button>
+            <b>要它做什么</b>
+            <button data-k="t-read">📖 读这个文件</button>
+            <button data-k="t-sum">🧾 总结要点</button>
+            <button data-k="t-tab">📊 抽出表格</button>
+            <b>关于我</b>
+            <button data-k="t-up">⚙️ 我要给你升级（会先出提案给你确认）</button>
+          </div>
+          <button id="mic" class="tool" title="语音输入（浏览器语音识别）">🎤</button>
           <input type="file" id="file" multiple style="display:none">
-          <label class="toggle"><input type="checkbox" id="deep"> 深度思考（本机模型）</label>
+          <label class="toggle"><input type="checkbox" id="deep"> 深度思考</label>
           <div class="sp"></div>
-          <button id="stop" class="ghost">■ 停止</button>
-          <button id="send" class="primary">发送</button>
+          <button id="stop" class="tool stop" title="停止">■</button>
+          <button id="send" class="send" title="发送（Enter）">↑</button>
         </div>
       </div>
-      <div class="hint">Enter 发送 · Shift+Enter 换行 · 工具调用与耗时都记在会话里，可复盘</div>
+      <div class="hint">Enter 发送 · Shift+Enter 换行 · 图片可直接拖进来或粘贴 · 「+」里有上传与升级入口</div>
     </div></div>
   </section>
 </main>
@@ -905,7 +951,7 @@
         ? text + '\n\n附件：\n' + atts.map(a => `- ${a.name} → ${a.path}`).join('\n')
         : text;
       wrap.appendChild(msgEl('user', full));
-      $('input').value = ''; autoGrow();
+      $('input').value = ''; autoGrow(); paintSend();
       lastUserText = text;
       text = full;
     }
@@ -1266,6 +1312,48 @@
               await streamTurn({ confirm: true, deep: $('deep').checked }, {});
             });
             toBottom();
+          } else if (ev.type === 'proposal') {
+            // R194：AI 要改自己 → 只出提案卡，用户点「确认生效」才落库（也能回滚）
+            got = true;
+            const p = ev.proposal || {};
+            metaEl.textContent = '等我确认 · 自我升级';
+            mdEl.innerHTML = md('我拟了一条对自己的改动，**还没生效**。');
+            const card = document.createElement('div');
+            card.className = 'upc';
+            card.innerHTML = `<div class="upc-h"><b>自我升级提案 #${esc(p.id)}</b>
+                <em>${esc(({ kw: '改说法路由', persona: '改说话方式', default: '改默认参数', note: '记为待办' })[p.kind] || p.kind)}</em></div>
+              <div class="upc-t">${esc(p.title)}</div>
+              <div class="upc-w">${esc(p.why)}</div>
+              <div class="upc-b"><button class="primary sm" data-a="ok">确认生效</button>
+                <button class="ghost sm" data-a="no">不要</button></div>`;
+            el.querySelector('.bubble').appendChild(card);
+            card.querySelector('[data-a="no"]').addEventListener('click', async () => {
+              try { await api('/api/ai/selfup/reject', { id: p.id }); } catch (_) {}
+              card.querySelector('.upc-b').innerHTML = '<span class="upc-s">已取消，不会改我。</span>';
+            });
+            card.querySelector('[data-a="ok"]').addEventListener('click', async () => {
+              card.querySelector('.upc-b').innerHTML = '<span class="upc-s">正在生效…</span>';
+              try {
+                const r = await api('/api/ai/selfup/apply', { id: p.id, confirm: true });
+                if (!r.ok) throw new Error(r.error || '失败');
+                card.querySelector('.upc-b').innerHTML =
+                  `<span class="upc-s upc-ok">已生效 · ${esc(r.note || '')}</span>
+                   <button class="ghost sm" data-a="back">回滚</button>`;
+                card.querySelector('[data-a="back"]').addEventListener('click', async () => {
+                  try {
+                    const b = await api('/api/ai/selfup/rollback', { id: p.id });
+                    card.querySelector('.upc-b').innerHTML = b.ok
+                      ? '<span class="upc-s">已回滚到上一版。</span>'
+                      : `<span class="upc-s">回滚不了：${esc(b.error || '')}</span>`;
+                  } catch (e2) {
+                    card.querySelector('.upc-b').innerHTML = `<span class="upc-s">回滚失败：${esc(e2.message)}</span>`;
+                  }
+                });
+              } catch (e2) {
+                card.querySelector('.upc-b').innerHTML = `<span class="upc-s">没生效：${esc(e2.message)}</span>`;
+              }
+            });
+            toBottom();
           } else if (ev.type === 'done') {
             const reply = ev.reply || {};
             const m = reply.meta || {};
@@ -1521,6 +1609,7 @@
     $('files').querySelectorAll('i').forEach(el => el.addEventListener('click', () => {
       pending.splice(Number(el.dataset.i), 1); renderFiles();
     }));
+    if (typeof paintSend === 'function') paintSend();
   }
   function takeAttachments() { const a = pending.slice(); pending = []; renderFiles(); return a; }
   async function uploadFiles(list) {
@@ -1537,14 +1626,46 @@
       } catch (e) { alert('上传失败：' + f.name + ' · ' + e.message); }
     }
   }
-  $('attach').addEventListener('click', () => $('file').click());
+  // R194：「+」聚合菜单取代原来的 📎 —— 上传图片/任意文件、和「要它做什么」的几句话模板
+  const openPicker = (accept) => { const f = $('file'); f.accept = accept || ''; f.click(); };
+  $('plus').addEventListener('click', (e) => { e.stopPropagation(); $('pmenu').classList.toggle('show'); });
+  $('pmenu').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-k]');
+    if (!b) return;
+    const k = b.dataset.k;
+    $('pmenu').classList.remove('show');
+    if (k === 'img') return openPicker('image/*');
+    if (k === 'any') return openPicker('');
+    const tpl = {
+      't-read': '读一下我刚传的这个文件，说说里面写了什么。',
+      't-sum': '把刚传的文件总结成 5 条要点。',
+      't-tab': '把刚传的文件里的表格抽出来，用 Markdown 表格给我。',
+      't-up': '我要给你升级：',
+    }[k];
+    if (tpl) {
+      const t = $('input');
+      t.value = t.value ? (t.value + ' ' + tpl) : tpl;
+      autoGrow(); t.focus(); paintSend();
+    }
+  });
+  document.addEventListener('click', (e) => {
+    if (!$('pmenu').contains(e.target) && e.target.id !== 'plus') $('pmenu').classList.remove('show');
+  });
   $('file').addEventListener('change', async (e) => {
     const list = [...e.target.files]; e.target.value = '';
     await uploadFiles(list);
   });
-  // 拖进来 / 粘进来
-  document.addEventListener('dragover', (e) => { e.preventDefault(); });
+  // 拖进来 / 粘进来（拖到输入框上时高亮）
+  const irow = $('inputrow');
+  document.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files')) irow.classList.add('drag');
+  });
+  document.addEventListener('dragleave', (e) => {
+    if (e.target === document || !e.relatedTarget) irow.classList.remove('drag');
+  });
   document.addEventListener('drop', async (e) => {
+    irow.classList.remove('drag');
     if (!e.dataTransfer || !e.dataTransfer.files.length) return;
     e.preventDefault(); await uploadFiles([...e.dataTransfer.files]);
   });
@@ -1553,13 +1674,51 @@
     if (files.length) { e.preventDefault(); await uploadFiles(files); }
   });
 
+  /* ---------- 语音输入（R194）---------- */
+  // 用浏览器自带的语音识别。不可用时**明说不可用**，不做成静默无反应的按钮。
+  let recog = null, recOn = false;
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  $('mic').addEventListener('click', () => {
+    if (!SR) {
+      alert('这个浏览器没有语音识别（需要 Chrome / Edge）。可以先用输入法语音输入。');
+      return;
+    }
+    if (recOn) { recog && recog.stop(); return; }
+    recog = new SR();
+    recog.lang = 'zh-CN';
+    recog.continuous = false;
+    recog.interimResults = true;
+    recog.onstart = () => { recOn = true; $('mic').style.borderColor = 'var(--accent)'; };
+    recog.onerror = (ev) => {
+      recOn = false; $('mic').style.borderColor = '';
+      if (ev.error === 'not-allowed') alert('麦克风没被允许。地址栏左侧的图标里打开麦克风权限再试。');
+      else if (ev.error !== 'no-speech') alert('语音识别出错：' + ev.error);
+    };
+    recog.onend = () => { recOn = false; $('mic').style.borderColor = ''; };
+    recog.onresult = (ev) => {
+      let txt = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
+      const t = $('input');
+      t.value = (baseVoice + txt).slice(0, 2000);
+      autoGrow(); paintSend();
+    };
+    const baseVoice = $('input').value;
+    try { recog.start(); } catch (_) { recOn = false; }
+  });
+
+
   /* ---------- 输入区 ---------- */
   function autoGrow() {
     const t = $('input');
     t.style.height = 'auto';
     t.style.height = Math.min(200, Math.max(26, t.scrollHeight)) + 'px';
   }
-  $('input').addEventListener('input', autoGrow);
+  // R194：豆包式发送键——有字（或带着附件）才亮，没字时是灰的
+  function paintSend() {
+    const on = !!$('input').value.trim() || pending.length > 0;
+    $('send').classList.toggle('on', on);
+  }
+  $('input').addEventListener('input', () => { autoGrow(); paintSend(); });
   $('input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });

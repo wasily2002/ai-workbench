@@ -111,3 +111,105 @@ $('fold').onclick = () => {
   toast(on ? '已展开更多入口' : '已收起更多入口');
   setTimeout(() => location.reload(), 500);
 };
+
+/* ---------------- R194：自我升级历史 ---------------- */
+const KIND_LABEL = {kw: '说法路由', persona: '说话方式', default: '默认参数', note: '待办'};
+const ST_LABEL = {proposed: '等确认', applied: '已生效', rejected: '已取消', rolled_back: '已回滚'};
+const post = (u, body) => j(u, {
+  method: 'POST',
+  headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + token()},
+  body: JSON.stringify(body || {})
+});
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+async function suLoad() {
+  const [sum, list] = await Promise.all([j('/api/ai/selfup/summary'), j('/api/ai/selfup/list?limit=20')]);
+  if (!sum) { $('suPill').textContent = '无响应'; return; }
+  $('suPill').textContent = (sum.proposed ? (sum.proposed + ' 条等确认') : (sum.applied + ' 条已生效'));
+  $('suPill').className = 'pill' + (sum.proposed ? '' : (sum.applied ? ' on' : ''));
+  $('suPersona').textContent = sum.persona || '（未设，用默认口径）';
+  const d = sum.defaults || {};
+  $('suDefaults').textContent = Object.keys(d).length
+    ? Object.entries(d).map(([t, kv]) => t + ' → ' + JSON.stringify(kv)).join('；') : '（未设）';
+
+  const items = (list && list.items) || [];
+  if (!items.length) {
+    $('suList').innerHTML = '<div class="hint">还没有任何提案。在副驾里说一句「我要给你升级：…」试试。</div>';
+    return;
+  }
+  $('suList').innerHTML = items.map(it => `
+    <div class="row2" data-id="${it.id}">
+      <div class="top">
+        <b>${esc(it.title)}</b>
+        <i class="k">${KIND_LABEL[it.kind] || it.kind}</i>
+        <i class="st ${it.status}">${ST_LABEL[it.status] || it.status}</i>
+        <span class="sp"></span>
+        ${it.status === 'applied' ? '<button class="mini" data-a="back">回滚</button>' : ''}
+      </div>
+      <div class="why">${esc(it.why)}</div>
+    </div>`).join('');
+
+  $('suList').querySelectorAll('[data-a="back"]').forEach(btn => {
+    btn.onclick = async () => {
+      const id = Number(btn.closest('.row2').dataset.id);
+      const r = await post('/api/ai/selfup/rollback', {id});
+      toast(r && r.ok ? '已回滚' : ('回滚失败：' + ((r && r.error) || '接口无响应')));
+      suLoad();
+    };
+  });
+}
+suLoad();
+
+/* ---------------- R194：版本与升级 ---------------- */
+async function vLoad() {
+  const v = await j('/api/wb/version');
+  if (!v || v.ok === false) { $('vPill').textContent = '无响应'; return; }
+  $('vShort').textContent = (v.round ? v.round + ' · ' : '') + (v.short || '—');
+  $('vDate').textContent = (v.date || '').replace('T', ' ').slice(0, 16);
+  $('vSubj').textContent = v.subject || '—';
+  $('vDirty').textContent = v.dirty < 0 ? '查不到' : (v.dirty === 0 ? '无（干净）' : (v.dirty + ' 处'));
+  $('vPill').textContent = v.dirty === 0 ? '干净' : '有改动';
+  $('vPill').className = 'pill' + (v.dirty === 0 ? ' on' : '');
+}
+vLoad();
+
+$('vCheck').onclick = async () => {
+  $('vCheck').disabled = true;
+  $('vMsg').textContent = '正在连 GitHub 查…（网络慢时会等一会儿）';
+  const c = await j('/api/wb/check');
+  $('vCheck').disabled = false;
+  if (!c) { $('vMsg').textContent = '接口无响应（引擎可能在重启）'; return; }
+  if (c.ok === false) {
+    $('vMsg').textContent = '查不了：' + (c.detail || c.error || '未知原因')
+      + (c.error === 'fetch_failed' ? '（当前网络连不上 github.com，离线时照常能用工作台）' : '');
+    $('vApply').disabled = true;
+    return;
+  }
+  if (!c.behind) {
+    $('vMsg').textContent = '已是最新（本地 ' + (c.local || '').slice(0, 7) + '，远端 ' + (c.remote || '').slice(0, 7) + '）。';
+    $('vNotes').textContent = '';
+    $('vApply').disabled = true;
+    return;
+  }
+  $('vMsg').textContent = '落后远端 ' + c.behind + ' 个提交'
+    + (c.ahead ? ('，本地还多 ' + c.ahead + ' 个（不能快进）') : '')
+    + (c.dirty ? ('；工作区有 ' + c.dirty + ' 处未提交改动，先处理再升级') : '。');
+  $('vNotes').innerHTML = (c.updates || []).map(t => '· ' + esc(t)).join('<br>');
+  $('vApply').disabled = !c.can_apply;
+};
+
+$('vApply').onclick = async () => {
+  if (!confirm('要把工作台代码更新到远端最新吗？会用快进合并，工作区必须是干净的。')) return;
+  $('vApply').disabled = true;
+  $('vMsg').textContent = '正在升级…';
+  const r = await post('/api/wb/upgrade', {confirm: true});
+  if (!r) { $('vMsg').textContent = '接口无响应'; return; }
+  if (!r.ok) {
+    $('vMsg').textContent = '没升成：' + (r.detail || r.error || '未知原因');
+    $('vApply').disabled = false;
+    return;
+  }
+  toast('已更新到 ' + r.commit);
+  $('vMsg').textContent = r.detail || '代码已更新，重启服务后生效。';
+  vLoad();
+};
