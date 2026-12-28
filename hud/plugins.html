@@ -47,6 +47,18 @@
   .btns{display:flex;gap:6px;flex-wrap:wrap}
   input{font:inherit;font-size:12.5px;background:#071322;color:var(--fg);border:1px solid var(--line);
         border-radius:8px;padding:6px 9px;width:100%}
+  /* R198：自绘确认窗（不用浏览器 confirm——它不能带项目信息，也没法统一关） */
+  .wbm{position:fixed;inset:0;z-index:1200;background:rgba(2,6,15,.62);backdrop-filter:blur(3px);
+       display:flex;align-items:center;justify-content:center;padding:20px}
+  .wbm .box{width:min(560px,94vw);max-height:84vh;overflow:auto;border-radius:14px;
+       background:linear-gradient(180deg,#0e1c30,#08111f);border:1px solid rgba(125,211,252,.28);
+       box-shadow:0 28px 70px rgba(0,0,0,.6);padding:16px 18px}
+  .wbm .box h3{margin:0 0 4px;font-size:15px;color:#eaf4ff}
+  .wbm .box .why{color:var(--dim);font-size:12px;line-height:1.7;margin:8px 0 12px}
+  .wbm .box .kv{font-size:12px;line-height:1.8;border-top:1px dashed rgba(125,211,252,.14);padding-top:8px}
+  .wbm .box .kv b{color:#cfe9ff;font-weight:500}
+  .wbm .box .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+  .wbm .box code{background:rgba(56,189,248,.10);padding:1px 5px;border-radius:5px;font-size:11.5px}
   .log{max-height:360px;overflow:auto;font-family:ui-monospace,Consolas,monospace;font-size:11.5px;line-height:1.7;color:#9db6cd}
   .log b{color:#a5f3fc;font-weight:500}
   .toast{position:fixed;right:18px;bottom:18px;background:#0b2237;border:1px solid var(--line);
@@ -210,6 +222,43 @@ async function api(url, opts = {}) {
 }
 
 function typePill(t) { return `<span class="pill ${t}">${t}</span>`; }
+
+/* ---------------- R198：自绘确认窗 ----------------
+ * 装第三方技能是「往这台机器里放可执行代码」，一步到位地装上不行——用户要求这一步再确认一次。
+ * 不用 window.confirm：它不能显示体检结论，也不能被 Esc/统一关闭接管。
+ * 用法：const yes = await wbConfirm({title, html, ok:'装', danger:true});
+ */
+function wbConfirm(opt) {
+  return new Promise(resolve => {
+    const wrap = document.createElement('div');
+    wrap.className = 'wbm';
+    wrap.innerHTML = `
+      <div class="box" role="dialog" aria-modal="true">
+        <h3>${esc(opt.title || '确认')}</h3>
+        <div class="why">${opt.html || ''}</div>
+        ${opt.kv ? '<div class="kv">' + opt.kv + '</div>' : ''}
+        <div class="acts">
+          <button class="ghost" data-a="no">${esc(opt.cancel || '取消')}</button>
+          <button class="${opt.danger ? 'danger' : 'primary'}" data-a="yes">${esc(opt.ok || '确定')}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(wrap);
+    const close = v => {
+      removeEventListener('keydown', onKey, true);
+      wrap.remove();
+      resolve(v);
+    };
+    const onKey = e => {
+      if (e.code === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); }
+      else if (e.code === 'Enter') { e.preventDefault(); e.stopPropagation(); close(true); }
+    };
+    addEventListener('keydown', onKey, true);
+    wrap.addEventListener('click', e => { if (e.target === wrap) close(false); });
+    wrap.querySelector('[data-a="no"]').onclick = () => close(false);
+    wrap.querySelector('[data-a="yes"]').onclick = () => close(true);
+    setTimeout(() => wrap.querySelector('[data-a="yes"]').focus(), 30);
+  });
+}
 
 function renderInstalled(list) {
   if (!list.length) { $('installed').innerHTML = '<div class="empty">还没有安装插件。从下方目录安装 sim_clock / view_fps。</div>'; return; }
@@ -434,6 +483,7 @@ async function boxCheck(repo, candId) {
 }
 
 async function promoteBox(slug, candId) {
+  if (!(await askPromote(slug, candId))) return;
   try {
     const r = await api('/api/skills/sandbox/' + encodeURIComponent(slug) + '/promote',
       { method: 'POST', body: { confirm: true, cand_id: candId, kind: 'info' } });
@@ -441,6 +491,31 @@ async function promoteBox(slug, candId) {
     toast('已装：' + (r.sid || slug));
     loadMine(); loadBoxes();
   } catch (err) { toast(err.message, false); }
+}
+
+/** 装前三件事必须让用户看见：它是谁、体检结论、装进去之后 AI 会怎么用它。 */
+async function askPromote(slug, candId) {
+  let v = null;
+  try { v = await api('/api/skills/sandbox/' + encodeURIComponent(slug) + '/verdict'); } catch (e) {}
+  const ins = (v && v.inspect) || {}, pr = (v && v.probe) || {}, st = pr.selftest || {};
+  const [txt, col] = VD[(v && v.verdict) || 'needs_review'] || ['未知', '#fff'];
+  const kv = [
+    ['沙箱名', '<code>' + esc(slug) + '</code>'],
+    ['体检结论', '<b style="color:' + col + '">' + esc(txt) + '</b>'],
+    ['规模', (ins.files || 0) + ' 个文件 / ' + ((ins.bytes || 0) / 1048576).toFixed(2) + ' MB / '
+      + (ins.py || 0) + ' 个 .py'],
+    ['实测', st.ran ? ('跑了 ' + esc(st.entry || '入口') + ' → 退出码 ' + st.code) : '没有入口，只做静态编译'],
+    ['落地位置', '<code>D:\\ai-workbench\\skills\\' + esc(slug) + '</code>'],
+  ].map(([k, x]) => '<b>' + k + '</b>：' + x).join('<br>');
+  return await wbConfirm({
+    title: '装进技能库？',
+    html: '这一步会把上面那个仓库的代码<b>复制到 D 盘技能库</b>，之后 AI 在处理相关请求时'
+      + '可以召回它。允许的只有体检通过的；装完想撤，去技能列表里停用即可。',
+    kv: kv + '<br><b>警告</b>：' + ((v && (v.warns || []).length)
+      ? v.warns.length + ' 条（看一眼再决定）' : '无'),
+    ok: '确认装上',
+    danger: true,
+  });
 }
 
 async function autoPick(doAdopt) {

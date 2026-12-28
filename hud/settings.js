@@ -227,6 +227,51 @@ async function ptLoad() {
   });
 }
 ptLoad();
+
+/* ---------------- R198：模型分层（拆解 / 执行） ---------------- */
+async function mtLoad() {
+  const s = await j('/api/model-tiers');
+  if (!s || s.ok === false) { $('mtPill').textContent = '无响应'; return; }
+  const p = s.planner || {}, e = s.executor || {};
+  $('mtPill').textContent = p.ready ? '两层就绪' : (e.ready ? '缺拆解层' : '都没就绪');
+  $('mtPill').className = 'pill' + (p.ready && e.ready ? ' on' : (p.ready || e.ready ? '' : ' warn'));
+  $('mtPlanner').textContent = p.ready
+    ? ((p.model || '—') + ' @ ' + (p.base_url || '').replace(/^https?:\/\//, '')
+       + (p.has_key ? ' · key' + (p.key_tail || '') : ''))
+    : ('未配置 — ' + (p.why || ''));
+  $('mtExec').textContent = (e.ready ? '可用' : '未就绪') + ' · ' + (e.model || '无权重')
+    + (e.runtime ? ' · ' + e.runtime : '');
+  if (p.base_url) $('mtUrl').value = p.base_url;
+  if (p.model) $('mtModel').value = p.model;
+  $('mtKey').placeholder = p.has_key
+    ? ('已保存（尾号' + (p.key_tail || '') + '），不改就别填')
+    : 'API key（只存本机，回显只给尾号）';
+}
+
+$('mtSave').onclick = async () => {
+  const body = {planner: {base_url: $('mtUrl').value.trim(), model: $('mtModel').value.trim()}};
+  // key 留空 = 不改（后端认 __keep__），免得只改个模型名就把 key 抹掉
+  body.planner.key = $('mtKey').value.trim() || '__keep__';
+  const r = await post('/api/model-tiers/save', body);
+  if (!r || r.ok === false) { $('mtOut').textContent = '保存失败'; return; }
+  $('mtKey').value = '';
+  $('mtOut').textContent = '已保存';
+  mtLoad();
+};
+
+$('mtTest').onclick = async () => {
+  $('mtOut').textContent = '正在试拆…';
+  const r = await post('/api/model-tiers/split', {need: '把 PDF 里的表格抽成 Excel'});
+  if (!r) { $('mtOut').textContent = '接口无响应'; return; }
+  if (r.ok === false) {
+    $('mtOut').textContent = '没拆成：' + (r.detail || r.error) + (r.note ? '（' + r.note + '）' : '');
+    return;
+  }
+  $('mtOut').textContent = '拆出 ' + (r.steps || []).length + ' 步 · ' + (r.ms || 0) + ' ms：'
+    + (r.steps || []).map(x => x.goal).join(' / ');
+};
+mtLoad();
+
 async function vLoad() {
   const v = await j('/api/wb/version');
   if (!v || v.ok === false) { $('vPill').textContent = '无响应'; return; }

@@ -115,6 +115,31 @@
           数据库迁移、密钥、打包产物不受理。</div>
       </div>
 
+      <div class="card" style="margin-top:14px">
+        <div class="hd"><h2>模型分层（拆解 / 执行）</h2><span class="sp"></span>
+          <span class="pill" id="mtPill">—</span></div>
+        <div class="muted" style="font-size:12px;margin-bottom:8px;line-height:1.75">
+          一句话需求先交给<b>拆解层</b>（能写代码的大模型，OpenAI 兼容接口）拆成 2–5 步，
+          每步只把「这一步 + 总需求」喂给<b>执行层</b>（本机小模型）。这样每步上下文都很小，
+          也不用让 1.5B 去当拆解者——它拆出来的步骤互相不认，后面再拼也拼不回来。</div>
+        <div class="kv"><b>拆解层</b><span id="mtPlanner">—</span></div>
+        <div class="kv"><b>执行层</b><span id="mtExec">—</span></div>
+        <div style="margin-top:10px;display:grid;gap:6px">
+          <input id="mtUrl" placeholder="拆解层地址，例如 https://api.deepseek.com/v1（OpenAI 兼容）" />
+          <input id="mtModel" placeholder="模型名，例如 deepseek-chat / qwen-max" />
+          <input id="mtKey" type="password" placeholder="API key（只存本机，回显只给尾号）" />
+          <div class="row" style="gap:6px;justify-content:flex-start">
+            <button class="btn" id="mtSave">保存</button>
+            <button class="btn" id="mtTest">试拆一句</button>
+            <span class="hint" id="mtOut" style="margin-left:4px"></span>
+          </div>
+        </div>
+        <div class="hint" style="margin-top:8px;line-height:1.75">
+          <b>没配会怎样：</b>点「拆」只会明确回「拆解层未配置」，<b>不会</b>拿本机小模型顶替，也不会假装拆过。
+          不想填表也行，用环境变量：<code>WB_PLANNER_BASE_URL</code> / <code>WB_PLANNER_MODEL</code> / <code>WB_PLANNER_KEY</code>。
+        </div>
+      </div>
+
     </div>
 
     <div>
