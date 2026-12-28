@@ -1024,6 +1024,12 @@ VIEWS.settings = async (main) => {
       ${me?`<p>用户 <b>${esc(me.username||me.display_name||me.user_id)}</b>（id ${esc(me.user_id)}）${(me.roles||[]).length?' <span class="badge pub">'+esc((me.roles||[]).join(','))+'</span>':''}</p>`:'<p class="muted">未取到账号信息。</p>'}
       <p class="muted">两步验证：${twofa && twofa.enabled ? '已开启' : '未开启'}　·　本地 token：<span class="mono">${esc((localStorage.getItem('wb_token')||'').slice(0,12)||'（未设置）')}…</span></p>
     </div>
+    <div class="card" id="mn-card">
+      <h2>未成年人守护</h2>
+      <p class="muted">这一层门禁在<b>下单那一刻</b>生效（不是事后审计）：未成年人必须先有监护人同意，再受单笔与月累计限额约束；
+        不满足就拒绝生成支付单——不会出现"先付了再退"。月额度按<b>账号</b>汇总，退款不回冲。</p>
+      <div id="mn-body"><p class="muted">加载中…</p></div>
+    </div>
     <div class="card">
       <h2>连接设置（保存在本机 localStorage）</h2>
       <div class="grid2">
@@ -1074,6 +1080,93 @@ VIEWS.settings = async (main) => {
     const name = document.getElementById('tg-name').value.trim(); if (!name) return;
     try { await api('/api/tags', {method:'POST', body:{name}}); toast('已添加'); go('settings'); } catch(e){ toast(e.message,true); }
   };
+
+  /* ---- 未成年人守护（R204） ---- */
+  const MN_REASON = {ok:'通过', unverified_member:'未绑定账号（未做年龄校验）',
+    minor_unverified:'未绑定账号，严格模式拒绝', minor_under_8:'不满 8 周岁不提供付费服务',
+    guardian_consent_required:'未成年人需监护人同意', per_order_limit:'超过单笔限额',
+    monthly_limit:'超过本月累计限额', member_not_found:'成员不存在', user_not_found:'账号不存在'};
+  const yuan = c => (c==null ? '—' : '¥'+(c/100).toFixed(2));
+  async function paintMinor(){
+    const box = document.getElementById('mn-body'); if (!box) return;
+    let st, mem;
+    try { [st, mem] = await Promise.all([api('/api/minor/status'), api('/api/minor/members')]); }
+    catch(e){ box.innerHTML = `<p class="muted">拿不到守护数据：${esc(e.message)}（需要登录）。</p>`; return; }
+    const perOrder = st.per_order_cents==null ? '不限' : yuan(st.per_order_cents);
+    const monthly = st.monthly_cents==null ? '不限' : yuan(st.monthly_cents);
+    box.innerHTML = `
+      <div class="kpis">
+        <div class="kpi"><div class="num">${st.is_minor ? '未成年' : '成年'}</div><div class="lbl">${esc(st.tier_label||'')}${st.age!=null?' · '+st.age+' 岁':''}</div></div>
+        <div class="kpi"><div class="num">${yuan(st.month_used_cents)}</div><div class="lbl">本月已用（${esc(st.month)}）</div></div>
+        <div class="kpi"><div class="num">${st.month_remaining_cents==null?'—':yuan(st.month_remaining_cents)}</div><div class="lbl">本月剩余</div></div>
+        <div class="kpi"><div class="num">${st.guardian_consent?'已同意':'未同意'}</div><div class="lbl">监护人同意</div></div>
+      </div>
+      <p class="muted" style="margin-top:8px">档位限额：单笔 <b>${perOrder}</b>，月累计 <b>${monthly}</b>${st.strict?'　·　<b>严格模式</b>（未绑定账号的成员一律拒绝）':''}。
+        余额口径按<b>账号</b>汇总、月份按 UTC，退款不回冲额度。</p>
+      <div class="row" style="margin-top:10px">
+        <input id="mn-bd" value="${esc(st.birthdate||'')}" placeholder="出生日期 YYYY-MM-DD" style="width:200px">
+        <button id="mn-bd-save">保存生日</button>
+        <span class="muted">保存后立即按新年龄重算档位</span>
+      </div>
+      <div class="grid3" style="margin-top:12px">
+        <div><label class="muted">监护人姓名</label><input id="mn-gname" placeholder="真实姓名"></div>
+        <div><label class="muted">监护人证件号</label><input id="mn-gid" placeholder="只存哈希，不存明文"></div>
+        <div><label class="muted">联系方式</label><input id="mn-gcontact" placeholder="手机号 / 邮箱"></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="mn-gsave">提交监护人同意</button>
+        <button class="ghost" id="mn-grevoke" ${st.guardian_consent?'':'disabled'}>撤回同意</button>
+      </div>
+      <h3>已绑定的群成员（${(mem.bound||[]).length}）</h3>
+      ${(mem.bound||[]).length ? `<div class="row">${mem.bound.map(m=>
+        `<span class="badge">#${m.id} ${esc(m.name)}${m.group_name?' · '+esc(m.group_name):''}</span>`).join('')}</div>`
+        : '<p class="muted">还没有绑定。下面挑一个你和群成员，绑定后这笔钱的年龄才算得出来。</p>'}
+      <h3>待绑定成员（${(mem.unbound||[]).length}）</h3>
+      ${(mem.unbound||[]).length ? `<div class="row">${mem.unbound.slice(0,12).map(m=>
+        `<button class="ghost" data-bind="${m.id}">#${m.id} ${esc(m.name)}</button>`).join('')}</div>`
+        : '<p class="muted">没有待绑定的真人成员。</p>'}
+      <h3>最近拦截（${(st.attempts||[]).length}）</h3>
+      ${(st.attempts||[]).length ? `<table><thead><tr><th>#</th><th>成员</th><th>金额</th><th>结论</th>
+        <th>原因</th><th>限额/已用</th><th>时间</th></tr></thead><tbody>
+        ${st.attempts.map(a=>`<tr><td>${a.id}</td><td>#${a.member_id}</td><td>${yuan(a.cents)}</td>
+          <td><span class="badge">${a.result==='blocked'?'已拦截':'未校验放行'}</span></td>
+          <td>${esc(MN_REASON[a.reason]||a.reason)}</td>
+          <td class="muted">${a.limit_cents==null?'—':yuan(a.limit_cents)} / ${a.month_used_cents==null?'—':yuan(a.month_used_cents)}</td>
+          <td class="muted">${esc((a.created_at||'').replace('T',' ').slice(0,19))}</td></tr>`).join('')}
+      </tbody></table>` : '<p class="muted">还没有拦截记录。</p>'}`;
+
+    // go() 同时改 hash 又直接调 renderView（hashchange 会再渲染一次），所以本函数的 await
+    // 期间视图可能已被重渲染：这时 box 已脱离文档，再按 id 取子元素会拿到 null。
+    if (!box.isConnected) return;
+
+    box.querySelector('#mn-bd-save').onclick = async ()=>{
+      const v = box.querySelector('#mn-bd').value.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return toast('生日格式 YYYY-MM-DD', true);
+      try { const r = await api('/api/minor/birthdate', {method:'POST', body:{birthdate:v}});
+        toast(`已保存：${r.age} 岁，${r.is_minor?'未成年':'成年'}`); paintMinor();
+      } catch(e){ toast(e.message, true); }
+    };
+    box.querySelector('#mn-gsave').onclick = async ()=>{
+      const guardian_name = box.querySelector('#mn-gname').value.trim();
+      if (!guardian_name) return toast('监护人姓名必填', true);
+      try { const r = await api('/api/minor/guardian-consent', {method:'POST', body:{
+          guardian_name, guardian_id_no:box.querySelector('#mn-gid').value.trim(),
+          guardian_contact:box.querySelector('#mn-gcontact').value.trim()}});
+        toast(`监护人同意已记录（id ${r.id}，证件${r.id_stored==='sha256'?'已哈希':'未填'}）`); paintMinor();
+      } catch(e){ toast(e.message, true); }
+    };
+    box.querySelector('#mn-grevoke').onclick = async ()=>{
+      try { await api('/api/minor/consent/revoke', {method:'POST', body:{}});
+        toast('已撤回监护人同意，未成年人支付将被拒'); paintMinor();
+      } catch(e){ toast(e.message, true); }
+    };
+    box.querySelectorAll('[data-bind]').forEach(b=>b.onclick = async ()=>{
+      try { await api('/api/minor/bind', {method:'POST', body:{member_id:Number(b.dataset.bind)}});
+        toast('已绑定成员 #'+b.dataset.bind); paintMinor();
+      } catch(e){ toast(e.message, true); }
+    });
+  }
+  paintMinor();
 };
 
 /* ---------------- 状态条 / 启动 ---------------- */

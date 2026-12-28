@@ -12,7 +12,10 @@ router = APIRouter(prefix="/api/pay", tags=["pay"])
 CODES = {"amount_required": 400, "amount_too_large": 400, "bad_day": 400,
          "group_not_found": 404, "member_not_found": 404, "order_not_found": 404,
          "order_not_paid": 409, "order_refunded": 409, "already_refunded": 409,
-         "balance_low": 409, "bad_signature": 401, "mock_disabled": 403}
+         "balance_low": 409, "bad_signature": 401, "mock_disabled": 403,
+         # R204 未成年人门禁：一律 403，且 detail 就是 reason（前端按 reason 出中文）
+         "minor_unverified": 403, "minor_under_8": 403, "guardian_consent_required": 403,
+         "per_order_limit": 403, "monthly_limit": 403, "user_not_found": 404}
 
 
 class TopupBody(BaseModel):

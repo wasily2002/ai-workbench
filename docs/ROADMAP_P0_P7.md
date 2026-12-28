@@ -14,6 +14,7 @@
 | P0 | 本地私库骨架：采集 → 索引 → 检索 → 带引用问答 | `app/indexer.py`、`app/parsers.py`、`chunks`/`chunks_fts`、`/api/search`（R201 起含分块向量混合召回 `app/chunk_index.py`） | `PROJECT_MASTER.md`、`R201_REPORT.md` | `RECEIPT_1_8.md`、`RECEIPT_2_0.md` |
 | P0-合规 | 证据包 PDF 正本 + 公证回执回填（R202） | `app/pack_pdf.py`、`compliance_api` 的 `/packs/{id}/pdf`、`/packs/{id}/notary`、`migrations/107_pack_pdf.sql` | `R202_REPORT.md` | `scripts/r202_be.py`（16/16）、`scripts/r202_ui.py`（8/8） |
 | P1-财务 | 分账对账差异自动建单 + 人工处理台（R203） | `app/settlement.py`、`app/settlement_api.py`、`migrations/108_settlement_recon.sql`、工作台「财务」页 | `R203_REPORT.md` | `scripts/r203_be.py`（25/25）、`scripts/r203_ui.py`（10/10） |
+| P1-守护 | 未成年人支付前置拦截（R204） | `app/minor_pay.py`、`app/minor_api.py`、`pay.create_topup` 前置门禁、`migrations/109_minor_pay.sql`、设置页「未成年人守护」 | `R204_REPORT.md` | `scripts/r204_be.py`（25/25）、`scripts/r204_ui.py`（14/14） |
 | P1 | 插件规范 + 运行时 + 内置插件 + 管理页 | `app/plugins.py`、`plugin_installs`、`/hud/plugins.html` | `PLUGIN_SPEC.md`、`VERIFIED_PLUGINS.md` | `RECEIPT_5_0.md` |
 | P2 | 插件沙箱 · 模板 · 校验 CLI · CI | `app/skill_sandbox.py`、`scripts/plugin_*`、CI | `PLUGIN_SPEC.md` | `RECEIPT_P2.md` |
 | P3 | ViewMode 抽象（FPS / 第三人称 / 俯视 / WebXR） | `hud/universe3d.html` 的 viewmode 层 | `UNIVERSE_3D.md`、`WORLD_3D.md` | `RECEIPT_P3.md` |

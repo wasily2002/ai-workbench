@@ -108,12 +108,25 @@ def create_topup(gid: int, member_id: int, cents: int, provider: str = "mock",
         if not conn.execute("SELECT id FROM chat_members WHERE id=? AND group_id=?",
                             (member_id, gid)).fetchone():
             raise PayError("member_not_found")
+        # R204：未成年人门禁必须在**生成支付串之前**。门禁与被拒审计写在同一条事务里，
+        # 所以"拒了但没留痕"和"留痕了但其实放过"这两种情况都不可能出现。
+        from app import minor_pay
+        gate = minor_pay.precheck(member_id, cents, conn=conn)
+        if not gate.get("ok"):
+            raise PayError(gate.get("reason") or "minor_blocked",
+                           f"{gate.get('text') or gate.get('reason')}")
         no = order_no()
         conn.execute("INSERT INTO pay_orders(order_no, group_id, member_id, amount_cents, provider,"
-                     " subject, status, created_at) VALUES (?,?,?,?,?,?,'created',?)",
-                     (no, gid, member_id, cents, provider, subject or f"群钱包充值 {cents/100:.2f} 元", _now()))
+                     " subject, status, created_at, minor_tier, minor_check)"
+                     " VALUES (?,?,?,?,?,?,'created',?,?,?)",
+                     (no, gid, member_id, cents, provider, subject or f"群钱包充值 {cents/100:.2f} 元",
+                      _now(), gate.get("tier"), gate.get("reason")))
         conn.commit()
     return {"order_no": no, "amount_cents": cents, "provider": provider, "status": "created",
+            "minor": {"tier": gate.get("tier"), "reason": gate.get("reason"),
+                      "age": gate.get("age"), "month_used_cents": gate.get("month_used_cents"),
+                      "per_order_cents": gate.get("per_order_cents"),
+                      "monthly_cents": gate.get("monthly_cents")},
             "sandbox": is_sandbox(),
             # 真网关这里换成 prePayId / code_url；沙箱就是本站的模拟收银台
             "pay_url": f"/hud/pay.html?order={no}",
