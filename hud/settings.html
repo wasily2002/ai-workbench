@@ -100,6 +100,21 @@
           要装新技能去「插件」页的「从 GitHub 找技能」。</div>
       </div>
 
+      <div class="card" style="margin-top:14px">
+        <div class="hd"><h2>代码补丁（改自己的源码）</h2><span class="sp"></span>
+          <span class="pill" id="ptPill">—</span></div>
+        <div class="muted" style="font-size:12px;margin-bottom:8px">
+          改<b>代码</b>和上面「改设置」是两道闸：这里要求原文片段<b>恰好命中 1 次</b>，先在副本里编译，
+          你点确认才动文件；动之前先备份，写完再编译一遍，不过就自动回滚。</div>
+        <div class="su" id="ptList"><div class="hint">读取中…</div></div>
+        <div class="hint" style="margin-top:8px;line-height:1.75">
+          <b>怎么用？</b>在副驾里说一句：<br>
+          <code>打个补丁：app/web_search.py 把「CACHE_TTL = 120.0」换成「CACHE_TTL = 60.0」</code><br>
+          用引号把原文和新文夹起来，就会出「先验证 → 确认应用」的卡片。原文在文件里出现多次会被拒，
+          那时把范围放大一点（多带一行上下文）再来。只受理 <b>app/ hud/ scripts/</b> 里的文本文件；
+          数据库迁移、密钥、打包产物不受理。</div>
+      </div>
+
     </div>
 
     <div>

@@ -488,6 +488,20 @@
 <script>
 (() => {
   'use strict';
+  // R196：联网开关记住上次的选择（本机浏览器），省得每轮都点
+  try {
+    const w = document.getElementById('web');
+    if (w) {
+      w.checked = localStorage.getItem('wb_web') === '1';
+      w.addEventListener('change', () => localStorage.setItem('wb_web', w.checked ? '1' : '0'));
+    }
+  } catch (_) {}
+})();
+</script>
+
+<script>
+(() => {
+  'use strict';
   const $ = (id) => document.getElementById(id);
   const q = new URLSearchParams(location.search);
   if (q.get('token')) localStorage.setItem('wb_token', q.get('token'));
@@ -1231,6 +1245,7 @@
     const cgAsk = (body && !body.confirm && body.text) ? String(body.text) : '';
     if (cgAsk) cognitionChip(cgAsk, cgEl);
     let raw = '', got = false, needScroll = true;
+    let usedWeb = false;      // R196：这一轮有没有真上网搜过
     let raf = 0;
     const flush = () => {
       raf = 0;
@@ -1267,6 +1282,7 @@
             if (ev.calls.length) mdEl.querySelector('.ph')?.remove();
           } else if (ev.type === 'tool') {
             got = true;
+            if ((ev.tool || ev.name || '') === 'web.search') usedWeb = true;
             mdEl.querySelector('.ph')?.remove();
             const holder = document.createElement('div');
             holder.innerHTML = toolHtml(ev);
@@ -1437,6 +1453,12 @@
             const m = reply.meta || {};
             if (reply.content && (!raw || reply.content.length >= raw.trim().length)) raw = reply.content;
             if (!raw) raw = '（这一轮没有内容）';
+            // R196：模型没加载时，联网结果就是搜索结果原文。这里明说一句，
+            // 免得用户以为「AI 已经读过并总结了」——那是假的能力展示。
+            if (usedWeb && m.degraded) {
+              raw += '\n\n> 注：本机模型未加载，上面是**搜索结果原文**（未做归纳）。' +
+                     '换句话问、或加载权重后再来，才会给结论。';
+            }
             mdEl.innerHTML = md(raw); bindTools(el);
             metaEl.textContent = (m.model ? m.model + ' · ' : '') + (m.elapsed_ms ?? 0) + ' ms'
               + (m.degraded ? ' · 模型未加载，已降级为工具摘要' : '');

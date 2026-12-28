@@ -160,7 +160,73 @@ async function suLoad() {
 }
 suLoad();
 
-/* ---------------- R194：版本与升级 ---------------- */
+/* ---------------- R196：代码补丁历史 ---------------- */
+const PT_LABEL = {proposed: '等确认', verified: '已验证', applied: '已写入',
+                  failed: '失败已回滚', rolled_back: '已回滚', rejected: '已放弃'};
+
+async function ptLoad() {
+  const [sum, list] = await Promise.all([j('/api/selfpatch/summary'), j('/api/selfpatch/list?limit=20')]);
+  if (!sum) { $('ptPill').textContent = '无响应'; return; }
+  const n = (sum.proposed || 0) + (sum.verified || 0);
+  $('ptPill').textContent = n ? (n + ' 条待处理') : ((sum.applied || 0) + ' 条已写入');
+  $('ptPill').className = 'pill' + (n ? '' : ((sum.applied || 0) ? ' on' : ''));
+  const items = (list && list.items) || [];
+  if (!items.length) {
+    $('ptList').innerHTML = '<div class="hint">还没有补丁记录。在副驾里说「打个补丁：某文件 把「原文」换成「新文」」试试；'
+      + '预览时只验证不写入，试完点「不要」不留痕迹。</div>';
+    return;
+  }
+  $('ptList').innerHTML = items.map(it => {
+    const e = (it.edits || [])[0] || {};
+    const files = (it.edits || []).length;
+    return `<div class="row2" data-id="${it.id}">
+      <div class="top">
+        <b>#${it.id} ${esc(e.path || '')}${files > 1 ? ' 等 ' + files + ' 个文件' : ''}</b>
+        <i class="st ${it.status}">${PT_LABEL[it.status] || it.status}</i>
+        <span class="sp"></span>
+        ${it.status === 'proposed' ? '<button class="mini" data-a="vf">先验证</button><button class="mini" data-a="no">不要</button>' : ''}
+        ${it.status === 'verified' ? '<button class="mini" data-a="ok">确认应用</button><button class="mini" data-a="no">不要</button>' : ''}
+        ${it.status === 'applied' ? '<button class="mini" data-a="back">回滚</button>' : ''}
+      </div>
+      <div class="why mono" style="white-space:pre-wrap">− ${esc(String(e.find || '').slice(0, 120))}
++ ${esc(String(e.replace || '').slice(0, 120))}</div>
+      <div class="why">${esc(it.why || '')}
+        <span style="color:var(--ink-3)"> · ${esc((it.created_at || '').replace('T', ' ').slice(0, 16))}</span>
+        ${it.status === 'failed' ? '<span style="color:#ff7a7a"> · 写入后编译不过，已自动回滚</span>' : ''}</div>
+    </div>`;
+  }).join('');
+
+  $('ptList').querySelectorAll('.row2').forEach(row => {
+    const id = Number(row.dataset.id);
+    const bind = (a, fn) => { const b = row.querySelector(`[data-a="${a}"]`); if (b) b.onclick = fn; };
+    bind('vf', async () => {
+      toast('正在副本上编译…');
+      const r = await post(`/api/selfpatch/${id}/verify`, {});
+      if (!r) { toast('接口无响应'); return; }
+      if (!r.ok) {
+        const bad = (r.items || []).filter(x => !x.pass).map(x => x.detail).join('；');
+        toast('没通过：' + (bad || '未知原因'));
+      } else toast('副本上编译/结构检查通过');
+      ptLoad();
+    });
+    bind('ok', async () => {
+      const r = await post(`/api/selfpatch/${id}/apply`, {confirm: true});
+      toast(r && r.ok ? '已写入，重启后生效' : ('没写入：' + ((r && (r.detail || r.error)) || '接口无响应')));
+      ptLoad();
+    });
+    bind('back', async () => {
+      const r = await post(`/api/selfpatch/${id}/rollback`, {});
+      toast(r && r.ok ? '已从备份恢复' : ('回滚失败：' + ((r && r.error) || '接口无响应')));
+      ptLoad();
+    });
+    bind('no', async () => {
+      await post(`/api/selfpatch/${id}/reject`, {});
+      toast('已放弃');
+      ptLoad();
+    });
+  });
+}
+ptLoad();
 async function vLoad() {
   const v = await j('/api/wb/version');
   if (!v || v.ok === false) { $('vPill').textContent = '无响应'; return; }
