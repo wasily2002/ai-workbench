@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import urllib.parse
 import json
 import math
 import os
@@ -369,6 +370,46 @@ def s_compute_board(args: dict):
                       "sub": f"span {sp['span']:.0f} m · relief {sp['relief']:.0f} · seed {sp['seed']}",
                       "tag": f"{r['units']} 分"})
     return {"text": f"还有 {len(rows)} 块待领。", "card": _list("任务板", items)}
+
+
+@skill("web.search", "上网搜一下（真联网，Bing/360，失败会照实说）", "query, k?", "◒")
+def s_web_search(args: dict):
+    q = (args.get("query") or "").strip()
+    from app import web_search
+    q = web_search.clean_query(q)
+    if not q:
+        return {"text": "要搜什么？给我一句话。", "card": None}
+    r = web_search.search(q, k=int(args.get("k") or 5))
+    items = [{"title": it["title"], "sub": (it.get("snippet") or "（无摘要）")[:110],
+              "tag": urllib.parse.urlparse(it["url"]).hostname or "网页"} for it in (r.get("items") or [])]
+    refs = [{"kind": "url", "url": it["url"], "title": it["title"]} for it in (r.get("items") or [])]
+    if not r.get("ok"):
+        return {"text": "搜索没成功：" + (r.get("detail") or r.get("error") or "未知原因"), "card": None}
+    # R195：正文里直接带上前 3 条的标题/地址/摘要。本机模型没加载（降级）时，
+    # 用户看到的也不能只有一句「找到 5 条」——那样等于没答。
+    lines = ["（%s 搜「%s」，%s ms）找到 %d 条：" % (r.get("source"), q, r.get("took_ms"), len(items))]
+    for i, it in enumerate((r.get("items") or [])[:3], 1):
+        lines.append("%d. %s\n   %s\n   %s" % (i, it["title"], it["url"],
+                                               (it.get("snippet") or "")[:140] or "（无摘要）"))
+    if len(items) > 3:
+        lines.append("（其余 %d 条在下面的卡片里）" % (len(items) - 3))
+    return {"text": "\n".join(lines),
+            "card": _list("联网搜索：%s" % q, items), "refs": refs}
+
+
+@skill("web.open", "打开一个公网网页并读正文（不碰内网/本机地址）", "url", "◓")
+def s_web_open(args: dict):
+    from app import web_search
+    r = web_search.fetch_page((args.get("url") or "").strip())
+    if not r.get("ok"):
+        return {"text": "打不开：" + (r.get("detail") or r.get("error") or ""), "card": None}
+    return {"text": "「%s」%s，取到 %d 字%s。\n\n%s" % (
+                r.get("title") or r["url"], r["url"], r.get("chars") or 0,
+                "（已截断）" if r.get("truncated") else "", r.get("text") or ""),
+            "card": _kv("网页", [("标题", r.get("title") or "—"),
+                                ("地址", r["url"]),
+                                ("字数", r.get("chars") or 0)]),
+            "refs": [{"kind": "url", "url": r["url"], "title": r.get("title") or r["url"]}]}
 
 
 @skill("time.now", "当前时间", "", "◷")
@@ -855,6 +896,14 @@ def plan(message: str) -> list[dict]:
     if _model_brief_of(m):
         return [{"tool": "model.build", "args": {"brief": m}}]
 
+    # R195：联网搜索。必须同时有「上网/联网/网上」这类限定词，或句首就是「搜一下/查一下」，
+    # 且句子里不能有本机盘符路径——否则「查一下 D:\x.pdf」会被当成上网搜。
+    if (re.search(r"(上网|联网|网上|在网上|在线)\s*(搜|查|找|检索|看看)", m)
+            or (re.search(r"^(?:请|帮我|帮忙|麻烦|给我|你)?\s*(?:搜一下|搜搜|搜索一下|搜索|查一下|查查|查查网)",
+                          m) and not re.search(r"[A-Za-z]:\\", m))):
+        calls.append({"tool": "web.search", "args": {"query": m}})
+        return calls
+
     # 本机文件：改文件是写库动作（需确认），读文件直接读
     if ("改" in m or "写" in m or "保存" in m) and re.search(r"(\.md|\.txt|\.json|\.py|\.html|\.js|\.css|\.csv|\.yml|\.yaml)", m):
         pm = re.search(r"([A-Za-z]:\\[^\s，。]+?\.[A-Za-z0-9]{1,5})", m)
@@ -1314,6 +1363,10 @@ def _collect_refs(tools: list[dict]) -> list[dict]:
                 key = ("path", r.get("path"))
                 if not r.get("path"):
                     continue
+            elif kind == "url":          # R195：联网搜索结果也要能点回原网页
+                key = ("url", r.get("url"))
+                if not str(r.get("url") or "").startswith("http"):
+                    continue
             else:
                 continue
             if key in seen:
@@ -1370,7 +1423,8 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
                    allow_tools: list[str] | None = None,
                    temperature: float | None = None,
                    max_tokens: int | None = None,
-                   force_calls: list[dict] | None = None):
+                   force_calls: list[dict] | None = None,
+                   web: bool = False):
     """流式回合（R24）：逐个事件产出，页面边跑边显示。
 
     事件序列：
@@ -1401,12 +1455,53 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
         yield {"type": "proposal", "proposal": prop}
         yield {"type": "done", "reply": reply}
         return
+    # R195：改**代码**的指令走另一道闸门（self_patch）：唯一命中原文 → 副本上编译/结构检查
+    # → 用户确认 → 备份后落盘 → 落盘再编译，失败自动回滚。和上面「改设置/词表」不是一回事。
+    try:
+        from app import self_patch
+        pp = self_patch.try_parse(message)
+        if pp and pp.get("kind") == "patch":
+            got = self_patch.propose([{"path": pp["path"], "find": pp["find"],
+                                       "replace": pp["replace"]}],
+                                     why=pp["why"], session_id=session_id, source_text=message)
+            if got.get("ok"):
+                patch = got["patch"]
+                answer = ("我拟了一个**改代码的补丁**，还没动你的文件。\n\n"
+                          f"· 文件：{pp['path']}\n"
+                          f"· 原文：{pp['find'][:60]}\n· 新文：{pp['replace'][:60]}\n\n"
+                          "点「先验证」我在副本上编译/查结构，过了才能点「确认应用」；"
+                          "应用前会备份，应用后不满意可一键回滚。")
+                meta = {"deep": False, "degraded": False, "tools": [], "patch": patch,
+                        "elapsed_ms": int((time.time() - t0) * 1000),
+                        "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+                reply = _save_assistant(session_id, answer, meta)
+                yield {"type": "patch", "patch": patch}
+                yield {"type": "done", "reply": reply}
+                return
+            # 不满足唯一命中/路径规则：直接把原因说清楚，不要硬改
+            answer = "这条补丁我**没敢动**：" + str(got.get("detail") or got.get("error"))
+            meta = {"deep": False, "degraded": False, "tools": [], "blocked": True,
+                    "elapsed_ms": int((time.time() - t0) * 1000),
+                    "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            reply = _save_assistant(session_id, answer, meta)
+            yield {"type": "blocked", "reason": answer}
+            yield {"type": "done", "reply": reply}
+            return
+    except Exception as e:
+        log_err = f"self_patch: {type(e).__name__}: {e}"
     # R53：群里给模型的 message 是带群上下文的整段提示，但**路由只能看用户这一句**，
     # 否则上下文里上一句「仓库现在什么状态」会把这一句「把 x 改成 y」也判成 git.status。
     calls, source = plan_any(route_text or message)
     # R180：用户在反问候选上点了一下——这是明确指令，不要再猜一遍。
     if force_calls:
         calls, source = [c for c in force_calls if c.get("tool")], "user:pick"
+    # R195：输入框上的「联网」开关。开了就是这一轮真的先上网搜一次（不是装饰性的灯）：
+    # 搜到的原文进上下文，模型只能照着它总结；搜索失败会作为一次工具结果如实展示。
+    if web and not force_calls:
+        if not any(c.get("tool") in ("web.search", "web.open") for c in calls):
+            calls = [{"tool": "web.search",
+                      "args": {"query": (route_text or message)}}] + calls
+            source = (source or "rule") + "+web"
     # R179：规则与历史路由都没给出调用时，交给 AI 内核（召回 + 小模型二分类 + 置信门）。
     # 内核不猜：置信度不够就返回候选，宁可让用户点一下，也不要错命中一个不相关的技能。
     clarify: list[dict] = []

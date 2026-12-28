@@ -474,6 +474,7 @@
           <button id="mic" class="tool" title="语音输入（浏览器语音识别）">🎤</button>
           <input type="file" id="file" multiple style="display:none">
           <label class="toggle"><input type="checkbox" id="deep"> 深度思考</label>
+          <label class="toggle" title="这一轮先真上网搜一次（Bing/360），搜不到会明说"><input type="checkbox" id="web"> 联网</label>
           <div class="sp"></div>
           <button id="stop" class="tool stop" title="停止">■</button>
           <button id="send" class="send" title="发送（Enter）">↑</button>
@@ -729,6 +730,11 @@
         return `<div class="ref" data-ref="path" data-path="${esc(r.path)}" title="${esc(r.path)}">
           <i>▤</i><span>${esc(base)}</span></div>`;
       }
+      if (r.kind === 'url') {
+        const host = (() => { try { return new URL(r.url).hostname; } catch (_) { return '网页'; } })();
+        return `<div class="ref" data-ref="url" data-url="${esc(r.url)}" title="${esc(r.title || r.url)}">
+          <i>◒</i><span>${esc(r.title || r.url).slice(0, 28)}</span><i>${esc(host)}</i></div>`;
+      }
       return '';
     };
     return `<div class="refs"><span class="rl">来源</span>${refs.map(one).join('')}</div>`;
@@ -737,6 +743,11 @@
     el.addEventListener('click', () => {
       if (el.dataset.ref === 'path') {
         location.href = '/hud/files.html?path=' + encodeURIComponent(el.dataset.path);
+        return;
+      }
+      // R195：网页来源在新窗口打开原页面，不在工作台里塞一个浏览器
+      if (el.dataset.ref === 'url') {
+        window.open(el.dataset.url, '_blank', 'noopener');
         return;
       }
       openChunk(el.dataset.fid, el.dataset.vid, el.dataset.chunk);
@@ -956,6 +967,7 @@
       text = full;
     }
     await streamTurn({ text: o.regen ? '' : text, deep: $('deep').checked,
+                       ...($('web').checked ? { web: true } : {}),
                        ...(o.regen ? { regen: true } : {}), ...(o.confirm ? { confirm: true } : {}) },
                      { regen: o.regen });
     refreshSessions().catch(() => {});
@@ -997,7 +1009,7 @@
         `<span class="c num" title="置信度 s / 判定门槛 τ">s=${d.score} τ=${d.tau}</span>` +
         (d.from_memory ? '<span class="c" title="这条答案来自本机签名记忆，不必再查">记忆命中</span>' : '') +
         (d.looked_up
-          ? `<span class="c${cls}" title="${esc(tiers)}">检索 ${(d.refs || []).length} 条${d.web_error ? ' · 外网不可达' : ''}</span>`
+          ? `<span class="c${cls}" title="${esc(tiers)}">本机库 ${(d.refs || []).length} 条${d.web_error ? ' · 外网不可达' : ''}</span>`
           : '') +
         ((d.refs || []).length ? `<span class="c" title="${esc(tips)}">来源 ${d.refs.length}</span>` : '');
     } catch (_) { /* 认知层不可用时静默：不能因为一个芯片拖垮主流程 */ }
@@ -1351,6 +1363,72 @@
                 });
               } catch (e2) {
                 card.querySelector('.upc-b').innerHTML = `<span class="upc-s">没生效：${esc(e2.message)}</span>`;
+              }
+            });
+            toBottom();
+          } else if (ev.type === 'patch') {
+            // R195：改**代码**的补丁卡。三步：先验证（副本上编译）→ 确认应用（备份后落盘）→ 可回滚
+            got = true;
+            const p = ev.patch || {};
+            const e0 = (p.edits || [])[0] || {};
+            metaEl.textContent = '等我确认 · 代码补丁';
+            mdEl.innerHTML = md('我拟了一个**改代码的补丁**，还没动你的文件。');
+            const card = document.createElement('div');
+            card.className = 'upc';
+            card.innerHTML = `<div class="upc-h"><b>代码补丁 #${esc(p.id)}</b><em>改自己的源码</em></div>
+              <div class="upc-t">${esc(e0.path || '')}</div>
+              <div class="upc-w">原文　<code>${esc(String(e0.find || '').slice(0, 90))}</code><br>
+                新文　<code>${esc(String(e0.replace || '').slice(0, 90))}</code></div>
+              <div class="upc-b"><button class="sm" data-a="vf">先验证</button>
+                <button class="primary sm" data-a="ok" disabled>确认应用</button>
+                <button class="ghost sm" data-a="no">不要</button></div>`;
+            el.querySelector('.bubble').appendChild(card);
+            const box = card.querySelector('.upc-b');
+            card.querySelector('[data-a="no"]').addEventListener('click', async () => {
+              try { await api('/api/selfpatch/' + p.id + '/reject', {}); } catch (_) {}
+              box.innerHTML = '<span class="upc-s">已放弃这条补丁。</span>';
+            });
+            card.querySelector('[data-a="vf"]').addEventListener('click', async () => {
+              box.innerHTML = '<span class="upc-s">在副本上编译中…</span>';
+              try {
+                const r = await api('/api/selfpatch/' + p.id + '/verify', {});
+                const bad = (r.items || []).filter(x => !x.pass);
+                if (!r.ok) {
+                  box.innerHTML = `<span class="upc-s">没通过：${esc(bad.map(x => x.detail).join('；') || '未知原因')}</span>`;
+                  return;
+                }
+                box.innerHTML = `<span class="upc-s upc-ok">副本上编译/结构检查通过</span>
+                  <button class="primary sm" data-a="ok">确认应用</button>
+                  <button class="ghost sm" data-a="no">不要</button>`;
+                box.querySelector('[data-a="no"]').addEventListener('click', () => {
+                  box.innerHTML = '<span class="upc-s">已放弃这条补丁。</span>';
+                });
+                box.querySelector('[data-a="ok"]').addEventListener('click', async () => {
+                  box.innerHTML = '<span class="upc-s">备份并写入…</span>';
+                  try {
+                    const a = await api('/api/selfpatch/' + p.id + '/apply', { confirm: true });
+                    if (!a.ok) {
+                      box.innerHTML = `<span class="upc-s">没写入：${esc(a.detail || a.error || '')}</span>`;
+                      return;
+                    }
+                    box.innerHTML = `<span class="upc-s upc-ok">已写入 ${(a.files || []).length} 个文件并入编译 · 重启后生效</span>
+                      <button class="ghost sm" data-a="back">回滚</button>`;
+                    box.querySelector('[data-a="back"]').addEventListener('click', async () => {
+                      try {
+                        const b = await api('/api/selfpatch/' + p.id + '/rollback', {});
+                        box.innerHTML = b.ok
+                          ? '<span class="upc-s">已从备份恢复，重启后回到改动前。</span>'
+                          : `<span class="upc-s">回滚不了：${esc(b.error || '')}</span>`;
+                      } catch (e2) {
+                        box.innerHTML = `<span class="upc-s">回滚失败：${esc(e2.message)}</span>`;
+                      }
+                    });
+                  } catch (e2) {
+                    box.innerHTML = `<span class="upc-s">写入失败：${esc(e2.message)}</span>`;
+                  }
+                });
+              } catch (e2) {
+                box.innerHTML = `<span class="upc-s">验证失败：${esc(e2.message)}</span>`;
               }
             });
             toBottom();

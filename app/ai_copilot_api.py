@@ -233,6 +233,7 @@ def stream_message(sid: int, body: dict):
     deep = bool(body.get("deep"))
     confirm = bool(body.get("confirm"))
     regen = bool(body.get("regen"))
+    web = bool(body.get("web"))          # R195：输入框「联网」开关
     # R180：反问候选被点中 → 直接按用户选的技能执行，不再重新猜意图
     force = [c for c in (body.get("force") or []) if isinstance(c, dict) and c.get("tool")] or None
     _require_session(sid)
@@ -257,7 +258,7 @@ def stream_message(sid: int, body: dict):
     def gen():
         try:
             for ev in ai_copilot.respond_events(sid, text, deep=deep, confirm=confirm,
-                                                force_calls=force):
+                                                force_calls=force, web=web):
                 yield "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
         except Exception as e:      # 兜底：绝不让连接无声断掉
             payload = {"type": "error", "error": f"{type(e).__name__}: {e}"}
