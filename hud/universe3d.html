@@ -693,7 +693,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
        它读的是同一份 SP.state / SP.stage，不是另编一份状态。 -->
   <div id="spWorld"><span class="k">世界里的我</span><span class="v" id="spWorldTxt">待命中 · 站在家门口</span><button class="wk" id="spWatch" title="把镜头和你一起挪到工地外 26 m，看着它把活干完">去看它干活</button></div>
   <div id="spiritQuick"></div>
-  <div id="spiritBar"><input id="spiritIn" placeholder="跟精灵说：做一个 1.2 米的餐桌 / 做个书架，1.8 米高 / 给我一辆红色的车 / 雾大一点"><button id="spiritSend">说</button></div>
+  <div id="spiritBar"><input id="spiritIn" placeholder="跟精灵说：做一个 1.2 米的餐桌 / 把桌子挪到我面前 / 做个书架，1.8 米高 / 给我一辆红色的车"><button id="spiritSend">说</button></div>
 </div>
 
 <canvas id="scene"></canvas>
@@ -11855,6 +11855,17 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         else nz = b.z + Math.sign(dz || 1) * ez;
       }
     }
+    // R191：AI 建模件也要挡人。玩家步行不是物理刚体（只有 Rapier 里的车/桶才是），
+    // 所以这里单独按外廓做 AABB 推开；盒子表由 spSyncModelBoxes() 随件的增删改同步。
+    for (const b of (surface.modelBoxes || [])) {
+      const dx = nx - b.x, dz = nz - b.z;
+      const ex = b.hw + rad, ez = b.hd + rad;
+      if (Math.abs(dx) < ex && Math.abs(dz) < ez) {
+        const ox = ex - Math.abs(dx), oz = ez - Math.abs(dz);
+        if (ox < oz) nx = b.x + Math.sign(dx || 1) * ex;
+        else nz = b.z + Math.sign(dz || 1) * ez;
+      }
+    }
     return [nx, nz];
   }
 
@@ -11869,6 +11880,17 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       }
     }
     for (const b of (surface.areaBuildings || [])) {
+      const dx = nx - b.x, dz = nz - b.z;
+      const ex = b.hw + rad, ez = b.hd + rad;
+      if (Math.abs(dx) < ex && Math.abs(dz) < ez) {
+        const ox = ex - Math.abs(dx), oz = ez - Math.abs(dz);
+        if (ox < oz) nx = b.x + Math.sign(dx || 1) * ex;
+        else nz = b.z + Math.sign(dz || 1) * ez;
+      }
+    }
+    // R191：非物理驾驶（surface.car 走手推）同样得被建模件挡住，
+    // 否则同一张桌子在"开真物理车"时停、在"开简化车"时穿过去。
+    for (const b of (surface.modelBoxes || [])) {
       const dx = nx - b.x, dz = nz - b.z;
       const ex = b.hw + rad, ez = b.hd + rad;
       if (Math.abs(dx) < ex && Math.abs(dz) < ez) {
@@ -14838,6 +14860,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       if (!SP.items.length) return null;
       const o = SP.items.pop();
       const p = { x: o.mesh.position.x, z: o.mesh.position.z, y: o.mesh.position.y };
+      phyModelRelease(o);                       // R191：先摘掉固定碰撞体，不然原地留一堵看不见的墙
       spDetach(o.mesh); spMeshDispose(o.mesh);
       SP.delta.items = SP.items.map(x => x.spec); spRenderItems();
       return { kind: kind, spec: o.spec, x: p.x, y: p.y, z: p.z, label: '物品（' + (o.spec.size || 1) + ' m）' };
@@ -14909,6 +14932,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       msg = '撤掉了最后放的那辆车（' + c.spec.color + '）。';
     } else if (last.kind === 'item' && SP.items.length) {
       const o = SP.items.pop();
+      phyModelRelease(o);                       // R191：碰撞体一起摘，别留看不见的墙
       spDetach(o.mesh); spMeshDispose(o.mesh);
       SP.delta.items = SP.items.map(x => x.spec); spRenderItems();
       msg = '撤掉了最后放的那件物品。';
@@ -14922,6 +14946,15 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       }
       SP.delta.blds = SP.blds.map(x => x.spec); spRenderBlds();
       msg = '撤掉了最后立起的那栋楼（' + o.h + ' m）。';
+    } else if (last.kind === 'move') {
+      // R191：挪位也能撤。按修订前记下的 at 重新落位（同样过 spModelPlace 的校验）
+      const o = spMdlLast();
+      const pa = last.prev && last.prev.at;
+      if (o && pa) {
+        const r = spModelPlace(o, pa.x, pa.z);
+        SP.delta.items = SP.items.map(x => x.spec); spRenderItems();
+        msg = '把模型挪回 x=' + r.x.toFixed(2) + ' z=' + r.z.toFixed(2) + ' m。';
+      } else { msg = '找不到要挪回去的那件模型。'; }
     } else if (last.kind === 'edit') {
       // R117：改过的也能退回原值（改楼高退回原高、改车色退回原色，都走同一条重建路径）
       if (last.target === 'model') {
@@ -14933,6 +14966,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
           neu.position.copy(old.position); neu.rotation.copy(old.rotation);
           spDetach(old); spMeshDispose(old); spAttach(neu);
           o.mesh = neu; o.spec = Object.assign({}, ps);
+          // R191：外廓退回旧值，固定碰撞体也必须跟着换（否则退回 1.2 m 后还是 1.38 m 的墙）
+          phyModelRelease(o); o.ph = phyModelBody(neu, o.spec);
           SP.delta.items = SP.items.map(x => x.spec); spRenderItems();
           msg = '把模型退回改之前那一版（' + ((ps.mdl && ps.mdl.notes) || '原尺寸') + '）。';
         } else { msg = '找不到要退回的那件模型。'; }
@@ -15279,6 +15314,31 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       try { col.setFriction(c.muk); col.setRestitution(c.e); rec.contact = c; } catch (_) {}
     });
     return rec;
+  }
+  // R191：AI 建模件要有碰撞体。它不是「可扔的东西」（不能投动态刚体：桌子四条腿会各自弹飞），
+  // 而是一台**固定的装置**：整件用一个 cuboid（外廓）钉在地上，车流/垃圾桶撞上去会真停。
+  // 为什么不按 parts 逐件建：桌子四条腿之间是空的，车会从腿缝里"穿"过去，看着像撞空气；
+  // 整件一块外廓反而对——桌底本来就钻不进车，人从桌边走过也不会穿。
+  function phyModelBody(mesh, spec) {
+    if (!PHY.ready || !spec || spec.shape !== 'model') return null;
+    const R = PHY.R;
+    const bb = spec.bb || { w: 1, h: 1, d: 1 };
+    const p = mesh.position;
+    const ry = (spec.xf && spec.xf.ry) || 0;
+    const hw = Math.max(0.06, bb.w / 2), hh = Math.max(0.06, bb.h / 2), hd = Math.max(0.06, bb.d / 2);
+    const body = PHY.world.createRigidBody(
+      R.RigidBodyDesc.fixed()
+        .setTranslation(p.x, p.y + hh, p.z)
+        .setRotation({ x: 0, y: Math.sin(ry / 2), z: 0, w: Math.cos(ry / 2) }));
+    const col = PHY.world.createCollider(
+      R.ColliderDesc.cuboid(hw, hh, hd).setFriction(0.85).setRestitution(0.02), body);
+    return { body: body, col: col };
+  }
+  // 拆/重做/挪位都要先把旧刚体摘掉，否则世界会留一块"看不见的墙"在原地
+  function phyModelRelease(o) {
+    if (!o || !o.ph) return;
+    try { if (o.ph.body) PHY.world.removeRigidBody(o.ph.body); } catch (_) {}
+    o.ph = null;
   }
   // 每帧：定步长推进 + 把刚体位姿写回 mesh + 记落地时间（用于和 sqrt(2h/g) 对照）
   function phyTick(dt) {
@@ -16312,6 +16372,66 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     }
     return { x: x, z: z };
   }
+  // R191：把世界里所有建模件的外廓同步成一张「挡人 / 挡车」的盒子表。
+  // 玩家步行与简化驾驶都不进 Rapier（只有物理车、垃圾桶、行人才是刚体），
+  // 只能读这张表；真物理那边用 phyModelBody() 建的固定碰撞体。
+  // 挂在 spRenderItems 开头调 —— 件表一有增删改就同步，省得每处都记得调。
+  function spSyncModelBoxes() {
+    const out = [];
+    for (const o of SP.items) {
+      if (!o.spec || o.spec.shape !== 'model') continue;
+      const b = o.spec.bb; if (!b) continue;
+      out.push({ x: o.mesh.position.x, z: o.mesh.position.z,
+                 hw: Math.max(0.06, b.w / 2), hd: Math.max(0.06, b.d / 2), h: b.h });
+    }
+    surface.modelBoxes = out;
+    return out.length;
+  }
+  // R191：把一件模型放到 (x,z)。落位校验在这里集中做：
+  // ① 不能压在车道上（|x| < STREET_HALF 是沥青，车会撞飞它）→ 夹回人行道内侧；
+  // ② 不能和楼重叠 → 沿 x 往外推；
+  // ③ 不能和别的建模件重叠 → 沿 z 让一格。
+  // y 永远取 phyFloorY（人行道台面比柏油高 0.23 m，用 groundY 会陷进去）。
+  function spModelPlace(item, x, z) {
+    const bb = (item.spec && item.spec.bb) || { w: 1, h: 1, d: 1 };
+    const hw = Math.max(0.06, bb.w / 2), hd = Math.max(0.06, bb.d / 2);
+    let note = '';
+    if (Math.abs(x) < STREET_HALF + hw) {
+      // 想摆到车道上：往外推到路沿外，并如实告诉用户
+      x = Math.sign(x || 1) * (STREET_HALF + hw + 0.15);
+      // R191b：站在车道中间说「挪到我面前」时，最近的人行道在 7 m 外，只回一句
+      // "我放到人行道内侧了"会让人以为东西就在脚边。把真实距离说出来。
+      const far = Math.hypot(x - (surface.px || 0), z - (surface.pz || 0));
+      note = '车道不能摆（车流会撞），我放到最近的人行道内侧了'
+           + (far > 1.6 ? '，离你 ' + far.toFixed(1) + ' m' : '');
+    }
+    for (let g = 0; g < 24; g++) {
+      let hit = null;
+      for (const b of (surface.buildings || [])) {
+        if (Math.abs(x - b.x) < b.hw + hw + 0.2 && Math.abs(z - b.z) < b.hd + hd + 0.2) { hit = b; break; }
+      }
+      if (!hit) break;
+      x = hit.x + Math.sign(x - hit.x || 1) * (hit.hw + hw + 0.35);
+    }
+    for (let g = 0; g < 24; g++) {
+      let hit = false;
+      for (const o of SP.items) {
+        if (o === item || !o.spec || o.spec.shape !== 'model') continue;
+        const ob = o.spec.bb || { w: 1, h: 1, d: 1 };
+        if (Math.abs(x - o.mesh.position.x) < (bb.w + ob.w) / 2 + 0.3 &&
+            Math.abs(z - o.mesh.position.z) < (bb.d + ob.d) / 2 + 0.45) { hit = true; break; }
+      }
+      if (!hit) break;
+      z -= Math.max(1.2, bb.d + 0.7);
+    }
+    const y = phyFloorY(x, z);
+    item.mesh.position.set(x, y, z);
+    item.spec.at = { x: +x.toFixed(2), z: +z.toFixed(2) };
+    phyModelRelease(item);
+    item.ph = phyModelBody(item.mesh, item.spec);
+    spSyncModelBoxes();
+    return { x: x, z: z, y: y, note: note };
+  }
   function spAddItem(spec, by) {
     const m = spItemMesh(spec);
     const isM = spec.shape === 'model';
@@ -16319,8 +16439,16 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     let x, z, lift;
     if (isM) {
       // 建模件原点在底面中心（后端建模 y=0 就是地面），所以 lift=0，整件直接坐上去
-      const sp = spModelSite(bb ? bb.w : 1, bb ? bb.d : 1);
-      x = sp.x; z = sp.z; lift = 0;
+      // R191：坐标写进 spec.at。以前坐标只在内存里，重放/重做/换设备时按 spModelSite 重算，
+      // 用户"挪到的那个位置"会漂回去 —— 位置也是这件东西的一部分，必须进数据集。
+      if (spec.at && typeof spec.at.x === 'number' && typeof spec.at.z === 'number') {
+        x = spec.at.x; z = spec.at.z;
+      } else {
+        const sp = spModelSite(bb ? bb.w : 1, bb ? bb.d : 1);
+        x = sp.x; z = sp.z;
+        spec.at = { x: +x.toFixed(2), z: +z.toFixed(2) };
+      }
+      lift = 0;
     } else {
       const k = SP.items.length;
       x = 6.4 + (k % 3) * 1.9; z = SP_HOME.z - 3.2 - Math.floor(k / 3) * 2.0;
@@ -16329,13 +16457,18 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     }
     m.position.set(x, phyFloorY(x, z) + lift, z);
     spAttach(m);
-    SP.items.push({ mesh: m, spec: spec });
+    const it = { mesh: m, spec: spec, ph: null };
+    SP.items.push(it);
     // R148：交给 Rapier 真物理 —— 从上方 1.2 m 落下，落地时间与 sqrt(2h/g) 对照后写进日志。
     // 引擎还没就绪时先按原位摆好（不阻塞精灵流程），就绪后新放的物品都会真的落。
-    // R190：建模件是"装置"不是"可扔的东西"—— 多件组合体不投刚体，否则桌子四条腿各自弹飞。
+    // R190：建模件是"装置"不是"可扔的东西"—— 不投动态刚体，否则桌子四条腿各自弹飞。
+    // R191：但装置必须有固定碰撞体，否则车流会直接穿过桌子（比不做更假）。
     if (!isM) {
       if (PHY.ready) phyDropItem(m, spec, x, z, lift, 1.2);
       else { phyInit().then(ok => { if (ok) phyDropItem(m, spec, x, z, lift, 0.35); }); }
+    } else {
+      it.ph = phyModelBody(m, spec);
+      if (!it.ph && !PHY.ready) phyInit().then(ok => { if (ok) { it.ph = phyModelBody(m, spec); } });
     }
     SP.delta.items = SP.items.map(o => o.spec);
     if (isM) {
@@ -16735,6 +16868,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     });
   }
   function spRenderItems() {
+    spSyncModelBoxes();                       // R191：件表变了 → 挡人/挡车的盒子表跟着变
     const ul = document.getElementById('itemList'); if (!ul) return;
     ul.innerHTML = '';
     if (!SP.items.length) { ul.innerHTML = '<li>还没有额外物品</li>'; return; }
@@ -17039,8 +17173,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   }
   function spChips() {
     const box = document.getElementById('spiritQuick'); if (!box) return;
-    const list = ['做一个 1.2 米的餐桌', '做个书架，1.8 米高', '亮一点', '雾大一点', '给我一辆红色的车',
-                  '把最后那栋楼改成 80 米', '撤销上一步'];
+    const list = ['做一个 1.2 米的餐桌', '做个书架，1.8 米高', '把桌子挪到我面前', '亮一点', '雾大一点',
+                  '给我一辆红色的车', '把最后那栋楼改成 80 米', '撤销上一步'];
     box.innerHTML = '';
     list.forEach(t => {
       const b = document.createElement('button'); b.textContent = t;
@@ -17896,7 +18030,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     spSay((extra ? extra + ' ' : '') +
       '我现在能改的是：太阳高度/方位、能见度、云量、行道树密度、行人密度；能往世界里放一辆指定颜色的车、' +
       '一件物品（箱体/柱体/球体，带尺寸）或一栋楼；也能用一句话做模型——「做一个 1.2 米的餐桌」「做个书架，1.8 米高」' +
-      '「做一个带靠背的椅子」，我会先给预演再放进世界。还能改已有的、拆掉、重做、撤销。', 'sp');
+      '「做一个带靠背的椅子」，我会先给预演再放进世界。模型做好后还能原地改（「再高一点」「换成木头的」）' +
+      '和换位置（「挪到我面前」「往前 3 米」「挪到 x=10,z=60」）。还能改已有的、拆掉、重做、撤销。', 'sp');
   }
 
   // 世界里的"一句话建模"：意图 → /api/model3d/compose → 一条 kind:'model' 计划（走同一套确认卡）
@@ -17935,6 +18070,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       spDetach(old); spMeshDispose(old); spAttach(neu);
       last.mesh = neu;
       last.spec = Object.assign({}, last.spec, spec2);
+      // R191：外廓变了，固定碰撞体也得跟着变高——否则「再高一点」之后还撞在原来那个高度
+      phyModelRelease(last); last.ph = phyModelBody(neu, last.spec);
       SP.delta.items = SP.items.map(o => o.spec);
       SP.log.push({ t: Date.now(), kind: 'edit', target: 'model', prev: { spec: prevSpec },
                     value: last.spec.bb,
@@ -17959,8 +18096,84 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     }).catch(() => { spSayCantDo('建模服务没应答。'); });
     return true;
   }
+  // R191：模型建好之后还要能「放到我指定的位置」。用户说的是「挪到门口」「往前 3 米」
+  // 「放到我面前」「挪到 x=10,z=60」，不是"再造一个"。这里做四件事：
+  // 解析目标 → spModelPlace 做落位校验（不压车道/不撞楼/不撞别的建模件）→ 改坐标 + 重建刚体 → 出一帧。
+  // 「门口」这类地名本轮不认（没有 POI 表），认的是：我面前/我脚下、前/后/左/右 + 米数、东南西北 + 米数、x=/z=。
+  function spModelMove(text) {
+    const t = (text || '').trim();
+    // 触发词：挪/移/搬/放到…，以及「往前 3 米」「往东 5 米」这类纯方位句
+    // （后者 parse 出来是空的，会一路掉到这里；不加这一条，用户说「往前 3 米」只会被回一句"我不会"）
+    if (!/(挪|移|搬|放到|放在|摆到|摆进|搁到|放它|摆它|往[前后左右东南西北]|朝[前后左右东南西北])/.test(t)) return false;
+    if (/(做|建|造|画|生成|建模)/.test(t)) return false;
+    const last = spMdlLast();
+    if (!last || !last.spec || !last.spec.bb) return false;
+    const bb = last.spec.bb;
+    const cur = last.mesh.position;
+    const yaw = surface.yaw || 0;
+    const fwd = { x: -Math.sin(yaw), z: -Math.cos(yaw) };      // 与第一人称移动同一套朝向
+    const rgt = { x: Math.cos(yaw), z: -Math.sin(yaw) };
+    const mm = t.match(/(\d+(?:\.\d+)?)\s*(公分|厘米|cm|米|m)?/);
+    let dist = mm ? parseFloat(mm[1]) : 0;
+    if (mm && /公分|厘米|cm/.test(mm[2] || '')) dist = dist / 100;
+    let tx, tz, why;
+    if (/我(的)?(面前|跟前|前面|脚下|这里|这边|旁边|身旁)/.test(t)) {
+      const d = dist || 2.4;
+      tx = surface.px + fwd.x * d; tz = surface.pz + fwd.z * d;
+      why = '放到你面前 ' + d.toFixed(1) + ' m';
+    } else if (/[xz]\s*=\s*-?\d/i.test(t)) {
+      const mx = t.match(/x\s*=\s*(-?\d+(?:\.\d+)?)/i), mz = t.match(/z\s*=\s*(-?\d+(?:\.\d+)?)/i);
+      tx = mx ? parseFloat(mx[1]) : cur.x; tz = mz ? parseFloat(mz[1]) : cur.z;
+      why = '按你给的坐标 x=' + tx.toFixed(1) + ' z=' + tz.toFixed(1) + ' m';
+    } else {
+      const d = dist || 3.0;
+      // 先认绝对方位（东南西北），再认相对方位（前后左右）
+      let dir = null;
+      if (/往?东|东边|向东/.test(t)) dir = { x: 1, z: 0 };
+      else if (/往?西|西边|向西/.test(t)) dir = { x: -1, z: 0 };
+      else if (/往?北|北边|向北/.test(t)) dir = { x: 0, z: 1 };
+      else if (/往?南|南边|向南/.test(t)) dir = { x: 0, z: -1 };
+      else if (/往后|后边|后面|退/.test(t)) dir = { x: -fwd.x, z: -fwd.z };
+      else if (/往左|左边|左/.test(t)) dir = { x: -rgt.x, z: -rgt.z };
+      else if (/往右|右边|右/.test(t)) dir = { x: rgt.x, z: rgt.z };
+      else dir = fwd;                                            // 默认"往前"
+      tx = cur.x + dir.x * d; tz = cur.z + dir.z * d;
+      why = '往' + (/东/.test(t) ? '东' : /西/.test(t) ? '西' : /北/.test(t) ? '北'
+             : /南/.test(t) ? '南' : /后/.test(t) ? '后' : /左/.test(t) ? '左'
+             : /右/.test(t) ? '右' : '前') + ' ' + d.toFixed(1) + ' m';
+    }
+    const prev = { at: last.spec.at ? { x: last.spec.at.x, z: last.spec.at.z } : { x: cur.x, z: cur.z } };
+    const r = spModelPlace(last, tx, tz);
+    SP.delta.items = SP.items.map(o => o.spec);
+    SP.log.push({ t: Date.now(), kind: 'move', target: 'model', prev: prev,
+                  value: { x: r.x, z: r.z, y: r.y },
+                  label: '挪模型·' + (last.spec.name || 'AI 模型') + ' → x=' + r.x.toFixed(1) + ' z=' + r.z.toFixed(1) + ' m',
+                  by: 'AI' });
+    spSave(); spRenderItems(); spRenderLog();
+    spSetState('done');
+    spSay('挪好了：' + why + '（现在 x=' + r.x.toFixed(2) + ' m / z=' + r.z.toFixed(2) + ' m'
+          + (r.note ? '。' + r.note : '') + '）。说「撤销」可以挪回去。', 'sp');
+    // 出一帧：让用户直接看到它现在站在哪
+    const shot = spShotAt(r.x, r.y + Math.max(0.6, bb.h * 0.5), r.z,
+                          Math.max(6.2, Math.max(bb.w, bb.h, bb.d) * 4.4), 500);
+    if (shot) {
+      const bd = document.getElementById('spiritFeed');
+      if (bd) {
+        const box = document.createElement('div'); box.className = 'plan';
+        const inner = document.createElement('div'); inner.className = 'shot'; inner.style.padding = '8px';
+        const img = document.createElement('img'); img.src = shot; img.alt = '挪完';
+        const cap = document.createElement('div'); cap.className = 'cap';
+        cap.textContent = '挪完这一帧（x=' + r.x.toFixed(1) + ' / z=' + r.z.toFixed(1) + ' m）';
+        inner.appendChild(img); inner.appendChild(cap); box.appendChild(inner); bd.appendChild(box);
+        bd.scrollTop = bd.scrollHeight;
+      }
+    }
+    setTimeout(() => spSetState('idle'), 2200);
+    return true;
+  }
   function spModelAsk(text) {
     const t = (text || '').trim();
+    if (spModelMove(t)) return;
     if (spModelRevise(t)) return;
     if (!/(做|建|造|画|生成|建模|来个|来一个|给我一)/.test(t)) { spSayCantDo(); return; }
     spSetState('think');
@@ -18494,6 +18707,20 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                         // 否则拍出来的"白天"其实是上一轮遗留的夜间方位（街道全在楼的阴影里）。
                         read: () => ({ delta: Object.assign({}, SP.delta), base: SP_BASE_SUN }),
                         undo: () => spUndo('API'), del: (t) => spDel(t), redo: () => spRedo('API'),
+                        // R191：模型件的碰撞口径取证口。
+                        // 页面主脚本是 module，内部函数（collideBuildings/spSyncModelBoxes）不在 window 上，
+                        // 取证必须经过这里 —— 否则只能"看截图觉得挡住了"。
+                        modelBoxes: () => (surface.modelBoxes || []).map(b => ({ x: +b.x.toFixed(2), z: +b.z.toFixed(2),
+                                                                                 hw: +b.hw.toFixed(2), hd: +b.hd.toFixed(2) })),
+                        syncBoxes: () => spSyncModelBoxes(),
+                        collideAt: (x, z) => collideBuildings(x, z),
+                        carCollideAt: (x, z) => collideRadius(x, z, 1.1),
+                        hasPhy: () => { const o = spMdlLast(); return !!(o && o.ph && o.ph.body); },
+                        // 页面主脚本是 module：PHY 不在 window 上，物理引擎是否就绪只能从这里读
+                        phyReady: () => !!(typeof PHY !== 'undefined' && PHY.ready),
+                        // 玩家（第一人称）位姿：挪位句「放到我面前」是相对它算的，取证要能对照
+                        player: () => ({ x: +surface.px.toFixed(2), z: +surface.pz.toFixed(2),
+                                         yaw: +(surface.yaw || 0).toFixed(3) }),
                         home: SP_HOME,
                         // R128d：精灵换成实体角色后，取证/机位都要它的真实世界坐标
                         pos: () => (SP.grp ? { x: +SP.grp.position.x.toFixed(2), y: +SP.grp.position.y.toFixed(2),
