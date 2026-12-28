@@ -243,13 +243,24 @@ async function mtLoad() {
     + (e.runtime ? ' · ' + e.runtime : '');
   if (p.base_url) $('mtUrl').value = p.base_url;
   if (p.model) $('mtModel').value = p.model;
+  // 执行层权重下拉：只列本机真有的，选「跟默认」就等于不指定
+  const sel = $('mtExecModel');
+  if (sel && (e.choices || []).length) {
+    const cur = e.pick || '';
+    sel.innerHTML = '<option value="">执行层权重：跟当前默认（' + (e.model || '—') + '）</option>'
+      + e.choices.map(m => '<option value="' + m.name + '">' + m.name
+        + '（' + (m.gb || 0) + ' GB' + (m.lora ? ' · LoRA' : '') + (m.vision ? ' · 视觉' : '') + '）'
+        + '</option>').join('');
+    sel.value = cur;
+  }
   $('mtKey').placeholder = p.has_key
     ? ('已保存（尾号' + (p.key_tail || '') + '），不改就别填')
     : 'API key（只存本机，回显只给尾号）';
 }
 
 $('mtSave').onclick = async () => {
-  const body = {planner: {base_url: $('mtUrl').value.trim(), model: $('mtModel').value.trim()}};
+  const body = {planner: {base_url: $('mtUrl').value.trim(), model: $('mtModel').value.trim()},
+                executor: {model: ($('mtExecModel') || {}).value || ''}};
   // key 留空 = 不改（后端认 __keep__），免得只改个模型名就把 key 抹掉
   body.planner.key = $('mtKey').value.trim() || '__keep__';
   const r = await post('/api/model-tiers/save', body);

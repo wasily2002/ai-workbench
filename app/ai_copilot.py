@@ -372,6 +372,48 @@ def s_compute_board(args: dict):
     return {"text": f"还有 {len(rows)} 块待领。", "card": _list("任务板", items)}
 
 
+@skill("tiers.do", "把一句话拆成步骤再逐步做（拆解层大模型 + 本机小模型执行）", "need", "🧩",
+       side_effect=True)
+def s_tiers_do(args: dict):
+    """R198：最小上下文的真实用法 —— 拆解层裁好每步边界，执行层只看这一步。
+
+    side_effect 的理由：会调云端大模型（花钱）并让本机模型跑几步（占算力），
+    和 file.write / shell.run 同一档，必须先过一次确认。
+    """
+    from app import model_tiers
+    need = (args.get("need") or "").strip()
+    if not need:
+        return {"text": "要拆什么？说一句需求，比如「把这份 PDF 里的表格整理成 Excel」。", "card": None}
+    r = model_tiers.do(need)
+    if not r.get("ok"):
+        if r.get("stage") == "split":
+            return {"text": "**没有拆，也没有硬做。**\n\n原因：%s\n\n%s"
+                            % (r.get("detail") or r.get("error"),
+                               r.get("note") or "拆解层还没配：设置 → 模型分层，填地址/模型/key。"),
+                    "card": _kv("分层拆解：未完成", [("阶段", "拆解"), ("错误", r.get("error") or "")])}
+        return {"text": "拆出来了，但执行层没跑成：%s" % (r.get("error") or "未知原因"),
+                "card": _kv("分层执行：失败", [("错误", r.get("error") or "")])}
+    plan = r.get("plan") or []
+    run = r.get("run") or {}
+    lines = []
+    for s in plan:
+        got = next((x for x in (run.get("steps") or []) if x.get("n") == s.get("n")), {})
+        lines.append("**%s.** %s\n   → %s" % (s.get("n"), s.get("goal"),
+                                             (got.get("out") or "（没产出）").replace("\n", " ")[:160]))
+    tail = "" if not run.get("degraded") else "\n\n注意：有 %s 步没成功（%s/%s）。" % (
+        run.get("total", 0) - run.get("done", 0), run.get("done"), run.get("total"))
+    if run.get("warn"):
+        tail += "\n" + run["warn"]
+    return {"text": ("拆成 %d 步，逐步做完了（拆解 %s ms / 执行 %.1f s，执行权重 %s）：\n\n%s%s") % (
+                len(plan), r.get("split_ms"), (run.get("ms") or 0) / 1000.0, run.get("model"),
+                "\n\n".join(lines), tail),
+            "card": _kv("分层执行：%s" % need, [("步骤数", len(plan)),
+                                             ("拆解", "%s ms" % r.get("split_ms")),
+                                             ("执行", "%s/%s 成功 · %.1fs"
+                                              % (run.get("done"), run.get("total"), (run.get("ms") or 0) / 1000.0)),
+                                             ("执行权重", run.get("model") or "—")])}
+
+
 @skill("skill.autopick", "自己从 GitHub 找一个技能，先沙箱实测，通过才装（会真下载）", "need, tries?", "⛏",
        side_effect=True)
 def s_skill_autopick(args: dict):
@@ -930,6 +972,17 @@ def plan(message: str) -> list[dict]:
     # 只有「做一个」不算，光有「桌子」也不算，否则「做个总结」会被吞进建模。
     if _model_brief_of(m):
         return [{"tool": "model.build", "args": {"brief": m}}]
+
+    # R198：分层拆解。「拆开做 / 分步做 / 一步一步来 / 先拆再做」是对分层的直接授权，
+    # 但会调云端大模型（花钱）并让本机模型连跑几步 → 走 side_effect 确认。
+    if re.search(r"(拆开|拆成步骤|分步|一步一步|按步骤).{0,4}(做|来|跑|干|办)", m) \
+            or re.search(r"(先拆|拆解).{0,4}(再|然后).{0,4}(做|干|跑)", m):
+        q = re.sub(r"^(请|帮我|帮忙|麻烦|给我|你)\s*", "", m)
+        # 前缀也要剥：「拆开做：把 X 做成 Y」→「把 X 做成 Y」（只剥句尾会留下动作词）
+        q = re.sub(r"^(能不能|可不可以|可以)?\s*(拆开|拆成步骤|分步|一步一步|按步骤)\s*(来)?\s*(做|来|跑|干|办)\s*[：:，,]?\s*", "", q)
+        q = re.sub(r"(拆开|拆成步骤|分步|一步一步|按步骤).{0,4}(做|来|跑|干|办)$", "", q).strip(" ：:，,")
+        calls.append({"tool": "tiers.do", "args": {"need": q or m}})
+        return calls
 
     # R197：让它自己找一个能力补上。「自己挑一个」「找个技能装上」这类话是对 AI 的直接授权，
     # 但真会下载并执行第三方代码 → 走 side_effect 确认，不静默跑。

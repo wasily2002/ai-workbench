@@ -95,10 +95,18 @@ def status() -> dict:
     cfg = _load()
     ok, why = planner_ready(cfg)
     ex = ai_local.status()
+    try:
+        models = ai_local.list_models()
+    except Exception:
+        models = []
     return {"ok": True, "planner": {**mask(cfg)["planner"], "ready": ok, "why": why},
             "executor": {**ex, "kind": "local_gguf",
                          "ready": bool(ex.get("enabled")) and ex.get("runtime") != "missing",
-                         "model": ex.get("model")},
+                         "model": ex.get("model"),
+                         "pick": (cfg.get("executor") or {}).get("model") or "",
+                         "choices": [{"name": m.get("name"), "gb": m.get("gb"),
+                                      "vision": bool(m.get("vision")), "lora": bool(m.get("lora"))}
+                                     for m in models]},
             "rule": "拆解层出步骤，执行层照步骤做；两层互不替代"}
 
 
@@ -202,20 +210,34 @@ def run_plan(steps: list[dict], need: str = "", max_tokens: int = 192) -> dict:
                 "detail": "本机模型没开或没装 llama-cpp-python（runtime=%s，enabled=%s）"
                           % (st.get("runtime"), st.get("enabled")), "steps": []}
     out, t0 = [], time.time()
+    warn = ""
+    asked = use_model
+    if use_model:
+        try:
+            names = {m.get("name") for m in ai_local.list_models()}
+            if use_model not in names:
+                warn = "指定的执行权重 %s 不在本机清单里，已退回默认权重" % use_model
+                use_model = ""
+        except Exception:
+            use_model = ""
+    used = ""
     for s in steps:
         msg = [{"role": "system", "content": EXEC_SYS},
                {"role": "user", "content": "总需求：%s\n这一步：%s\n验收：%s"
                 % (need or "-", s.get("goal"), s.get("expect") or "-")}]
         text, info = ai_local.chat(msg, max_tokens=int(max_tokens), temperature=0.2,
                                    model=use_model)
+        used = used or (info.get("model") or "")
         out.append({"n": s.get("n"), "goal": s.get("goal"),
                     "out": (text or "").strip()[:400],
                     "ok": bool(info.get("ok")), "ms": info.get("elapsed_ms"),
                     "error": info.get("error") or ""})
     okn = sum(1 for x in out if x["ok"])
+    # model 报的是**真正加载起来的那一个**（info 里的），不是「我想用的那个」
     return {"ok": okn > 0, "steps": out, "done": okn, "total": len(out),
-            "model": st.get("model"), "ms": int((time.time() - t0) * 1000),
-            "degraded": okn < len(out)}
+            "model": used or st.get("model"), "asked": asked or "",
+            "ms": int((time.time() - t0) * 1000),
+            "degraded": okn < len(out), "warn": warn}
 
 
 def do(need: str, ctx: str = "") -> dict:
