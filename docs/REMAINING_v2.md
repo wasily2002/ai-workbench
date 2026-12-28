@@ -55,6 +55,12 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       不用余弦原值（这族模型 cosine 中位数 0.8+，绝对阈值失效）。索引未建/`WB_CHUNKVEC=0`/
       模型不可用时自动退回纯 FTS，旧调用方零改动。`?mode=fts` 可强制只看字面。
       `docs/R201_REPORT.md`。
+- [x] **宇宙页「我的星球」外观与真实尺寸容量预算** — R205 落地。`app/planet_budget.py` + `app/planet_api.py`
+      + `migrations/110_planet_capacity.sql`：存储 `N×64B×4/3`、算力 `π·view²/c²×60fps + N/600`、
+      带宽 `(30/c)×64B×4s×(1+4访客) + N/600×64B×2%`，三轴各自反解上限取最小值并标 `binding`；
+      超能力 `POST /api/planet/spec` 直接 **409 且不落库**；云包沙箱记账（不够就买 → 能力真变大）、
+      联邦节点未验证按 35% 计。背面自检 `scripts/r205_be.py` 38/38、`scripts/r205_ui.py` 22/22。
+      `docs/R205_REPORT.md`。仍留两条边界：上行带宽只有声明值（没做真实测速）、联邦节点没有握手校验。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

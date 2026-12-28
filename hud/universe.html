@@ -61,6 +61,56 @@
     .detail{top:206px;width:250px}
     .minimap-wrap{transform:scale(.85);transform-origin:bottom right}
   }
+  /* ---- 我的星球：外观与尺寸（R205） ---- */
+  .editor{position:absolute;top:70px;right:16px;width:352px;max-height:calc(100vh - 120px);overflow:auto;
+    padding:14px 16px;display:none;z-index:30;font-size:12px}
+  .editor.show{display:block}
+  .editor h3{margin:0 0 4px;font-size:14px;color:#e0f2fe;display:flex;align-items:center;justify-content:space-between}
+  .editor .close{border:none;background:transparent;color:var(--muted);font-size:16px;padding:0 4px;cursor:pointer}
+  .editor .sub{color:var(--muted);font-size:11px;margin-bottom:10px}
+  .capstrip{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px}
+  .capcell{border:1px solid rgba(96,165,250,.22);border-radius:9px;padding:6px 8px;background:rgba(15,23,42,.55)}
+  .capcell .k{color:var(--muted);font-size:10px;letter-spacing:.5px}
+  .capcell b{display:block;font-size:12px;margin-top:2px;color:#e0f2fe;font-variant-numeric:tabular-nums}
+  .capcell i{font-style:normal;font-size:10px;color:var(--muted)}
+  .field{margin-bottom:10px}
+  .field label{display:flex;justify-content:space-between;color:#93c5fd;font-size:11px;margin-bottom:4px}
+  .field label span{color:#e0f2fe;font-variant-numeric:tabular-nums}
+  input[type=range]{width:100%;-webkit-appearance:none;height:4px;border-radius:999px;background:rgba(30,41,59,.95);outline:none}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;
+    background:#38bdf8;border:1px solid #7dd3fc;box-shadow:0 0 8px rgba(56,189,248,.7);cursor:pointer}
+  select,input[type=text],input[type=number]{width:100%;background:rgba(15,23,42,.85);color:#dbeafe;
+    border:1px solid rgba(96,165,250,.3);border-radius:8px;padding:5px 8px;font-size:12px}
+  .dims{margin:10px 0 8px}
+  .dimrow{display:grid;grid-template-columns:44px minmax(40px,1fr);grid-template-areas:"nm num" "bar bar";
+    align-items:center;gap:2px 8px;padding:3px 0 4px;font-size:11px}
+  .dimrow .nm{grid-area:nm;color:var(--muted)}
+  .dimrow .bar{grid-area:bar;height:6px;border-radius:999px;background:rgba(30,41,59,.9);overflow:hidden;margin:0;
+    border:1px solid rgba(96,165,250,.18)}
+  .dimrow .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#34d399,#10b981);transition:width .15s linear}
+  .dimrow.over .bar i{background:linear-gradient(90deg,#fb923c,#ef4444)}
+  .dimrow .num{grid-area:num;text-align:right;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis;font-size:10.5px}
+  .fold{margin-top:12px;padding-top:9px;border-top:1px dashed rgba(96,165,250,.18)}
+  .fold>summary{cursor:pointer;font-size:11px;color:#93c5fd;list-style:none;outline:none}
+  .fold>summary::-webkit-details-marker{display:none}
+  .fold>summary:before{content:"▸ ";color:#60a5fa}
+  .fold[open]>summary:before{content:"▾ "}
+  .verdict{border-radius:9px;padding:7px 9px;font-size:11px;line-height:1.5;margin-bottom:10px;
+    border:1px solid rgba(52,211,153,.35);background:rgba(16,185,129,.10);color:#a7f3d0}
+  .verdict.bad{border-color:rgba(239,68,68,.4);background:rgba(239,68,68,.10);color:#fecaca}
+  .verdict code{color:#fde68a;font:11px ui-monospace,monospace}
+  .packs{display:flex;flex-direction:column;gap:5px;margin-top:6px}
+  .pack{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:8px;
+    border:1px dashed rgba(96,165,250,.25);font-size:11px;color:#bfdbfe}
+  .pack button{padding:3px 8px;font-size:11px}
+  .editor .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .editor .savebar{display:flex;gap:8px;margin-top:10px}
+  .editor .savebar button{flex:1;padding:8px;font-size:12px}
+  .editor .savebar .primary{background:rgba(56,189,248,.28);border-color:rgba(125,211,252,.6);color:#fff;font-weight:600}
+  .editor .savebar .primary[disabled]{opacity:.45;cursor:not-allowed}
+  .sec-title{margin:14px 0 6px;color:#93c5fd;font-size:11px;letter-spacing:.6px;text-transform:uppercase}
+  .editor .tiny{color:var(--muted);font-size:10px;line-height:1.5}
 </style>
 </head>
 <body>
@@ -88,6 +138,70 @@
   <aside class="panel events">
     <h4>实时事件</h4>
     <div id="events" class="event-list"><div class="muted">接入世界后接收 /ws/worlds/{id} 推送。</div></div>
+  </aside>
+  <aside class="panel editor" id="planetEditor">
+    <h3>我的星球 · 外观与尺寸 <button class="close" id="edClose">×</button></h3>
+    <div class="sub">只能改自己的星球；半径与网格按真实尺寸算，超出本机能力不许保存。</div>
+    <div class="capstrip">
+      <div class="capcell"><div class="k">可用存储</div><b id="capStorage">—</b><i id="capStorageSub">磁盘×50%</i></div>
+      <div class="capcell"><div class="k">可用算力</div><b id="capCompute">—</b><i>实测×60%</i></div>
+      <div class="capcell"><div class="k">上行带宽</div><b id="capUplink">—</b><i>声明值</i></div>
+    </div>
+    <div class="field">
+      <label>半径 <span id="edRadiusVal">800 km</span></label>
+      <input type="range" id="edRadius" min="0" max="1000" value="600">
+    </div>
+    <div class="field">
+      <label>地表网格 <span id="edCellVal">1 km</span></label>
+      <select id="edCell">
+        <option value="10000">10 km / 单元</option>
+        <option value="5000">5 km / 单元</option>
+        <option value="2000">2 km / 单元</option>
+        <option value="1000" selected>1 km / 单元</option>
+        <option value="500">500 m / 单元</option>
+        <option value="250">250 m / 单元</option>
+        <option value="100">100 m / 单元</option>
+        <option value="50">50 m / 单元</option>
+        <option value="10">10 m / 单元</option>
+      </select>
+    </div>
+    <div class="dims">
+      <div class="dimrow" id="dimStorage"><span class="nm">存储</span><div class="bar"><i></i></div><span class="num">—</span></div>
+      <div class="dimrow" id="dimCompute"><span class="nm">算力</span><div class="bar"><i></i></div><span class="num">—</span></div>
+      <div class="dimrow" id="dimBand"><span class="nm">带宽</span><div class="bar"><i></i></div><span class="num">—</span></div>
+    </div>
+    <div class="verdict" id="edVerdict">正在校验…</div>
+    <div class="tiny" id="edCeiling"></div>
+    <div class="packs" id="edPacks"></div>
+    <div class="sec-title">外观（不占容量）</div>
+    <div class="field"><label>色相 <span id="edHueVal">205</span></label><input type="range" id="edHue" min="0" max="360" value="205"></div>
+    <div class="row2">
+      <div class="field"><label>饱和度 <span id="edSatVal">0.62</span></label><input type="range" id="edSat" min="0" max="100" value="62"></div>
+      <div class="field"><label>大气 <span id="edAtmoVal">0.55</span></label><input type="range" id="edAtmo" min="0" max="100" value="55"></div>
+    </div>
+    <div class="row2">
+      <div class="field"><label>云量 <span id="edCloudsVal">0.35</span></label><input type="range" id="edClouds" min="0" max="100" value="35"></div>
+      <div class="field"><label>冰盖 <span id="edIceVal">0.25</span></label><input type="range" id="edIce" min="0" max="100" value="25"></div>
+    </div>
+    <div class="field"><label>行星环 <span id="edRingsVal">关</span></label>
+      <label style="margin:0;color:var(--muted)"><input type="checkbox" id="edRings" style="width:auto;margin-right:6px">显示环带</label>
+    </div>
+    <div class="savebar">
+      <button id="edSeed">换地貌种子</button>
+      <button id="edSave" class="primary">保存外观与尺寸</button>
+    </div>
+    <details class="fold">
+      <summary>容量不够？真加容量（云包 / 联邦节点）</summary>
+      <div class="packs" id="edBuyList"></div>
+      <div class="tiny" style="margin-top:8px">联邦节点：接入别人的存储/算力/带宽（未验证按 35% 计，验证后 60%）。</div>
+      <div class="row2" style="margin-top:5px">
+        <input type="text" id="edNodeId" placeholder="节点 ID / 主机名">
+        <input type="number" id="edNodeGb" placeholder="提供存储 GB" min="0">
+      </div>
+      <div class="savebar" style="margin-top:6px">
+        <button id="edAddNode">接入联邦节点</button>
+      </div>
+    </details>
   </aside>
   <div class="hint panel">
     <b>WASD</b> 飞行（A/D 边飞边转） · <b>Shift</b> 加力 · <b>空格</b> 刹车 · 点击锁定 · <b>E</b> 交互 · <b>F</b> 曲速 · <b>R</b> 扫描 · <b>H</b> 归航 · <b>拖拽</b> 平移 · <b>滚轮</b> 缩放
@@ -171,7 +285,9 @@
     const h = {};
     const tok = localStorage.getItem('wb_token') || localStorage.getItem('wb_lan_token') || '';
     const ten = localStorage.getItem('wb_tenant') || '';
-    if (tok) h['X-LAN-Token'] = tok;
+    // 带 Authorization：否则星球/图书馆这类按 uid 判归属的接口会当成匿名，
+    // 默认图书馆与 /api/worlds 列表就会落到不同租户，自己的星球在星图上「消失」。
+    if (tok) { h['X-LAN-Token'] = tok; h['Authorization'] = 'Bearer ' + tok; }
     if (ten) h['X-Tenant-Id'] = ten;
     return h;
   }
@@ -427,7 +543,9 @@
         <div class="kv"><span>world_id</span><b>${esc(t.world_id)}</b></div>
         <div class="kv"><span>成员</span><b>${t.members ?? 0}</b></div>
         <div class="kv"><span>fork 自</span><b>${esc(t.raw.forked_from || t.raw.parent_world_id || '—')}</b></div>
-        <div class="kv"><span>manifest</span><b>${esc(String(t.raw.manifest_hash || '').slice(0, 18))}…</b></div>` : ''}
+        <div class="kv"><span>manifest</span><b>${esc(String(t.raw.manifest_hash || '').slice(0, 18))}…</b></div>
+        <div class="kv"><span>真实半径</span><b>${t.isDefault ? ((t.realRadius || 800000) / 1000).toFixed(0) + ' km' : '—'}</b></div>
+        <div class="kv"><span>地表网格</span><b>${t.isDefault ? (t.cellM >= 1000 ? (t.cellM / 1000) + ' km' : t.cellM + ' m') : '—'}</b></div>` : ''}
       ${t.kind === 'node' ? `
         <div class="kv"><span>node_id</span><b>${esc(t.node_id)}</b></div>
         <div class="kv"><span>endpoint</span><b>${esc(t.raw.endpoint || '—')}</b></div>
@@ -438,6 +556,7 @@
         <div class="kv"><span>来源</span><b>${esc(t.raw.source_type || '—')}</b></div>` : ''}
       <div class="detail-actions">
         ${t.isDefault ? '<button data-act="library">★ 进入图书馆</button>' : ''}
+        ${t.isDefault ? '<button data-act="appearance">✎ 外观与尺寸</button>' : ''}
         <button data-act="interact">交互 <kbd>E</kbd></button>
         <button data-act="warp">曲速 <kbd>F</kbd></button>
         <button data-act="release">解除 <kbd>Esc</kbd></button>
@@ -447,6 +566,7 @@
         const act = b.dataset.act;
         if (act === 'interact') interact();
         else if (act === 'warp') warpToLocked();
+        else if (act === 'appearance') openEditor();
         else if (act === 'library') location.href = `/hud/${t.isDefault ? 'planet' : 'world'}.html?world_id=${encodeURIComponent(t.world_id)}`;
         else unlock();
       };
@@ -808,7 +928,14 @@
         ctx.setLineDash([]);
       }
       const body = ctx.createRadialGradient(p.x - rad * 0.3, p.y - rad * 0.3, rad * 0.15, p.x, p.y, rad * pulse);
-      if (t.public) {
+      if (t.isDefault && t.app) {
+        const a = t.app;
+        // 自己的星球：按保存的外观参数上色（色相/饱和/大气/云/冰盖/环）
+        body.addColorStop(0, hueHsl(a.hue, Math.min(1, a.sat * 0.75), 92, 1));
+        body.addColorStop(0.42, hueHsl(a.hue, a.sat, 62, 1));
+        body.addColorStop(0.78, hueHsl(a.hue, Math.min(1, a.sat * 1.1), 38, 1));
+        body.addColorStop(1, hueHsl(a.hue, Math.min(1, a.sat * 1.2), 22, 1));
+      } else if (t.public) {
         body.addColorStop(0, '#e0f2fe'); body.addColorStop(0.45, '#38bdf8'); body.addColorStop(1, '#1d4ed8');
       } else {
         body.addColorStop(0, '#cbd5e1'); body.addColorStop(0.55, '#64748b'); body.addColorStop(1, '#334155');
@@ -817,6 +944,70 @@
       ctx.beginPath();
       ctx.arc(p.x, p.y, rad * pulse, 0, TAU);
       ctx.fill();
+      if (t.isDefault && t.app) {
+        const a = t.app;
+        const rr = rad * pulse;
+        // 大气：外圈着色光晕
+        if (a.atmo > 0.01) {
+          const ag = ctx.createRadialGradient(p.x, p.y, rr * 0.85, p.x, p.y, rr * (1.25 + a.atmo * 0.85));
+          ag.addColorStop(0, hueHsl(a.hue, Math.min(1, a.sat * 0.9), 62, 0.34 * a.atmo));
+          ag.addColorStop(1, hueHsl(a.hue, Math.min(1, a.sat * 0.9), 55, 0));
+          ctx.fillStyle = ag;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, rr * (1.25 + a.atmo * 0.85), 0, TAU);
+          ctx.fill();
+        }
+        // 冰盖：上下极冠
+        if (a.ice > 0.01) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, rr, 0, TAU);
+          ctx.clip();
+          const capH = rr * (0.22 + a.ice * 0.55);
+          ctx.fillStyle = `rgba(240,249,255,${0.35 + a.ice * 0.5})`;
+          ctx.beginPath();
+          ctx.ellipse(p.x + rr * 0.18, p.y - rr * 1.0, rr * 0.95, capH, 0, 0, TAU);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.ellipse(p.x - rr * 0.18, p.y + rr * 1.0, rr * 0.95, capH, 0, 0, TAU);
+          ctx.fill();
+          ctx.restore();
+        }
+        // 云带：几条随相位缓慢移动的弧
+        if (a.clouds > 0.01) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, rr, 0, TAU);
+          ctx.clip();
+          for (let k = 0; k < 3; k++) {
+            const yy = p.y - rr + rr * (0.35 + k * 0.34) + Math.sin(time * 0.0004 + k + a.seed) * rr * 0.05;
+            ctx.strokeStyle = `rgba(248,250,252,${0.14 + a.clouds * 0.42})`;
+            ctx.lineWidth = Math.max(1.2, rr * 0.16);
+            ctx.beginPath();
+            ctx.moveTo(p.x - rr, yy);
+            ctx.quadraticCurveTo(p.x, yy + rr * 0.16, p.x + rr, yy - rr * 0.05);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+        // 行星环
+        if (a.rings) {
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(-0.32);
+          ctx.strokeStyle = hueHsl(a.hue, Math.min(1, a.sat * 0.7), 78, 0.55);
+          ctx.lineWidth = Math.max(1.4, rr * 0.12);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, rr * 2.05, rr * 0.52, 0, 0, TAU);
+          ctx.stroke();
+          ctx.strokeStyle = hueHsl(a.hue, Math.min(1, a.sat * 0.5), 88, 0.35);
+          ctx.lineWidth = Math.max(1, rr * 0.06);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, rr * 2.35, rr * 0.62, 0, 0, TAU);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
     } else if (t.kind === 'node') {
       t.spin = (t.spin || 0) + 0.02;
       ctx.strokeStyle = 'rgba(52,211,153,0.35)';
@@ -870,7 +1061,9 @@
       ctx.textAlign = 'center';
       ctx.fillStyle = locked ? '#ffffff' : 'rgba(219,234,254,0.85)';
       const label = t.kind === 'world'
-        ? (t.isDefault ? `★ ${t.name} · 我的星球` : `${t.name}${t.public ? '' : ' · 私有'}`)
+        ? (t.isDefault
+          ? `★ ${t.name} · 我的星球 · R=${((t.realRadius || 800000) / 1000).toFixed(0)}km`
+          : `${t.name}${t.public ? '' : ' · 私有'}`)
         : (t.kind === 'node' ? `◈ ${t.name}` : `◆ ${t.name}`);
       ctx.fillStyle = t.isDefault ? '#fde68a' : (locked ? '#ffffff' : 'rgba(219,234,254,0.85)');
       ctx.fillText(label, p.x, p.y + rad + 16);
@@ -1062,8 +1255,302 @@
     requestAnimationFrame(frame);
   }
 
-  // 调试句柄（只读，用于自动化验收）
-  window.__uni = { ship, cam, targets: () => targets, lock: () => lockId };
+  // ---------- 我的星球：外观与尺寸（R205 真实尺寸 ↔ 本机能力） ----------
+  const edRoot = document.getElementById('planetEditor');
+  const ED = { spec: null, cap: null, ok: false, km: 800, cell: 1000, timer: null, app: null };
+  const ED_EARTH_KM = 6371.0088;
+
+  function fmtBytes(b) {
+    const n = Number(b) || 0;
+    if (n >= 1024 ** 4) return (n / 1024 ** 4).toFixed(2) + ' TB';
+    if (n >= 1024 ** 3) return (n / 1024 ** 3).toFixed(2) + ' GB';
+    if (n >= 1024 ** 2) return (n / 1024 ** 2).toFixed(1) + ' MB';
+    return Math.round(n) + ' B';
+  }
+  function fmtOps(v) {
+    const n = Number(v) || 0;
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + '×10⁹';
+    if (n >= 1e6) return (n / 1e6).toFixed(2) + '×10⁶';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + '×10³';
+    return n.toFixed(0);
+  }
+  function fmtKm(km) {
+    return Math.round(km).toLocaleString('zh-CN') + ' km';
+  }
+  // 真实半径 → 星图视觉半径：明确是示意缩放（真实半径文本照实显示在原位）
+  function visRadius(radiusM) {
+    const km = Math.max(1, radiusM / 1000);
+    return clamp(10 + Math.log10(1 + km) * 9.5, 10, 62);
+  }
+  function hueHsl(h, s, l, a) {
+    return `hsla(${h},${Math.round(s * 100)}%,${l}%,${a})`;
+  }
+
+  function readAppearance() {
+    return {
+      hue: +document.getElementById('edHue').value,
+      sat: +document.getElementById('edSat').value / 100,
+      atmo: +document.getElementById('edAtmo').value / 100,
+      clouds: +document.getElementById('edClouds').value / 100,
+      ice: +document.getElementById('edIce').value / 100,
+      rings: document.getElementById('edRings').checked,
+      seed: +(ED.spec && ED.spec.appearance && ED.spec.appearance.seed) || 7,
+    };
+  }
+  function paintAppearanceLabels() {
+    document.getElementById('edHueVal').textContent = document.getElementById('edHue').value;
+    document.getElementById('edSatVal').textContent = (+document.getElementById('edSat').value / 100).toFixed(2);
+    document.getElementById('edAtmoVal').textContent = (+document.getElementById('edAtmo').value / 100).toFixed(2);
+    document.getElementById('edCloudsVal').textContent = (+document.getElementById('edClouds').value / 100).toFixed(2);
+    document.getElementById('edIceVal').textContent = (+document.getElementById('edIce').value / 100).toFixed(2);
+    document.getElementById('edRingsVal').textContent = document.getElementById('edRings').checked ? '开' : '关';
+    ED.app = readAppearance();
+    applySpecToUniverse();
+  }
+
+  function applySpecToUniverse() {
+    const t = targetById.get('w:' + defaultWorldId);
+    if (!t) return;
+    if (ED.app) t.app = ED.app;
+    if (ED.spec) {
+      t.realRadius = ED.spec.radius_m;
+      t.cellM = ED.spec.cell_m;
+      t.r = visRadius(ED.spec.radius_m);
+    }
+  }
+
+  async function loadPlanetSpec() {
+    if (!defaultWorldId) return;
+    const j = await fetchJsonOne([`/api/planet/spec?world_id=${encodeURIComponent(defaultWorldId)}`]);
+    if (!j || !j.spec) return;
+    ED.spec = j.spec;
+    ED.km = j.spec.radius_m / 1000;
+    ED.cell = j.spec.cell_m;
+    paintEditorFromSpec(j.spec);
+    applySpecToUniverse();
+  }
+
+  function sliderFromKm(km) {
+    const p = Math.log10(clamp(km, 1, ED_EARTH_KM)) / Math.log10(ED_EARTH_KM);
+    return Math.round(clamp(p, 0, 1) * 1000);
+  }
+  function kmFromSlider(v) {
+    return Math.pow(ED_EARTH_KM, clamp(v, 0, 1000) / 1000);
+  }
+
+  function paintEditorFromSpec(spec) {
+    const app = spec.appearance || {};
+    document.getElementById('edRadius').value = sliderFromKm(ED.km);
+    document.getElementById('edRadiusVal').textContent = fmtKm(ED.km);
+    document.getElementById('edCell').value = String(spec.cell_m);
+    document.getElementById('edCellVal').textContent = (spec.cell_m >= 1000
+      ? (spec.cell_m / 1000) + ' km' : spec.cell_m + ' m') + ' / 单元';
+    document.getElementById('edHue').value = app.hue ?? 205;
+    document.getElementById('edSat').value = Math.round((app.sat ?? 0.62) * 100);
+    document.getElementById('edAtmo').value = Math.round((app.atmo ?? 0.55) * 100);
+    document.getElementById('edClouds').value = Math.round((app.clouds ?? 0.35) * 100);
+    document.getElementById('edIce').value = Math.round((app.ice ?? 0.25) * 100);
+    document.getElementById('edRings').checked = !!app.rings;
+    paintAppearanceLabels();
+  }
+
+  async function edRefreshCapacity() {
+    const j = await fetchJsonOne([`/api/planet/capacity?world_id=${encodeURIComponent(defaultWorldId)}`]);
+    if (!j || !j.capacity) return null;
+    ED.cap = j;
+    const c = j.capacity;
+    document.getElementById('capStorage').textContent = fmtBytes(c.storage_bytes);
+    document.getElementById('capStorageSub').textContent =
+      '本机 ' + fmtBytes(c.local_only.storage_bytes) + ' + 外部 ' + fmtBytes(c.storage_bytes - c.local_only.storage_bytes);
+    document.getElementById('capCompute').textContent = fmtOps(c.compute_cells_per_sec) + ' cell/s';
+    document.getElementById('capUplink').textContent = c.uplink_mbps.toFixed(1) + ' Mbit/s';
+    const buy = document.getElementById('edBuyList');
+    buy.innerHTML = '';
+    (j.packs || []).forEach(p => {
+      const row = document.createElement('div');
+      row.className = 'pack';
+      row.innerHTML = `<span>${esc(p.name)} · ¥${(p.price_cents / 100).toFixed(0)}/30天</span>`;
+      const b = document.createElement('button');
+      b.textContent = '购买';
+      b.onclick = () => buyPack(p.pack, 1);
+      row.appendChild(b);
+      buy.appendChild(row);
+    });
+    return j;
+  }
+
+  function dimRow(id, need, cap, unit) {
+    const row = document.getElementById(id);
+    const ratio = cap > 0 ? need / cap : 1e9;
+    row.classList.toggle('over', ratio > 1.0001);
+    row.querySelector('.bar i').style.width = Math.min(100, ratio * 100).toFixed(1) + '%';
+    let txt;
+    if (unit === 'bytes') txt = `${fmtBytes(need)}/${fmtBytes(cap)}`;
+    else if (unit === 'cell/s') txt = `${fmtOps(need)}/${fmtOps(cap)}`;
+    else txt = (need >= 1000 ? (need / 1000).toFixed(1) + ' Gb' : need.toFixed(1) + ' Mb') + '/'
+      + (cap >= 1000 ? (cap / 1000).toFixed(2) + ' Gb' : cap.toFixed(1) + ' Mb');
+    row.querySelector('.num').textContent = txt;
+    return ratio;
+  }
+
+  function paintEval(ev, suggest) {
+    if (!ev || !ev.dims) return;
+    const d = ev.dims;
+    ED.ok = !!ev.ok;
+    dimRow('dimStorage', d.storage.need, d.storage.cap, 'bytes');
+    dimRow('dimCompute', d.compute.need, d.compute.cap, 'cell/s');
+    dimRow('dimBand', d.bandwidth.need, d.bandwidth.cap, 'Mbit/s');
+    const v = document.getElementById('edVerdict');
+    const head = (ev.req && ev.req.cells)
+      ? `${(ED.km).toFixed(0)} km 半径 · 地表 ${(ev.req.surface_m2 / 1e6).toFixed(0)} km² · ${fmtOps(ev.req.cells)} 单元`
+      : `${(ED.km).toFixed(0)} km 半径· 网格 ${ED.cell >= 1000 ? (ED.cell / 1000) + ' km' : ED.cell + ' m'}`;
+    if (ev.ok) {
+      v.className = 'verdict';
+      v.innerHTML = `在能力内 ✓ <br>${head}<br>余量还能再加约 <b>${Math.max(0, ev.headroom.radius_m / 1000).toFixed(0)} km</b>（同网格）`;
+    } else {
+      v.className = 'verdict bad';
+      const why = ev.failing.map(k => {
+        const x = d[k];
+        const gap = x.unit === 'bytes' ? fmtBytes(x.shortfall)
+          : x.unit === 'cell/s' ? fmtOps(x.shortfall) + ' cell/s' : x.shortfall.toFixed(1) + ' Mbit/s';
+        return `${x.label}差 <code>${gap}</code>`;
+      }).join('、');
+      v.innerHTML = `超出本机能力 ✗ 不能保存<br>${head}<br>${why}`;
+    }
+    document.getElementById('edCeiling').textContent =
+      `当前网格上限：R ≤ ${(ev.max_radius_km).toFixed(0)} km（卡在${{ storage: '存储', compute: '算力', bandwidth: '带宽' }[ev.ceiling_binding] || ev.ceiling_binding}）`
+      + `　星图上的星球大小是示意缩放，真实半径见此处数值。`;
+    const packs = document.getElementById('edPacks');
+    packs.innerHTML = '';
+    (suggest || []).forEach(s => {
+      const row = document.createElement('div');
+      row.className = 'pack';
+      row.innerHTML = `<span>${esc(s.name)} ×${s.count} · ¥${(s.price_cents / 100).toFixed(0)}</span>`;
+      const b = document.createElement('button');
+      b.textContent = '买这个补上';
+      b.onclick = () => buyPack(s.pack, s.count);
+      row.appendChild(b);
+      packs.appendChild(row);
+    });
+    document.getElementById('edSave').disabled = !ev.ok;
+  }
+
+  async function edPreview() {
+    if (!defaultWorldId) return null;
+    const r = await fetch('/api/planet/preview', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+      body: JSON.stringify({ world_id: defaultWorldId, radius_m: ED.km * 1000, cell_m: ED.cell }),
+    });
+    if (!r.ok) return null;
+    const j = await r.json();
+    paintEval(j.eval, j.suggest);
+    return j;
+  }
+  function queuePreview() {
+    clearTimeout(ED.timer);
+    ED.timer = setTimeout(edPreview, 160);
+  }
+
+  async function buyPack(pack, count) {
+    const r = await fetch('/api/planet/purchase', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+      body: JSON.stringify({ pack, count, confirm: true }),
+    });
+    const j = await r.json();
+    if (r.ok) {
+      toast(`已购买 ${j.pack} ×${j.count}（沙箱记账 ¥${(j.price_cents / 100).toFixed(0)}）`);
+      addEvent('扩容', `购买 ${j.pack} ×${j.count}，可用存储 ${(j.effective.storage_gb).toFixed(0)} GB / 上行 ${j.effective.uplink_mbps} Mbit/s`);
+    } else toast('购买失败：' + (j.detail || r.status));
+    await edRefreshCapacity();
+    await edPreview();
+  }
+
+  async function addFederatedNode() {
+    const nodeId = document.getElementById('edNodeId').value.trim();
+    const gb = Number(document.getElementById('edNodeGb').value || 0);
+    if (!nodeId || !(gb > 0)) { toast('填节点 ID 与可提供的存储 GB'); return; }
+    const r = await fetch('/api/planet/sources', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+      body: JSON.stringify({ kind: 'node', node_id: nodeId, name: nodeId, storage_gb: gb,
+        availability: 0.8, confirm: true }),
+    });
+    const j = await r.json();
+    if (r.ok) {
+      toast(`已接入联邦节点 ${nodeId}（${gb} GB，按未验证打折计入）`);
+      addEvent('联邦', `${nodeId} 贡献 ${gb} GB，可用存储升到 ${(j.effective.storage_gb).toFixed(0)} GB`);
+      document.getElementById('edNodeId').value = '';
+      document.getElementById('edNodeGb').value = '';
+    } else toast('接入失败：' + (j.detail || r.status));
+    await edRefreshCapacity();
+    await edPreview();
+  }
+
+  async function edSave() {
+    const r = await fetch('/api/planet/spec', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+      body: JSON.stringify({ world_id: defaultWorldId, radius_m: ED.km * 1000, cell_m: ED.cell,
+        appearance: readAppearance(), confirm: true }),
+    });
+    const j = await r.json();
+    if (r.ok) {
+      ED.spec = j.spec;
+      paintEditorFromSpec(j.spec);
+      applySpecToUniverse();
+      toast('外观与尺寸已保存');
+      addEvent('星球', `已保存：R=${(j.spec.radius_m / 1000).toFixed(0)} km · ${j.spec.cell_m >= 1000 ? (j.spec.cell_m / 1000) + 'km' : j.spec.cell_m + 'm'} 网格 · 存储 ${fmtBytes(j.eval.req.storage_bytes)}`);
+    } else {
+      const det = j.detail;
+      if (det && typeof det === 'object') {
+        paintEval({ ok: false, dims: det.dims, failing: det.failing, req: {}, headroom: { radius_m: 0 },
+          max_radius_km: (det.max_radius_m || 0) / 1000, ceiling_binding: det.failing[0] },
+          (det.remedy || []).flatMap(x => (x.packs || []).map(p => ({
+            pack: p.pack, count: p.count, name: x.text, price_cents: 0 }))));
+      }
+      toast('超出本机能力，已拒绝保存');
+      addEvent('拒绝', `尺寸超出能力：${(det && det.failing) ? det.failing.join('/') : ''}`);
+    }
+    return j;
+  }
+
+  function openEditor() {
+    if (!defaultWorldId) { toast('还没有自己的星球（默认图书馆未就绪）'); return; }
+    edRoot.classList.add('show');
+    edRefreshCapacity().then(() => edPreview());
+  }
+  document.getElementById('edClose').onclick = () => edRoot.classList.remove('show');
+  document.getElementById('edRadius').oninput = (e) => {
+    ED.km = kmFromSlider(+e.target.value);
+    document.getElementById('edRadiusVal').textContent = fmtKm(ED.km);
+    applySpecToUniverse();
+    queuePreview();
+  };
+  document.getElementById('edCell').onchange = (e) => {
+    ED.cell = +e.target.value;
+    document.getElementById('edCellVal').textContent = (ED.cell >= 1000 ? (ED.cell / 1000) + ' km' : ED.cell + ' m') + ' / 单元';
+    queuePreview();
+  };
+  ['edHue', 'edSat', 'edAtmo', 'edClouds', 'edIce'].forEach(id => {
+    document.getElementById(id).oninput = paintAppearanceLabels;
+  });
+  document.getElementById('edRings').onchange = paintAppearanceLabels;
+  document.getElementById('edSeed').onclick = () => {
+    if (ED.spec) ED.spec.appearance = Object.assign({}, ED.spec.appearance, { seed: 1 + Math.floor(Math.random() * 9999) });
+    paintAppearanceLabels();
+    toast('地貌种子已换（保存后生效）');
+  };
+  document.getElementById('edSave').onclick = edSave;
+  document.getElementById('edAddNode').onclick = addFederatedNode;
+
+
+  window.__uni = { ship, cam, targets: () => targets, lock: () => lockId,
+    own: () => (defaultWorldId ? targetById.get('w:' + defaultWorldId) : null),
+    editor: { open: openEditor, state: () => ({ spec: ED.spec, ok: ED.ok, km: ED.km, cell: ED.cell,
+      appearance: ED.app, cap: ED.cap && ED.cap.capacity }),
+      preview: edPreview, save: edSave, capacity: edRefreshCapacity } };
 
   // ---------- 启动 ----------
   document.getElementById('btnReload').onclick = () => { loadUniverse(); };
@@ -1075,9 +1562,10 @@
   resize();
   buildStars();
   cam.x = ship.x; cam.y = ship.y;
-  loadUniverse().then(() => {
+  loadUniverse().then(async () => {
+    await loadPlanetSpec();
     doScan();
-    addEvent('系统', '按 R 扫描，点击星体锁定，E 交互，F 曲速');
+    addEvent('系统', '按 R 扫描，点击星体锁定，E 交互，F 曲速；点自己的星球可改外观与尺寸');
     requestAnimationFrame(frame);
   });
 })();
