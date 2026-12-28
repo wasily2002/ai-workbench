@@ -66,6 +66,26 @@
   <h1>插件</h1>
   <div class="sub">L3 仿真插件系统 · 服务端是世界状态权威 · 权限默认最小 <span id="tenantTag" class="pill"></span></div>
 
+  <div class="card" id="mineCard" style="margin-bottom:16px">
+    <h2>从 GitHub 找技能 <span class="pill" id="mineVia">—</span></h2>
+    <div class="meta" style="margin-bottom:10px;line-height:1.7">
+      AI 遇到自己不会的活，会在这里记一条<b>缺口</b>。这里按缺口或关键词去 GitHub 搜现成项目，
+      每条候选都摆出打分依据（相关度 / 星标 / 活跃度 / 许可），由你决定要不要。
+      采纳后<b>不会自动执行别人的代码</b>：<span class="pill">info</span> 型只是把能力登记进技能表，
+      要让 AI 真能调，还得你填一个 HTTP 接口模板并显式启用（<span class="pill">http</span>）。
+      <br/>GitHub 匿名检索额度只有 10 次/分钟，被占满时这里会自动退到网页源（拿不到许可与更新时间，会如实标注）；
+      配一个 <b>GITHUB_TOKEN</b> 环境变量再重启服务，额度升到 5000 次/小时。
+    </div>
+    <div class="btns" style="margin-bottom:10px">
+      <input id="mineQ" placeholder="关键词，例如 text to speech（留空 = 按缺口清单找）" style="flex:1;min-width:220px" />
+      <button class="primary" onclick="mineSearch()">去找</button>
+      <button class="ghost" onclick="mineByGaps()">按缺口自动找</button>
+    </div>
+    <div id="gapList"></div>
+    <div id="candList"></div>
+    <div id="extList" style="margin-top:10px"></div>
+  </div>
+
   <div class="grid">
     <div>
       <div class="card">
@@ -289,7 +309,199 @@ async function showPerms(pid) {
   } catch (e) { toast(e.message, false); }
 }
 
+/* ================================================================ 从 GitHub 找技能（R193）
+   口径：这里只做「检索 + 摆依据 + 你采纳」。外部代码一行都不自动跑：
+   info 型只进技能表给 AI 说"我会这个但需要接口"，http 型必须你手填模板并启用。 */
+const sidKey = s => String(s).replace(/[^a-z0-9]/gi, '_');
+
+function scoreBar(sc) {
+  const pct = Math.max(2, Math.min(100, Math.round((sc || 0) * 100)));
+  const hue = pct >= 70 ? '#34d399' : (pct >= 45 ? '#fbbf24' : '#f87171');
+  return `<div style="width:88px;height:5px;border-radius:3px;background:rgba(125,211,252,.14);overflow:hidden">
+            <div style="width:${pct}%;height:100%;background:${hue}"></div></div>`;
+}
+
+function renderGaps(gaps) {
+  window.__gaps = gaps;
+  if (!gaps.length) {
+    $('gapList').innerHTML = '<div class="empty">还没有缺口。AI 遇到不会的活会记在这里，也可以直接在上面输关键词。</div>';
+    return;
+  }
+  const all = !!window.__gapsAll;
+  const show = all ? gaps : gaps.slice(0, 3);
+  $('gapList').innerHTML = `<div class="meta" style="margin:2px 0 2px">缺口清单 ${gaps.length} 条（点一条 → 按它去搜）</div>`
+    + show.map(g => `
+    <div class="row" style="padding:7px 0">
+      <div style="min-width:0">
+        <div class="name" style="font-size:13px">${esc(String(g.text || '').slice(0, 60))} <span class="meta">出现 ${g.n || 1} 次</span>
+          ${g.mapped ? '' : '<span class="pill warn">没对上英文检索词</span>'}</div>
+        <div class="meta">${g.mapped ? '会去搜 → <b>' + esc(g.query) + '</b>'
+          : '这条得手填英文词（GitHub 不认中文）：点右边按钮后在上面的输入框填'}</div>
+      </div>
+      <button class="ghost" onclick="${g.mapped ? 'mineSearch(null,' + g.id + ')' : 'focusMineQ()'}">${g.mapped ? '搜这个' : '手填'}</button>
+    </div>`).join('')
+    + (gaps.length > 3
+        ? `<div style="text-align:right;margin-top:4px"><button class="ghost" onclick="toggleGapsAll()">${all ? '收起' : '展开全部 ' + gaps.length + ' 条'}</button></div>`
+        : '');
+}
+
+function toggleGapsAll() { window.__gapsAll = !window.__gapsAll; renderGaps(window.__gaps || []); }
+
+function renderCands(items) {
+  if (!items.length) {
+    $('candList').innerHTML = '<div class="empty" style="margin-top:10px">还没有候选。点「去找」或上面任意一条缺口。</div>';
+    return;
+  }
+  $('candList').innerHTML = '<div class="meta" style="margin:12px 0 2px">候选（按分数降序，共 ' + items.length + ' 条）</div>' + items.map(c => `
+    <div class="row">
+      <div style="min-width:0">
+        <div class="name">${esc(c.repo)}
+          <span class="meta">${c.stars || 0} 星 · ${esc(c.license || '许可未声明')}${c.pushed_at ? ' · ' + esc(String(c.pushed_at).slice(0, 10)) : ' · 更新时间未取到'}</span></div>
+        <div class="meta">${esc((c.summary || '').slice(0, 160))}</div>
+        <div class="meta" style="color:#7f9fbb">为什么是它：${(c.why || []).map(esc).join(' / ')}</div>
+        <div class="meta">${c.gap_text ? '因缺口：' + esc(c.gap_text) : '检索词：' + esc(c.query || '')}</div>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:7px">
+        <div style="display:flex;align-items:center;gap:6px"><b style="font-size:13px">${((c.score || 0) * 100).toFixed(1)}</b>${scoreBar(c.score)}</div>
+        <div class="btns">
+          <a href="${esc(c.url)}" target="_blank" rel="noopener" style="text-decoration:none"><button class="ghost">看项目</button></a>
+          <button class="primary" onclick="adoptCand(${c.id})">采纳</button>
+          <button class="danger" onclick="rejectCand(${c.id})">忽略</button>
+        </div>
+      </div>
+    </div>`).join('');
+}
+
+function renderExt(items) {
+  if (!items.length) { $('extList').innerHTML = '<div class="empty">还没有采纳任何外部技能。</div>'; return; }
+  $('extList').innerHTML = '<div class="meta" style="margin-bottom:2px">已采纳（已进 AI 技能表，能被召回）：</div>' + items.map(e => {
+    const k = sidKey(e.sid), spec = e.spec || {};
+    const open = window.__cfg === e.sid;
+    const zh = (spec.zh || '').split(' ').filter(Boolean).slice(0, 12).join(' ');
+    return `<div class="row">
+      <div style="min-width:0">
+        <div class="name"><span class="dot ${e.enabled ? 'on' : ''}"></span>${esc(e.title || e.sid)}
+          <span class="pill ${e.kind === 'http' ? '' : 'warn'}">${esc(e.kind)}</span>
+          <span class="pill">${e.enabled ? '已启用' : '未启用'}</span></div>
+        <div class="meta">${esc(e.repo)} · <span style="color:#7f9fbb">${esc(e.sid)}</span></div>
+        ${zh ? `<div class="meta" style="color:#7f9fbb">中文触发词：${esc(zh)}</div>` : ''}
+        ${e.kind === 'http' ? `<div class="meta">接口：${esc(spec.method || 'GET')} ${esc(spec.url || '')}</div>` : ''}
+      </div>
+      <div class="btns">
+        <button onclick="toggleExt('${esc(e.sid)}',${e.enabled ? 0 : 1})">${e.enabled ? '停用' : '启用'}</button>
+        <button class="ghost" onclick="openExtCfg('${esc(e.sid)}')">${e.kind === 'http' ? '改接口' : '配接口'}</button>
+        <button class="danger" onclick="dropExt('${esc(e.sid)}')">移除</button>
+      </div>
+    </div>
+    ${open ? `<div style="padding:10px 0 12px;border-top:1px dashed rgba(125,211,252,.12)">
+      <div class="meta" style="margin-bottom:7px;line-height:1.6">
+        填这个项目实际要调的接口。GET 会把参数拼到 query 上，POST 走 JSON body；
+        参数名默认等于技能参数名。保存后自动置为 <b>http</b> 型并启用 —— 之后 AI 才真的会调它。
+      </div>
+      <div class="btns" style="margin-bottom:7px">
+        <select id="m_${k}" style="font:inherit;font-size:12.5px;background:#071322;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 9px">
+          <option>GET</option><option>POST</option></select>
+        <input id="u_${k}" placeholder="https://example.com/api/tts" value="${esc(spec.url || '')}" style="flex:1;min-width:200px" />
+        <input id="t_${k}" placeholder="超时 15 秒" value="${esc(spec.timeout || '')}" style="width:96px" />
+      </div>
+      <div class="btns">
+        <button class="primary" onclick="saveExt('${esc(e.sid)}')">保存并启用</button>
+        <button class="ghost" onclick="openExtCfg('')">取消</button>
+      </div>
+    </div>` : ''}`;
+  }).join('');
+  if (window.__cfg) {
+    const e = items.find(x => x.sid === window.__cfg);
+    const sel = $('m_' + sidKey(window.__cfg));
+    if (sel && e && e.spec && e.spec.method) sel.value = e.spec.method;
+  }
+}
+
+async function loadMine() {
+  try {
+    const [g, c, e] = await Promise.all([
+      api('/api/skills/mine/gaps'),
+      api('/api/skills/mine/candidates?state=new&limit=30'),
+      api('/api/skills/ext'),
+    ]);
+    renderGaps(g.gaps || []); renderCands(c.items || []); renderExt(e.items || []);
+  } catch (err) { toast(err.message, false); }
+}
+
+async function mineSearch(q0, gapId) {
+  const q = (typeof q0 === 'string' ? q0 : $('mineQ').value).trim();
+  const body = {};
+  if (q) body.query = q;
+  if (gapId) body.gap_id = gapId;
+  if (!q && !gapId) { /* 留空 = 按缺口 */ }
+  $('mineVia').textContent = '检索中…';
+  toast('正在 GitHub 检索…');
+  try {
+    const r = await api('/api/skills/mine/search', { method: 'POST', body });
+    const via = (r.searched || []).map(s => s.via === 'topics' ? '网页源' : (s.via || '-')).join(' / ');
+    $('mineVia').textContent = '来源 ' + (via || '-');
+    const note = (r.notes && r.notes[0]) || '';
+    if (!(r.searched || []).length) {
+      // 一条都没搜成时，把后端说的原因原样给出去（例如"这不是英文检索词"）
+      toast((r.errors && r.errors[0] && (r.errors[0].note || r.errors[0].error)) || '没搜到', false);
+      $('mineVia').textContent = '未检索';
+      return;
+    }
+    toast('搜了 ' + (r.searched || []).length + ' 组，落库 ' + r.saved + ' 条' + (note ? '；' + note : ''), true);
+    loadMine();
+  } catch (err) { $('mineVia').textContent = '失败'; toast(err.message, false); }
+}
+
+function mineByGaps() { mineSearch(''); }
+
+function focusMineQ() { $('mineQ').focus(); toast('这条缺口没对上英文词，直接写个英文关键词（如 ocr / scheduler）'); }
+
+async function adoptCand(id) {
+  try {
+    const r = await api('/api/skills/mine/adopt', { method: 'POST', body: { id, kind: 'info' } });
+    toast('已采纳：' + r.sid + '（登记为能力，要能执行还需配接口）');
+    loadMine();
+  } catch (e) { toast(e.message, false); }
+}
+
+async function rejectCand(id) {
+  try { await api('/api/skills/mine/reject', { method: 'POST', body: { id } }); toast('已忽略'); loadMine(); }
+  catch (e) { toast(e.message, false); }
+}
+
+async function toggleExt(sid, on) {
+  try {
+    await api('/api/skills/ext/update', { method: 'POST', body: { sid, enabled: !!on } });
+    toast(on ? '已启用，AI 可以召回它了' : '已停用'); loadMine();
+  } catch (e) { toast(e.message, false); }
+}
+
+function openExtCfg(sid) { window.__cfg = sid || ''; loadMine(); }
+
+async function saveExt(sid) {
+  const k = sidKey(sid);
+  const method = $('m_' + k).value || 'GET';
+  const url = ($('u_' + k).value || '').trim();
+  const to = ($('t_' + k).value || '').trim();
+  if (!/^https?:\/\//i.test(url)) { toast('接口地址要以 http:// 或 https:// 开头', false); return; }
+  const spec = { method, url };
+  if (to) spec.timeout = Number(to) || 15;
+  try {
+    await api('/api/skills/ext/update', { method: 'POST', body: { sid, kind: 'http', spec, enabled: true } });
+    window.__cfg = '';
+    toast('已保存并启用：AI 现在能调它了');
+    loadMine();
+  } catch (e) { toast(e.message, false); }
+}
+
+async function dropExt(sid) {
+  if (!confirm('移除 ' + sid + '？候选记录保留。')) return;
+  try { await api('/api/skills/ext/drop', { method: 'POST', body: { sid } }); toast('已移除'); loadMine(); }
+  catch (e) { toast(e.message, false); }
+}
+
 reloadAll();
+loadMine();
 </script>
 </body>
 </html>

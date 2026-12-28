@@ -128,7 +128,15 @@ def compile_ctx(sections: list[tuple[str, int, str]], budget: int) -> tuple[str,
 # ---------------------------------------------------------------- 技能卡与召回
 def _skills() -> dict:
     from app import ai_copilot
-    return ai_copilot.SKILLS
+    base = dict(ai_copilot.SKILLS)
+    # R193：外采技能（GitHub 学到、用户采纳过）并进同一张表 —— 召回、路由、技能卡
+    # 走的都是这一个 dict，不需要给外部技能另开一条通路。enabled=0 的不在这里。
+    try:
+        from app import skill_mine
+        base.update(skill_mine.ext_skill_map())
+    except Exception:
+        pass
+    return base
 
 
 def card_of(sid: str, s: dict, full: bool = False) -> str:
@@ -196,6 +204,12 @@ def recall(message: str, k: int = 6) -> list[dict]:
         if word and word in text and sid in skills:
             boots[sid] = boots.get(sid, 0) + 1.4
     scored = []
+    # 外采技能自带一串中文触发词（skill_mine 采纳时按缺口翻出来的）：中文原话命中
+    # 就直投，和内置词表同等权重 —— 否则英文描述的外部技能永远进不了候选。
+    for sid, s in skills.items():
+        zh = (s.get("zh") or "").split() if isinstance(s, dict) else []
+        if any(len(w) >= 2 and w.lower() in text for w in zh):
+            boots[sid] = boots.get(sid, 0.0) + 1.5
     for sid, s in skills.items():
         blob = (sid + " " + (s.get("name") or "") + " " + (s.get("desc") or "")).lower()
         sb = {blob[i:i + 2] for i in range(len(blob) - 1)}
