@@ -372,6 +372,41 @@ def s_compute_board(args: dict):
     return {"text": f"还有 {len(rows)} 块待领。", "card": _list("任务板", items)}
 
 
+@skill("skill.autopick", "自己从 GitHub 找一个技能，先沙箱实测，通过才装（会真下载）", "need, tries?", "⛏",
+       side_effect=True)
+def s_skill_autopick(args: dict):
+    """R197：让它自己挑、自己测。不只是「搜一个链接给它」，而是「装到能用为止」。
+
+    为什么 side_effect：会下载第三方代码到本机、并在沙箱里执行一次。这类动作必须过一次确认，
+    和 file.write / shell.run 一致。真正入库还要 promote 那一步（另一道确认）。
+    """
+    from app import skill_sandbox
+    need = (args.get("need") or "").strip()
+    if not need:
+        return {"text": "缺什么能力？说一句，比如「把 PDF 里的文字抽出来」。", "card": None}
+    r = skill_sandbox.auto(need, k=int(args.get("k") or 6), tries=int(args.get("tries") or 3))
+    if not r.get("ok"):
+        tried = "；".join("%s → %s" % (t["repo"], t["why"]) for t in (r.get("tried") or [])[:3])
+        return {"text": "没找到能用的：%s。\n\n试过：%s" % (r.get("detail") or r.get("error"), tried or "（没有候选）"),
+                "card": _kv("沙箱结果", [("结论", r.get("error") or ""), ("试过", str(len(r.get("tried") or [])) + " 个")])}
+    v = r.get("verdict") or {}
+    rows = [("选中的项目", r.get("picked")), ("评分", "%.2f" % (r.get("score") or 0)),
+            ("沙箱", r.get("slug")), ("文件数", (v.get("inspect") or {}).get("files")),
+            ("编译", "%d/%d" % ((v.get("probe") or {}).get("compile_ok") or 0,
+                               (v.get("probe") or {}).get("py") or 0))]
+    st = (v.get("probe") or {}).get("selftest") or {}
+    rows.append(("实测", ("跑了 %s → 退出码 %s" % (st.get("entry"), st.get("code"))) if st.get("ran") else "没有入口，只做了编译"))
+    return {"text": ("挑中了 **%s**（评分 %.2f），沙箱实测通过，已装进技能库。\n\n"
+                     "体检结论：\n%s\n\n试过 %d 个，前几个为什么不行：\n%s") % (
+                r.get("picked"), r.get("score") or 0,
+                "\n".join("· " + x for x in (v.get("reasons") or [])),
+                len(r.get("tried") or []),
+                "\n".join("· %s → %s" % (t["repo"], t["why"]) for t in (r.get("tried") or [])[:4]) or "（它排第一，没试别的）"),
+            "card": _kv("自动挑技能：%s" % need, rows),
+            "refs": [{"kind": "url", "url": "https://github.com/" + str(r.get("picked") or ""),
+                      "title": str(r.get("picked") or "")}]}
+
+
 @skill("web.search", "上网搜一下（真联网，Bing/360，失败会照实说）", "query, k?", "◒")
 def s_web_search(args: dict):
     q = (args.get("query") or "").strip()
@@ -895,6 +930,15 @@ def plan(message: str) -> list[dict]:
     # 只有「做一个」不算，光有「桌子」也不算，否则「做个总结」会被吞进建模。
     if _model_brief_of(m):
         return [{"tool": "model.build", "args": {"brief": m}}]
+
+    # R197：让它自己找一个能力补上。「自己挑一个」「找个技能装上」这类话是对 AI 的直接授权，
+    # 但真会下载并执行第三方代码 → 走 side_effect 确认，不静默跑。
+    if re.search(r"(自己|帮我|给我|你)?\s*(找|搜|挑|选)(一|个|一个)?\s*(个)?\s*技能", m) \
+            or re.search(r"(自己挑|自己选|自己找).{0,6}(装上|加上|补上|用起来)", m):
+        q = re.sub(r"^(请|帮我|帮忙|麻烦|给我|你|自己)\s*", "", m)
+        q = re.sub(r"^(找|搜|挑|选)(一|个|一个)?\s*(个)?\s*技能", "", q).strip(" ：:，,")
+        calls.append({"tool": "skill.autopick", "args": {"need": q or m}})
+        return calls
 
     # R195：联网搜索。必须同时有「上网/联网/网上」这类限定词，或句首就是「搜一下/查一下」，
     # 且句子里不能有本机盘符路径——否则「查一下 D:\x.pdf」会被当成上网搜。

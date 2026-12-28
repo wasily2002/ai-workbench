@@ -81,6 +81,26 @@
       <button class="primary" onclick="mineSearch()">去找</button>
       <button class="ghost" onclick="mineByGaps()">按缺口自动找</button>
     </div>
+
+    <div style="border-top:1px solid var(--line);margin:14px 0 12px"></div>
+    <div class="meta" style="line-height:1.7">
+      <b>R197 · 沙箱实测</b>：描述好看不等于能跑。点一条候选的「体检」，会把它下到
+      <code>~/.ai-workbench/sandbox</code>，本机实测：全部 .py 逐个编译、扫危险调用
+      （shell / 删盘 / 动态执行 / 外发 / 碰私钥）、依赖里有没有装不上的重型库，
+      自带入口的还会在<b>断网子进程</b>里真跑 30 秒。结论只有三种：
+      <span class="pill" style="color:#3ddc97">usable 可用</span>
+      <span class="pill" style="color:#ffb02e">needs_review 要你看一眼</span>
+      <span class="pill" style="color:#ff5c5c">reject 不能用</span>。
+      只有 usable 才能「装进技能库」。
+    </div>
+    <div class="btns" style="margin:10px 0">
+      <input id="autoNeed" placeholder="缺什么能力？例如 把 PDF 里的文字抽出来（AI 自己搜、自己挑、沙箱过了才装）"
+        style="flex:1;min-width:260px" />
+      <button class="primary" onclick="autoPick(false)">先体检（不装）</button>
+      <button class="ghost" onclick="autoPick(true)">体检+装上</button>
+    </div>
+    <div id="autoOut" class="meta" style="line-height:1.7"></div>
+    <div id="boxList" style="margin-top:8px"></div>
     <div id="gapList"></div>
     <div id="candList"></div>
     <div id="extList" style="margin-top:10px"></div>
@@ -365,11 +385,97 @@ function renderCands(items) {
         <div style="display:flex;align-items:center;gap:6px"><b style="font-size:13px">${((c.score || 0) * 100).toFixed(1)}</b>${scoreBar(c.score)}</div>
         <div class="btns">
           <a href="${esc(c.url)}" target="_blank" rel="noopener" style="text-decoration:none"><button class="ghost">看项目</button></a>
+          <button class="ghost" onclick="boxCheck('${esc(c.repo)}', ${c.id})">体检</button>
           <button class="primary" onclick="adoptCand(${c.id})">采纳</button>
           <button class="danger" onclick="rejectCand(${c.id})">忽略</button>
         </div>
       </div>
-    </div>`).join('');
+    </div>`).join('') + '<div id="boxOut" class="meta" style="margin-top:10px;line-height:1.7"></div>';
+}
+
+/* ---------------- R197：沙箱体检 ---------------- */
+const VD = {usable: ['可用', '#3ddc97'], needs_review: ['要你看一眼', '#ffb02e'],
+            reject: ['不能用', '#ff5c5c']};
+
+async function boxCheck(repo, candId) {
+  const out = $('boxOut');
+  if (!out) return;
+  out.innerHTML = '正在下载 ' + esc(repo) + ' 到沙箱…（超 20 MB 会直接放弃）';
+  try {
+    const f = await api('/api/skills/sandbox/fetch', { method: 'POST', body: { repo } });
+    out.innerHTML = '已解到沙箱（' + f.files + ' 个文件，' + (f.bytes / 1048576).toFixed(2)
+      + ' MB），正在编译与实测…';
+    const v = await api('/api/skills/sandbox/' + encodeURIComponent(f.slug) + '/verdict');
+    const [txt, col] = VD[v.verdict] || [v.verdict, '#fff'];
+    const ins = v.inspect || {}, pr = v.probe || {}, st = pr.selftest || {};
+    out.innerHTML = `
+      <div style="border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:4px">
+        <div><b>${esc(repo)}</b> → <b style="color:${col}">${esc(txt)}</b>
+          <span class="meta">· 沙箱名 ${esc(f.slug)}</span></div>
+        <div class="meta" style="margin-top:6px;line-height:1.75">
+          ${(v.reasons || []).map(x => '· ' + esc(x)).join('<br>')}
+        </div>
+        ${(ins.dangers || []).length ? '<div class="meta" style="margin-top:6px;color:#ffb02e">敏感调用：'
+          + ins.dangers.slice(0, 6).map(d => esc(d.file + ':' + d.line + ' ' + d.pat + '（' + d.why + '）')).join('；')
+          + '</div>' : ''}
+        ${st.ran ? '<div class="meta" style="margin-top:6px">自测输出尾部：<pre style="white-space:pre-wrap;max-height:120px;overflow:auto;margin:4px 0">'
+          + esc((st.out || '').slice(-400)) + '</pre></div>' : ''}
+        <div class="btns" style="margin-top:8px">
+          ${v.verdict === 'usable' && candId
+            ? `<button class="primary" onclick="promoteBox('${esc(f.slug)}', ${candId})">装进技能库</button>` : ''}
+          <span class="meta">${v.verdict === 'usable' ? '体检通过。装进技能库后它才会出现在 AI 的技能召回里。'
+            : (v.verdict === 'reject' ? '有硬伤，不能装。' : '能用但要看一眼上面那些警告，满意再装。')}</span>
+        </div>
+      </div>`;
+    $('mineCard').scrollIntoView({ block: 'center' });
+  } catch (err) {
+    out.innerHTML = '<span style="color:#ff5c5c">体检失败：' + esc(err.message) + '</span>';
+  }
+}
+
+async function promoteBox(slug, candId) {
+  try {
+    const r = await api('/api/skills/sandbox/' + encodeURIComponent(slug) + '/promote',
+      { method: 'POST', body: { confirm: true, cand_id: candId, kind: 'info' } });
+    if (!r.ok) { toast('没装成：' + (r.detail || r.error || ''), false); return; }
+    toast('已装：' + (r.sid || slug));
+    loadMine(); loadBoxes();
+  } catch (err) { toast(err.message, false); }
+}
+
+async function autoPick(doAdopt) {
+  const need = $('autoNeed').value.trim();
+  const out = $('autoOut');
+  if (!need) { toast('先说缺什么能力', false); return; }
+  out.innerHTML = doAdopt ? '正在搜 → 挑 → 沙箱实测 → 装…（会真下载，可能要几十秒）'
+                          : '正在搜 → 挑 → 沙箱实测…（不装）';
+  try {
+    const r = await api('/api/skills/sandbox/auto', { method: 'POST', body: { need, confirm: !!doAdopt } });
+    const lines = (r.log || []).map(l => '· ' + esc(l)).join('<br>');
+    if (r.ok) {
+      out.innerHTML = `<b style="color:#3ddc97">${doAdopt ? '装上了' : '体检通过'}：${esc(r.picked)}</b>
+        <span class="meta">（评分 ${(r.score || 0).toFixed(2)}）</span><div class="meta" style="line-height:1.7">${lines}</div>`
+        + (doAdopt ? '' : '<div class="meta">要点成功装上去，请再点一次「体检+装上」。</div>');
+    } else {
+      out.innerHTML = `<b style="color:#ffb02e">没找到能用的</b>
+        <div class="meta">${esc(r.detail || r.error || '')}</div>
+        <div class="meta" style="line-height:1.7">${lines}</div>`;
+    }
+    loadBoxes();
+  } catch (err) {
+    out.innerHTML = '<span style="color:#ff5c5c">失败：' + esc(err.message) + '</span>';
+  }
+}
+
+async function loadBoxes() {
+  try {
+    const r = await api('/api/skills/sandbox/list');
+    const items = r.items || [];
+    $('boxList').innerHTML = items.length
+      ? '<div class="meta">沙箱里现在有 ' + items.length + ' 份：' + items.map(x =>
+          esc(x.slug) + '（' + (x.bytes / 1048576).toFixed(2) + ' MB）').join(' · ') + '</div>'
+      : '';
+  } catch (_) {}
 }
 
 function renderExt(items) {
@@ -502,6 +608,7 @@ async function dropExt(sid) {
 
 reloadAll();
 loadMine();
+loadBoxes();
 </script>
 </body>
 </html>
