@@ -283,6 +283,52 @@ $('mtTest').onclick = async () => {
 };
 mtLoad();
 
+// ---------------- R199 长记忆 ----------------
+function escHtml(s) {
+  return String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+}
+function lmRow(it) {
+  const when = it.ts ? new Date(it.ts * 1000).toLocaleDateString('zh-CN', {month: '2-digit', day: '2-digit'}) : '—';
+  const tag = it.pinned ? '<span class="pill on" style="margin-right:6px">置顶</span>' : '';
+  const sc = (it.score !== undefined && it.score !== null) ? ' · 分 ' + it.score : '';
+  return '<div class="kv"><b>#' + it.id + ' ' + when + '</b><span>' + tag
+    + escHtml((it.text || '').slice(0, 90)) + sc + '</span></div>';
+}
+async function lmLoad(q) {
+  const s = await j('/api/long-memory' + (q ? '?q=' + encodeURIComponent(q) : ''));
+  if (!s || s.ok === false) { $('lmPill').textContent = '无响应'; return; }
+  $('lmPill').textContent = s.rows ? ('记得 ' + s.rows + ' 条') : '还是空的';
+  $('lmPill').className = 'pill' + (s.rows ? ' on' : ' warn');
+  $('lmDb').textContent = (s.db || '—') + ' · ' + Math.max(1, Math.round((s.bytes || 0) / 1024)) + ' KB';
+  $('lmRows').textContent = s.rows + ' 条（置顶 ' + s.pinned + ' · 有向量 ' + s.with_vec + '）'
+    + (s.model ? ' · 向量模型 ' + s.model : '')
+    + (s.error ? ' · 编码异常：' + s.error : '');
+  const items = s.items || [];
+  $('lmList').innerHTML = items.length ? items.map(lmRow).join('')
+    : '<div class="hint">还没有记忆。在副驾里说一句「记住 ……」就会出现在这里。</div>';
+}
+$('lmSearch').onclick = async () => {
+  const q = ($('lmQ').value || '').trim();
+  if (!q) { $('lmOut').textContent = '先写一句要检索的话'; return; }
+  $('lmOut').textContent = '检索中…';
+  await lmLoad(q);
+  $('lmOut').textContent = '按「' + q.slice(0, 20) + '」检索';
+};
+$('lmBackfill').onclick = async () => {
+  $('lmOut').textContent = '正在回填历史对话（要编码，慢一点）…';
+  const r = await post('/api/long-memory/backfill', {limit: 400});
+  if (!r || r.ok === false) { $('lmOut').textContent = '回填失败'; return; }
+  $('lmOut').textContent = '回填完成：新增 ' + r.added + ' 条，跳过 ' + r.skipped + ' 条';
+  lmLoad();
+};
+$('lmClear').onclick = async () => {
+  const r = await post('/api/long-memory/clear', {keep_pinned: true});
+  if (!r || r.ok === false) { $('lmOut').textContent = '清空失败'; return; }
+  $('lmOut').textContent = '已清 ' + r.deleted + ' 条（置顶保留）';
+  lmLoad();
+};
+lmLoad();
+
 async function vLoad() {
   const v = await j('/api/wb/version');
   if (!v || v.ok === false) { $('vPill').textContent = '无响应'; return; }

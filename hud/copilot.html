@@ -816,9 +816,10 @@
     const body = role === 'user' ? userHtml(content)
       : `<div class="md">${md(content)}</div>${tools.map(toolHtml).join('')}${refsHtml(meta && meta.refs)}`;
     const m = meta || {};
+    const memTxt = (m.memory || []).length ? ' · 🧠 参考 ' + m.memory.length + ' 条长记忆' : '';
     const metaTxt = role === 'assistant' && (m.elapsed_ms != null)
-      ? `<div class="meta">${m.model ? esc(m.model) + ' · ' : ''}${m.elapsed_ms ?? 0} ms${m.degraded
-          ? ' · 模型未加载，已降级为工具摘要' : ''}</div>` : '';
+      ? `<div class="meta"${(m.memory || []).length ? ' title="' + esc(m.memory.map(x => '#' + x.id + ' ' + x.text).join('\n')) + '"' : ''}>${m.model ? esc(m.model) + ' · ' : ''}${m.elapsed_ms ?? 0} ms${m.degraded
+          ? ' · 模型未加载，已降级为工具摘要' : ''}${memTxt}</div>` : '';
     el.dataset.text = content || '';
     const acts = role === 'user'
       ? `<b data-act="copy">复制</b><b data-act="edit">编辑</b>`
@@ -1462,6 +1463,11 @@
             mdEl.innerHTML = md(raw); bindTools(el);
             metaEl.textContent = (m.model ? m.model + ' · ' : '') + (m.elapsed_ms ?? 0) + ' ms'
               + (m.degraded ? ' · 模型未加载，已降级为工具摘要' : '');
+            // R199：这轮真的参考了长记忆就标出来——用户要能看见「它想起了什么」
+            if ((m.memory || []).length) {
+              metaEl.textContent += ' · 🧠 参考 ' + m.memory.length + ' 条长记忆';
+              metaEl.title = m.memory.map(x => '#' + x.id + ' ' + x.text).join('\n');
+            }
             el.dataset.text = reply.content || raw;
             if (reply.id) el.dataset.mid = String(reply.id);
             if ((m.tools || []).length && !got) {

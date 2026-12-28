@@ -192,28 +192,68 @@ def split(need: str, ctx: str = "") -> dict:
 
 
 def _parse_steps(text: str):
-    """容错解析：去代码块、找第一个 [ ... ]。"""
+    """容错解析：去代码块 → 找 JSON 值 → 找出数组。
+
+    R198D 补：大模型回「对象裹数组」（`{"steps":[...]}`）也得认。顺序：
+      ① 整段能解析成 list → 直接用；
+      ② 整段/首个 `{...}` 是 dict → 在里面找第一个「元素是 dict 或 str 的 list」值；
+      ③ 都不是，再退回「第一个 [ 到最后一个 ]」的截取（原来那条路）。
+    绝不在解析失败时编步骤：返回 None，调用方会如实说「没有拆」。
+    """
     s = text.strip()
     if s.startswith("```"):
         s = s.split("```")[1] if "```" in s[3:] else s.strip("`")
         s = s.lstrip("json").strip() if s.lower().startswith("json") else s
+
+    def _clean(arr):
+        if not isinstance(arr, list) or not arr:
+            return None
+        out = []
+        for i, x in enumerate(arr[:6]):
+            if isinstance(x, str):
+                out.append({"n": i + 1, "goal": x, "tool": "none", "expect": ""})
+            elif isinstance(x, dict):
+                out.append({"n": i + 1, "goal": str(x.get("goal") or x.get("task") or "").strip(),
+                            "tool": str(x.get("tool") or "none"), "expect": str(x.get("expect") or "")})
+        return [x for x in out if x["goal"]] or None
+
+    def _from_obj(o):
+        """对象裹数组：在 dict 里找第一个「看着像步骤表」的 list。"""
+        if not isinstance(o, dict):
+            return None
+        for key in ("steps", "tasks", "plan", "items", "subtasks", "list"):
+            got = _clean(o.get(key))
+            if got:
+                return got
+        for v in o.values():
+            if isinstance(v, list) and v and all(isinstance(x, (dict, str)) for x in v[:3]):
+                got = _clean(v)
+                if got:
+                    return got
+        return None
+
+    try:
+        whole = json.loads(s)
+        got = _clean(whole) or _from_obj(whole)
+        if got:
+            return got
+    except Exception:
+        pass
+    a, b = s.find("{"), s.rfind("}")
+    if a >= 0 and b > a:
+        try:
+            got = _from_obj(json.loads(s[a:b + 1]))
+            if got:
+                return got
+        except Exception:
+            pass
     a, b = s.find("["), s.rfind("]")
     if a < 0 or b <= a:
         return None
     try:
-        arr = json.loads(s[a:b + 1])
+        return _clean(json.loads(s[a:b + 1]))
     except Exception:
         return None
-    if not isinstance(arr, list) or not arr:
-        return None
-    out = []
-    for i, x in enumerate(arr[:6]):
-        if isinstance(x, str):
-            out.append({"n": i + 1, "goal": x, "tool": "none", "expect": ""})
-        elif isinstance(x, dict):
-            out.append({"n": i + 1, "goal": str(x.get("goal") or x.get("task") or "").strip(),
-                        "tool": str(x.get("tool") or "none"), "expect": str(x.get("expect") or "")})
-    return [x for x in out if x["goal"]] or None
 
 
 EXEC_SYS = (

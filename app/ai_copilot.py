@@ -414,6 +414,52 @@ def s_tiers_do(args: dict):
                                              ("执行权重", run.get("model") or "—")])}
 
 
+@skill("mem.remember", "把一件事记进长记忆（跨会话，以后都能想起来）", "text", "🧠", side_effect=True)
+def s_mem_remember(args: dict):
+    """R199：显式「记住 xxx」。
+
+    side_effect 的理由：写库，而且这条**长期存在**——比 file.write 的一次性写入影响更持久，
+    所以走同一道确认闸门，不偷偷把用户随口一句话固化成记忆。
+    """
+    from app import long_memory as LM
+    t = (args.get("text") or "").strip()
+    if len(t) < 4:
+        return {"text": "要记住什么？说具体点，我再记。", "card": None}
+    r = LM.remember(t, kind="explicit", pinned=True)
+    if not r.get("ok"):
+        return {"text": "没记成：%s" % (r.get("error") or "未知原因"), "card": None}
+    return {"text": ("记住了（#%s）：%s" % (r.get("id"), t[:120]))
+                    + ("\n\n（这次没编码成向量：%s；先靠字面也能找到）" % LM.stats().get("error")
+                       if not r.get("vec") and LM.stats().get("error") else ""),
+            "card": _kv("长记忆：已记下", [("编号", r.get("id")), ("置顶", "是（不会被自动清理）"),
+                                          ("编码", "有向量" if r.get("vec") else "仅字面")])}
+
+
+@skill("mem.recall", "在长记忆里找以前说过/让我记住的内容", "q", "🧠")
+def s_mem_recall(args: dict):
+    """R199：只读检索。「你还记得我上次说的那个数吗」靠它，而不是靠模型硬猜。"""
+    from app import long_memory as LM
+    q = (args.get("q") or "").strip()
+    if not q:
+        return {"text": "要找什么？说个关键词。", "card": None}
+    r = LM.recall(q, k=5)
+    hits = r.get("hits") or []
+    if not hits:
+        return {"text": "长记忆里没找到跟「%s」相关的内容（库里现在 %s 条）。"
+                        % (q[:40], r.get("rows") or 0),
+                "card": _kv("长记忆：没命中", [("库内条数", r.get("rows") or 0),
+                                              ("检索耗时", "%s ms" % r.get("ms"))])}
+    lines = []
+    for h in hits:
+        when = datetime.fromtimestamp(h["ts"]).strftime("%m-%d") if h.get("ts") else "-"
+        mark = "📌 " if h.get("pinned") else ""
+        lines.append("%s**%s**：%s" % (mark, when, (h["text"] or "")[:120]))
+    return {"text": "在长记忆里找到 %d 条：\n\n%s" % (len(hits), "\n".join(lines)),
+            "card": _kv("长记忆：命中 %d 条" % len(hits),
+                        [("#%s" % h["id"], "%s（%.2f）" % ((h["text"] or "")[:26], h["score"]))
+                         for h in hits[:4]])}
+
+
 @skill("skill.autopick", "自己从 GitHub 找一个技能，先沙箱实测，通过才装（会真下载）", "need, tries?", "⛏",
        side_effect=True)
 def s_skill_autopick(args: dict):
@@ -973,6 +1019,19 @@ def plan(message: str) -> list[dict]:
     if _model_brief_of(m):
         return [{"tool": "model.build", "args": {"brief": m}}]
 
+    # R199：长记忆两条路。记住 = 写库（side_effect，需确认）；还记得 = 只读检索。
+    # 放在其他规则之前：这两句是明确的元指令，不该被当成普通操作去匹配别的技能。
+    mm = re.match(r"^(请|麻烦)?\s*(你)?\s*(帮我|给我)?\s*(记住|记一下|记下来|记着)\s*[：:，,]?\s*(.+)$", m)
+    if mm and len(mm.group(5).strip()) >= 4:
+        calls.append({"tool": "mem.remember", "args": {"text": mm.group(5).strip()}})
+        return calls
+    if re.search(r"(你还记得|记得吗|记不记得|还记不记得|我之前说过|我以前说过|我提过|上次我说)", m):
+        q = re.sub(r"^(请|麻烦|你)?\s*", "", m)
+        q = re.sub(r"(你还记得|你记不记得|还记不记得|记得吗|记不记得)", "", q)
+        q = re.sub(r"(吗|么|呢|？|\?|。)+$", "", q).strip(" ：:，,")
+        calls.append({"tool": "mem.recall", "args": {"q": q or m}})
+        return calls
+
     # R198：分层拆解。「拆开做 / 分步做 / 一步一步来 / 先拆再做」是对分层的直接授权，
     # 但会调云端大模型（花钱）并让本机模型连跑几步 → 走 side_effect 确认。
     if re.search(r"(拆开|拆成步骤|分步|一步一步|按步骤).{0,4}(做|来|跑|干|办)", m) \
@@ -1490,18 +1549,22 @@ def _save_assistant(session_id: int, answer: str, meta: dict) -> dict:
     return {"role": "assistant", "id": mid, "content": answer, "meta": meta}
 
 
-def _deep_messages(message: str, tools: list[dict], history: list[dict]) -> list[dict]:
+def _deep_messages(message: str, tools: list[dict], history: list[dict],
+                   mem_block: str = "") -> list[dict]:
     """深度回答的提示：走内核的预算编译，不是把 history 无脑取 4 条各截 400 字。
 
     R179：旧版固定 SYSTEM + 4×400 字历史 + 全部工具结果，小模型常被无关旧对话带偏；
     现在分「系统 / 历史摘要 / 工具结果 / 用户」四段，各段有上限，超预算由内核丢弃并记账。
+    R199：长记忆单独一段（优先级 4，低于近期对话 2、高于工具结果 3 之外——见下），
+    只放 3 条短摘要；没有命中就不占任何预算。
     """
     ctx = "\n".join(f"- {t['tool']}: {(t.get('text') or '')[:280]}" for t in tools) or "（没有调用工具）"
     hist = "\n".join(f"{h['role']}：{(h.get('content') or '')[:120]}" for h in (history or [])[-3:])
     sections = [
         ("sys", 1, system_prompt()),
         ("history", 2, "近期对话：\n" + hist if hist else ""),
-        ("tools", 3, "工具结果：\n" + ctx),
+        ("mem", 3, mem_block or ""),
+        ("tools", 4, "工具结果：\n" + ctx),
         ("user", 9, f"用户说：{message}\n请用 2-3 句中文总结上面的结果，不要编造工具里没有的数字。"),
     ]
     try:
@@ -1533,6 +1596,18 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
     """
     t0 = time.time()
     want_model = session_model(session_id)      # R51：会话级模型；空 = 跟随全局默认
+    # R199：长记忆先于任何分支算一次——用户问「你还记得」或这轮刚好和以前某件事相关时，
+    # 模型和技能都要能拿到它。库空/编码不可用时直接为空，不拖慢这一轮（实测一次 ~0.4 s）。
+    mem: dict = {"hits": [], "ms": 0}
+    mem_block = ""
+    try:
+        from app import long_memory as _LM
+        mem = _LM.recall(route_text or message, k=3)
+        mem_block = _LM.block_of(mem.get("hits") or [])
+    except Exception as e:
+        mem = {"hits": [], "error": f"{type(e).__name__}: {e}"}
+    mem_meta = [{"id": h["id"], "text": (h["text"] or "")[:80], "score": h["score"],
+                 "pinned": h["pinned"]} for h in (mem.get("hits") or [])]
     # R194：先看这是不是一条「改我自己」的指令。升级必须由用户确认才生效，所以这里只
     # 产出一条提案卡（proposal 事件），不落任何改动；用户点确认才走 /api/ai/selfup/apply。
     try:
@@ -1709,7 +1784,7 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
     degraded = False
     ctx_report = None
     if deep:
-        msgs = _deep_messages(message, tools, history(session_id, limit=4))
+        msgs = _deep_messages(message, tools, history(session_id, limit=4), mem_block=mem_block)
         ctx_report = _LAST_CTX.get("report")
         buf = []
         # R179：没指定模型时按角色取——写答案用 writer（3B），不再是「谁碰巧被选了用谁」。
@@ -1745,8 +1820,12 @@ def respond_events(session_id: int, message: str, deep: bool = False, confirm: b
             "tools": [{"tool": t["tool"], "ok": t["ok"], "elapsed_ms": t["elapsed_ms"],
                        "text": t["text"], "card": t["card"]} for t in tools],
             "refs": _collect_refs(tools),
+            "memory": mem_meta,
+            "memory_ms": mem.get("ms") or 0,
             "elapsed_ms": int((time.time() - t0) * 1000),
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    if mem.get("error"):
+        meta["memory_error"] = mem["error"]
     if llm and not llm.get("ok"):
         meta["llm_error"] = llm.get("error", "")
     reply = _save_assistant(session_id, answer, meta)
@@ -2512,6 +2591,12 @@ def add_user_message(session_id: int, text: str) -> dict:
             conn.execute("UPDATE ai_sessions SET title=? WHERE id=?", (head[:24] or "新对话", session_id))
         conn.execute("UPDATE ai_sessions SET updated_at=datetime('now') WHERE id=?", (session_id,))
         conn.commit()
+    # R199：用户这句话后台入长记忆（只在值得记的时候），不能等编码——单条约 0.4 s
+    try:
+        from app import long_memory as _LM
+        _LM.ingest_async(session_id, text, "user")
+    except Exception:
+        pass
     return {"role": "user", "id": mid, "content": text}
 
 

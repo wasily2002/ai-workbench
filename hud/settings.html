@@ -148,6 +148,28 @@
         </div>
       </div>
 
+      <div class="card" style="margin-top:14px">
+        <div class="hd"><h2>长记忆（跨会话）</h2><span class="sp"></span>
+          <span class="pill" id="lmPill">—</span></div>
+        <div class="muted" style="font-size:12px;margin-bottom:8px;line-height:1.75">
+          你在对话里说过的<b>带信息量的话</b>（陈述句、带专名/数字的）会自动记进这里，
+          疑问句和一次性操作指令不入库——错记一条会长期污染检索，漏记只是这次没想起来。
+          说「<b>记住 xxx</b>」的会置顶，永不被自动清理。检索是<b>字面 + 句向量</b>双信号：
+          这个族的余弦整体偏高（0.76 附近就可能是平均线），所以向量只看相对本库分布的对比度。</div>
+        <div class="kv"><b>库位置</b><span id="lmDb">—</span></div>
+        <div class="kv"><b>条数</b><span id="lmRows">—</span></div>
+        <div style="margin-top:10px;display:grid;gap:6px">
+          <input id="lmQ" placeholder="试一句检索，例如「我车床卡盘多大」" />
+          <div class="row" style="gap:6px;justify-content:flex-start">
+            <button class="btn" id="lmSearch">检索</button>
+            <button class="btn" id="lmBackfill">回填历史对话</button>
+            <button class="btn" id="lmClear">清空（留置顶）</button>
+            <span class="hint" id="lmOut" style="margin-left:4px"></span>
+          </div>
+        </div>
+        <div id="lmList" style="margin-top:8px;display:grid;gap:6px"></div>
+      </div>
+
     </div>
 
     <div>
