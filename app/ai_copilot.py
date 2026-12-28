@@ -543,6 +543,120 @@ def s_now(args: dict):
                                 ("时区", now.tzname() or "local")])}
 
 
+@skill("view.open", "看一个文件该用哪个查看器打开（文件页里能直接看到）", "name?", "◫")
+def s_view_open(args: dict):
+    """R200：把 P7-1 的查看器协商接进对话。
+
+    只做协商（读库+算，不装插件）——真正的"装插件"发生在文件页点开文件的瞬间，
+    由 `POST /api/files/{id}/view?auto_install=true` 落 `viewer_installs` 留痕。
+    在对话里就说清楚"会用什么打开、装了没、要不要装"，不给一个假的预览。
+    """
+    from app.db import get_conn
+    from app.viewer import ensure_catalog_once, install_state, pick_viewer
+    want = (args.get("name") or "").strip()
+    with get_conn() as conn:
+        ensure_catalog_once(conn)
+        sql = ("SELECT id, title, mime FROM files WHERE deleted_at IS NULL")
+        params: list = []
+        if want:
+            if want.isdigit():
+                sql += " AND id=?"
+                params.append(int(want))
+            else:
+                sql += " AND title LIKE ?"
+                params.append(f"%{want}%")
+        sql += " ORDER BY id DESC LIMIT 5"
+        rows = [dict(r) for r in conn.execute(sql, tuple(params)).fetchall()]
+        if not rows:
+            return {"text": f"图书馆里没有匹配「{want}」的文件。" if want else "图书馆里还没有文件。", "card": None}
+        f = rows[0]
+        choice = pick_viewer(f["mime"], f["title"], None)
+        st = install_state(conn, "default", choice["plugin_id"]) if choice else {"installed": False, "enabled": False}
+    if not choice:
+        return {"text": f"「{f['title']}」这种格式暂时没有可用的查看插件，只能下载原文件。",
+                "card": _kv("查看方式", [("文件", f["title"]), ("MIME", f["mime"] or "未知"),
+                                     ("结论", "无可用查看器")]),
+                "refs": [{"kind": "kb", "file_id": f["id"], "title": f["title"]}]}
+    installed = bool(st.get("installed") and st.get("enabled"))
+    return {
+        "text": (f"「{f['title']}」用「{choice['name']}」（{choice['mode']} 模式）看，"
+                 f"置信度 {choice['confidence']:.2f}，因为 {choice['reason']}。"
+                 + ("" if installed else "查看器还没装，在文件页点开它时会自动装上并留痕。")
+                 + "点下面的文件进图书馆就能打开。"),
+        "card": _kv("查看方式", [("文件", f["title"]), ("MIME", f["mime"] or "未知"),
+                             ("查看器", f"{choice['name']}（{choice['plugin_id']}）"),
+                             ("模式", choice["mode"]), ("已安装", "是" if installed else "否，点开时自动装"),
+                             ("置信度", f"{choice['confidence']:.2f}")]),
+        "refs": [{"kind": "kb", "file_id": f["id"], "title": f["title"]}],
+    }
+
+
+@skill("org.scan", "扫一遍文件库，给出可解释的整理建议（只读，不动文件）", "limit?", "🧹")
+def s_org_scan(args: dict):
+    """R200：把 P7-2 的 AI 整理接进对话。analyze 只读，逐条带 reason/confidence。"""
+    from app import ai_organize
+    from app.db import get_conn
+    limit = int(args.get("limit") or 400)
+    with get_conn() as conn:
+        r = ai_organize.analyze(conn, "default", limit=limit)
+    issues = r.get("issues") or []
+    if not issues:
+        return {"text": f"扫了 {r.get('scanned')} 个文件，没有需要整理的地方。", "card": None}
+    counts = r.get("counts") or {}
+    kinds_cn = {"duplicate_content": "重复内容", "orphan": "游离文件", "untidy_title": "标题不规范",
+                "missing_mime": "类型缺失", "untagged": "无标签", "stale_draft": "陈旧草稿"}
+    tops = sorted(issues, key=lambda x: -float(x.get("confidence") or 0))[:6]
+    items = [{"title": f"{kinds_cn.get(i['kind'], i['kind'])} · {i['titles'][0] if i['titles'] else i['file_ids']}",
+              "sub": (i.get("reason") or "")[:90], "tag": f"{float(i.get('confidence') or 0):.2f}"}
+             for i in tops]
+    summary = "、".join(f"{kinds_cn.get(k, k)} {v} 个" for k, v in counts.items())
+    # R200：卡片在副驾里是折叠的（点开才展开），所以把最要紧的几条也写进正文，
+    # 不让人非得点一下才知道 AI 想改什么。
+    lines = []
+    for i in tops[:4]:
+        t = (i.get("titles") or ["?"])[0]
+        lines.append(f"· {kinds_cn.get(i['kind'], i['kind'])}：{t}（{float(i.get('confidence') or 0):.2f}）"
+                     f" —— {i.get('reason') or ''}")
+    detail = "\n".join(lines)
+    return {"text": (f"扫了 {r.get('scanned')} 个文件，{len(issues)} 条建议：{summary}。\n{detail}\n"
+                     f"说「执行整理」我再动手，动之前会先跟你确认。"),
+            "card": _list("AI 整理建议", items)}
+
+
+@skill("org.apply", "按建议执行整理（改标题/补类型/打标签/软删重复件，可逆）", "kinds?, max?", "🧹",
+       side_effect=True)
+def s_org_apply(args: dict):
+    """R200：org.apply 会真改库 → side_effect=True，必须先过一次确认条。
+
+    可在参数里限定只做哪几类（逗号分隔英文 kind），默认跳过置信度 < 0.6 的低把握建议。
+    软删走 deleted_at（回收站可恢复），重复件打 `dup_of:<id>` 标签，随时能查回对应原件。
+    """
+    from app import ai_organize
+    from app.db import get_conn
+    kinds = [k.strip() for k in str(args.get("kinds") or "").replace("，", ",").split(",") if k.strip()]
+    max_n = int(args.get("max") or 20)
+    with get_conn() as conn:
+        scan = ai_organize.analyze(conn, "default", limit=400)
+        issues = [i for i in scan.get("issues") or []
+                  if float(i.get("confidence") or 0) >= 0.6]
+        if kinds:
+            issues = [i for i in issues if i["kind"] in kinds]
+        picked = issues[:max_n]
+        if not picked:
+            return {"text": "没有符合条件的高置信度建议，什么都没改。", "card": None}
+        res = ai_organize.apply(conn, "default", [i["action"] for i in picked], dry_run=False)
+    applied = int(res.get("applied") or 0)
+    kinds_cn = {"duplicate_content": "重复内容", "orphan": "游离文件", "untidy_title": "标题不规范",
+                "missing_mime": "类型缺失", "untagged": "无标签", "stale_draft": "陈旧草稿"}
+    done = {}
+    for i in picked:
+        done[kinds_cn.get(i["kind"], i["kind"])] = done.get(kinds_cn.get(i["kind"], i["kind"]), 0) + 1
+    return {"text": (f"整理完了：动了 {applied} 处（" + "、".join(f"{k} {v}" for k, v in done.items())
+                     + "）。删的都在回收站，打标签的可以移除，标错随时能改回。"),
+            "card": _kv("AI 整理", [("扫描", scan.get("scanned")), ("建议", len(picked)),
+                                  ("实际执行", applied)] + list(done.items()))}
+
+
 @skill("file.read", "读本机文件的一段文本（限于授权根目录）", "path", "▤")
 def s_file_read(args: dict):
     from app import fs_edit
@@ -1106,6 +1220,28 @@ def plan(message: str) -> list[dict]:
         pm = re.search(r"([A-Za-z]:\\[^\s，。]+|[\w\-./]+\.(?:md|txt|json|py|html|js|css|csv|yml|yaml))", m)
         calls.append({"tool": "file.read", "args": {"path": pm.group(1) if pm else ""}})
         return calls
+
+    # R200：P7 的两件事要能在对话里做（以前只在文件页有按钮，对话里做不了）
+    # ① AI 整理：先出建议（只读），「执行整理」才动手（side_effect → 先过确认条）
+    if re.search(r"(执行|确认|按建议|照建议).{0,4}整理|整理.{0,2}执行", m):
+        calls.append({"tool": "org.apply", "args": {}})
+        return calls
+    if re.search(r"(整理|收拾|归整).{0,6}(一下)?.{0,4}(文件|资料|文件库|图书馆|我的库)|AI\s*整理|帮我整理", m):
+        calls.append({"tool": "org.scan", "args": {}})
+        return calls
+
+    # ② 打开文件看：表格/文档/图片/PDF 走查看器协商；源码文件仍走 file.read（读正文）
+    if re.search(r"(打开|看看|看下|查看|预览|点开)", low):
+        fm = re.search(r"([^\s「」“”\"']{1,80}\.(?:xlsx|xlsm|xls|csv|tsv|docx|doc|pptx|ppt|pdf|png|jpg|jpeg|gif|webp|svg|mp4|mov|mp3|wav))",
+                       m, re.I)
+        if fm:
+            # 中文没有空格，「打开报价单.xlsx」会把动词一起捕进来 → 先剥掉动作前缀
+            fname = re.sub(r"^(打开|看看|看下|查看|预览|点开|帮我打开|帮我看看)\s*", "", fm.group(1)).strip()
+            calls.append({"tool": "view.open", "args": {"name": os.path.basename(fname)}})
+            return calls
+        if re.search(r"(这个|这份|那个|刚才(上传|拖进来)的).{0,3}(文件|表|表格|文档|附件)", m):
+            calls.append({"tool": "view.open", "args": {}})
+            return calls
 
     # R53：「读一下 README.md / 看看 app/main.py」——源码文件也该直接读，不用先说「读文件」
     if re.search(r"(读|看|打开|查看)", low):

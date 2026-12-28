@@ -88,7 +88,18 @@ curl.exe -s -D - -o NUL "http://127.0.0.1:8010/api/files/11/raw" -H "X-Tenant-Id
 
 ## 已知边界
 
-- xls/xlsx 走 `view.sheet` 但当前只解析 CSV/TSV 文本，二进制 Excel 会退化为"请下载"；
+- ~~xls/xlsx 走 `view.sheet` 但当前只解析 CSV/TSV 文本，二进制 Excel 会退化为"请下载"~~
+  **R200 已补**：`GET /api/files/{id}/sheet` 用 openpyxl 按字节流解析 `.xlsx/.xlsm`（多工作表、单表 200 行上限、
+  总单元格 20000 上限），前端先要解析结果、拿不到才退回文本解析。**仍未支持 `.xls`**（老二进制，本机无 `xlrd`），
+  这类文件明确回 `xls_unsupported` + 下载兜底，不画假表格。
 - docx/pptx 靠后端抽取正文（不保证版式），二进制 doc/ppt 同理退化；
 - 图片 OCR 依赖本机 `tesseract`+`chi_sim`；未安装时**图片照常入库与预览**，只是检索不到图内文字
   （`app/parsers.py` 已把 OCR 异常吞成空串，不再让整次上传报失败）。
+- R200 起，上传与预览的租户口径统一走 `app/tenant_ctx.py::tenant_of()`（显式 `X-Tenant-Id` > Bearer > default），
+  修掉了「页面里传进来的文件、点开却是 404」。
+
+## 对话入口（R200）
+
+副驾里说「打开客户报价单.xlsx 看看」→ `view.open` 技能：找文件 → `pick_viewer` 协商 → 回
+「用哪个查看器、装没装、置信度、为什么」并给可点开的文件引用。真正的「装插件」仍发生在文件页点开的那一刻
+（`POST /api/files/{id}/view?auto_install=true`），对话里不静默装。

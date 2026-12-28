@@ -6,7 +6,9 @@
 """
 from __future__ import annotations
 
+import io
 import os
+import time
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -34,19 +36,8 @@ def _file_row(conn, file_id: int, tenant: str | None = None):
 
 
 def _tenant(request: Request, header: str | None) -> str:
-    if header:
-        return header
-    auth = request.headers.get("authorization", "")
-    if auth.lower().startswith("bearer "):
-        try:
-            from app.auth import resolve_user
-            from app.tenant import resolve_tenant
-            uid = resolve_user(auth.split(" ", 1)[1].strip())
-            if uid:
-                return resolve_tenant(uid).get("tenant_id") or "default"
-        except Exception:
-            pass
-    return "default"
+    from app.tenant_ctx import tenant_of
+    return tenant_of(request, header)
 
 
 @router.get("/plugin-assets/viewer_client.js")
@@ -104,6 +95,122 @@ def file_raw(file_id: int, request: Request, download: int = Query(0),
 def _quote(name: str) -> str:
     from urllib.parse import quote
     return quote(name, safe="")
+
+
+@router.get("/api/files/{file_id}/sheet")
+def file_sheet(file_id: int, request: Request, sheet: int = Query(0, ge=0),
+               limit: int = Query(200, ge=1, le=2000),
+               x_tenant_id: str = Header(None, alias="X-Tenant-Id")):
+    """把表格文件解析成二维数组（R200 补 P7-1 的真缺口）。
+
+    此前 `view.sheet` 把 xlsx 当文本读 → 二进制乱码，只能提示"请下载"。
+    现在：`.xlsx/.xlsm` 用 openpyxl 只读解析；`.csv/.tsv` 走文本；`.xls` 明确说不支持
+    （venv 里没有 xlrd，也不打算为它装依赖——老格式请另存为 xlsx）。
+    任何解析失败都如实返回 error + 原因，前端据此退回"直接下载"，不伪造表格。
+    """
+    tenant = _tenant(request, x_tenant_id)
+    with get_conn() as conn:
+        row = _file_row(conn, file_id, tenant)
+    if not row:
+        raise HTTPException(404, "file_not_found")
+    sha = row["blob_sha256"]
+    path = os.path.abspath(_blob_path(sha)) if sha else ""
+    if not path or not os.path.isfile(path):
+        return {"ok": False, "error": "blob_file_missing", "detail": "文件字节不在本机（只有索引）"}
+    ext = os.path.splitext(row["title"] or "")[1].lower()
+    return _read_sheet(path, ext, sheet=sheet, limit=limit, title=row["title"] or "")
+
+
+MAX_SHEET_CELLS = 20000
+
+
+def _rows_of(ws, limit: int) -> tuple[list[list[str]], int]:
+    rows, seen = [], 0
+    for r in ws.iter_rows(values_only=True):
+        seen += 1
+        if len(rows) >= limit or seen * max(1, len(r)) > MAX_SHEET_CELLS:
+            break
+        rows.append(["" if c is None else str(c) for c in list(r)[:60]])
+    return rows, seen
+
+
+def _read_sheet(path: str, ext: str, sheet: int = 0, limit: int = 200, title: str = "") -> dict:
+    t0 = time.time()
+    if ext in (".xlsx", ".xlsm"):
+        try:
+            import openpyxl
+        except Exception as e:
+            return {"ok": False, "error": "openpyxl_missing", "detail": f"{type(e).__name__}: {e}"}
+        try:
+            # blob 落盘时是 sha 名（没有扩展名），openpyxl 会按文件名判格式 → 必须喂字节流
+            raw = open(path, "rb").read()
+            wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        except Exception as e:
+            return {"ok": False, "error": "sheet_unreadable", "detail": f"{type(e).__name__}: {e}"}
+        names = wb.sheetnames
+        out = []
+        for i, nm in enumerate(names[:12]):
+            try:
+                rows, seen = _rows_of(wb[nm], limit if i == 0 else min(limit, 50))
+            except Exception as e:
+                rows, seen = [], 0
+                out.append({"name": nm, "rows": [], "error": f"{type(e).__name__}: {e}"})
+                continue
+            out.append({"name": nm, "rows": rows, "seen": seen,
+                        "truncated": seen > len(rows)})
+        try:
+            wb.close()
+        except Exception:
+            pass
+        return {"ok": True, "kind": "xlsx", "title": title, "sheets": out,
+                "sheet_count": len(names), "active": min(sheet, max(0, len(names) - 1)),
+                "ms": int((time.time() - t0) * 1000)}
+    if ext == ".xls":
+        return {"ok": False, "error": "xls_unsupported",
+                "detail": ".xls 是老二进制格式，本机没装解析器；另存为 .xlsx 就能预览，或直接下载"}
+    if ext in (".csv", ".tsv", ".txt"):
+        try:
+            raw = open(path, "rb").read(4 * 1024 * 1024).decode("utf-8", "replace")
+        except Exception as e:
+            return {"ok": False, "error": "read_failed", "detail": f"{type(e).__name__}: {e}"}
+        sep = "\t" if ext == ".tsv" else ","
+        rows = _parse_delimited(raw, sep)[:limit]
+        return {"ok": True, "kind": "csv", "title": title,
+                "sheets": [{"name": os.path.basename(title) or "Sheet1", "rows": rows,
+                            "seen": len(rows), "truncated": False}],
+                "sheet_count": 1, "active": 0, "ms": int((time.time() - t0) * 1000)}
+    return {"ok": False, "error": "not_spreadsheet", "detail": f"扩展名 {ext or '无'} 不是表格"}
+
+
+def _parse_delimited(text: str, sep: str) -> list[list[str]]:
+    out, row, cell, q = [], [], "", False
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if q:
+            if ch == '"' and i + 1 < len(text) and text[i + 1] == '"':
+                cell += '"'
+                i += 1
+            elif ch == '"':
+                q = False
+            else:
+                cell += ch
+        elif ch == '"':
+            q = True
+        elif ch == sep:
+            row.append(cell)
+            cell = ""
+        elif ch == "\n":
+            row.append(cell)
+            out.append(row)
+            row, cell = [], ""
+        elif ch != "\r":
+            cell += ch
+        i += 1
+    if cell or row:
+        row.append(cell)
+        out.append(row)
+    return out
 
 
 @router.get("/api/files/{file_id}/view-plan")

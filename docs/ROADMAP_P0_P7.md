@@ -1,0 +1,60 @@
+# P0–P7 路线图与完成度（R200 核查结论）
+
+一句话回答「继续完善是不是至少要做到 p7」：**是，P1–P7 就是这套工作台的交付主线，做到 P7 = 主线收口。**
+而且到目前为止 **P1–P7 已经全部有实现 + 有文档 + 有可复跑的验收**；剩下的是 P7 里的两个已知边界
+（`.xls` 老格式、图片 OCR 缺二进制），不属于「没做」，属于「有条件地降级」。
+
+> 注意 `docs/REMAINING_v2.md` 是 2026-12-19 的另一套编号（P0 真实支付 / P1 邮件短信 / P2 向量检索…），
+> 和这里的 P0–P7 不是同一套。看 P 级请看本文件。
+
+## 阶段总表
+
+| 阶段 | 主题 | 落地物（代码 / 接口） | 文档 | 回执 |
+|---|---|---|---|---|
+| P0 | 本地私库骨架：采集 → 索引 → 检索 → 带引用问答 | `app/indexer.py`、`app/parsers.py`、`chunks`/`chunks_fts`、`/api/search` | `PROJECT_MASTER.md` | `RECEIPT_1_8.md`、`RECEIPT_2_0.md` |
+| P1 | 插件规范 + 运行时 + 内置插件 + 管理页 | `app/plugins.py`、`plugin_installs`、`/hud/plugins.html` | `PLUGIN_SPEC.md`、`VERIFIED_PLUGINS.md` | `RECEIPT_5_0.md` |
+| P2 | 插件沙箱 · 模板 · 校验 CLI · CI | `app/skill_sandbox.py`、`scripts/plugin_*`、CI | `PLUGIN_SPEC.md` | `RECEIPT_P2.md` |
+| P3 | ViewMode 抽象（FPS / 第三人称 / 俯视 / WebXR） | `hud/universe3d.html` 的 viewmode 层 | `UNIVERSE_3D.md`、`WORLD_3D.md` | `RECEIPT_P3.md` |
+| P4 | 去中心化插件市场（清单分发 + 签名） | 市场页、清单校验 | `PLUGIN_SPEC.md` | `RECEIPT_P4.md` |
+| P5 | 开源社区（技能/插件共享口径） | 分享链路、`skill_ext` | `VERIFIED_PLUGINS.md` | `RECEIPT_P5.md` |
+| P6 | 身份与空间：DID 免密登录，身份=本机密钥 | `app/auth.py`、`app/tenant.py`、`/api/auth/*` | `IDENTITY_P6.md` | 见该文档 |
+| P7-1 | 文件查看器：六种渲染模式 + 缺插件自动装 | `app/viewer.py`、`app/viewer_client.js`、`app/viewer_api.py`、`/api/files/{id}/raw|text|view-plan|view|sheet` | `FILE_VIEWER.md` | R200（本轮补 `.xlsx` 真解析） |
+| P7-2 | AI 文件整理：建议 / 勾选 / 可逆执行 | `app/ai_organize.py`、`app/ai_organize_api.py`、`tests/test_organize.py`、`/api/ai/organize/*` | `AI_ORGANIZE.md` | R200（本轮补对话入口） |
+
+## R200 补了什么（P7 的两条断链）
+
+1. **P7-1 表格预览以前是假的**：`view.sheet` 把 `.xlsx` 当文本读 → 二进制乱码，只能提示「请下载」。
+   现在后端 `GET /api/files/{id}/sheet` 用 openpyxl 只读解析（blob 是 sha 名没扩展名，必须喂字节流），
+   前端先要解析结果、拿不到才退回文本解析，并对 `.xls` 明确说「不支持，另存 xlsx 或下载」。
+2. **P7 的能力在对话里用不了**：以前只有文件页上的按钮。现在副驾有三个技能
+   `view.open`（协商该用哪个查看器）/ `org.scan`（只读出建议）/ `org.apply`（side_effect，先过确认条），
+   三条路由规则：「打开 xx.xlsx」「帮我整理一下文件」「执行整理」。
+3. **顺手修的口径 bug**：上传只认 `X-Tenant-Id` 头（落 default），预览却先按 Bearer 解析用户租户
+   → 同一个用户在页面里传的文件点开 404（R200 界面自检就撞上了）。现在统一走
+   `app/tenant_ctx.py::tenant_of()`：显式头 > Bearer > default，写和读永远同口径。
+
+## 还没收口（如实列，不算「没做」）
+
+| 项 | 现状 | 影响 | 代价/建议 |
+|---|---|---|---|
+| `.xls` 老二进制表格 | 明确拒绝并给下载兜底 | 老台账本看不了 | 装 `xlrd` 或让用户另存 xlsx；不建议引依赖 |
+| doc/docx/ppt/pptx | 后端抽正文 + 只读预览，**不还原版式** | 版式要下载原文件看 | 真要版式得接 LibreOffice 无头转 PDF |
+| 图片内文字检索 | 依赖本机 `tesseract`+`chi_sim` | 缺了图能看但搜不到图里字 | 装 tesseract 即自动生效 |
+| org 的语义去重 | 只按 sha256 判重复内容 | 换说法/微改的同义文件不会归并 | 需要向量近重（接长记忆的编码器即可） |
+| 整理/预览的租户口径 | 技能内固定 `default`（单机单人前提） | 多租户节点上技能只整理 default 的文件 | 要动就得把租户注入技能上下文（contextvar） |
+
+## 怎么复验
+
+```powershell
+cd D:\wasily-work\ai-workbench
+$env:PYTHONIOENCODING='utf-8'; $env:TEMP='D:\wbshots'; $env:TMP='D:\wbshots'
+.\.venv\Scripts\python.exe scripts\r200_be.py     # 28 项：解析/接口/技能/路由/真执行留痕
+.\.venv\Scripts\python.exe scripts\r200_ui.py     # 11 项：xlsx 真看成表 + 整理建议 → 确认 → 回执
+```
+
+`r200_ui.py` 要求服务带临时库启动，否则会往真实图书馆塞测试文件和整理记录：
+
+```powershell
+$env:WORKBENCH_WORKSPACE='D:\wbshots\r200uiws'
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8013
+```

@@ -2,9 +2,10 @@ import os
 import tempfile
 import uuid
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile, Header
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile, Header, Request
 from app.db import get_conn
 from app.importer import import_file
+from app.tenant_ctx import tenant_of
 
 router = APIRouter()
 
@@ -12,14 +13,18 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 
 @router.post("/api/files/upload")
-async def upload_files(files: list[UploadFile] = File(...),
+async def upload_files(request: Request,
+                       files: list[UploadFile] = File(...),
                        x_tenant_id: str = Header(None, alias="X-Tenant-Id"),
                        world_id: str = Query(None)):
     """浏览器上传（多文件）：落临时目录 → import_file → 删除临时文件。
 
     与 /api/files/import 的区别是不依赖服务器可见路径，前端可直接拖拽上传。
     v4.0：按 X-Tenant-Id 落租户，`:world_id` 指定时直接进该世界，否则按默认图书馆自动归档。
+    R200：没有显式租户头时按登录用户解析（与 viewer_api 的预览同一口径），
+    否则「页面里传进来的文件，点开预览却 404」。
     """
+    tenant = tenant_of(request, x_tenant_id)
     results = []
     tmpdir = os.path.join(tempfile.gettempdir(), "wb_uploads")
     os.makedirs(tmpdir, exist_ok=True)
@@ -42,7 +47,7 @@ async def upload_files(files: list[UploadFile] = File(...),
                         raise HTTPException(413, f"file_too_large:{name}")
                     out.write(chunk)
             r = import_file(tmp, source_type="upload",
-                            tenant_id=x_tenant_id or "default", world_id=world_id)
+                            tenant_id=tenant, world_id=world_id)
             r["name"] = name
             r["size"] = size
             results.append(r)

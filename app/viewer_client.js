@@ -79,6 +79,40 @@
     },
 
     async sheet(el, plan) {
+      /* R200：xlsx/xlsm 是二进制，不能当文本读。先问后端要解析好的二维数组，
+       * 拿不到（.xls 无解析器 / 解析异常 / 非表格）才退回文本解析，并对用户说明原因。 */
+      if (plan.fileId) {
+        try {
+          const r = await authFetch(`/api/files/${plan.fileId}/sheet?limit=200`);
+          const d = await r.json();
+          if (d && d.ok && (d.sheets || []).length) {
+            const total = (d.sheets || []).reduce((n, s) => n + (s.rows || []).length, 0);
+            const blocks = d.sheets.map((s, si) => {
+              const rows = s.rows || [];
+              if (!rows.length) {
+                return `<div class="vw-sheet-title">${esc(s.name)}${s.error ? "（读取失败：" + esc(s.error) + "）" : "（空表）"}</div>`;
+              }
+              const cols = Math.max(0, ...rows.map((x) => x.length));
+              return `<div class="vw-sheet-title">${esc(s.name)}
+                  <span class="vw-chip">${rows.length} 行${s.truncated ? "（已截断）" : ""} · ${cols} 列</span></div>
+                <div class="vw-sheet-scroll"><table>${rows.map((cells, i) =>
+                  `<tr>${cells.map((c) => `<${i === 0 ? "th" : "td"}>${esc(c)}</${i === 0 ? "th" : "td"}>`).join("")}</tr>`
+                ).join("")}</table></div>`;
+            }).join("");
+            el.innerHTML = header(plan) + `<div class="vw-body vw-sheet">${blocks}
+              <div class="vw-foot">${esc(d.kind)} · ${d.sheet_count} 个工作表 · ${total} 行已解析 · ${d.ms} ms · 由 view.sheet 渲染（只读，不改原文件）</div></div>`;
+            return;
+          }
+          if (d && d.error === "xls_unsupported") {
+            el.innerHTML = header(plan) + `<div class="vw-body vw-fail">
+              <b>.xls 暂不能预览</b>
+              <p>${esc(d.detail || "")}</p>
+              <p><a href="${esc(plan.downloadUrl)}" download>下载原文件</a></p>
+              <div class="vw-foot">没有伪造表格：读不出来就说读不出来</div></div>`;
+            return;
+          }
+        } catch (e) { /* 解不下来就走下面的文本兜底 */ }
+      }
       const r = await authFetch(plan.rawUrl);
       const text = await r.text();
       const sep = plan.title && /\.tsv$/i.test(plan.title) ? "\t" : ",";
@@ -86,7 +120,7 @@
       el.innerHTML = header(plan) + `<div class="vw-body vw-sheet">
         <table>${rows.map((cells, i) => `<tr>${cells.map((c) =>
           `<${i === 0 ? "th" : "td"}>${esc(c)}</${i === 0 ? "th" : "td"}>`).join("")}</tr>`).join("")}</table>
-        <div class="vw-foot">显示前 ${rows.length} 行 · 由 view.sheet 渲染</div></div>`;
+        <div class="vw-foot">按分隔符解析出 ${rows.length} 行 · 由 view.sheet 渲染</div></div>`;
     },
 
     async office(el, plan) {
