@@ -45,6 +45,9 @@ MATS = {
     "paint":   {"color": "#dfe3e8", "roughness": 0.30, "metalness": 0.10},
     "rubber":  {"color": "#14171b", "roughness": 0.98, "metalness": 0.00},
     "emit":    {"color": "#ffe6b8", "roughness": 0.40, "metalness": 0.00, "emissive": 0.9},
+    # R192：树叶。没有这个材质，树冠只能借 fabric 的灰蓝或 wood 的棕色，
+    # 建出来就是"棒棒糖插在木棍上"，一眼假。前端 MDL_MAT 必须同步加同名键。
+    "leaf":    {"color": "#3f6b3c", "roughness": 0.92, "metalness": 0.00},
 }
 
 COLORS = {
@@ -489,6 +492,60 @@ def b_fountain(P):
     return out
 
 
+def b_tree(P):
+    """树：树干三段 + 分枝 + 冠层。
+
+    为什么要"叠层"而不是一个球：只画一个球，远处看就是棒棒糖；
+    真实树冠是下宽上窄、层与层重叠的。针叶（松/柏/杉）用锥叠，阔叶用球叠。
+    冠层用 leaf 材质（R192 新增），借 fabric/wood 会变成灰蓝或棕色。
+    """
+    h = float(P.get("h", 5.0))
+    tr = float(P.get("r") or max(0.10, min(0.40, h * 0.038)))
+    conifer = bool(P.get("conifer"))
+    col = P.get("leaf_color") or None
+    trunk_h = h * (0.55 if conifer else 0.42)
+    out = [CY(tr * 1.45, trunk_h * 0.28, 0, trunk_h * 0.14, 0, "wood", 14),
+           CY(tr * 1.10, trunk_h * 0.40, 0, trunk_h * 0.50, 0, "wood", 14),
+           CY(tr * 0.88, trunk_h * 0.34, 0, trunk_h * 0.84, 0, "wood", 14)]
+    if conifer:
+        # 针叶：4 层锥。顶层锥尖要正好落在 h 上（不然用户说 8 米、量出来 8.22），
+        # 所以顶部锥心按 h - 层高/2 反算，而不是按比例估。
+        n = 4
+        ph = h * 0.30
+        y0 = trunk_h * 0.70
+        y1 = h - ph / 2.0
+        for i in range(n):
+            f = i / float(n - 1)
+            base_r = h * (0.24 - 0.13 * f)
+            out.append(CO(max(0.06, base_r), ph, 0, y0 + (y1 - y0) * f, 0, "leaf", 14, col))
+    else:
+        # 阔叶：三根斜上分枝 + 三层球冠。顶层球心 = h - 半径，球顶正好触到 h。
+        for i in range(3):
+            a = i * 2 * math.pi / 3 + 0.5
+            out.append(CY(tr * 0.52, h * 0.20, math.cos(a) * h * 0.07,
+                          trunk_h * 0.98, math.sin(a) * h * 0.07, "wood", 10))
+        # 冠层：一个核心球 + 一圈绕轴线错位的小球 + 顶球。
+        # 为什么不是 3~4 个大球叠加：半径接近、球心也近，融合后就是一个光滑蛋形
+        # （用户的原话是"棒棒糖"）。行道树那种"云团"轮廓，是很多小球错位咬出来的。
+        core_r = h * 0.26
+        ycore = h * 0.58
+        out.append(SP(core_r, 0, ycore, 0, "leaf", col))
+        n = 10
+        rads = (0.17, 0.15, 0.14)
+        bands = (-0.10, 0.06, 0.16)
+        for i in range(n):
+            a = i * 2 * math.pi / n + 0.35
+            rad = rads[i % 3]
+            out.append(SP(h * rad,
+                         math.cos(a) * h * 0.22,
+                         ycore + h * bands[i % 3],
+                         math.sin(a) * h * 0.22, "leaf", col))
+        # 顶球：球心取 h - 半径，球顶正好触 h（量树高才是用户说的那个数）
+        rt = h * 0.12
+        out.append(SP(rt, 0, h - rt, 0, "leaf", col))
+    return out
+
+
 def b_tent(P):
     h = P["h"]; w = P["w"]; d = P["d"]; m = P.get("mat", "fabric")
     return [PR([[-d / 2, 0], [d / 2, 0], [0, h]], w, 0, 0, 0, m),
@@ -561,6 +618,10 @@ CATALOG = {
                 "d": {"h": 2.00, "w": 2.20, "d": 2.60}, "mat": "fabric"},
     "billboard": {"names": ["广告牌", "指示牌", "招牌"], "build": b_billboard,
                   "d": {"h": 4.00, "w": 3.00}, "mat": "metal"},
+    # R192：树。名字按长度排序匹配，所以「行道树」「香樟」不会被「树」抢先。
+    "tree":    {"names": ["行道树", "香樟", "梧桐", "银杏", "松树", "柏树", "杉树",
+                         "树木", "大树", "小树", "树"],
+                "build": b_tree, "d": {"h": 6.00, "r": 0.22}, "mat": "wood"},
 }
 
 # 最长优先匹配，避免「沙发」被「发」类词抢先、也避免「餐桌」匹配成「桌」后丢掉 w/d 默认
@@ -576,7 +637,7 @@ CN_LABEL = {
     "vase": "花瓶", "cup": "杯子", "stairs": "楼梯", "arch": "拱门", "railing": "栏杆",
     "house": "房子", "tower": "塔楼", "robot": "机器人", "car": "小车", "planter": "花盆",
     "bench": "长椅", "streetlamp": "路灯", "fountain": "喷泉", "tent": "帐篷",
-    "billboard": "广告牌",
+    "billboard": "广告牌", "tree": "树",
 }
 
 
@@ -771,6 +832,9 @@ def _params(kind, text):
             P["w"] = 1.62 if "w" not in sized else P["w"]
         elif "三人" in text:
             P["w"] = 2.20 if "w" not in sized else P["w"]
+    # R192：针叶树（松/柏/杉）用锥叠冠，阔叶用球叠冠。这是形体分岔，不是尺寸项。
+    if kind == "tree" and re.search(r"松|柏|杉|针叶|雪松|塔松", text):
+        P["conifer"] = 1
     return P
 
 

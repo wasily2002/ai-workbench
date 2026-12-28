@@ -515,6 +515,21 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   position:sticky;bottom:-10px;background:#0b1526}
 .pbtn{height:28px;padding:0 13px;border-radius:6px;border:1px solid rgba(96,165,250,.34);
   background:#0d1830;color:#cfe0ff;font:500 12px "Noto Sans SC",system-ui;cursor:pointer}
+/* R192：思考窗。逐行淡入是刻意的 —— 它要让人看见"推理顺序"，
+   一次全贴出来就退化成一段说明文字，"像人脑一样思考"就没了。 */
+.plan.think{border-color:rgba(125,211,252,.30);background:#08121f}
+.plan.think .pt{color:#bfe3ff;font-weight:500}
+.plan.think .pt .tg{color:#7d8fae;font-weight:400;font-size:10.5px}
+.plan.think .tbd{padding:9px 10px 5px;display:flex;flex-direction:column;gap:5px}
+.plan.think .tl{display:flex;gap:7px;font:400 12.5px/1.55 "Noto Sans SC",system-ui;color:#c2d0e6;
+  opacity:0;transform:translateY(3px);animation:spThinkIn .42s ease forwards}
+.plan.think .tl i{color:#7dd3fc;font-style:normal;flex:none;line-height:1.55}
+.plan.think .tf{margin:3px 10px 9px;padding-top:7px;border-top:1px solid rgba(96,165,250,.14);
+  font:500 12px/1.5 "Noto Sans SC",system-ui;color:#9ad8ff;opacity:0;
+  animation:spThinkIn .42s ease forwards}
+.plan.think .tf.bad{color:#f08c7a}
+@keyframes spThinkIn{to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.plan.think .tl,.plan.think .tf{animation:none;opacity:1;transform:none}}
 .pbtn.primary{background:#2f6bff;border-color:#2f6bff;color:#fff}
 .pbtn:disabled{opacity:.5;cursor:default}
 #spiritBar{display:flex;gap:8px;padding:9px 12px;border-top:1px solid rgba(96,165,250,.18)}
@@ -693,7 +708,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
        它读的是同一份 SP.state / SP.stage，不是另编一份状态。 -->
   <div id="spWorld"><span class="k">世界里的我</span><span class="v" id="spWorldTxt">待命中 · 站在家门口</span><button class="wk" id="spWatch" title="把镜头和你一起挪到工地外 26 m，看着它把活干完">去看它干活</button></div>
   <div id="spiritQuick"></div>
-  <div id="spiritBar"><input id="spiritIn" placeholder="跟精灵说：做一个 1.2 米的餐桌 / 把桌子挪到我面前 / 做个书架，1.8 米高 / 给我一辆红色的车"><button id="spiritSend">说</button></div>
+  <div id="spiritBar"><input id="spiritIn" placeholder="跟精灵说：做一个 1.2 米的餐桌 / 摆个咖啡座，2 桌 4 椅 / 种一棵 6 米高的树 / 傍晚的天空"><button id="spiritSend">说</button></div>
 </div>
 
 <canvas id="scene"></canvas>
@@ -14946,6 +14961,14 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       }
       SP.delta.blds = SP.blds.map(x => x.spec); spRenderBlds();
       msg = '撤掉了最后立起的那栋楼（' + o.h + ' m）。';
+    } else if (last.kind === 'sky' && last.env) {
+      // R192：天光是一次改多个环境键，撤销要一次全退（不能只退最后一个键）
+      const base = SP_UNDO_BASE();
+      const o = {}, prev = last.prev || {};
+      for (const k in last.env) o[k] = (prev[k] != null ? prev[k] : base[k]);
+      spApply(o);
+      for (const k in last.env) { if (prev[k] != null) SP.delta[k] = prev[k]; else delete SP.delta[k]; }
+      msg = '把天光退回改之前那一档。';
     } else if (last.kind === 'move') {
       // R191：挪位也能撤。按修订前记下的 at 重新落位（同样过 spModelPlace 的校验）
       const o = spMdlLast();
@@ -15024,6 +15047,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     paint:   { c: 0xdfe3e8, r: 0.40, m: 0.10 },
     rubber:  { c: 0x2b2f35, r: 0.95, m: 0.00 },
     emit:    { c: 0xffe9b0, r: 0.30, m: 0.00, e: 0xffe0a0 },
+    // R192：树叶。后端 MATS 同步加了 leaf，缺这一条树冠会退回 wood 变成棕色棒棒糖。
+    leaf:    { c: 0x3f6b3c, r: 0.92, m: 0.00 },
   };
   function spMdlMat(part, spec) {
     const base = MDL_MAT[part.m] || MDL_MAT.wood;
@@ -15101,9 +15126,16 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     const s = (xf.s && xf.s.length === 3) ? xf.s : [1, 1, 1];
     const b = bbRaw || { w: 1, h: 1, d: 1 };
     return {
-      shape: 'model', name: mdl.name, color: '#b07a48', from: 'ai',
+      shape: 'model', name: mdl.name,
+      // R192 修正：以前这里写死 '#b07a48'（木色），spMdlMat 里 part.c 为空时就用它，
+      // 结果整件（包括树冠）都被刷成棕色 —— 树就成了"棕色棒棒糖"。只有用户显式说了颜色
+      // （后端认出的 mdl.color）才算整件覆盖色，否则各件按自己的材质基色。
+      color: mdl.color || null, from: 'ai',
       parts: mdl.parts,
-      xf: { s: [s[0], s[1], s[2]], ry: xf.ry || 0, t: xf.t || [0, 0, 0] },
+      // R192：后端的 xf.ry 是**度**（revise 里「转一下」= +15），
+      // 而 three 的 rotation.y / Rapier 的四元数都要**弧度**。
+      // 以前这里原样透传，说「转一下」实测转了 15 rad（≈139°），看着像乱转。
+      xf: { s: [s[0], s[1], s[2]], ry: (xf.ry || 0) * Math.PI / 180, t: xf.t || [0, 0, 0] },
       bb: { w: +(b.w * s[0]).toFixed(3), h: +(b.h * s[1]).toFixed(3), d: +(b.d * s[2]).toFixed(3) },
       kind: mdl.kind, mdl: mdl,
     };
@@ -17173,8 +17205,8 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   }
   function spChips() {
     const box = document.getElementById('spiritQuick'); if (!box) return;
-    const list = ['做一个 1.2 米的餐桌', '做个书架，1.8 米高', '把桌子挪到我面前', '亮一点', '雾大一点',
-                  '给我一辆红色的车', '把最后那栋楼改成 80 米', '撤销上一步'];
+    const list = ['做一个 1.2 米的餐桌', '摆个咖啡座，2 桌 4 椅', '弄个街角小景', '种一棵 6 米高的树',
+                  '傍晚的天空', '把桌子挪到我面前', '给我一辆红色的车', '撤销上一步'];
     box.innerHTML = '';
     list.forEach(t => {
       const b = document.createElement('button'); b.textContent = t;
@@ -17632,13 +17664,18 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     tb.innerHTML = '<tr><th>改什么</th><th>现在</th><th>改完</th><th>来路</th></tr>';
     for (const it of items) {
       const tr = document.createElement('tr');
-      const addRow = (it.kind === 'car' || it.kind === 'item' || it.kind === 'bld' || it.kind === 'model');
+      const addRow = (it.kind === 'car' || it.kind === 'item' || it.kind === 'bld' || it.kind === 'model'
+                      || it.kind === 'scene' || it.kind === 'sky');
       const now = addRow ? '—' : (it.kind === 'edit' ? '已有那一件' : (it.kind === 'del' ? '世界里那一件' : (it.from + it.unit)));
       // R123：计划卡上写给人看的字，不写 #2f6bff。色名随 spec.cn 一路带下来，
       // 缺 cn 时（老数据/回放）退回色值，仍然可用。
       const cnOf = (v) => (v && v.cn) ? v.cn : (v && v.color) || '';
       const to = it.kind === 'car' ? ('新增 ' + cnOf(it.value))
                : it.kind === 'item' ? ('新增 ' + it.value.size + ' m / ' + cnOf(it.value))
+               // R192：一组（多件）与天光（环境）也要能在卡上说清"要改什么"
+               : it.kind === 'scene' ? ('布置「' + it.value.name + '」' + (it.value.items || []).length + ' 件 / 占地 ' +
+                     (it.value.gross ? it.value.gross.w + '×' + it.value.gross.d + ' m' : ''))
+               : it.kind === 'sky' ? ('天光 → ' + it.name + '（' + Object.keys(it.env || {}).join(' / ') + '）')
                : it.kind === 'model' ? ('新建 ' + (it.value.name || '模型') + ' ' +
                      (it.value.bb ? (it.value.bb.w.toFixed(2) + '×' + it.value.bb.h.toFixed(2) + '×' + it.value.bb.d.toFixed(2) + ' m') : '') +
                      ' / ' + ((it.value.parts || []).length) + ' 个构件')
@@ -17906,6 +17943,26 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
           pts.push(lastPos);
           return '载具已放进世界（' + (SRC_CN[it.value.from] || '自己做') + '），停在 x=' + p.x.toFixed(1) + ' m、z=' + p.z.toFixed(1) + ' m。';
         }
+        if (it.kind === 'scene') {
+          // R192：一组按形状整体落位，逐件进世界（每件都有自己的固定碰撞体）
+          const r = spAddScene(it.value);
+          if (!r || !r.n) return '这一组没能落地。';
+          const g = it.value.gross || { w: 0, d: 0 };
+          lastPos = { x: r.center.x, y: r.center.y + Math.max(0.6, r.center.h * 0.5), z: r.center.z,
+                      d: Math.max(9, Math.max(g.w, g.d) * 3.6), top: r.center.y + r.center.h,
+                      small: true, mdl: true };
+          pts.push(lastPos);
+          return '这一组「' + it.value.name + '」放好了：' + r.n + ' 件，占 ' +
+                 (g.w || 0) + ' × ' + (g.d || 0) + ' m，落在 x=' + r.center.x.toFixed(1) +
+                 ' m、z=' + r.center.z.toFixed(1) + ' m，件与件都留了通行净空。';
+        }
+        if (it.kind === 'sky') {
+          spSkyApply(it.name, it.env || {});
+          lastPos = null;
+          return '天光改成「' + it.name + '」：' +
+                 Object.keys(it.env || {}).map(k => ({ sunAlt: '太阳高度 ', sunAz: '方位 ',
+                   cloud: '云量 ', fog: '雾感 ' }[k] || (k + ' ')) + it.env[k]).join('、') + '。说「撤销」可以退回上一档。';
+        }
         if (it.kind === 'del') {
           const r = spDel(it.target);
           if (!r.ok) return r.msg;
@@ -18013,9 +18070,13 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       setTimeout(() => spSetState('idle'), 1600);
       return;
     }
+    // R192：天光 / 一组 / 单株树必须抢在旧的分句解析之前。
+    // 老解析器会把「傍晚的天空」拆成"太阳高度"一项（只改 1 个键），把「种一棵 6 米高的树」
+    // 拆成"树 + 高度"（走旧的绿化密度分支，长出来的不是模型件 —— 挪不动、不在数据集里）。
+    // 只在三类句子明确时才接管：挪位/改尺寸/树多树密 仍然走原来的路。
+    if (spModelEarly(text)) return;
     const items = spParse(text);
-    if (!items.length) {
-      // R190：改场景读数的分句都认不出时，最后一道是「一句话建模」——
+    if (!items.length) {      // R190：改场景读数的分句都认不出时，最后一道是「一句话建模」——
       // 这是用户要的那条路：对话 → 世界里长出一个模型。它排在所有旧意图之后，
       // 所以「给我一辆红色的车」「盖一栋 60 米的楼」仍然先走它们各自的分支，不会被抢走。
       spModelAsk(text);
@@ -18171,11 +18232,191 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     setTimeout(() => spSetState('idle'), 2200);
     return true;
   }
+  // ------------------------------------------------------------------
+  // R192：思考窗 + 一组东西 + 天空
+  // 用户原话：「可以弹出一个对话框，类似于人脑一样思考模型应该什么样子，
+  //   也可以是天空、树木等，模型也可以和真实世界一样组合起来，
+  //   尺寸不对不能凑合，不过也存在真实世界一样的因密度延展性不同而可以有一定伸缩性，
+  //   类似于挤压进去」。
+  // 落地成三件事：
+  //   ① 思考窗 —— 逐行出现，让人看见"先听懂什么 → 怎么定件 → 怎么排位 → 尺寸校核"；
+  //   ② 一组 —— 一句话出多件，各带相对位置与朝向，整组按形状整体落位；
+  //   ③ 容差 —— 干涉量 ≤ 两种材料压缩率之和才许"挤压进去"，超了就**不硬塞**。
+  // ------------------------------------------------------------------
+  function spThinkCard(title, rows, foot, bad) {
+    const feed = document.getElementById('spiritFeed'); if (!feed) return null;
+    const card = document.createElement('div'); card.className = 'plan think';
+    const head = document.createElement('div'); head.className = 'pt';
+    head.innerHTML = '<span>🧠 ' + title + '</span><span class="tg">逐条推</span>';
+    card.appendChild(head);
+    const body = document.createElement('div'); body.className = 'tbd'; card.appendChild(body);
+    (rows || []).forEach((r, i) => {
+      const d = document.createElement('div'); d.className = 'tl';
+      const ic = document.createElement('i'); ic.textContent = '▸';
+      const sp2 = document.createElement('span');
+      // 后端 think 文案里用 **一组** 标注重点，这是 Markdown 写法；innerHTML 不认，
+      // 直接放会露出星号。这里就地转 <b>，保持和后端同一份文案、不各写一套。
+      sp2.innerHTML = String(r).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+      d.appendChild(ic); d.appendChild(sp2);
+      d.style.animationDelay = (i * 0.32).toFixed(2) + 's';
+      body.appendChild(d);
+    });
+    if (foot) {
+      const f = document.createElement('div'); f.className = 'tf' + (bad ? ' bad' : '');
+      f.textContent = foot;
+      f.style.animationDelay = (((rows || []).length) * 0.32).toFixed(2) + 's';
+      card.appendChild(f);
+    }
+    feed.appendChild(card);
+    feed.scrollTop = feed.scrollHeight;
+    return card;
+  }
+
+  // 一组件的相对位置 → 绝对坐标：**整组按形状整体平移**，不让每件各自过 spModelPlace。
+  // 各自过校验的话，压车道的那件会被夹回来，组合形状就散了（椅子跑到别的桌上）。
+  function spSceneBounds(items) {
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    for (const it of items) {
+      x0 = Math.min(x0, it.at.dx - it.w / 2); x1 = Math.max(x1, it.at.dx + it.w / 2);
+      z0 = Math.min(z0, it.at.dz - it.d / 2); z1 = Math.max(z1, it.at.dz + it.d / 2);
+    }
+    return { x0: x0, x1: x1, z0: z0, z1: z1, w: Math.max(0.2, x1 - x0), d: Math.max(0.2, z1 - z0) };
+  }
+  function spSceneSpot(b) {
+    // 起点：整组贴在人行道内侧（路沿外 0.4 m），再沿 z 后退避开楼与已有建模件
+    let cx = STREET_HALF + b.w / 2 + 0.4, cz = SP_HOME.z;
+    const mcx = (b.x0 + b.x1) / 2, mcz = (b.z0 + b.z1) / 2;
+    for (let g = 0; g < 40; g++) {
+      let hit = false;
+      for (const bl of (surface.buildings || [])) {
+        if (Math.abs(cx + mcx - bl.x) < bl.hw + b.w / 2 + 0.3 &&
+            Math.abs(cz + mcz - bl.z) < bl.hd + b.d / 2 + 0.3) { hit = true; break; }
+      }
+      if (!hit) {
+        for (const o of SP.items) {
+          if (!o.spec || o.spec.shape !== 'model') continue;
+          const ob = o.spec.bb || { w: 1, d: 1 };
+          if (Math.abs(cx + mcx - o.mesh.position.x) < ob.w / 2 + b.w / 2 + 0.4 &&
+              Math.abs(cz + mcz - o.mesh.position.z) < ob.d / 2 + b.d / 2 + 0.5) { hit = true; break; }
+        }
+      }
+      if (!hit) break;
+      cz -= Math.max(2.0, b.d + 1.0);
+    }
+    return { cx: cx, cz: cz };
+  }
+  function spAddScene(sc) {
+    const items = (sc && sc.items) || [];
+    if (!items.length) return { n: 0, center: null };
+    const b = spSceneBounds(items);
+    const spot = spSceneSpot(b);
+    const mcx = (b.x0 + b.x1) / 2, mcz = (b.z0 + b.z1) / 2;
+    let n = 0, top = 0;
+    for (const it of items) {
+      const spec = spMdlSpec(it.model, { w: it.w, h: it.h, d: it.d });
+      spec.at = { x: +(spot.cx + it.at.dx - mcx).toFixed(2), z: +(spot.cz + it.at.dz - mcz).toFixed(2) };
+      // 朝向是**度**（后端布局给的），spMdlSpec 已把模型自身 ry 转成弧度，这里叠上布局朝向
+      spec.xf = Object.assign({}, spec.xf, { ry: (spec.xf.ry || 0) + (it.ry || 0) * Math.PI / 180 });
+      spec.scene = sc.name || '组合';
+      spAddItem(spec, 'AI');
+      top = Math.max(top, it.h);
+      n++;
+    }
+    return { n: n, center: { x: spot.cx, y: phyFloorY(spot.cx, spot.cz), z: spot.cz, h: top } };
+  }
+
+  // 天空：不是实体，只能改环境。多键一次改、一条日志、一次撤销。
+  function spSkyApply(name, env) {
+    const prev = {};
+    for (const k in env) prev[k] = (SP.delta[k] != null ? SP.delta[k] : null);
+    const read = spApply(env);
+    for (const k in env) SP.delta[k] = env[k];
+    SP.log.push({ t: Date.now(), kind: 'sky', target: 'env', env: Object.assign({}, env), prev: prev,
+                  label: '改天光·' + name, by: 'AI' });
+    spSave(); spRenderLog(); spSyncSliders();
+    return read;
+  }
+
+  const SP_SKY_RE = /(天空|天光|晴天|晴朗|黄昏|傍晚|日落|夕阳|晚霞|黎明|清晨|日出|夜晚|星空|星星|夜里|阴天|多云|乌云|起雾|来点雾|雾蒙蒙)/;
+  const SP_SCENE_RE = /(咖啡座|露天咖啡|野餐|小景|一角|休息角|庭院|花园|院子|露台|阳台|办公位|工位|会客|客厅|一组|一套|组合|布置|摆个|摆一组|搭个)/;
+
+  function spSkyAsk(t) {
+    if (!SP_SKY_RE.test(t)) return false;
+    if (/(做|建|造|画|生成|建模|摆|放)/.test(t)) return false;   // 「做个晴天？」当模型走
+    spSetState('think');
+    fetch('/api/model3d/sky', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: t }),
+    }).then(r => r.json()).then(j => {
+      if (!j || !j.ok) { spSayCantDo((j && j.detail) || '没听出要哪种天空。'); return; }
+      const sk = j.sky;
+      spSetState('idle');
+      spSay(j.reply, 'sp');
+      spThinkCard('我在想：天空要怎么改', sk.think, '结论：只改环境，不动城市和地面', false);
+      spPlanCard([{ kind: 'sky', name: sk.name, env: sk.env,
+                    label: '把天光改成「' + sk.name + '」', value: sk.env, unit: '', from: null }]);
+    }).catch(() => spSayCantDo('天光服务没应答。'));
+    return true;
+  }
+
+  function spSceneAsk(t) {
+    spSetState('think');
+    fetch('/api/model3d/scene', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: t }),
+    }).then(r => r.json()).then(j => {
+      if (!j || !j.ok || !j.scene) { spModelOne(t); return; }      // 不成组 → 回落单件
+      const sc = j.scene;
+      spSetState('idle');
+      spSay(j.reply, 'sp');
+      const bad = !sc.ok;
+      spThinkCard('我在想：这一组怎么摆', sc.think,
+                  bad ? ('结论：' + sc.issues.filter(x => x.kind === 'hard').length + ' 处硬冲突，我不硬塞。')
+                      : '结论：尺寸全部在容差内，可以直接放。', bad);
+      if (bad) {
+        // 硬冲突：不出确认卡，也不许落位 —— 这就是"尺寸不对不能凑合"
+        spSay('要放的话得先改：把相叠的那两件拉开，或把其中一件改小。你说改哪个，我来改。', 'sp');
+        spSetState('idle');
+        return;
+      }
+      spPlanCard([{ kind: 'scene', value: sc, label: '布置一组 ' + sc.name, unit: '', from: null }]);
+    }).catch(() => spModelOne(t));
+  }
+
+  // R192：提前接管的三类句子。老解析器（spParse）能认出"太阳高度""树"，但它只会改一项 /
+  // 走绿化密度，用户真正要的是「一次换整个天光」「种出一棵真树」。这两个意图必须在
+  // spParse 之前判定，否则永远到不了 spModelAsk。
+  function spModelEarly(t0) {
+    const t = String(t0 || '').trim();
+    if (!t) return false;
+    // 改已有件 / 挪位不在此列（它们要读"上一件模型"，走 spModelAsk 里的前置分支）
+    if (/(挪|搬|移到|放到|放在|摆到|搁到)/.test(t)) return false;
+    if (/(再高|再矮|换色|换成|改一下|改得)/.test(t)) return false;
+    // ① 天光：整档换（spSkyAsk 自己会排掉「做个晴天」这种建模句）
+    if (spSkyAsk(t)) return true;
+    // ② 一组：成组词（「摆个咖啡座，2 桌 4 椅」）
+    if (SP_SCENE_RE.test(t)) { spSceneAsk(t); return true; }
+    // ③ 单株树/植物：带数量或高度才建模。「树多/树密/树少」仍走旧的绿化密度。
+    if (/(种|栽|植)/.test(t) && /(树|松|柏|杉|银杏|梧桐|香樟|竹|灌木|绿篱)/.test(t) &&
+        /(一棵|一株|一丛|\d+\s*[棵株丛]|\d+(?:\.\d+)?\s*(?:米|m|公分|厘米))/i.test(t)) {
+      spModelOne(t); return true;
+    }
+    return false;
+  }
+
   function spModelAsk(text) {
     const t = (text || '').trim();
     if (spModelMove(t)) return;
     if (spModelRevise(t)) return;
-    if (!/(做|建|造|画|生成|建模|来个|来一个|给我一)/.test(t)) { spSayCantDo(); return; }
+    // R192：天空（环境）和一组（多件）都排在单件之前 ——
+    // 「摆个咖啡座」如果先落到单件，只会建出一张桌子。
+    if (spSkyAsk(t)) return;
+    if (SP_SCENE_RE.test(t) && !/(再高|再矮|换色|换成|改)/.test(t)) { spSceneAsk(t); return; }
+    spModelOne(t);
+  }
+
+  function spModelOne(t) {
+    if (!/(做|建|造|画|生成|建模|来个|来一个|给我一|放|摆|种)/.test(t)) { spSayCantDo(); return; }
     spSetState('think');
     fetch('/api/model3d/compose', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -18193,6 +18434,18 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
       };
       spSetState('idle');
       spSay(j.reply || ('我打算做：' + (mdl.name || '模型')), 'sp');
+      // R192：单件也先给思考窗 —— 用户要的是"看见它怎么想"，不是一句「已建」。
+      const mats = Array.from(new Set(((mdl.parts || []).map(q => q.m || 'wood')))).join(' / ');
+      const s = (spec.xf && spec.xf.s) || [1, 1, 1];
+      const sx = spec.bb.w.toFixed(2) + ' × ' + spec.bb.h.toFixed(2) + ' × ' + spec.bb.d.toFixed(2) + ' m';
+      spThinkCard('我在想：这个东西长什么样', [
+        '听懂的构件：<b>' + (mdl.name || '模型') + '</b>（' + mdl.kind + '）。',
+        '形体：' + ((mdl.parts || []).length) + ' 个构件，只用了 ' + mats + ' 这几种料。',
+        '尺寸：' + sx + '，三轴缩放 ×' + s[0].toFixed(2) + ' / ×' + s[1].toFixed(2) + ' / ×' + s[2].toFixed(2) + '。',
+        '落位：人行道内侧 x=' + (STREET_HALF + Math.max(1.0, spec.bb.w / 2)).toFixed(2) +
+          ' m，y 按人行道台面算（台面比柏油高 0.23 m），不会陷进砖里。',
+        '代价：整件一个外轮廓挡人和车（桌底钻不进去）—— 这比按零件建更接近真实。',
+      ], '结论：可以做，先给你看计划再说。', false);
       spPlanCard([item]);
     }).catch(() => { spSayCantDo('建模服务没应答。'); });
   }
@@ -18730,7 +18983,26 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
                         watch: (x, z) => { if (x == null) return SP.watch; SP.watch = { x, z }; return SP.watch; },
                         gotoWatch: () => spWatch(),
                         follow: () => !!SP.follow,
-                        followOff: () => spFollowOff(true) };
+                        followOff: () => spFollowOff(true),
+                        // R192：思考窗的实况。取证要判「它到底有没有把理由说出来」，
+                        // 不能只看截图里有没有一行字 —— 要拿到逐行文本。
+                        thinks: () => Array.from(document.querySelectorAll('#spiritFeed .plan.think')).map(c => ({
+                          title: ((c.querySelector('.pt') || {}).innerText || '').replace(/\s+/g, ' ').trim(),
+                          lines: Array.from(c.querySelectorAll('.tl')).map(x => x.innerText.replace(/\s+/g, ' ').trim()),
+                          foot: ((c.querySelector('.tf') || {}).innerText || '').replace(/\s+/g, ' ').trim() })),
+                        // 一组落地后：按 scene 名分组读件数（判断 7 件是不是都进来了）
+                        sceneItems: () => {
+                          const m = {};
+                          for (const o of SP.items) {
+                            const k = (o.spec && o.spec.scene) || '';
+                            if (!k) continue;
+                            m[k] = (m[k] || 0) + 1;
+                          }
+                          return m;
+                        },
+                        sceneRy: () => SP.items.filter(o => o.spec && o.spec.scene)
+                                                 .map(o => ({ name: o.spec.name, ry: +(o.spec.xf.ry || 0).toFixed(3) })),
+                        applySky: (n, e) => spSkyApply(n, e) };
   // R126：把「结果帧机位」的拍摄函数暴露出来。俯视下的画质问题（白屋顶、贴图缺失）
   // 只有在精灵结果帧那个 38° 俯角下才看得见，玩家平视相机取证不到 —— 必须能直接拍。
   window.__wbShotAt = spShotAt;

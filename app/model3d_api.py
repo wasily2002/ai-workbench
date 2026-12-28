@@ -361,3 +361,48 @@ def validate(body: ValidateIn):
     except ValueError as e:
         return {"ok": False, "detail": str(e)}
     return {"ok": True, "model": m, "bb": model3d._bbox(m["parts"])}
+
+
+# ---------------------------------------------------------------- R192：场景（一组）与天空
+
+class SceneIn(BaseModel):
+    prompt: str = ""
+
+
+@router.post("/api/model3d/scene")
+def scene(body: SceneIn):
+    """一句话 → 一组模型（相对位置 + 朝向 + 尺寸容差校核）。
+
+    `ok=False` 表示有硬冲突（材料压缩量也不够），前端**不许落位**，
+    把 issues 原样念给用户 —— 这就是"尺寸不对不能凑合"。
+    """
+    from app import model3d_scene
+
+    prompt = (body.prompt or "").strip()
+    if not prompt:
+        return {"ok": False, "detail": "prompt 不能为空"}
+    try:
+        sc = model3d_scene.scene(prompt)
+    except Exception as e:                      # 场景解析不能把 500 抛给前端
+        logger.info("model3d scene 失败: %s", e)
+        return {"ok": False, "detail": "%s: %s" % (type(e).__name__, e)}
+    if not sc:
+        return {"ok": False, "detail": "这句话里没有可组合的两件以上东西"}
+    # 逐件过 normalize：前端拿到的一定是合法模型
+    for it in sc["items"]:
+        it["model"] = model3d.normalize(it["model"])
+    return {"ok": True, "scene": sc, "reply": sc["reply"],
+            "compress": model3d_scene.COMPRESS}
+
+
+@router.post("/api/model3d/sky")
+def sky(body: SceneIn):
+    """「傍晚的天空」「星空」→ 环境参数（太阳高度/方位/云量/雾）。天空不是实体，只能改环境。"""
+    from app import model3d_scene
+
+    prompt = (body.prompt or "").strip()
+    sk = model3d_scene.sky(prompt) if prompt else None
+    if not sk:
+        return {"ok": False, "detail": "没听出要哪种天空（晴朗/黄昏/清晨/夜晚/阴天/有雾）"}
+    return {"ok": True, "sky": sk, "reply": sk["reply"]}
+
