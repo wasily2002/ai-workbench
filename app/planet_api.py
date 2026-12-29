@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -207,7 +209,8 @@ def planet_add_source(body: dict, request: Request):
         avail = float(body.get("availability") or 0.6)
     except Exception:
         raise HTTPException(400, "bad_numbers")
-    if storage_gb <= 0 and cells <= 0 and uplink <= 0:
+    endpoint = str(body.get("endpoint") or "").strip()
+    if storage_gb <= 0 and cells <= 0 and uplink <= 0 and not endpoint:
         raise HTTPException(400, "nothing_to_contribute")
     if storage_gb > 100000 or cells > 1e10 or uplink > 100000:
         raise HTTPException(400, "implausible_capacity")
@@ -292,3 +295,93 @@ def planet_ceiling(request: Request, cell_m: float = Query(1000.0), world_id: st
     if cell_m not in pb.CELL_CHOICES:
         raise HTTPException(400, "bad_cell_m")
     return pb.ceilings(caps, cell_m)
+
+
+# ---------------------------------------------------------------- 真实测速与节点握手（R206）
+
+@router.get("/api/planet/attest")
+def planet_attest(request: Request, nonce: str = Query(""), ts: str = Query(""),
+                  node_id: str = Query("")):
+    """本机作为联邦节点应答对端：用自己**实测**的容量 + 共享密钥签名。
+    对端拿这份应答验证 nonce 回显、签名、时间新鲜度，通过才按已验证计入。"""
+    if not nonce or not ts:
+        raise HTTPException(400, "nonce_and_ts_required")
+    nid = node_id or os.environ.get("WB_PLANET_NODE_ID") or ("wb-" + str(int(time.time()))[-6:])
+    return pb.local_attestation(nid, nonce, ts)
+
+
+@router.post("/api/planet/upstream-probe")
+async def planet_upstream_probe(request: Request):
+    """接收测速上传：读掉字节、统计，返回字节数与耗时（对端用这个测自己的上行）。"""
+    import time as _t
+    n = 0
+    t0 = _t.perf_counter()
+    async for chunk in request.stream():
+        n += len(chunk)
+    ms = round((_t.perf_counter() - t0) * 1000.0, 1)
+    return {"bytes": n, "ms": ms}
+
+
+@router.post("/api/planet/uplink/probe")
+def planet_uplink_probe(body: dict, request: Request):
+    """真测一次上行带宽：mode=local 测本机网络栈上界；mode=remote 向对端真上传。"""
+    mode = str(body.get("mode") or "local")
+    if mode not in ("local", "remote"):
+        raise HTTPException(400, "bad_mode")
+    try:
+        mb = float(body.get("mb") or 8)
+    except Exception:
+        mb = 8.0
+    endpoint = body.get("endpoint")
+    if mode == "remote" and not endpoint:
+        raise HTTPException(400, "endpoint_required")
+    r = pb.measure_uplink(mode=mode, endpoint=endpoint, mb=mb)
+    with get_conn() as conn:
+        caps = pb.capacity(conn)
+    return {"probe": r, "uplink_mbps": round(caps["uplink_mbps"], 1),
+            "local": {"uplink_mbps": caps["local"]["uplink_mbps"],
+                      "uplink_source": caps["local"].get("uplink_source")}}
+
+
+@router.post("/api/planet/sources/{source_id}/verify")
+def planet_verify_source(source_id: int, request: Request, confirm: int = 0):
+    """真握手：向节点要签名证明，通过才 verified=1，并把容量换成**对端实测**的值。"""
+    if not confirm:
+        raise HTTPException(400, "confirm_required")
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM planet_capacity_sources WHERE id=?", (source_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "source_not_found")
+        d = dict(row)
+        if d.get("kind") != "node":
+            raise HTTPException(400, "only_nodes_can_attest")
+        endpoint = (d.get("endpoint") or "").strip()
+        if not endpoint:
+            raise HTTPException(400, "endpoint_required")
+        r = pb.verify_node(endpoint, d.get("node_id") or "")
+        if r.get("ok"):
+            cap = r["capacity"]
+            conn.execute(
+                """UPDATE planet_capacity_sources SET verified=1, storage_bytes=?,
+                     cells_per_sec=?, uplink_mbps=?, availability=?, verified_at=datetime('now'),
+                     last_latency_ms=?, last_error=NULL, attested_json=?
+                   WHERE id=?""",
+                (cap["storage_bytes"], cap["cells_per_sec"], cap["uplink_mbps"],
+                 max(0.3, min(1.0, float((d.get("availability") or 0.6)))), r["latency_ms"],
+                 json.dumps(r.get("attest") or {}, ensure_ascii=False), source_id))
+        else:
+            conn.execute(
+                """UPDATE planet_capacity_sources SET verified=0, last_error=?,
+                     last_latency_ms=? WHERE id=?""",
+                (str(r.get("reason")), r.get("latency_ms"), source_id))
+        conn.commit()
+        caps = pb.capacity(conn)
+    if not r.get("ok"):
+        raise HTTPException(503, {"error": "attest_failed", "reason": r.get("reason"),
+                                  "latency_ms": r.get("latency_ms"),
+                                  "endpoint": r.get("endpoint")})
+    return {"verified": True, "source_id": source_id, "latency_ms": r["latency_ms"],
+            "capacity": r["capacity"], "attest": r.get("attest"),
+            "effective": {"storage_gb": round(caps["storage_gb"], 2),
+                          "compute_cells_per_sec": round(caps["compute_cells_per_sec"], 0),
+                          "uplink_mbps": round(caps["uplink_mbps"], 1)}}

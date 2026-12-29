@@ -60,7 +60,13 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       带宽 `(30/c)×64B×4s×(1+4访客) + N/600×64B×2%`，三轴各自反解上限取最小值并标 `binding`；
       超能力 `POST /api/planet/spec` 直接 **409 且不落库**；云包沙箱记账（不够就买 → 能力真变大）、
       联邦节点未验证按 35% 计。背面自检 `scripts/r205_be.py` 38/38、`scripts/r205_ui.py` 22/22。
-      `docs/R205_REPORT.md`。仍留两条边界：上行带宽只有声明值（没做真实测速）、联邦节点没有握手校验。
+      `docs/R205_REPORT.md`。
+- [x] **上行带宽真测 + 联邦节点真握手** — R206 落地。`POST /api/planet/uplink/probe`（本机栈回环灌包 /
+      向对端真上传）、`GET /api/planet/attest`（HMAC-SHA256 签名 + nonce + 时间窗）、
+      `POST /api/planet/sources/{id}/verify`（四道检查：可达/nonce/时间/签名，过了才 verified=1 并把容量
+      换成对端实测值）、`migrations/111_planet_attest.sql`。口径：出口实测 > 声明值，本机栈与回环对端只作上界，
+      不冒充公网带宽。`scripts/r206_be.py` 25/25（两真进程跨 HTTP）、`scripts/r206_ui.py` 13/13。
+      `docs/R206_REPORT.md`。仍留：要有第二台机器才有真实出口数；握手不校验「容量真的借得出」。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

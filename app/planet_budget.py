@@ -78,6 +78,46 @@ _lock = threading.Lock()
 _cache: dict = {"at": 0.0, "data": None}
 _CACHE_TTL = 300.0
 
+# 上行带宽实测结果（进程内保存）
+#   local_mbps  = 本机网络栈上界（回环灌包，永远不可能超过它，但也不代表运营商出口）
+#   remote_mbps = 向真实对端上传测出的出口带宽（这才是「对外能提供多少」）
+# 计入容量的口径：有出口实测用出口；没有就用声明值。本机栈只作上界展示与钳制。
+_uplink_state: dict = {"local_mbps": None, "remote_mbps": None,
+                       "local_detail": None, "remote_detail": None, "at": 0.0}
+
+
+def uplink_state() -> dict:
+    with _lock:
+        return dict(_uplink_state)
+
+
+def set_uplink_state(kind: str, mbps: float | None, detail: dict | None) -> dict:
+    with _lock:
+        k = "local_mbps" if kind == "local" else "remote_mbps"
+        _uplink_state[k] = (round(float(mbps), 2) if mbps else None)
+        _uplink_state["local_detail" if kind == "local" else "remote_detail"] = detail
+        _uplink_state["at"] = time.time()
+        _cache["at"] = 0.0
+        return dict(_uplink_state)
+
+
+def usable_uplink(declared: float) -> tuple:
+    """返回 (计入容量的上行 Mbit/s, 来源标签)。
+
+    出口实测优先，但**对端是本机回环时不算**（那只是本机栈，不经过运营商）；
+    其次声明值。本机栈只当上界。
+    """
+    st = uplink_state()
+    detail = st.get("remote_detail") or {}
+    remote = st.get("remote_mbps")
+    if remote and not detail.get("loopback"):
+        local = st.get("local_mbps")
+        if local and remote > local:
+            return float(local), "measured_remote_clamplocal"
+        return float(remote), "measured_remote"
+    return float(declared), "declared"
+
+
 
 # ---------------------------------------------------------------- 实测本机能力
 
@@ -164,11 +204,13 @@ def measure_local(force: bool = False, sample_dir: str | None = None) -> dict:
         pass
     cells = _bench_cells_per_sec()
     disk_mbps = _bench_disk_mbps(probe)
-    # 上行带宽无法在不打扰用户的前提下可靠实测（会占用真实出口），按声明值计入并明确标注
+    # 上行带宽：出口实测 > 声明值；本机栈实测只作「不可能超过」的上界与展示。
     try:
-        uplink = float(os.environ.get("WB_PLANET_UPLINK_MBPS", "20") or 20)
+        declared = float(os.environ.get("WB_PLANET_UPLINK_MBPS", "20") or 20)
     except Exception:
-        uplink = 20.0
+        declared = 20.0
+    uplink, uplink_source = usable_uplink(declared)
+    st = uplink_state()
     data = {
         "measured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "probe_dir": probe,
@@ -180,16 +222,251 @@ def measure_local(force: bool = False, sample_dir: str | None = None) -> dict:
         "cpu_cores": cores,
         "cell_ops_per_sec": round(cells, 0),
         "uplink_mbps": uplink,
-        "uplink_source": "declared" if not os.environ.get("WB_PLANET_UPLINK_MBPS") else "env",
+        "uplink_source": uplink_source,
+        "uplink_declared_mbps": declared if not os.environ.get("WB_PLANET_UPLINK_MBPS") else None,
+        "uplink_local_cap_mbps": st.get("local_mbps"),
+        "uplink_remote_mbps": st.get("remote_mbps"),
+        "uplink_remote_loopback": bool((st.get("remote_detail") or {}).get("loopback")),
+        "uplink_remote_endpoint": (st.get("remote_detail") or {}).get("endpoint"),
+        "uplink_probe": {"local": st.get("local_detail"), "remote": st.get("remote_detail")},
         "notes": [
             "磁盘可用量、磁盘读吞吐、CPU cell 吞吐、内存为实测",
-            "上行带宽为声明值（实测会占用真实出口），可用 WB_PLANET_UPLINK_MBPS 覆盖",
+            ("上行带宽为出口实测 %s Mbit/s" % uplink) if uplink_source.startswith("measured")
+            else "上行带宽为声明值 %s Mbit/s（没测出口）" % uplink,
+            ("本机网络栈上界 %s Mbit/s（回环实测，真实对外不会超过它）" % st.get("local_mbps"))
+            if st.get("local_mbps") else "本机网络栈未测",
+            ("出口测的是本机回环对端 %s，不算公网上行，仅作上界" % ((st.get("remote_detail") or {}).get("endpoint")))
+            if (st.get("remote_detail") or {}).get("loopback") else
+            ("出口实测对端 %s" % ((st.get("remote_detail") or {}).get("endpoint"))
+             if st.get("remote_mbps") else "出口未测（点「测出口」需要一个不在本机的节点）"),
         ],
     }
     with _lock:
         _cache["at"] = time.time()
         _cache["data"] = data
     return data
+
+
+# ---------------------------------------------------------------- 上行带宽实测
+
+def probe_uplink_local(nbytes: int = 8 * 1024 ** 2, timeout: float = 12.0) -> dict:
+    """本机网络栈上行吞吐：起一个只读丢弃的 TCP 监听，往它灌 nbytes，量真实传输速率。
+
+    这测的是**这台机器能吐出去的字节上限**（含协议栈与缓冲），不等于运营商给你的公网上行；
+    但对「自己这台机器能提供多少对外带宽」是真实测量，且不需要外部服务。
+    """
+    import socket
+    import socketserver
+
+    class _Sink(socketserver.BaseRequestHandler):
+        def handle(self):
+            n = 0
+            try:
+                self.request.settimeout(timeout)
+                while True:
+                    b = self.request.recv(1 << 20)
+                    if not b:
+                        break
+                    n += len(b)
+            except Exception:
+                pass
+            self.server.recv_bytes = n
+
+    srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _Sink)
+    srv.daemon_threads = True
+    srv.recv_bytes = 0
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    th.start()
+    payload = b"\0" * (256 * 1024)
+    sent = 0
+    t0 = time.perf_counter()
+    try:
+        s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+        while sent < nbytes:
+            s.sendall(payload)
+            sent += len(payload)
+        s.shutdown(socket.SHUT_WR)
+        s.close()
+    except Exception as e:
+        srv.shutdown()
+        return {"ok": False, "reason": "send_failed: %s" % e, "mbps": 0.0}
+    dt = time.perf_counter() - t0
+    # 等对端读完（短等，避免把读侧算进上行）
+    for _ in range(200):
+        if srv.recv_bytes >= sent:
+            break
+        time.sleep(0.01)
+    srv.shutdown()
+    srv.server_close()
+    mbps = (sent * 8 / 1e6) / dt if dt > 0 else 0.0
+    return {"ok": True, "mbps": round(mbps, 2), "bytes": sent, "seconds": round(dt, 3),
+            "recv_bytes": srv.recv_bytes, "target": "127.0.0.1:%d" % port}
+
+
+def _is_loopback_endpoint(endpoint: str) -> bool:
+    try:
+        import urllib.parse
+        host = (urllib.parse.urlparse(endpoint).hostname or "").lower()
+        return host in ("127.0.0.1", "localhost", "::1", "0.0.0.0") or host.startswith("127.")
+    except Exception:
+        return False
+
+
+def probe_uplink_remote(endpoint: str, nbytes: int = 4 * 1024 ** 2, timeout: float = 20.0) -> dict:
+    """对真实对端上传 nbytes，测「出口上行」。对端需实现 POST /api/planet/upstream-probe。
+
+    对端在**本机回环**时得到的只是本机栈的另一个数（不经过运营商），
+    这种结果标记 `loopback=True`，只作上界参考、不计入容量。
+    """
+    import urllib.request
+    url = endpoint.rstrip("/") + "/api/planet/upstream-probe"
+    payload = b"\0" * nbytes
+    req = urllib.request.Request(url, data=payload, method="POST",
+                                 headers={"Content-Type": "application/octet-stream",
+                                          "x-probe-bytes": str(nbytes)})
+    t0 = time.perf_counter()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            dt = time.perf_counter() - t0
+            body = r.read(400)
+        info = json.loads(body.decode("utf-8", "ignore") or "{}")
+    except Exception as e:
+        return {"ok": False, "reason": "upload_failed: %s" % e, "mbps": 0.0, "endpoint": endpoint}
+    got = int(info.get("bytes") or nbytes)
+    mbps = (got * 8 / 1e6) / dt if dt > 0 else 0.0
+    return {"ok": True, "mbps": round(mbps, 2), "bytes": got, "seconds": round(dt, 3),
+            "endpoint": endpoint, "remote_ms": info.get("ms"),
+            "loopback": _is_loopback_endpoint(endpoint)}
+
+
+def measure_uplink(mode: str = "local", endpoint: str | None = None,
+                   mb: float = 8.0) -> dict:
+    """跑一次上行实测并写入 uplink 状态（mode=local 本机栈 / remote 真实出口）。"""
+    nbytes = int(max(1.0, min(32.0, mb)) * 1024 ** 2)
+    if mode == "remote":
+        if not endpoint:
+            return {"ok": False, "reason": "endpoint_required"}
+        r = probe_uplink_remote(endpoint, nbytes=nbytes)
+        if r.get("ok"):
+            set_uplink_state("remote", r["mbps"], r)
+        return r
+    r = probe_uplink_local(nbytes=nbytes)
+    if r.get("ok"):
+        set_uplink_state("local", r["mbps"], r)
+    return r
+
+
+# ---------------------------------------------------------------- 联邦节点真实握手
+
+NODE_SECRET_ENV = "WB_PLANET_NODE_SECRET"
+
+
+def node_secret() -> str:
+    """节点间共享信任根：env 优先；否则在 workspace 里生成并复用的本机密钥文件。"""
+    s = os.environ.get(NODE_SECRET_ENV)
+    if s:
+        return s
+    root = os.environ.get("WORKBENCH_WORKSPACE") or os.getcwd()
+    p = os.path.join(root, ".planet_node_secret")
+    try:
+        if os.path.exists(p):
+            with open(p, "r", encoding="utf-8") as f:
+                v = f.read().strip()
+                if v:
+                    return v
+        import binascii
+        v = binascii.hexlify(os.urandom(24)).decode()
+        os.makedirs(root, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(v)
+        return v
+    except Exception:
+        return "wb-planet-default-secret"
+
+
+def attest_answer(secret: str, node_id: str, nonce: str, ts: str,
+                  storage_bytes: float, cells_per_sec: float, uplink_mbps: float) -> str:
+    """签名串：node_id|nonce|ts|storage|cells|uplink，HMAC-SHA256。"""
+    import hashlib
+    import hmac
+    msg = "%s|%s|%s|%.0f|%.0f|%.3f" % (node_id, nonce, ts,
+                                       float(storage_bytes), float(cells_per_sec),
+                                       float(uplink_mbps))
+    return hmac.new(secret.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def local_attestation(node_id: str, nonce: str, ts: str) -> dict:
+    """本机作为节点应答：给出自己**实测**的容量 + 签名，供对端校验。"""
+    loc = measure_local()
+    cap = {
+        "storage_bytes": float(loc["disk_free_bytes"]) * DISK_RESERVE,
+        "cells_per_sec": float(loc["cell_ops_per_sec"]) * COMPUTE_HEADROOM,
+        "uplink_mbps": float(loc["uplink_mbps"]),
+    }
+    return {
+        "node_id": node_id, "nonce": nonce, "ts": ts,
+        "capacity": cap,
+        "uplink_source": loc.get("uplink_source"),
+        "measured_at": loc.get("measured_at"),
+        "answer": attest_answer(node_secret(), node_id, nonce, ts,
+                                cap["storage_bytes"], cap["cells_per_sec"], cap["uplink_mbps"]),
+        "algo": "HMAC-SHA256(node_id|nonce|ts|storage|cells|uplink)",
+    }
+
+
+def verify_node(endpoint: str, node_id: str, timeout: float = 6.0,
+                max_age_s: float = 120.0) -> dict:
+    """向对端要一份带签名的证明：nonce 必须原样回显、签名要用共享密钥对上、ts 要新鲜。
+
+    通过后返回对端**自己实测**的容量（不是我们手填的），这才是「真实握手」。
+    """
+    import secrets
+    import urllib.parse
+    import urllib.request
+    nonce = secrets.token_hex(8)
+    ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    url = endpoint.rstrip("/") + "/api/planet/attest?" + urllib.parse.urlencode(
+        {"nonce": nonce, "ts": ts, "node_id": node_id or ""})
+    t0 = time.perf_counter()
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            body = r.read(4000)
+        dt = (time.perf_counter() - t0) * 1000.0
+        info = json.loads(body.decode("utf-8", "ignore") or "{}")
+    except Exception as e:
+        return {"ok": False, "reason": "unreachable: %s" % e, "latency_ms": None,
+                "nonce": nonce, "endpoint": endpoint}
+    latency = round(dt, 1)
+    if str(info.get("nonce") or "") != nonce:
+        return {"ok": False, "reason": "nonce_mismatch", "latency_ms": latency,
+                "nonce": nonce, "endpoint": endpoint}
+    try:
+        from datetime import datetime as _dt
+        their = _dt.fromisoformat(str(info.get("ts")).replace("Z", "+00:00"))
+        skew = abs((datetime.now(timezone.utc) - their).total_seconds())
+    except Exception:
+        skew = 1e9
+    if skew > max_age_s:
+        return {"ok": False, "reason": "stale_ts", "latency_ms": latency, "skew_s": skew,
+                "nonce": nonce, "endpoint": endpoint}
+    cap = info.get("capacity") or {}
+    try:
+        sto = float(cap.get("storage_bytes") or 0)
+        cel = float(cap.get("cells_per_sec") or 0)
+        upl = float(cap.get("uplink_mbps") or 0)
+    except Exception:
+        return {"ok": False, "reason": "bad_capacity", "latency_ms": latency,
+                "nonce": nonce, "endpoint": endpoint}
+    expect = attest_answer(node_secret(), str(info.get("node_id") or node_id), nonce,
+                           str(info.get("ts")), sto, cel, upl)
+    if str(info.get("answer") or "") != expect:
+        return {"ok": False, "reason": "bad_signature", "latency_ms": latency,
+                "nonce": nonce, "endpoint": endpoint}
+    return {"ok": True, "reason": "ok", "latency_ms": latency, "nonce": nonce,
+            "endpoint": endpoint, "attest": info,
+            "capacity": {"storage_bytes": sto, "cells_per_sec": cel, "uplink_mbps": upl}}
 
 
 # ---------------------------------------------------------------- 需求模型

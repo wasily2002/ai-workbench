@@ -103,7 +103,8 @@
   .packs{display:flex;flex-direction:column;gap:5px;margin-top:6px}
   .pack{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:8px;
     border:1px dashed rgba(96,165,250,.25);font-size:11px;color:#bfdbfe}
-  .pack button{padding:3px 8px;font-size:11px}
+  .pack button{padding:3px 8px;font-size:11px;white-space:nowrap;flex:none}
+  .pack>span{min-width:0;flex:1;line-height:1.45}
   .editor .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .editor .savebar{display:flex;gap:8px;margin-top:10px}
   .editor .savebar button{flex:1;padding:8px;font-size:12px}
@@ -145,7 +146,7 @@
     <div class="capstrip">
       <div class="capcell"><div class="k">可用存储</div><b id="capStorage">—</b><i id="capStorageSub">磁盘×50%</i></div>
       <div class="capcell"><div class="k">可用算力</div><b id="capCompute">—</b><i>实测×60%</i></div>
-      <div class="capcell"><div class="k">上行带宽</div><b id="capUplink">—</b><i>声明值</i></div>
+      <div class="capcell"><div class="k">上行带宽</div><b id="capUplink">—</b><i id="capUplinkSub">未测</i></div>
     </div>
     <div class="field">
       <label>半径 <span id="edRadiusVal">800 km</span></label>
@@ -193,10 +194,23 @@
     <details class="fold">
       <summary>容量不够？真加容量（云包 / 联邦节点）</summary>
       <div class="packs" id="edBuyList"></div>
-      <div class="tiny" style="margin-top:8px">联邦节点：接入别人的存储/算力/带宽（未验证按 35% 计，验证后 60%）。</div>
+      <div class="sec-title" style="margin-top:10px">上行带宽实测</div>
+      <div class="tiny">本机栈：往本机回环灌 8 MB，测这台机器能吐出的字节上界（不含运营商限速）。</div>
+      <div class="savebar" style="margin-top:6px">
+        <button id="edProbeUp">测本机上行</button>
+        <button id="edProbeUpRemote">测出口（对端）</button>
+      </div>
+      <div class="sec-title" style="margin-top:12px">联邦节点</div>
+      <div class="packs" id="edSources"></div>
+      <div class="tiny" style="margin-top:8px">填 endpoint 后点「真握手」：向对端要签名证明（HMAC + nonce + 时间窗），
+        通过才按已验证 60% 计，容量换成**对端实测**值；没握手的一律按 35% 计。</div>
       <div class="row2" style="margin-top:5px">
         <input type="text" id="edNodeId" placeholder="节点 ID / 主机名">
+        <input type="text" id="edNodeEndpoint" placeholder="endpoint http://host:port">
+      </div>
+      <div class="row2" style="margin-top:5px">
         <input type="number" id="edNodeGb" placeholder="提供存储 GB" min="0">
+        <input type="number" id="edNodeUplink" placeholder="上行 Mbit/s（可选）" min="0">
       </div>
       <div class="savebar" style="margin-top:6px">
         <button id="edAddNode">接入联邦节点</button>
@@ -1364,6 +1378,16 @@
       '本机 ' + fmtBytes(c.local_only.storage_bytes) + ' + 外部 ' + fmtBytes(c.storage_bytes - c.local_only.storage_bytes);
     document.getElementById('capCompute').textContent = fmtOps(c.compute_cells_per_sec) + ' cell/s';
     document.getElementById('capUplink').textContent = c.uplink_mbps.toFixed(1) + ' Mbit/s';
+    const loc = j.local || {};
+    const upSrc = loc.uplink_source || 'declared';
+    const upCap = loc.uplink_local_cap_mbps;
+    const upRemote = loc.uplink_remote_mbps;
+    const remoteIsLoop = !!loc.uplink_remote_loopback;
+    document.getElementById('capUplinkSub').textContent =
+      (upSrc === 'measured_remote' || upSrc === 'measured_remote_clamplocal' ? '出口实测'
+        : (upRemote && remoteIsLoop ? '声明值（出口测到的是本机回环）' : '声明值（未测出口）'))
+      + (upCap ? ` · 本机栈上界 ${upCap.toFixed(0)} Mb` : '');
+    paintSources(j.sources || []);
     const buy = document.getElementById('edBuyList');
     buy.innerHTML = '';
     (j.packs || []).forEach(p => {
@@ -1376,6 +1400,88 @@
       row.appendChild(b);
       buy.appendChild(row);
     });
+    return j;
+  }
+
+  function paintSources(srcs) {
+    const box = document.getElementById('edSources');
+    if (!box) return;
+    box.innerHTML = '';
+    ED.sources = srcs;
+    const nodes = srcs.filter(s => s.kind === 'node');
+    if (!nodes.length) {
+      box.innerHTML = '<div class="tiny">还没有接入任何联邦节点。</div>';
+      return;
+    }
+    nodes.forEach(s => {
+      const row = document.createElement('div');
+      row.className = 'pack';
+      const tag = s.verified ? '<b style="color:#6ee7b7">已验证</b>'
+        : '<b style="color:#fca5a5">未验证</b>';
+      const lat = s.last_latency_ms != null ? ` · ${Math.round(s.last_latency_ms)} ms` : '';
+      const err = (!s.verified && s.last_error) ? `<span class="tiny">${esc(String(s.last_error).slice(0, 40))}</span>` : '';
+      row.innerHTML = `<span>${esc(s.name || s.node_id || ('#' + s.id))} ${tag}${lat}
+        <span class="tiny">${fmtBytes(s.storage_bytes)} · ${fmtOps(s.cells_per_sec)} cell/s · ${(s.uplink_mbps || 0).toFixed(0)} Mb</span>${err}</span>`;
+      const b = document.createElement('button');
+      b.textContent = s.verified ? '重新握手' : '真握手';
+      b.onclick = () => verifySource(s.id);
+      row.appendChild(b);
+      box.appendChild(row);
+    });
+  }
+
+  async function verifySource(id) {
+    toast('正在向节点要签名证明…');
+    const r = await fetch(`/api/planet/sources/${id}/verify?confirm=1`, {
+      method: 'POST', headers: authHeaders(),
+    });
+    const j = await r.json();
+    if (r.ok) {
+      toast(`已握手：${Math.round(j.latency_ms)} ms，对端实测 ${fmtBytes(j.capacity.storage_bytes)} / ${fmtOps(j.capacity.cells_per_sec)} cell/s`);
+      addEvent('联邦', `节点 #${id} 握手通过 ${Math.round(j.latency_ms)} ms，容量改为对端实测值`);
+    } else {
+      const det = j.detail || {};
+      toast(`握手失败：${det.reason || det.error || r.status}`);
+      addEvent('联邦', `节点 #${id} 握手失败：${det.reason || ''}`);
+    }
+    await edRefreshCapacity();
+    await edPreview();
+    return j;
+  }
+
+  async function probeUplink(mode) {
+    let endpoint = null;
+    if (mode === 'remote') {
+      const hit = (ED.sources || []).filter(s => s.kind === 'node' && s.endpoint && s.verified)[0];
+      if (!hit) { toast('先接入并握手一个带 endpoint 的联邦节点，才能测真实出口'); return null; }
+      endpoint = hit.endpoint;
+    }
+    toast(mode === 'remote' ? '正在向对端上传 4 MB…' : '正在本机回环灌 8 MB…');
+    const r = await fetch('/api/planet/uplink/probe', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+      body: JSON.stringify({ mode, endpoint, mb: mode === 'remote' ? 4 : 8 }),
+    });
+    const j = await r.json();
+    const p = j.probe || {};
+    if (r.ok && p.ok) {
+      if (mode === 'remote') {
+        if (p.loopback) {
+          toast(`对端在本机回环（${p.mbps} Mbit/s）：只算上界，公网上行仍按声明值`);
+          addEvent('测速', `出口测到本机回环 ${p.mbps} Mbit/s，不计入对外带宽`);
+        } else {
+          toast(`出口实测 ${p.mbps} Mbit/s（${p.seconds}s，对端收讫 ${fmtBytes(p.bytes)}）`);
+          addEvent('测速', `出口上行 ${p.mbps} Mbit/s · ${p.endpoint || '对端'}`);
+        }
+      } else {
+        toast(`本机栈上界 ${p.mbps} Mbit/s（回环实测；对外仍取出口实测或声明值）`);
+        addEvent('测速', `本机网络栈上界 ${p.mbps} Mbit/s · ${p.target || '本机回环'}`);
+      }
+    } else {
+      toast('测速失败：' + (p.reason || r.status));
+    }
+    await edRefreshCapacity();
+    await edPreview();
     return j;
   }
 
@@ -1469,20 +1575,22 @@
 
   async function addFederatedNode() {
     const nodeId = document.getElementById('edNodeId').value.trim();
+    const endpoint = document.getElementById('edNodeEndpoint').value.trim();
     const gb = Number(document.getElementById('edNodeGb').value || 0);
-    if (!nodeId || !(gb > 0)) { toast('填节点 ID 与可提供的存储 GB'); return; }
+    const up = Number(document.getElementById('edNodeUplink').value || 0);
+    if (!nodeId) { toast('先填节点 ID'); return; }
+    if (!(gb > 0) && !(up > 0) && !endpoint) { toast('填可提供的存储 GB，或填 endpoint 让节点自己报'); return; }
     const r = await fetch('/api/planet/sources', {
       method: 'POST',
       headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
-      body: JSON.stringify({ kind: 'node', node_id: nodeId, name: nodeId, storage_gb: gb,
-        availability: 0.8, confirm: true }),
+      body: JSON.stringify({ kind: 'node', node_id: nodeId, name: nodeId, endpoint,
+        storage_gb: gb, uplink_mbps: up, availability: 0.8, confirm: true }),
     });
     const j = await r.json();
     if (r.ok) {
-      toast(`已接入联邦节点 ${nodeId}（${gb} GB，按未验证打折计入）`);
-      addEvent('联邦', `${nodeId} 贡献 ${gb} GB，可用存储升到 ${(j.effective.storage_gb).toFixed(0)} GB`);
-      document.getElementById('edNodeId').value = '';
-      document.getElementById('edNodeGb').value = '';
+      toast(endpoint ? `已接入 ${nodeId}（endpoint 就绪，可点「真握手」）` : `已接入联邦节点 ${nodeId}（${gb} GB，按未验证 35% 计）`);
+      addEvent('联邦', `${nodeId} 接入，可用存储 ${(j.effective.storage_gb).toFixed(0)} GB / 上行 ${j.effective.uplink_mbps} Mbit/s`);
+      ['edNodeId', 'edNodeEndpoint', 'edNodeGb', 'edNodeUplink'].forEach(k => { document.getElementById(k).value = ''; });
     } else toast('接入失败：' + (j.detail || r.status));
     await edRefreshCapacity();
     await edPreview();
@@ -1544,13 +1652,16 @@
   };
   document.getElementById('edSave').onclick = edSave;
   document.getElementById('edAddNode').onclick = addFederatedNode;
+  document.getElementById('edProbeUp').onclick = () => probeUplink('local');
+  document.getElementById('edProbeUpRemote').onclick = () => probeUplink('remote');
 
 
   window.__uni = { ship, cam, targets: () => targets, lock: () => lockId,
     own: () => (defaultWorldId ? targetById.get('w:' + defaultWorldId) : null),
     editor: { open: openEditor, state: () => ({ spec: ED.spec, ok: ED.ok, km: ED.km, cell: ED.cell,
       appearance: ED.app, cap: ED.cap && ED.cap.capacity }),
-      preview: edPreview, save: edSave, capacity: edRefreshCapacity } };
+      preview: edPreview, save: edSave, capacity: edRefreshCapacity,
+      verifySource, probeUplink, sources: () => (ED.sources || []) } };
 
   // ---------- 启动 ----------
   document.getElementById('btnReload').onclick = () => { loadUniverse(); };
