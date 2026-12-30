@@ -1281,24 +1281,61 @@
   // 为什么要它：2D 画法只能把明暗烘进贴图，光向会跟着地表自转走。这里用真球面网格 +
   // 真法线贴图，光源方向固定在视空间，山体起伏走凹凸法线，自转时明暗界线不动。
   const GL3D = { tried: false, ok: false, err: null, canvas: null, gl: null, prog: null,
-    mesh: null, tex: new WeakMap(), stats: { ms: 0, calls: 0 } };
+    mesh: null, tex: new WeakMap(), stats: { ms: 0, calls: 0 }, tilt: 0 };
 
+  // 行星环：真环面几何（不是 2D 椭圆），和球共用同一个深度缓冲，所以球会挡住球后的半圈
+  const RING_VS = `
+    attribute vec3 aPos; attribute float aR;
+    uniform float uTilt; uniform float uScale;
+    varying float vR; varying vec3 vW;
+    void main() {
+      // 绕 x 轴倾斜：屏幕 y 压成 cos(tilt)，深度给出 sin(tilt)
+      vec3 p = vec3(aPos.x, aPos.y * cos(uTilt), aPos.y * sin(uTilt));
+      vR = aR; vW = p;
+      gl_Position = vec4(p.xy * uScale, -p.z * uScale, 1.0);
+    }`;
+  const RING_FS = `
+    precision highp float;
+    uniform vec3 uColor; uniform vec3 uLight; uniform float uSeed;
+    uniform vec2 uRange;
+    varying float vR; varying vec3 vW;
+    void main() {
+      float rr = vR;
+      // 环物质是冰屑 + 尘埃：低频大尺度分区（A/B/C 环）+ 中频细纹，不要高频正弦，
+      // 高频在小半径下会走样成一根根细线（R213 第一版就是这样）
+      float nz = 0.80
+               + 0.13 * sin(rr * 8.3 + uSeed * 1.7)
+               + 0.09 * sin(rr * 21.0 - uSeed * 2.3)
+               + 0.04 * sin(rr * 54.0 + uSeed * 0.7);
+      float al = clamp(nz, 0.0, 1.0) * 0.80;
+      if (rr > 1.90 && rr < 1.98) al *= 0.10;   // 卡西尼缝
+      if (rr > 1.62 && rr < 1.68) al *= 0.32;   // 次缝
+      if (rr < 1.55) al *= 0.50;                // 内侧 C 环更稀薄
+      // 环缘淡出，别出现硬边
+      al *= smoothstep(uRange.x, uRange.x + 0.05, rr) * (1.0 - smoothstep(uRange.y - 0.08, uRange.y, rr));
+      // 环面同样受光：正对光的一面亮，掠射时暗
+      float d = abs(dot(normalize(vec3(0.0, -sin(1.31), cos(1.31))), uLight));
+      vec3 col = uColor * (0.55 + 0.55 * d);
+      gl_FragColor = vec4(col, clamp(al, 0.0, 0.92));
+    }`;
   const GL_VS = `
     attribute vec3 aPos; attribute vec2 aUV;
-    uniform float uSpin; uniform float uStretch;
-    varying vec2 vUV; varying vec3 vN; varying vec3 vP;
+    uniform float uSpin; uniform float uStretch; uniform float uScale;
+    varying vec2 vUV; varying vec2 vCUV; varying vec3 vN; varying vec3 vP;
     void main() {
       vUV = vec2(fract(aUV.x + uSpin), aUV.y);
+      vCUV = vec2(fract(aUV.x + uSpin * 1.13 + 0.05), aUV.y);   // 云层独立自转，快一点
       vN = normalize(aPos);
       vP = vec3(aPos.x * uStretch, aPos.y, aPos.z);
       // 深度取反：默认 LESS 会保留 z 更小的背面，把球前表面压到后面去了
-      gl_Position = vec4(vP.xy * 0.94, -aPos.z * 0.94, 1.0);
+      gl_Position = vec4(vP.xy * uScale, -aPos.z * uScale, 1.0);
     }`;
   const GL_FS = `
-    precision mediump float;
-    uniform sampler2D uAlbedo; uniform sampler2D uNormal;
-    uniform vec3 uLight; uniform vec3 uAtmo; uniform float uBump;
-    varying vec2 vUV; varying vec3 vN; varying vec3 vP;
+    precision highp float;
+    uniform sampler2D uAlbedo; uniform sampler2D uNormal; uniform sampler2D uCloud;
+    uniform vec3 uLight; uniform vec3 uAtmo; uniform float uBump; uniform float uCloudAmt;
+    uniform float uRingOn; uniform vec3 uRingN; uniform vec2 uRingR; uniform float uRingSeed;
+    varying vec2 vUV; varying vec2 vCUV; varying vec3 vN; varying vec3 vP;
     void main() {
       vec3 n = normalize(vN);
       vec3 up = vec3(0.0, 1.0, 0.0);
@@ -1307,6 +1344,11 @@
       vec3 t = texture2D(uNormal, vUV).xyz * 2.0 - 1.0;
       vec3 nn = normalize(n + (east * t.x + north * t.y) * uBump);
       vec3 alb = texture2D(uAlbedo, vUV).rgb;
+      // 云：贴图 alpha 当云量，直接混进本色（比 2D 竖列投影干净）。
+      // 贴图里的 alpha 峰值只有 0.55，直接乘太淡，先开方抬亮低云量区
+      float ca = texture2D(uCloud, vCUV).a * uCloudAmt;
+      float cm = clamp(pow(max(ca, 0.0), 0.65) * 1.55, 0.0, 0.92);
+      alb = mix(alb, vec3(0.94, 0.95, 0.97), cm);
       float diff = max(dot(nn, uLight), 0.0);
       // 大气让明暗界线不那么硬：掠射区有一段很窄的半影
       float soft = smoothstep(0.0, 0.18, diff);
@@ -1317,6 +1359,25 @@
       // 光在穿过大气时被染暖：贴着明暗界线给一点橙
       float tw = exp(-pow((dot(n, uLight) - 0.10) / 0.16, 2.0));
       col += vec3(1.0, 0.62, 0.34) * tw * 0.085 * max(dot(n, uLight) + 0.35, 0.0);
+      // 行星环投在球面上的影子：沿光线方向反推，打到环面上且半径落在环带里就压暗
+      if (uRingOn > 0.5) {
+        vec3 d = uLight;   // 从球面点朝光源反向延长，打到环面上就是被环挡住的那块
+        float denom = dot(d, uRingN);
+        if (abs(denom) > 1e-4) {
+          float tHit = -dot(normalize(vN), uRingN) / denom;
+          if (tHit > 0.0) {
+            vec3 hit = normalize(vN) + d * tHit;
+            float rr2 = length(hit);
+            if (rr2 > uRingR.x && rr2 < uRingR.y) {
+              // 和 RING_FS 用同一套低频环带，影子才和看得见的环对得上
+              float a = 0.66 + 0.16 * sin(rr2 * 8.3 + uRingSeed * 1.7)
+                      + 0.10 * sin(rr2 * 21.0 - uRingSeed * 2.3);
+              if (rr2 > 1.90 && rr2 < 1.98) a *= 0.12;
+              col *= 1.0 - 0.40 * clamp(a, 0.0, 1.0);
+            }
+          }
+        }
+      }
       gl_FragColor = vec4(col, 1.0);
     }`;
 
@@ -1367,10 +1428,11 @@
         gl.vertexAttribPointer(loc, n === 'aUV' ? 2 : 3, gl.FLOAT, false, 0, 0);
         return b;
       };
-      buf(pos, 'aPos'); buf(uv, 'aUV');
+      const sPos = buf(pos, 'aPos'), sUv = buf(uv, 'aUV');
       const ib = gl.createBuffer();
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+      GL3D.sBuf = { pos: sPos, uv: sUv, idx: ib, n: idx.length };
 
       gl.enable(gl.DEPTH_TEST);
       gl.clearColor(0, 0, 0, 0);
@@ -1378,14 +1440,72 @@
       GL3D.loc = {
         albedo: gl.getUniformLocation(prog, 'uAlbedo'),
         normal: gl.getUniformLocation(prog, 'uNormal'),
+        cloud: gl.getUniformLocation(prog, 'uCloud'),
+        cloudAmt: gl.getUniformLocation(prog, 'uCloudAmt'),
         spin: gl.getUniformLocation(prog, 'uSpin'),
         stretch: gl.getUniformLocation(prog, 'uStretch'),
         light: gl.getUniformLocation(prog, 'uLight'),
         atmo: gl.getUniformLocation(prog, 'uAtmo'),
         bump: gl.getUniformLocation(prog, 'uBump'),
+        scale: gl.getUniformLocation(prog, 'uScale'),
+        ringOn: gl.getUniformLocation(prog, 'uRingOn'),
+        ringN: gl.getUniformLocation(prog, 'uRingN'),
+        ringR: gl.getUniformLocation(prog, 'uRingR'),
+        ringSeed: gl.getUniformLocation(prog, 'uRingSeed'),
       };
       gl.uniform1i(GL3D.loc.albedo, 0);
       gl.uniform1i(GL3D.loc.normal, 1);
+      gl.uniform1i(GL3D.loc.cloud, 2);
+
+      // ---- 环：第二个程序 + 环面网格（外 2.44r、内 1.34r 的圆环，128 段） ----
+      const rprog = gl.createProgram();
+      gl.attachShader(rprog, sh(gl.VERTEX_SHADER, RING_VS));
+      gl.attachShader(rprog, sh(gl.FRAGMENT_SHADER, RING_FS));
+      gl.linkProgram(rprog);
+      if (!gl.getProgramParameter(rprog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(rprog));
+      const RS = 128, RR = 5, rin = 1.30, rout = 2.48;
+      const rpos = [], rrad = [], ridx = [];
+      for (let j = 0; j <= RR; j++) {
+        const rr = rin + (rout - rin) * (j / RR);
+        for (let i = 0; i <= RS; i++) {
+          const th = i / RS * Math.PI * 2;
+          rpos.push(Math.cos(th) * rr, Math.sin(th) * rr, 0);
+          rrad.push(rr);
+        }
+      }
+      for (let j = 0; j < RR; j++) {
+        for (let i = 0; i < RS; i++) {
+          const a = j * (RS + 1) + i, b = a + RS + 1;
+          ridx.push(a, b, a + 1, b, b + 1, a + 1);
+        }
+      }
+      GL3D.rprog = rprog;
+      GL3D.rloc = {
+        tilt: gl.getUniformLocation(rprog, 'uTilt'),
+        scale: gl.getUniformLocation(rprog, 'uScale'),
+        color: gl.getUniformLocation(rprog, 'uColor'),
+        light: gl.getUniformLocation(rprog, 'uLight'),
+        seed: gl.getUniformLocation(rprog, 'uSeed'),
+        range: gl.getUniformLocation(rprog, 'uRange'),
+        aPos: gl.getAttribLocation(rprog, 'aPos'),
+        aR: gl.getAttribLocation(rprog, 'aR'),
+      };
+      GL3D.rbuf = {};
+      GL3D.rbuf.pos = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, GL3D.rbuf.pos);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rpos), gl.STATIC_DRAW);
+      GL3D.rbuf.rad = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, GL3D.rbuf.rad);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rrad), gl.STATIC_DRAW);
+      GL3D.rbuf.idx = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, GL3D.rbuf.idx);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(ridx), gl.STATIC_DRAW);
+      GL3D.rbuf.n = ridx.length;
+      // 球程序的属性位置记下来，切程序后要重新绑定
+      GL3D.sAttrib = {
+        pos: gl.getAttribLocation(prog, 'aPos'),
+        uv: gl.getAttribLocation(prog, 'aUV'),
+      };
       GL3D.ok = true;
     } catch (e) {
       GL3D.err = String(e && e.message || e);
@@ -1407,25 +1527,45 @@
     return t;
   }
 
-  // 返回一张 size×size 的 canvas；球体占内切圆，外面留一点透明边做抗锯齿
+  // 返回一张正方 canvas；有环时把画布放大到能装下外环（zoomOut），球仍在原来的半径上
   function renderPlanetGL(t, size, spin) {
     if (!initGL3D()) return null;
     const gl = GL3D.gl, cv = GL3D.canvas;
-    const px = Math.max(32, Math.min(1024, Math.ceil(size * 1.08 / 8) * 8));   // 8 px 一档，缩放时少反复重建画布
+    const C = planetPalette(t);
+    const a2 = C.a;
+    const ringsOn = !!(a2 && a2.rings);
+    const r = size / 2;
+    // 画布固定按「要给外环 2.48r 留位置」来分配：开关行星环不改画布尺寸，
+    // 免得球体被重新栅格化，取证时开/关环的差分只剩环本身
+    let sc = 0.395;
+    let px = Math.max(64, Math.min(2048, Math.ceil((2 * r / sc) / 8) * 8));
+    sc = 2 * r / px;                     // 反算回来，保证球在主画布上正好是 r 像素（1:1 贴图，不缩放）
     if (cv.width !== px) { cv.width = px; cv.height = px; }
+    GL3D.lastW = px;
+    GL3D.lastSc = sc;
     const pack = planetTexture(t);
     let tt = GL3D.tex.get(pack);
     if (!tt) {
-      tt = { albedo: glTex(pack.color, 0), normal: glTex(pack.normal, 1) };
+      tt = { albedo: glTex(pack.color, 0), normal: glTex(pack.normal, 1), cloud: glTex(pack.cloud, 2) };
       GL3D.tex.set(pack, tt);
     }
     gl.viewport(0, 0, cv.width, cv.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(GL3D.prog);
+    // 球程序的属性（切过环程序后必须重绑）
+    gl.bindBuffer(gl.ARRAY_BUFFER, GL3D.sBuf.pos);
+    gl.enableVertexAttribArray(GL3D.sAttrib.pos);
+    gl.vertexAttribPointer(GL3D.sAttrib.pos, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, GL3D.sBuf.uv);
+    gl.enableVertexAttribArray(GL3D.sAttrib.uv);
+    gl.vertexAttribPointer(GL3D.sAttrib.uv, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, GL3D.sBuf.idx);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tt.albedo);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tt.normal);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, tt.cloud);
     gl.uniform1f(GL3D.loc.spin, spin);
-    const C = planetPalette(t);
+    gl.uniform1f(GL3D.loc.cloudAmt, a2 ? clamp(a2.clouds, 0, 1) : 0.28);
+    gl.uniform1f(GL3D.loc.scale, sc);
     const atmo = C.a ? C.a.atmo : 0.32;
     // 视空间光源：和 2D 的 SUN_DIR 对齐（左上偏前）。侧向分量给足，明暗界线才会落在球面内
     const L = [SUN_DIR.x * 0.95, -SUN_DIR.y * 0.95, 0.55];
@@ -1434,8 +1574,54 @@
     gl.uniform3f(GL3D.loc.atmo, 0.30 + atmo * 0.45, 0.42 + atmo * 0.30, 0.55 + atmo * 0.35);
     gl.uniform1f(GL3D.loc.bump, 0.55);
     gl.uniform1f(GL3D.loc.stretch, 1.0);
-    gl.drawElements(gl.TRIANGLES, 48 * 96 * 6, gl.UNSIGNED_SHORT, 0);
+    // 环影用到的环面参数（没开环就关掉）
+    const tilt = GL3D.tilt || -1.31;                       // 环面绕 x 轴倾斜 ≈75°，屏幕 y 压到 0.26
+    gl.uniform1f(GL3D.loc.ringOn, ringsOn ? 1 : 0);
+    gl.uniform3f(GL3D.loc.ringN, 0, -Math.sin(tilt), Math.cos(tilt));
+    gl.uniform2f(GL3D.loc.ringR, 1.34, 2.44);
+    gl.uniform1f(GL3D.loc.ringSeed, (a2 && a2.seed) || 7);
+    gl.drawElements(gl.TRIANGLES, GL3D.sBuf.n, gl.UNSIGNED_SHORT, 0);
+
+    // 环：同一深度缓冲，球自然挡住球后那半圈
+    if (ringsOn) {
+      // 环物质是冰屑与尘埃，颜色偏灰白，不跟星球色相走
+      gl.useProgram(GL3D.rprog);
+      gl.bindBuffer(gl.ARRAY_BUFFER, GL3D.rbuf.pos);
+      gl.enableVertexAttribArray(GL3D.rloc.aPos);
+      gl.vertexAttribPointer(GL3D.rloc.aPos, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, GL3D.rbuf.rad);
+      gl.enableVertexAttribArray(GL3D.rloc.aR);
+      gl.vertexAttribPointer(GL3D.rloc.aR, 1, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, GL3D.rbuf.idx);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.uniform1f(GL3D.rloc.tilt, tilt);
+      gl.uniform1f(GL3D.rloc.scale, sc);
+      gl.uniform3f(GL3D.rloc.color, 0.88, 0.86, 0.82);
+      gl.uniform3f(GL3D.rloc.light, L[0] / len, L[1] / len, L[2] / len);
+      gl.uniform1f(GL3D.rloc.seed, (a2 && a2.seed) || 7);
+      gl.uniform2f(GL3D.rloc.range, 1.34, 2.44);
+      gl.drawElements(gl.TRIANGLES, GL3D.rbuf.n, gl.UNSIGNED_SHORT, 0);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
     return cv;
+  }
+
+  // 'hsl(...)' / '#rrggbb' → [r,g,b] 0..1（给 GL uniform 用）
+  function hexToRgb(css) {
+    const m = /^hsla?\(\s*([\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%/.exec(css || '');
+    if (m) {
+      const rgb = hslToRgb(+m[1], +m[2] / 100, +m[3] / 100);
+      return [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255];
+    }
+    const h = /^#([0-9a-f]{6})$/i.exec(css || '');
+    if (h) {
+      const n = parseInt(h[1], 16);
+      return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+    }
+    return [0.8, 0.85, 0.95];
   }
 
   // ---------- 星球：按真实照片的成象逻辑画（一个太阳方向 → 明暗界线 + 晨昏线 + 大气边缘）----------
@@ -1502,13 +1688,7 @@
     // 有 WebGL 就画真球体（真法线、光向固定在视空间，山体起伏走法线贴图）；
     // 没有就退回 2D 投影 + 屏幕空间的明暗界线（老路，保留做兜底）
     const glc = r >= 10 ? renderPlanetGL(t, Math.round(r * 2), spin) : null;
-    if (glc) {
-      const dd = r * 2 / 0.94;
-      ctx.drawImage(glc, p.x - dd / 2, p.y - dd / 2, dd, dd);
-      // 云层仍用 2D 投影叠在球面上（GL 的贴图里不含云）
-      const cloudAmt0 = a ? clamp(a.clouds, 0, 1) : 0.28;
-      if (cloudAmt0 > 0.02) projectSphere(tex.cloud, p, r, spin * 1.13 + 0.05, 0.55);
-    } else {
+    if (!glc) {
       // 先铺一层底（贴图边缘抗锯齿用），再投影本色与云层
       const bg = ctx.createLinearGradient(p.x - r * sx, p.y - r * sy, p.x + r * sx, p.y + r * sy);
       bg.addColorStop(0, C.deep);
@@ -1522,8 +1702,8 @@
       if (cloudAmt > 0.02) projectSphere(tex.cloud, p, r, spin * 1.13 + 0.05, 0.55);
     }
 
-    // ③ 行星环投在球面上的暗带（真实土星环会在球面留一道影子）
-    if (a && a.rings) {
+    // ③ 行星环投在球面上的暗带（2D 兜底；GL 版在着色器里按真环面求交算）
+    if (a && a.rings && !glc) {
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.rotate(-0.34);
@@ -1575,6 +1755,13 @@
     }
     ctx.restore();
 
+    // ②' GL 球体 + 行星环：画在球体裁剪之外（环会伸出球缘），同一画布同一深度缓冲
+    if (glc) {
+      const w = GL3D.lastW || Math.round(r * 2 / 0.94);
+      ctx.drawImage(glc, p.x - w / 2, p.y - w / 2, w, w);
+      // 云层已经进 GL 着色器（uCloud），这里不再叠 2D 竖列投影
+    }
+
     // ⑥ 受光侧高光（很轻，别做成塑料球）——GL 版不加，避免变塑料
     if (!glc) {
     const hg = ctx.createRadialGradient(
@@ -1599,8 +1786,8 @@
       ctx.stroke();
     }
 
-    // ⑧ 行星环：程序化细化成多条环缝（不是五根粗线），后半圈在球后、前半圈压过球面
-    if (a && a.rings) {
+    // ⑧ 行星环（2D 兜底）：程序化细化成多条环缝，后半圈在球后、前半圈压过球面
+    if (a && a.rings && !glc) {
       const tilt = -0.34;
       const seedR = (a.seed || 7) * 1.7;
       const rin = 1.34, rout = 2.44;
@@ -2348,6 +2535,8 @@
       } catch (e) { /* 忽略 */ }
       return { ok: GL3D.ok, err: GL3D.err, renderer, size: GL3D.canvas ? GL3D.canvas.width : 0 };
     },
+    glDump: () => ({ sc: GL3D.lastSc, w: GL3D.lastW, tilt: GL3D.tilt }),
+    setRingTilt: (v) => { GL3D.tilt = +v; },
     // 星际尘埃云自查：覆盖率与亮度标准差（有无体积感）
     nebStats: () => {
       if (!nebCanvas) return null;
