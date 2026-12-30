@@ -355,19 +355,107 @@
     mini.style.height = MINI_SIZE + 'px';
   }
   window.addEventListener('resize', resize);
+  // ---------- 星空：按真实星表口径生成（星等幂律 + 光谱色 + 银河带 + 尘埃带）----------
+  let mwCanvas = null;      // 银河带（一次性离屏生成，画面上只做视差位移）
+  const SUN_DIR = { x: -0.60, y: -0.52 };   // 全场共用一个恒星方向（真实照片里光也是从一个方向来）
+
+  // 光谱型 → 颜色/权重（M 型最多最暗、O/B 型极少最亮）
+  const SPECTRA = [
+    { p: 0.30, c: [255, 214, 170] },  // M 橙红
+    { p: 0.26, c: [255, 236, 214] },  // K 橙黄
+    { p: 0.22, c: [255, 249, 240] },  // G 黄白（太阳这一类）
+    { p: 0.13, c: [244, 248, 255] },  // F 白
+    { p: 0.06, c: [222, 234, 255] },  // A 蓝白
+    { p: 0.03, c: [186, 214, 255] },  // B/O 蓝
+  ];
+  function pickSpectrum() {
+    let r = Math.random();
+    for (const s of SPECTRA) { if ((r -= s.p) <= 0) return s.c; }
+    return SPECTRA[2].c;
+  }
+
+  function buildMilkyWay() {
+    const w = 1800, h = 1100;
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    const ang = -0.40;                      // 银道面在画面里的倾角
+    const cx = w * 0.52, cy = h * 0.50;
+
+    g.save();
+    g.translate(cx, cy);
+    g.rotate(ang);
+    // ① 弥漫光：只沿带子中轴做一次横向渐隐，不做矩形硬边
+    const HALF = h * 0.135;
+    const grad = g.createLinearGradient(0, -HALF, 0, HALF);
+    grad.addColorStop(0.00, 'rgba(150,162,196,0)');
+    grad.addColorStop(0.26, 'rgba(178,190,222,0.10)');
+    grad.addColorStop(0.50, 'rgba(214,222,248,0.17)');
+    grad.addColorStop(0.74, 'rgba(178,190,222,0.10)');
+    grad.addColorStop(1.00, 'rgba(150,162,196,0)');
+    g.fillStyle = grad;
+    g.fillRect(-w * 0.62, -HALF, w * 1.24, HALF * 2);
+
+    // ② 密集恒星：横向按高斯散布在中轴附近，纵向两端淡出（越靠画面边缘越稀）
+    for (let i = 0; i < 30000; i++) {
+      const u = (Math.random() - 0.5) * w * 1.16;
+      const edge = 1 - Math.pow(Math.abs(u) / (w * 0.58), 3);   // 两端淡出
+      if (Math.random() > edge) continue;
+      const sd = (Math.random() + Math.random() + Math.random() + Math.random() - 2) / 2;
+      const y = sd * HALF * 1.05;
+      const a = (0.04 + Math.random() * 0.20) * Math.max(0.15, edge);
+      const r = 0.22 + Math.random() * 0.62;
+      const col = pickSpectrum();
+      g.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${a})`;
+      g.beginPath();
+      g.arc(u, y, r, 0, TAU);
+      g.fill();
+    }
+    // ③ 尘埃带：挖掉几道，出「黑白相间」的银河结构
+    g.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 30; i++) {
+      const len = w * (0.22 + Math.random() * 0.5);
+      const x0 = (Math.random() - 0.5) * w * 0.95;
+      const y0 = (Math.random() - 0.5) * HALF * 1.1;
+      g.save();
+      g.translate(x0, y0);
+      g.rotate((Math.random() - 0.5) * 0.22);
+      const eg = g.createLinearGradient(-len / 2, 0, len / 2, 0);
+      eg.addColorStop(0, 'rgba(0,0,0,0)');
+      eg.addColorStop(0.5, `rgba(0,0,0,${0.22 + Math.random() * 0.34})`);
+      eg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = eg;
+      g.beginPath();
+      g.ellipse(0, 0, len / 2, 2 + Math.random() * 7, 0, 0, TAU);
+      g.fill();
+      g.restore();
+    }
+    g.globalCompositeOperation = 'source-over';
+    g.restore();
+    mwCanvas = c;
+  }
+
   function buildStars() {
-    stars = Array.from({ length: 420 }, () => ({
-      x: Math.random(), y: Math.random(),
-      z: 0.2 + Math.random() * 0.85,
-      r: 0.4 + Math.random() * 1.25,
-      tw: Math.random() * TAU,
-    }));
+    // 1400 颗前场恒星：星等幂律（绝大多数几乎看不见），亮星极少、才有星芒
+    stars = Array.from({ length: 1400 }, () => {
+      const mag = Math.pow(Math.random(), 3.1);            // 0≈暗 1≈亮
+      return {
+        x: Math.random(), y: Math.random(),
+        z: 0.25 + Math.random() * 0.75,                    // 视差层
+        s: 0.28 + mag * 1.15,
+        mag,
+        c: pickSpectrum(),
+        spike: mag > 0.95,                                 // ~1.3% 亮星有星芒
+        tw: Math.random() * TAU,
+        twa: mag > 0.7 ? 0.12 : 0.03,                      // 只有亮星闪，且很轻
+      };
+    });
     nebulas = [
-      { x: 0.18, y: 0.24, r: 0.42, c: 'rgba(37,99,235,0.16)' },
-      { x: 0.82, y: 0.30, r: 0.38, c: 'rgba(139,92,246,0.14)' },
-      { x: 0.52, y: 0.78, r: 0.44, c: 'rgba(14,116,144,0.16)' },
-      { x: 0.10, y: 0.80, r: 0.30, c: 'rgba(30,64,175,0.14)' },
+      { x: 0.16, y: 0.72, r: 0.52, c: 'rgba(70,92,150,0.04)' },
+      { x: 0.84, y: 0.22, r: 0.48, c: 'rgba(96,78,140,0.035)' },
+      { x: 0.62, y: 0.88, r: 0.44, c: 'rgba(52,86,110,0.03)' },
     ];
+    buildMilkyWay();
   }
 
   // ---------- 数据 ----------
@@ -836,12 +924,26 @@
 
   // ---------- 渲染 ----------
   function drawBackground(t) {
-    const g = ctx.createRadialGradient(W * 0.5, H * 0.42, 30, W * 0.5, H * 0.5, Math.max(W, H) * 0.8);
-    g.addColorStop(0, '#0a1730');
-    g.addColorStop(0.55, '#050b18');
-    g.addColorStop(1, '#02040a');
+    // 真空是黑的，不是蓝的：只留极轻微的亮度梯度，避免大片死黑
+    const g = ctx.createRadialGradient(W * 0.48, H * 0.46, 10, W * 0.5, H * 0.5, Math.max(W, H) * 0.95);
+    g.addColorStop(0, '#05060c');
+    g.addColorStop(0.6, '#03040a');
+    g.addColorStop(1, '#010206');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
+
+    // 银河带：离屏图铺满，随相机做极小视差（真实天球不会随你移动）
+    if (mwCanvas) {
+      const ox = -cam.x * 0.006, oy = -cam.y * 0.006;
+      const s = Math.max(W / 1800, H / 1100) * 1.10;
+      const w = 1800 * s, h = 1100 * s;
+      ctx.save();
+      ctx.globalAlpha = 0.95;
+      ctx.drawImage(mwCanvas, (W - w) / 2 + ox, (H - h) / 2 + oy, w, h);
+      ctx.restore();
+    }
+
+    // 极淡的星际尘埃（几乎看不出颜色，只让黑不那么平）
     for (const n of nebulas) {
       const nx = n.x * W - cam.x * 0.02, ny = n.y * H - cam.y * 0.02;
       const nr = n.r * Math.max(W, H);
@@ -853,16 +955,38 @@
       ctx.arc(nx, ny, nr, 0, TAU);
       ctx.fill();
     }
+
+    // 前场恒星：按星等定亮度大小、按光谱定颜色；只有亮星有星芒
     const ox = -cam.x * 0.06, oy = -cam.y * 0.06;
     for (const s of stars) {
       const sx = ((s.x * W + ox * s.z) % W + W) % W;
       const sy = ((s.y * H + oy * s.z) % H + H) % H;
-      const tw = 0.45 + 0.55 * Math.sin(t * 0.0016 + s.tw);
-      ctx.globalAlpha = clamp(s.z * tw, 0.08, 0.95);
-      ctx.fillStyle = s.z > 0.85 ? '#bfdbfe' : '#e0f2fe';
+      const tw = 1 + s.twa * Math.sin(t * 0.0013 + s.tw);
+      const a = clamp((0.10 + s.mag * 0.90) * tw, 0.05, 1);
+      const r = Math.max(0.35, s.s * (0.8 + s.z * 0.45));
+      ctx.globalAlpha = a;
+      ctx.fillStyle = `rgb(${s.c[0]},${s.c[1]},${s.c[2]})`;
       ctx.beginPath();
-      ctx.arc(sx, sy, s.r * s.z, 0, TAU);
+      ctx.arc(sx, sy, r, 0, TAU);
       ctx.fill();
+      if (s.spike) {
+        // 十字星芒（真实望远镜衍射的简化）
+        const L = r * (4.5 + s.mag * 3.0);
+        const lw = Math.max(0.5, r * 0.45);
+        const lg = ctx.createLinearGradient(sx - L, sy, sx + L, sy);
+        lg.addColorStop(0, 'rgba(255,255,255,0)');
+        lg.addColorStop(0.5, `rgba(255,255,255,${0.22 * a})`);
+        lg.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.strokeStyle = lg;
+        ctx.lineWidth = lw;
+        ctx.beginPath(); ctx.moveTo(sx - L, sy); ctx.lineTo(sx + L, sy); ctx.stroke();
+        const lv = ctx.createLinearGradient(sx, sy - L, sx, sy + L);
+        lv.addColorStop(0, 'rgba(255,255,255,0)');
+        lv.addColorStop(0.5, `rgba(255,255,255,${0.22 * a})`);
+        lv.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.strokeStyle = lv;
+        ctx.beginPath(); ctx.moveTo(sx, sy - L); ctx.lineTo(sx, sy + L); ctx.stroke();
+      }
     }
     ctx.globalAlpha = 1;
   }
@@ -902,6 +1026,173 @@
       }
     }
   }
+  // ---------- 星球：按真实照片的成象逻辑画（一个太阳方向 → 明暗界线 + 晨昏线 + 大气边缘）----------
+  function planetPalette(t) {
+    if (t.isDefault && t.app) {
+      const a = t.app;
+      return {
+        a,
+        lit: hueHsl(a.hue, Math.min(1, a.sat * 0.85), 64, 1),
+        mid: hueHsl(a.hue, a.sat, 45, 1),
+        deep: hueHsl(a.hue, Math.min(1, a.sat * 1.15), 26, 1),
+        limb: hueHsl(a.hue, Math.min(1, a.sat * 0.8), 78, 1),
+        atmo: hueHsl(a.hue, Math.min(1, a.sat * 0.9), 72, 1),
+      };
+    }
+    if (t.public) {
+      return { a: null, lit: '#7ec4e8', mid: '#2a6285', deep: '#123449', limb: '#a6dcf2', atmo: '#6fb9e0' };
+    }
+    return { a: null, lit: '#b3a795', mid: '#6a6053', deep: '#332e27', limb: '#c9bfb0', atmo: '#8f8676' };
+  }
+
+  function hexA(col, a) {
+    if (!col) return 'rgba(255,255,255,' + a + ')';
+    if (col[0] === '#') {
+      const n = parseInt(col.slice(1), 16);
+      return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+    }
+    return col.replace(/,\s*[\d.]+\)$/, `,${a})`);
+  }
+
+  function drawPlanetSphere(t, p, r, time) {
+    const C = planetPalette(t);
+    const a = C.a;
+    const sx = SUN_DIR.x, sy = SUN_DIR.y;              // 指向光源
+    const atmo = a ? a.atmo : 0.32;
+
+    // ① 外层大气（靠近光照侧更亮）
+    if (atmo > 0.02) {
+      const gr = r * (1.22 + atmo * 0.36);
+      const ag = ctx.createRadialGradient(
+        p.x + sx * r * 0.18, p.y + sy * r * 0.18, r * 0.94, p.x, p.y, gr);
+      ag.addColorStop(0, hexA(C.atmo, 0.34 * atmo));
+      ag.addColorStop(0.55, hexA(C.atmo, 0.13 * atmo));
+      ag.addColorStop(1, hexA(C.atmo, 0));
+      ctx.fillStyle = ag;
+      ctx.beginPath(); ctx.arc(p.x, p.y, gr, 0, TAU); ctx.fill();
+    }
+
+    // ② 球体本色（明暗在 ④ 统一压）
+    const bg = ctx.createLinearGradient(p.x - r * sx, p.y - r * sy, p.x + r * sx, p.y + r * sy);
+    bg.addColorStop(0, C.deep);
+    bg.addColorStop(0.45, C.mid);
+    bg.addColorStop(1, C.lit);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.clip();
+    ctx.fillStyle = bg;
+    ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+
+    // ③ 地表细节：冰盖 / 云带（都裁在圆内，随后一起吃明暗）
+    if (a && a.ice > 0.01) {
+      ctx.fillStyle = `rgba(242,248,255,${0.34 + a.ice * 0.38})`;
+      const capH = r * (0.18 + a.ice * 0.38);
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y - r * 0.98, r * 0.92, capH, 0, 0, TAU); ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + r * 0.98, r * 0.92, capH, 0, 0, TAU); ctx.fill();
+    }
+    if (a && a.clouds > 0.01) {
+      // 云带：不等宽、不等浓，靠 seed 固定下来（真实气态行星的纬向条带就是不均匀的）
+      for (let k = 0; k < 5; k++) {
+        const ph = a.seed * 1.7 + k * 2.3;
+        const yy = p.y - r + r * (0.22 + k * 0.19) + Math.sin(time * 0.00018 + ph) * r * 0.05;
+        const wdt = 0.05 + ((Math.sin(ph * 3.1) + 1) / 2) * 0.13;
+        const alp = (0.06 + ((Math.cos(ph * 2.3) + 1) / 2) * 0.20) * (0.5 + a.clouds);
+        ctx.strokeStyle = `rgba(252,254,255,${clamp(alp, 0.02, 0.34)})`;
+        ctx.lineWidth = Math.max(1, r * wdt);
+        ctx.beginPath();
+        ctx.moveTo(p.x - r, yy);
+        ctx.bezierCurveTo(p.x - r * 0.35, yy + r * (0.05 + wdt * 0.4),
+          p.x + r * 0.4, yy - r * (0.04 + wdt * 0.3), p.x + r, yy + r * 0.02);
+        ctx.stroke();
+      }
+    }
+    if (!a) {
+      for (let k = -1; k <= 1; k++) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+        ctx.lineWidth = Math.max(1, r * 0.18);
+        ctx.beginPath();
+        ctx.moveTo(p.x - r, p.y + k * r * 0.42);
+        ctx.lineTo(p.x + r, p.y + k * r * 0.42);
+        ctx.stroke();
+      }
+    }
+
+    // ④ 明暗界线：从光源侧到背光侧，夜面几乎纯黑（真实照片就是这样）
+    const tg = ctx.createLinearGradient(
+      p.x + r * sx, p.y + r * sy, p.x - r * sx, p.y - r * sy);
+    tg.addColorStop(0.00, 'rgba(0,0,0,0)');
+    tg.addColorStop(0.34, 'rgba(0,0,0,0.02)');
+    tg.addColorStop(0.52, 'rgba(0,0,0,0.26)');
+    tg.addColorStop(0.64, 'rgba(0,0,0,0.72)');
+    tg.addColorStop(0.80, 'rgba(0,0,0,0.93)');
+    tg.addColorStop(1.00, 'rgba(0,0,0,0.97)');
+    ctx.fillStyle = tg;
+    ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+
+    // ⑤ 边缘压暗（球感），中心留亮
+    const lg = ctx.createRadialGradient(p.x, p.y, r * 0.55, p.x, p.y, r);
+    lg.addColorStop(0, 'rgba(0,0,0,0)');
+    lg.addColorStop(1, 'rgba(0,0,0,0.42)');
+    ctx.fillStyle = lg;
+    ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+    ctx.restore();
+
+    // ⑥ 受光侧高光（很轻，别做成塑料球）
+    const hg = ctx.createRadialGradient(
+      p.x + r * sx * 0.45, p.y + r * sy * 0.45, 0,
+      p.x + r * sx * 0.45, p.y + r * sy * 0.45, r * 0.62);
+    hg.addColorStop(0, 'rgba(255,255,255,0.14)');
+    hg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.save();
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.clip();
+    ctx.fillStyle = hg;
+    ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+    ctx.restore();
+
+    // ⑦ 受光边缘那道大气弧（只画朝阳半边）
+    if (atmo > 0.02) {
+      ctx.strokeStyle = hexA(C.limb, 0.26 + atmo * 0.40);
+      ctx.lineWidth = Math.max(0.8, r * 0.045);
+      const base = Math.atan2(sy, sx);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * 1.005, base - Math.PI * 0.42, base + Math.PI * 0.42);
+      ctx.stroke();
+    }
+
+    // ⑧ 行星环：做成有宽度的环带（含一道卡西尼缝），后半圈在球后、前半圈压过球面
+    if (a && a.rings) {
+      const tilt = -0.34;
+      const BANDS = [
+        { rr: 1.72, w: 0.10, al: 0.10 },
+        { rr: 1.86, w: 0.14, al: 0.16 },
+        { rr: 2.02, w: 0.09, al: 0.20 },   // 缝
+        { rr: 2.18, w: 0.16, al: 0.14 },
+        { rr: 2.38, w: 0.07, al: 0.08 },
+      ];
+      const bands = (clipFront) => {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(tilt);
+        if (clipFront) {
+          ctx.beginPath();
+          ctx.rect(-r * 2.8, 0, r * 5.6, r * 1.4);
+          ctx.clip();
+        }
+        for (const b of BANDS) {
+          ctx.strokeStyle = hexA(C.limb, b.al);
+          ctx.lineWidth = Math.max(1, r * b.w);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, r * b.rr, r * b.rr * 0.26, 0, 0, TAU);
+          ctx.stroke();
+        }
+        ctx.restore();
+      };
+      bands(false);   // 球后
+      bands(true);    // 球前（压过球面下半部）
+    }
+  }
+
   function drawTarget(t, time) {
     if (!t.discovered || t.collected) return;
     const p = worldToScreen(t.x, t.y);
@@ -913,115 +1204,19 @@
     const pulse = 1 + 0.05 * Math.sin(time * 0.003 + t.phase);
     ctx.save();
     if (t.kind === 'world') {
-      const halo = ctx.createRadialGradient(p.x, p.y, rad * 0.2, p.x, p.y, rad * 4);
-      if (t.public) {
-        halo.addColorStop(0, 'rgba(56,189,248,0.55)');
-        halo.addColorStop(0.45, 'rgba(59,130,246,0.20)');
-        halo.addColorStop(1, 'rgba(56,189,248,0)');
-      } else {
-        halo.addColorStop(0, 'rgba(100,116,139,0.45)');
-        halo.addColorStop(0.5, 'rgba(71,85,105,0.14)');
-        halo.addColorStop(1, 'rgba(100,116,139,0)');
-      }
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, rad * 4, 0, TAU);
-      ctx.fill();
-      ctx.strokeStyle = t.public ? 'rgba(125,211,252,0.35)' : 'rgba(148,163,184,0.25)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.ellipse(p.x, p.y, rad * 1.9, rad * 0.62, -0.4 + t.phase * 0.1, 0, TAU);
-      ctx.stroke();
+      // 真实成象：一个太阳方向的明暗界线 + 大气边缘；不再用「发光球 + 轨道虚线」那套示意画法
+      const rr = rad * pulse;
       if (t.isDefault) {
-        ctx.strokeStyle = 'rgba(251,191,36,0.75)';
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([6, 6]);
+        // 自己的星球：一圈很淡的选中环（这是 UI，不是天体）
+        ctx.strokeStyle = 'rgba(251,191,36,0.5)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([5, 7]);
         ctx.beginPath();
-        ctx.arc(p.x, p.y, rad + 12, time * 0.0004, time * 0.0004 + TAU);
+        ctx.arc(p.x, p.y, rr + 13, time * 0.00035, time * 0.00035 + TAU);
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      const body = ctx.createRadialGradient(p.x - rad * 0.3, p.y - rad * 0.3, rad * 0.15, p.x, p.y, rad * pulse);
-      if (t.isDefault && t.app) {
-        const a = t.app;
-        // 自己的星球：按保存的外观参数上色（色相/饱和/大气/云/冰盖/环）
-        body.addColorStop(0, hueHsl(a.hue, Math.min(1, a.sat * 0.75), 92, 1));
-        body.addColorStop(0.42, hueHsl(a.hue, a.sat, 62, 1));
-        body.addColorStop(0.78, hueHsl(a.hue, Math.min(1, a.sat * 1.1), 38, 1));
-        body.addColorStop(1, hueHsl(a.hue, Math.min(1, a.sat * 1.2), 22, 1));
-      } else if (t.public) {
-        body.addColorStop(0, '#e0f2fe'); body.addColorStop(0.45, '#38bdf8'); body.addColorStop(1, '#1d4ed8');
-      } else {
-        body.addColorStop(0, '#cbd5e1'); body.addColorStop(0.55, '#64748b'); body.addColorStop(1, '#334155');
-      }
-      ctx.fillStyle = body;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, rad * pulse, 0, TAU);
-      ctx.fill();
-      if (t.isDefault && t.app) {
-        const a = t.app;
-        const rr = rad * pulse;
-        // 大气：外圈着色光晕
-        if (a.atmo > 0.01) {
-          const ag = ctx.createRadialGradient(p.x, p.y, rr * 0.85, p.x, p.y, rr * (1.25 + a.atmo * 0.85));
-          ag.addColorStop(0, hueHsl(a.hue, Math.min(1, a.sat * 0.9), 62, 0.34 * a.atmo));
-          ag.addColorStop(1, hueHsl(a.hue, Math.min(1, a.sat * 0.9), 55, 0));
-          ctx.fillStyle = ag;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, rr * (1.25 + a.atmo * 0.85), 0, TAU);
-          ctx.fill();
-        }
-        // 冰盖：上下极冠
-        if (a.ice > 0.01) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, rr, 0, TAU);
-          ctx.clip();
-          const capH = rr * (0.22 + a.ice * 0.55);
-          ctx.fillStyle = `rgba(240,249,255,${0.35 + a.ice * 0.5})`;
-          ctx.beginPath();
-          ctx.ellipse(p.x + rr * 0.18, p.y - rr * 1.0, rr * 0.95, capH, 0, 0, TAU);
-          ctx.fill();
-          ctx.beginPath();
-          ctx.ellipse(p.x - rr * 0.18, p.y + rr * 1.0, rr * 0.95, capH, 0, 0, TAU);
-          ctx.fill();
-          ctx.restore();
-        }
-        // 云带：几条随相位缓慢移动的弧
-        if (a.clouds > 0.01) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, rr, 0, TAU);
-          ctx.clip();
-          for (let k = 0; k < 3; k++) {
-            const yy = p.y - rr + rr * (0.35 + k * 0.34) + Math.sin(time * 0.0004 + k + a.seed) * rr * 0.05;
-            ctx.strokeStyle = `rgba(248,250,252,${0.14 + a.clouds * 0.42})`;
-            ctx.lineWidth = Math.max(1.2, rr * 0.16);
-            ctx.beginPath();
-            ctx.moveTo(p.x - rr, yy);
-            ctx.quadraticCurveTo(p.x, yy + rr * 0.16, p.x + rr, yy - rr * 0.05);
-            ctx.stroke();
-          }
-          ctx.restore();
-        }
-        // 行星环
-        if (a.rings) {
-          ctx.save();
-          ctx.translate(p.x, p.y);
-          ctx.rotate(-0.32);
-          ctx.strokeStyle = hueHsl(a.hue, Math.min(1, a.sat * 0.7), 78, 0.55);
-          ctx.lineWidth = Math.max(1.4, rr * 0.12);
-          ctx.beginPath();
-          ctx.ellipse(0, 0, rr * 2.05, rr * 0.52, 0, 0, TAU);
-          ctx.stroke();
-          ctx.strokeStyle = hueHsl(a.hue, Math.min(1, a.sat * 0.5), 88, 0.35);
-          ctx.lineWidth = Math.max(1, rr * 0.06);
-          ctx.beginPath();
-          ctx.ellipse(0, 0, rr * 2.35, rr * 0.62, 0, 0, TAU);
-          ctx.stroke();
-          ctx.restore();
-        }
-      }
+      drawPlanetSphere(t, p, rr, time);
     } else if (t.kind === 'node') {
       t.spin = (t.spin || 0) + 0.02;
       ctx.strokeStyle = 'rgba(52,211,153,0.35)';
@@ -1690,6 +1885,14 @@
 
   window.__uni = { ship, cam, targets: () => targets, lock: () => lockId,
     own: () => (defaultWorldId ? targetById.get('w:' + defaultWorldId) : null),
+    // 自己的星球在屏幕上的位置与视觉半径（取证用：按真实画布像素核验明暗界线）
+    ownScreen: () => {
+      const t = defaultWorldId ? targetById.get('w:' + defaultWorldId) : null;
+      if (!t) return null;
+      const p = worldToScreen(t.x, t.y);
+      return { x: p.x, y: p.y, r: Math.max(3, t.r * cam.zoom) };
+    },
+    debugStats: () => ({ stars: stars.length, milkyway: !!mwCanvas, nebs: nebulas.length }),
     editor: { open: openEditor, state: () => ({ spec: ED.spec, ok: ED.ok, km: ED.km, cell: ED.cell,
       appearance: ED.app, cap: ED.cap && ED.cap.capacity }),
       preview: edPreview, save: edSave, capacity: edRefreshCapacity,
