@@ -1,0 +1,9 @@
+[r209-a-planet-textured] -> D:\wbshots\r209-r209-a-planet-textured.png
+[r209-b-rings-shadow] -> D:\wbshots\r209-r209-b-rings-shadow.png
+[r209-c-real-sky-kept] -> D:\wbshots\r209-r209-c-real-sky-kept.png
+PASS  受光半球内有海陆结构（横线亮度标准差 > 6，纯渐变时约 2）  stdev=7.00 r=90
+PASS  已取基线网格用于开环前后比对  points=448
+PASS  星球在自转（2.5 s 后同一批像素平均变化 > 0.25）  diff=18.52
+PASS  开环后环面区域有大片像素被点亮（同一网格逐点比对）  changed=65 点
+PASS  全程无 JS 报错
+RESULT PASS

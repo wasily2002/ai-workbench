@@ -19,6 +19,7 @@
 | P2-联邦 | 上行带宽真测 + 联邦节点真握手（R206） | `planet_budget.probe_uplink_* / verify_node / attest_answer`、`/api/planet/attest`、`/api/planet/uplink/probe`、`/sources/{id}/verify`、`migrations/111_planet_attest.sql` | `R206_REPORT.md` | `scripts/r206_be.py`（25/25，双进程跨 HTTP）、`scripts/r206_ui.py`（13/13） |
 | P2-联邦 | 节点真租借：写进去 / 读回来 / sha256 一致（R207） | `planet_budget.lease_check / shard_sig / VERIFIED_UNLEASED`、`/api/planet/shard/{key}`（PUT/GET/DELETE）、`/sources/{id}/lease-check`、`migrations/112_planet_lease.sql` | `R207_REPORT.md` | `scripts/r207_be.py`（20/20，双进程）、`scripts/r207_ui.py`（12/12） |
 | P2-视觉 | 宇宙页按真实宇宙重做：真空黑底 + 银河带 + 星等色温 + 星球明暗界线（R208） | `hud/universe.html`：`buildMilkyWay / pickSpectrum / drawPlanetSphere / planetPalette / hexA / drawBackground` | `R208_REPORT.md` | `scripts/r208_ui.py`（7/7，读画布像素判定） |
+| P2-视觉 | 星球从「一圈渐变」升级为程序化地表贴图：海陆 + 云层 + 自转 + 球面环影（R209） | `hud/universe.html`：`planetTexture / projectSphere / hslToRgb / hash01 / noise2 / fbm2 / PLANET_TEX`，`__uni.texStats()` | `R209_REPORT.md` | `scripts/r209_ui.py`（5/5：贴图标准差 7.00、自转 18.52、开环点亮 65 点） |
 | P1 | 插件规范 + 运行时 + 内置插件 + 管理页 | `app/plugins.py`、`plugin_installs`、`/hud/plugins.html` | `PLUGIN_SPEC.md`、`VERIFIED_PLUGINS.md` | `RECEIPT_5_0.md` |
 | P2 | 插件沙箱 · 模板 · 校验 CLI · CI | `app/skill_sandbox.py`、`scripts/plugin_*`、CI | `PLUGIN_SPEC.md` | `RECEIPT_P2.md` |
 | P3 | ViewMode 抽象（FPS / 第三人称 / 俯视 / WebXR） | `hud/universe3d.html` 的 viewmode 层 | `UNIVERSE_3D.md`、`WORLD_3D.md` | `RECEIPT_P3.md` |

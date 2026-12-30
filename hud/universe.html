@@ -1026,6 +1026,175 @@
       }
     }
   }
+  // ---------- 星球贴图：程序化生成一次并缓存（有大陆/海陆分界，不是一圈渐变）----------
+  const PLANET_TEX = new Map();
+
+  function hash01(x, y, seed) {
+    let h = x * 374761393 + y * 668265263 + seed * 1274126177;
+    h = (h ^ (h >> 13)) * 1274126177;
+    return ((h ^ (h >> 16)) >>> 0) / 4294967295;
+  }
+  function noise2(x, y, seed) {
+    const xi = Math.floor(x), yi = Math.floor(y);
+    const xf = x - xi, yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    const a = hash01(xi, yi, seed), b = hash01(xi + 1, yi, seed);
+    const c = hash01(xi, yi + 1, seed), d = hash01(xi + 1, yi + 1, seed);
+    return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+  }
+  function fbm2(x, y, seed, oct) {
+    let s = 0, amp = 0.5, f = 1;
+    for (let i = 0; i < oct; i++) {
+      s += noise2(x * f, y * f, seed + i * 31) * amp;
+      amp *= 0.5; f *= 2;
+    }
+    return s / (1 - Math.pow(0.5, oct));
+  }
+
+  function planetTexture(t) {
+    const a = t.app;
+    const key = [
+      t.public ? 'P' : 'R', t.id,
+      a ? a.hue : '-', a ? a.sat : '-', a ? a.seed : '-', a ? a.clouds : '-', a ? a.ice : '-',
+    ].join('|');
+    if (PLANET_TEX.has(key)) return PLANET_TEX.get(key);
+
+    const W = 1024, H = 512;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const img = g.createImageData(W, H);
+    const seed = a ? Math.round(a.seed) : 11;
+    const cloud = document.createElement('canvas');
+    cloud.width = W; cloud.height = H;
+    const cg = cloud.getContext('2d');
+    const cimg = cg.createImageData(W, H);
+    const iceStart = a ? 0.74 - a.ice * 0.22 : 0.86;
+
+    // 两遍生成：第一遍只算噪声，按分位数定「海陆阈值 / 云量阈值」，
+    // 这样不管噪声的具体分布如何，陆地都稳定占约 38%、云覆盖约 30%，不会出现整颗球一片平色。
+    const NW = W * H;
+    const nA = new Float32Array(NW), dA = new Float32Array(NW), cA = new Float32Array(NW);
+    let q = 0;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const wx = x / W * 6 + fbm2(x / 40, y / 40, seed + 7, 2) * 0.9;
+        const wy = y / H * 3 + fbm2(x / 33, y / 33, seed + 13, 2) * 0.7;
+        nA[q] = fbm2(wx * 1.6, wy * 1.6, seed, 5);
+        dA[q] = fbm2(wx * 7.5, wy * 7.5, seed + 31, 3);
+        cA[q] = fbm2(x / 52 + 11, y / 52 * 1.6 + 3, seed + 91, 4);
+        q++;
+      }
+    }
+    const pct = (arr, p) => {
+      const s = Array.from(arr).sort((u, v) => u - v);
+      return s[Math.min(s.length - 1, Math.max(0, Math.floor(p * s.length)))];
+    };
+    const landT = pct(nA, 0.62);                 // 陆地约占 38%
+    const shelfT = pct(nA, 0.55);                // 近岸浅海带
+    const detMid = pct(dA, 0.5);
+    const cLo = pct(cA, 0.60), cHi = pct(cA, 0.98);
+
+    q = 0;
+    for (let y = 0; y < H; y++) {
+      const lat = Math.abs(y / H - 0.5) * 2;               // 0 赤道 1 极
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const n = nA[q], det = dA[q], cn = cA[q];
+        const relief = clamp((det - detMid) * 0.55, -0.11, 0.11);
+        let r0, g0, b0;
+        if (a) {
+          const hue = a.hue, sat = a.sat;
+          if (n > landT) {
+            const hgt = clamp((n - landT) / Math.max(1e-6, 1 - landT), 0, 1);
+            // 陆地：色相往植被绿（120°）偏，再叠高程与起伏，海陆一眼分得开
+            const lh = (hue + (118 - hue) * 0.85) - lat * 22 + (det - detMid) * 40;
+            const ls = clamp(sat * 0.55 + 0.10, 0, 0.72);
+            const ll = clamp(0.38 + hgt * 0.24 + relief, 0.2, 0.80);
+            const rgb = hslToRgb(lh, ls, ll);
+            r0 = rgb[0]; g0 = rgb[1]; b0 = rgb[2];
+          } else if (n > shelfT) {
+            // 近岸浅海：比深海亮一档，勾出大陆轮廓
+            const rgb = hslToRgb(hue, clamp(sat * 0.78, 0, 1), clamp(0.335 + relief * 0.5, 0.24, 0.46));
+            r0 = rgb[0]; g0 = rgb[1]; b0 = rgb[2];
+          } else {
+            const dep = clamp((shelfT - n) / Math.max(1e-6, shelfT), 0, 1);
+            const rgb = hslToRgb(hue, clamp(sat * 0.9, 0, 1), clamp(0.295 - dep * 0.11 + relief * 0.35, 0.11, 0.44));
+            r0 = rgb[0]; g0 = rgb[1]; b0 = rgb[2];
+          }
+        } else if (t.public) {
+          if (n > landT) { const rgb = hslToRgb(96, 0.30, clamp(0.34 + (n - landT) * 1.6 + relief, 0.2, 0.72)); r0 = rgb[0]; g0 = rgb[1]; b0 = rgb[2]; }
+          else if (n > shelfT) { const rgb = hslToRgb(74, 0.26, clamp(0.44 + relief, 0.3, 0.6)); r0 = rgb[0]; g0 = rgb[1]; b0 = rgb[2]; }
+          else { const dep = clamp((shelfT - n) / Math.max(1e-6, shelfT), 0, 1); const rgb = hslToRgb(208, 0.66, clamp(0.335 - dep * 0.11 + relief * 0.3, 0.12, 0.44)); r0 = rgb[0]; g0 = rgb[1]; b0 = rgb[2]; }
+        } else {
+          const v = (30 + n * 70) * (1 + relief * 2);
+          r0 = v * 1.05; g0 = v; b0 = v * 0.9;
+        }
+        // 极冠
+        const iceAmt = clamp((lat - iceStart) / (1 - iceStart), 0, 1);
+        if (iceAmt > 0) {
+          const k = iceAmt * (a ? 0.55 + a.ice * 0.4 : 0.8);
+          r0 = r0 * (1 - k) + 240 * k;
+          g0 = g0 * (1 - k) + 247 * k;
+          b0 = b0 * (1 - k) + 255 * k;
+        }
+        img.data[i] = r0; img.data[i + 1] = g0; img.data[i + 2] = b0; img.data[i + 3] = 255;
+
+        // 云：独立一层，按 cloud 参数控制（不能太厚，否则把地表盖成白球）
+        const cAl = t.app ? t.app.clouds : 0.28;
+        const ct = clamp((cn - cLo) / Math.max(1e-6, cHi - cLo), 0, 1);
+        const ca = Math.pow(ct, 1.35) * (0.16 + cAl * 0.62) * (1 - Math.abs(lat - 0.42) * 0.7);
+        cimg.data[i] = 252; cimg.data[i + 1] = 254; cimg.data[i + 2] = 255;
+        cimg.data[i + 3] = Math.round(clamp(ca, 0, 0.55) * 255);
+        q++;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    cg.putImageData(cimg, 0, 0);
+    const pack = { color: c, cloud: cloud };
+    if (PLANET_TEX.size > 24) PLANET_TEX.clear();
+    PLANET_TEX.set(key, pack);
+    return pack;
+  }
+
+  function hslToRgb(h, s, l) {
+    // 允许传 0..100 的百分比（和 CSS 里 hsla 的口径一致），内部统一成 0..1
+    if (l > 1) l /= 100;
+    if (s > 1) s /= 100;
+    h = ((h % 360) + 360) % 360 / 360;
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    const f = (tt) => {
+      let t2 = tt;
+      if (t2 < 0) t2 += 1;
+      if (t2 > 1) t2 -= 1;
+      if (t2 < 1 / 6) return p + (q - p) * 6 * t2;
+      if (t2 < 1 / 2) return q;
+      if (t2 < 2 / 3) return p + (q - p) * (2 / 3 - t2) * 6;
+      return p;
+    };
+    return [f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255];
+  }
+  function hueHslA(h, s, l, a) { return hueHsl(h, s, l, a); }
+
+  // 把等距柱状贴图按球面投影（每一竖列压缩，边缘窄中间宽）画进圆里
+  function projectSphere(tex, p, r, spin, alpha) {
+    const W = tex.width, H = tex.height;
+    const n = Math.max(64, Math.round(r * 2.2));
+    const cw = (2 * r) / n * 1.45;                     // 相邻竖列略重叠，避免出现梳齿状接缝
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    for (let i = 0; i < n; i++) {
+      const u = (i / (n - 1)) * 2 - 1;                 // -1..1 屏幕横向
+      if (Math.abs(u) >= 0.999) continue;
+      const lon = (Math.asin(u) / Math.PI + spin) % 1;  // 经度
+      const sx = ((lon + 1) % 1) * (W - 1);
+      const hh = Math.sqrt(1 - u * u) * r * 2;          // 该列在球面上的可见高度
+      ctx.drawImage(tex, sx, 0, 1, H, p.x + u * r - cw / 2, p.y - hh / 2, cw, hh);
+    }
+    ctx.restore();
+  }
+
   // ---------- 星球：按真实照片的成象逻辑画（一个太阳方向 → 明暗界线 + 晨昏线 + 大气边缘）----------
   function planetPalette(t) {
     if (t.isDefault && t.app) {
@@ -1072,50 +1241,33 @@
       ctx.beginPath(); ctx.arc(p.x, p.y, gr, 0, TAU); ctx.fill();
     }
 
-    // ② 球体本色（明暗在 ④ 统一压）
+    // ② 球体本色：程序化贴图按球面投影（有海陆分界，不是一圈渐变）
+    const tex = planetTexture(t);
+    const spin = ((a ? a.seed : 3) * 0.137 + time * 0.000012 * (1 + (a ? a.sat : 0.5))) % 1;
+    ctx.save();
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.clip();
+    // 先铺一层底（贴图边缘抗锯齿用），再投影本色与云层
     const bg = ctx.createLinearGradient(p.x - r * sx, p.y - r * sy, p.x + r * sx, p.y + r * sy);
     bg.addColorStop(0, C.deep);
     bg.addColorStop(0.45, C.mid);
     bg.addColorStop(1, C.lit);
-    ctx.save();
-    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.clip();
     ctx.fillStyle = bg;
     ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+    projectSphere(tex.color, p, r, spin, 1);
+    // 云层：转得比地表快一点，真实照片里云是独立一层
+    const cloudAmt = a ? clamp(a.clouds, 0, 1) : 0.28;
+    if (cloudAmt > 0.02) projectSphere(tex.cloud, p, r, spin * 1.13 + 0.05, 0.55);
 
-    // ③ 地表细节：冰盖 / 云带（都裁在圆内，随后一起吃明暗）
-    if (a && a.ice > 0.01) {
-      ctx.fillStyle = `rgba(242,248,255,${0.34 + a.ice * 0.38})`;
-      const capH = r * (0.18 + a.ice * 0.38);
+    // ③ 行星环投在球面上的暗带（真实土星环会在球面留一道影子）
+    if (a && a.rings) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(-0.34);
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
       ctx.beginPath();
-      ctx.ellipse(p.x, p.y - r * 0.98, r * 0.92, capH, 0, 0, TAU); ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(p.x, p.y + r * 0.98, r * 0.92, capH, 0, 0, TAU); ctx.fill();
-    }
-    if (a && a.clouds > 0.01) {
-      // 云带：不等宽、不等浓，靠 seed 固定下来（真实气态行星的纬向条带就是不均匀的）
-      for (let k = 0; k < 5; k++) {
-        const ph = a.seed * 1.7 + k * 2.3;
-        const yy = p.y - r + r * (0.22 + k * 0.19) + Math.sin(time * 0.00018 + ph) * r * 0.05;
-        const wdt = 0.05 + ((Math.sin(ph * 3.1) + 1) / 2) * 0.13;
-        const alp = (0.06 + ((Math.cos(ph * 2.3) + 1) / 2) * 0.20) * (0.5 + a.clouds);
-        ctx.strokeStyle = `rgba(252,254,255,${clamp(alp, 0.02, 0.34)})`;
-        ctx.lineWidth = Math.max(1, r * wdt);
-        ctx.beginPath();
-        ctx.moveTo(p.x - r, yy);
-        ctx.bezierCurveTo(p.x - r * 0.35, yy + r * (0.05 + wdt * 0.4),
-          p.x + r * 0.4, yy - r * (0.04 + wdt * 0.3), p.x + r, yy + r * 0.02);
-        ctx.stroke();
-      }
-    }
-    if (!a) {
-      for (let k = -1; k <= 1; k++) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.05)';
-        ctx.lineWidth = Math.max(1, r * 0.18);
-        ctx.beginPath();
-        ctx.moveTo(p.x - r, p.y + k * r * 0.42);
-        ctx.lineTo(p.x + r, p.y + k * r * 0.42);
-        ctx.stroke();
-      }
+      ctx.ellipse(0, r * 0.16, r * 1.55, r * 0.11, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
     }
 
     // ④ 明暗界线：从光源侧到背光侧，夜面几乎纯黑（真实照片就是这样）
@@ -1893,6 +2045,26 @@
       return { x: p.x, y: p.y, r: Math.max(3, t.r * cam.zoom) };
     },
     debugStats: () => ({ stars: stars.length, milkyway: !!mwCanvas, nebs: nebulas.length }),
+    // 贴图自查：返回本色贴图的亮度标准差与云层不透明度均值（取证用）
+    texStats: () => {
+      const t = defaultWorldId ? targetById.get('w:' + defaultWorldId) : null;
+      if (!t) return null;
+      const pack = planetTexture(t);
+      const read = (cv, useAlpha) => {
+        const g2 = cv.getContext('2d');
+        const d = g2.getImageData(0, 0, cv.width, cv.height).data;
+        const lum = [];
+        let aSum = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          lum.push(0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]);
+          aSum += d[i + 3];
+        }
+        const m = lum.reduce((x, y) => x + y, 0) / lum.length;
+        const sd = Math.sqrt(lum.reduce((s, v) => s + (v - m) * (v - m), 0) / lum.length);
+        return { mean: +m.toFixed(1), sd: +sd.toFixed(2), alpha: +(aSum / (d.length / 4) / 255).toFixed(3) };
+      };
+      return { color: read(pack.color), cloud: read(pack.cloud) };
+    },
     editor: { open: openEditor, state: () => ({ spec: ED.spec, ok: ED.ok, km: ED.km, cell: ED.cell,
       appearance: ED.app, cap: ED.cap && ED.cap.capacity }),
       preview: edPreview, save: edSave, capacity: edRefreshCapacity,
