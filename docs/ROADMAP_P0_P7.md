@@ -21,6 +21,7 @@
 | P2-视觉 | 宇宙页按真实宇宙重做：真空黑底 + 银河带 + 星等色温 + 星球明暗界线（R208） | `hud/universe.html`：`buildMilkyWay / pickSpectrum / drawPlanetSphere / planetPalette / hexA / drawBackground` | `R208_REPORT.md` | `scripts/r208_ui.py`（7/7，读画布像素判定） |
 | P2-视觉 | 星球从「一圈渐变」升级为程序化地表贴图：海陆 + 云层 + 自转 + 球面环影（R209） | `hud/universe.html`：`planetTexture / projectSphere / hslToRgb / hash01 / noise2 / fbm2 / PLANET_TEX`，`__uni.texStats()` | `R209_REPORT.md` | `scripts/r209_ui.py`（5/5：贴图标准差 7.00、自转 18.52、开环点亮 65 点） |
 | P2-视觉 | 星球质感补全：山体自阴影 + 程序化环缝 + 亮星绕射环（R210） | `hud/universe.html`：`planetTexture` 内 `hAt` 坡度光照、`drawPlanetSphere` ⑧ 环缝、`drawStars` 衍射环 | `R210_REPORT.md` | `scripts/r210_ui.py`（5/5：nbr 4.46、采样网 stdev 42.03、环缝峰谷 42 次） |
+| P2-视觉 | 星空与大气层的光：尘埃云体积 + 晨昏线暖色 + 散射光晕（R211） | `hud/universe.html`：`buildNebula / nebCanvas`、`drawPlanetSphere` ①b/④b | `R211_REPORT.md` | `scripts/r211_ui.py`（4/4：尘埃 sd 38.57、晨昏线 R−B +5.18、光晕 74.6 对 52.2） |
 | P1 | 插件规范 + 运行时 + 内置插件 + 管理页 | `app/plugins.py`、`plugin_installs`、`/hud/plugins.html` | `PLUGIN_SPEC.md`、`VERIFIED_PLUGINS.md` | `RECEIPT_5_0.md` |
 | P2 | 插件沙箱 · 模板 · 校验 CLI · CI | `app/skill_sandbox.py`、`scripts/plugin_*`、CI | `PLUGIN_SPEC.md` | `RECEIPT_P2.md` |
 | P3 | ViewMode 抽象（FPS / 第三人称 / 俯视 / WebXR） | `hud/universe3d.html` 的 viewmode 层 | `UNIVERSE_3D.md`、`WORLD_3D.md` | `RECEIPT_P3.md` |

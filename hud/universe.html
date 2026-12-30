@@ -287,6 +287,7 @@
   const scan = { active: false, r: 0, maxR: 1500, alpha: 0, cooldown: 0 };
   let stars = [];
   let nebulas = [];
+  let nebCanvas = null;
   let ws = null;
   let mouse = { down: false, moved: false, sx: 0, sy: 0 };
   let lastT = performance.now();
@@ -456,6 +457,51 @@
       { x: 0.62, y: 0.88, r: 0.44, c: 'rgba(52,86,110,0.03)' },
     ];
     buildMilkyWay();
+    buildNebula();
+  }
+
+  // 星际尘埃云：一次性在离屏画布上画出「有体积」的团块，而不是几个径向渐变圆
+  function buildNebula() {
+    const NW = 1400, NH = 1000;
+    const c = document.createElement('canvas');
+    c.width = NW; c.height = NH;
+    const g = c.getContext('2d');
+    const R = (i) => hash01(i * 0.37 + 11, i * 1.13 + 5, 97);   // 0..1 伪随机
+    const tints = [
+      [86, 104, 168], [124, 92, 168], [58, 104, 132], [150, 96, 120],
+    ];
+    for (let k = 0; k < tints.length; k++) {
+      const t0 = tints[k];
+      const cx0 = (0.12 + R(k * 7 + 1) * 0.76) * NW;
+      const cy0 = (0.12 + R(k * 3 + 2) * 0.76) * NH;
+      const spread = (0.18 + R(k * 5 + 9) * 0.26) * NW;
+      // 每团由很多层小椭圆叠出来，越靠中心越亮、边缘散开
+      for (let j = 0; j < 260; j++) {
+        const ang = R(k * 31 + j * 3) * TAU;
+        const rad = Math.pow(R(j * 2 + k * 11 + 7), 0.62) * spread;
+        const x2 = cx0 + Math.cos(ang) * rad;
+        const y2 = cy0 + Math.sin(ang) * rad * 0.62;
+        const rr = (0.012 + R(j * 5 + k + 3) * 0.075) * NW;
+        const fade = 1 - rad / spread;
+        g.fillStyle = `rgba(${t0[0]},${t0[1]},${t0[2]},${((0.011 + fade * 0.020) * (0.4 + R(j + k * 3 + 1) * 0.6)).toFixed(4)})`;
+        g.beginPath();
+        g.ellipse(x2, y2, rr, rr * (0.55 + R(j * 1.3 + 2) * 0.5), ang * 0.7, 0, TAU);
+        g.fill();
+      }
+    }
+    // 挖掉一部分，形成暗尘埃带（有明有暗才有体积感）
+    for (let j = 0; j < 40; j++) {
+      const x2 = R(j * 8 + 4) * NW, y2 = R(j * 4 + 6) * NH;
+      const rr = (0.02 + R(j * 2 + 8) * 0.10) * NW;
+      const dg = g.createRadialGradient(x2, y2, 0, x2, y2, rr);
+      dg.addColorStop(0, 'rgba(0,0,0,0.5)');
+      dg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = dg;
+      g.globalCompositeOperation = 'destination-out';
+      g.beginPath(); g.arc(x2, y2, rr, 0, TAU); g.fill();
+      g.globalCompositeOperation = 'source-over';
+    }
+    nebCanvas = c;
   }
 
   // ---------- 数据 ----------
@@ -943,17 +989,17 @@
       ctx.restore();
     }
 
-    // 极淡的星际尘埃（几乎看不出颜色，只让黑不那么平）
-    for (const n of nebulas) {
-      const nx = n.x * W - cam.x * 0.02, ny = n.y * H - cam.y * 0.02;
-      const nr = n.r * Math.max(W, H);
-      const ng = ctx.createRadialGradient(nx, ny, 0, nx, ny, nr);
-      ng.addColorStop(0, n.c);
-      ng.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = ng;
-      ctx.beginPath();
-      ctx.arc(nx, ny, nr, 0, TAU);
-      ctx.fill();
+    // 星际尘埃云：离屏团块图，视差比银河带略大、还带极慢的漂移，画面才有纵深
+    if (nebCanvas) {
+      const drift = t * 0.0000045;
+      const sc = Math.max(W / 1400, H / 1000) * 1.18;
+      const w2 = 1400 * sc, h2 = 1000 * sc;
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      ctx.drawImage(nebCanvas,
+        (W - w2) / 2 - cam.x * 0.02 + Math.sin(drift) * 14,
+        (H - h2) / 2 - cam.y * 0.02 + Math.cos(drift * 0.8) * 9, w2, h2);
+      ctx.restore();
     }
 
     // 前场恒星：按星等定亮度大小、按光谱定颜色；只有亮星有星芒
@@ -1266,6 +1312,16 @@
       ag.addColorStop(1, hexA(C.atmo, 0));
       ctx.fillStyle = ag;
       ctx.beginPath(); ctx.arc(p.x, p.y, gr, 0, TAU); ctx.fill();
+
+      // ①b 更外一层极淡的散射光晕：让边缘是「渐隐」而不是一条描边
+      const gr2 = r * (1.55 + atmo * 0.25);
+      const ag2 = ctx.createRadialGradient(
+        p.x + sx * r * 0.30, p.y + sy * r * 0.30, r * 0.98, p.x, p.y, gr2);
+      ag2.addColorStop(0, hexA(C.atmo, 0.055 * atmo));
+      ag2.addColorStop(0.45, hexA(C.atmo, 0.022 * atmo));
+      ag2.addColorStop(1, hexA(C.atmo, 0));
+      ctx.fillStyle = ag2;
+      ctx.beginPath(); ctx.arc(p.x, p.y, gr2, 0, TAU); ctx.fill();
     }
 
     // ② 球体本色：程序化贴图按球面投影（有海陆分界，不是一圈渐变）
@@ -1308,6 +1364,23 @@
     tg.addColorStop(1.00, 'rgba(0,0,0,0.97)');
     ctx.fillStyle = tg;
     ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+
+    // ④b 晨昏线暖色：光线斜穿大气层被红化，晨昏线附近一圈偏橙（真实照片里很明显）
+    if (atmo > 0.02) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const wg = ctx.createLinearGradient(
+        p.x + r * sx, p.y + r * sy, p.x - r * sx, p.y - r * sy);
+      wg.addColorStop(0.00, 'rgba(255,170,110,0)');
+      wg.addColorStop(0.40, 'rgba(255,168,108,0)');
+      wg.addColorStop(0.50, `rgba(255,172,112,${0.10 * atmo})`);
+      wg.addColorStop(0.58, `rgba(255,150,86,${0.06 * atmo})`);
+      wg.addColorStop(0.70, 'rgba(255,140,80,0)');
+      wg.addColorStop(1.00, 'rgba(255,140,80,0)');
+      ctx.fillStyle = wg;
+      ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+      ctx.restore();
+    }
 
     // ⑤ 边缘压暗（球感），中心留亮
     const lg = ctx.createRadialGradient(p.x, p.y, r * 0.55, p.x, p.y, r);
@@ -2077,7 +2150,24 @@
       return { x: p.x, y: p.y, r: Math.max(3, t.r * cam.zoom) };
     },
     debugStats: () => ({ stars: stars.length, milkyway: !!mwCanvas, nebs: nebulas.length,
-      spike: stars.filter(s => s.spike).length }),
+      spike: stars.filter(s => s.spike).length, nebCanvas: !!nebCanvas }),
+    // 星际尘埃云自查：覆盖率与亮度标准差（有无体积感）
+    nebStats: () => {
+      if (!nebCanvas) return null;
+      const g2 = nebCanvas.getContext('2d');
+      const d = g2.getImageData(0, 0, nebCanvas.width, nebCanvas.height).data;
+      const lum = [];
+      let aSum = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        lum.push(0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]);
+        aSum += d[i + 3];
+      }
+      const m = lum.reduce((x, y) => x + y, 0) / lum.length;
+      const sd = Math.sqrt(lum.reduce((s, v) => s + (v - m) * (v - m), 0) / lum.length);
+      const cover = lum.filter(v => v > 4).length / lum.length;
+      return { mean: +m.toFixed(1), sd: +sd.toFixed(2), cover: +cover.toFixed(3),
+        alpha: +(aSum / (d.length / 4) / 255).toFixed(3) };
+    },
     // 贴图自查：返回本色贴图的亮度标准差与云层不透明度均值（取证用）
     texStats: () => {
       const t = defaultWorldId ? targetById.get('w:' + defaultWorldId) : null;

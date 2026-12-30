@@ -1,0 +1,8 @@
+[r211-a-nebula-volumetric] -> D:\wbshots\r211-r211-a-nebula-volumetric.png
+[r211-b-terminator-warm] -> D:\wbshots\r211-r211-b-terminator-warm.png
+[r211-c-atmo-halo] -> D:\wbshots\r211-r211-c-atmo-halo.png
+PASS  星际尘埃云是有明有暗的团块（覆盖率与亮度标准差达标）  cover=0.142 sd=38.57 mean=15.5
+PASS  开大气后晨昏线上的色温明显变暖（R-B 上升，大气把斜射光红化）  band -31.59 → -26.41（+5.18）
+PASS  球外受光侧有一层渐隐的大气光晕（且强于背光侧）  lit=74.6 dark=52.2 bg=0（无大气时 lit=19.9）
+PASS  全程无 JS 报错
+RESULT PASS
