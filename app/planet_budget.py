@@ -34,8 +34,9 @@ CHANGE_RATIO = 0.02          # 每个模拟周期只有 2% 单元发生变更需
 SERVED_VISITORS = 4          # 默认对外同时服务 4 个访客
 DISK_RESERVE = 0.5           # 磁盘只用一半（另一半留给索引/缓存/系统）
 COMPUTE_HEADROOM = 0.6       # 本机算力只用 60%
-FEDERATED_USE = 0.6          # 已验证联邦节点按 60% 计入
-UNVERIFIED_USE = 0.35        # 未验证节点按 35% 计入（可能掉线）
+FEDERATED_USE = 0.6          # 已验证**且**真租借成功（写进去读回来）按 60% 计入
+VERIFIED_UNLEASED = 0.45     # 只握过手、没真租借：算它有容量但不保证借得出，砍到 45%
+UNVERIFIED_USE = 0.35        # 未握手节点按 35% 计入（可能掉线）
 MIN_RADIUS_M = 500.0
 MAX_RADIUS_M = 6_371_008.8   # 地球平均半径，物理上不设更小限制
 CELL_CHOICES = (10000.0, 5000.0, 2000.0, 1000.0, 500.0, 250.0, 100.0, 50.0, 10.0)
@@ -469,6 +470,95 @@ def verify_node(endpoint: str, node_id: str, timeout: float = 6.0,
             "capacity": {"storage_bytes": sto, "cells_per_sec": cel, "uplink_mbps": upl}}
 
 
+# ---------------------------------------------------------------- 真租借：写得进、读得回
+
+def shard_sig(key: str, sha_hex: str) -> str:
+    """写分片的授权签名：HMAC(secret, key|sha256(body))，节点用它决定收不收这块数据。"""
+    import hashlib
+    import hmac
+    return hmac.new(node_secret().encode("utf-8"),
+                    ("%s|%s" % (key, sha_hex)).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def lease_check(endpoint: str, node_id: str, mb: float = 8.0, shards: int = 4,
+                timeout: float = 20.0) -> dict:
+    """向对端真租借：写 N 片随机数据进去、再逐片读回来比对 sha256、最后删掉。
+
+    这一步证明的不是「对端说自己有 9 GB」，而是「它真的收得下、真的取得回、哈希一致」。
+    同时顺带拿到两个真数：写入上行 Mbit/s、读回下行 Mbit/s、以及对端报的剩余空间。
+    """
+    import hashlib
+    import secrets
+    import urllib.request
+
+    total = int(max(1.0, min(64.0, mb)) * 1024 ** 2)
+    n = max(1, int(shards))
+    chunk = max(64 * 1024, total // n)
+    run = secrets.token_hex(6)
+    base = endpoint.rstrip("/")
+    written, readback, keys, frees = 0, 0, [], []
+    up_t = down_t = 0.0
+    ok_sha = True
+    for i in range(n):
+        key = "lease-%s-%02d" % (run, i)
+        body = os.urandom(chunk)
+        sha = hashlib.sha256(body).hexdigest()
+        req = urllib.request.Request(
+            base + "/api/planet/shard/" + key, data=body, method="PUT",
+            headers={"Content-Type": "application/octet-stream",
+                     "x-planet-sig": shard_sig(key, sha),
+                     "x-planet-node": node_id or ""})
+        t0 = time.perf_counter()
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                info = json.loads(r.read(2000).decode("utf-8", "ignore") or "{}")
+            up_t += time.perf_counter() - t0
+        except Exception as e:
+            return {"ok": False, "reason": "write_failed: %s" % e, "endpoint": endpoint}
+        written += int(info.get("bytes") or 0)
+        if info.get("sha256") != sha:
+            ok_sha = False
+        if info.get("disk_free_bytes"):
+            frees.append(float(info["disk_free_bytes"]))
+        keys.append(key)
+        # 读回来核对
+        req2 = urllib.request.Request(base + "/api/planet/shard/" + key, method="GET")
+        t1 = time.perf_counter()
+        try:
+            with urllib.request.urlopen(req2, timeout=timeout) as r2:
+                back = r2.read()
+            down_t += time.perf_counter() - t1
+        except Exception as e:
+            return {"ok": False, "reason": "read_back_failed: %s" % e, "endpoint": endpoint}
+        readback += len(back)
+        if hashlib.sha256(back).hexdigest() != sha:
+            ok_sha = False
+
+    # 清理：真租借不该留下垃圾
+    deleted = 0
+    for key in keys:
+        req3 = urllib.request.Request(
+            base + "/api/planet/shard/" + key, method="DELETE",
+            headers={"x-planet-sig": shard_sig(key, "delete"), "x-planet-node": node_id or ""})
+        try:
+            with urllib.request.urlopen(req3, timeout=timeout) as r3:
+                if json.loads(r3.read(500).decode() or "{}").get("deleted"):
+                    deleted += 1
+        except Exception:
+            pass
+    up_mbps = (written * 8 / 1e6) / up_t if up_t > 0 else 0.0
+    down_mbps = (readback * 8 / 1e6) / down_t if down_t > 0 else 0.0
+    return {
+        "ok": bool(ok_sha and written > 0 and readback == written),
+        "reason": "ok" if ok_sha else "sha_mismatch",
+        "endpoint": endpoint, "node_id": node_id,
+        "bytes": written, "read_bytes": readback, "shards": n, "deleted": deleted,
+        "up_mbps": round(up_mbps, 2), "down_mbps": round(down_mbps, 2),
+        "free_bytes": min(frees) if frees else 0.0,
+        "run": run,
+    }
+
+
 # ---------------------------------------------------------------- 需求模型
 
 def cells_for(radius_m: float, cell_m: float) -> float:
@@ -522,8 +612,17 @@ def effective_sources(conn, now: str | None = None) -> list[dict]:
             # 云扩展包按购买的 SLA 计（availability 由包本身给出，默认 1.0），不打联邦折扣
             k = float(d.get("availability") or 1.0)
         else:
-            k = FEDERATED_USE if d.get("verified") else UNVERIFIED_USE
+            if d.get("verified") and d.get("lease_ok"):
+                k = FEDERATED_USE
+            elif d.get("verified"):
+                k = VERIFIED_UNLEASED
+            else:
+                k = UNVERIFIED_USE
             k *= float(d.get("availability") or 0.0)
+            # 真租借过：可用存储再被「对端自己报的剩余空间」封顶
+            freed = d.get("lease_free_bytes")
+            if d.get("lease_ok") and freed:
+                d["storage_bytes"] = min(float(d.get("storage_bytes") or 0), float(freed))
         d["expired"] = False
         d["usable_storage_bytes"] = float(d.get("storage_bytes") or 0) * k
         d["usable_cells_per_sec"] = float(d.get("cells_per_sec") or 0) * k

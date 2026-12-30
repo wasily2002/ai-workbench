@@ -110,10 +110,10 @@ def main():
         pg.locator("#edSources .pack", has_text=NODEID).locator("button").first.click()
         pg.wait_for_function(
             "(id) => Array.from(document.querySelectorAll('#edSources .pack')).some("
-            "e => e.textContent.includes(id) && e.textContent.includes('已验证'))", arg=NODEID, timeout=40000)
+            "e => e.textContent.includes(id) && e.textContent.includes('已握手'))", arg=NODEID, timeout=40000)
         pg.wait_for_timeout(800)
         row2 = pg.locator("#edSources .pack", has_text=NODEID).inner_text()
-        say("已验证" in row2, "真握手后节点标「已验证」", row2.replace("\n", " ")[:90])
+        say("已握手" in row2, "真握手后节点标「已握手 · 未租借」（R207 口径）", row2.replace("\n", " ")[:90])
         say("ms" in row2, "界面显示握手时延", row2.replace("\n", " ")[:90])
         s.shot("r206-b-node-verified")
 
@@ -157,3 +157,4 @@ if __name__ == "__main__":
         traceback.print_exc()
         print("\n".join(OUT))
         print("RESULT FAIL (exception)")
+

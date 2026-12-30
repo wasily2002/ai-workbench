@@ -66,7 +66,13 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       `POST /api/planet/sources/{id}/verify`（四道检查：可达/nonce/时间/签名，过了才 verified=1 并把容量
       换成对端实测值）、`migrations/111_planet_attest.sql`。口径：出口实测 > 声明值，本机栈与回环对端只作上界，
       不冒充公网带宽。`scripts/r206_be.py` 25/25（两真进程跨 HTTP）、`scripts/r206_ui.py` 13/13。
-      `docs/R206_REPORT.md`。仍留：要有第二台机器才有真实出口数；握手不校验「容量真的借得出」。
+      `docs/R206_REPORT.md`。仍留：要有第二台机器才有真实出口数。
+- [x] **联邦节点真租借（写进去 / 读回来 / 哈希一致）** — R207 落地。`PUT/GET/DELETE /api/planet/shard/{key}`
+      （HMAC 签名验过才落盘，回 `disk_free_bytes`）、`POST /api/planet/sources/{id}/lease-check?confirm=1&mb=8`
+      （分 4 片随机数据真写 → 逐片读回比 sha256 → 删干净）、`migrations/112_planet_lease.sql`。新三档口径：
+      未握手 35% / 只握手 45%（原 60%）/ 握手+租借 60%，且可用存储被「对端自己报的磁盘剩余」再封顶。
+      `scripts/r207_be.py` 20/20（两真进程）、`scripts/r207_ui.py` 12/12；R205 38/38、R206 25/25 回归通过。
+      `docs/R207_REPORT.md`。仍留：租借只证明「收得下 8 MB」，跨公网要有不在本机的节点。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

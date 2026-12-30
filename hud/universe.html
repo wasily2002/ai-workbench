@@ -1416,18 +1416,50 @@
     nodes.forEach(s => {
       const row = document.createElement('div');
       row.className = 'pack';
-      const tag = s.verified ? '<b style="color:#6ee7b7">已验证</b>'
+      const tag = s.verified
+        ? (s.lease_ok ? '<b style="color:#6ee7b7">已租借 ✓</b>' : '<b style="color:#fcd34d">已握手 · 未租借</b>')
         : '<b style="color:#fca5a5">未验证</b>';
       const lat = s.last_latency_ms != null ? ` · ${Math.round(s.last_latency_ms)} ms` : '';
-      const err = (!s.verified && s.last_error) ? `<span class="tiny">${esc(String(s.last_error).slice(0, 40))}</span>` : '';
+      const lease = s.lease_ok
+        ? `<span class="tiny">真写 ${fmtBytes(s.leased_bytes)} / 读回一致 · 上行 ${(s.lease_up_mbps || 0).toFixed(0)} Mb · 下行 ${(s.lease_down_mbps || 0).toFixed(0)} Mb · 对端剩余 ${fmtBytes(s.lease_free_bytes)}</span>`
+        : '';
+      const err = ((!s.verified && s.last_error) || (!s.lease_ok && s.lease_error))
+        ? `<span class="tiny">${esc(String(s.lease_error || s.last_error).slice(0, 60))}</span>` : '';
       row.innerHTML = `<span>${esc(s.name || s.node_id || ('#' + s.id))} ${tag}${lat}
-        <span class="tiny">${fmtBytes(s.storage_bytes)} · ${fmtOps(s.cells_per_sec)} cell/s · ${(s.uplink_mbps || 0).toFixed(0)} Mb</span>${err}</span>`;
+        <span class="tiny">${fmtBytes(s.storage_bytes)} · ${fmtOps(s.cells_per_sec)} cell/s · ${(s.uplink_mbps || 0).toFixed(0)} Mb</span>${lease}${err}</span>`;
       const b = document.createElement('button');
       b.textContent = s.verified ? '重新握手' : '真握手';
       b.onclick = () => verifySource(s.id);
       row.appendChild(b);
+      if (s.verified) {
+        const lb = document.createElement('button');
+        lb.textContent = s.lease_ok ? '重新租借' : '租借校验';
+        lb.title = '往对端真写 8 MB 分片、读回比对哈希、再删掉';
+        lb.onclick = () => leaseCheck(s.id);
+        row.appendChild(lb);
+      }
       box.appendChild(row);
     });
+  }
+
+  async function leaseCheck(id) {
+    toast('正在往对端真写 8 MB 分片…');
+    const r = await fetch(`/api/planet/sources/${id}/lease-check?confirm=1&mb=8`, {
+      method: 'POST', headers: authHeaders(),
+    });
+    const j = await r.json();
+    if (r.ok) {
+      const L = j.lease || {};
+      toast(`租借通过：写 ${fmtBytes(L.bytes)} 读回一致，上行 ${L.up_mbps} Mb / 下行 ${L.down_mbps} Mb`);
+      addEvent('联邦', `节点 #${id} 真租借 ${fmtBytes(L.bytes)}，读回 sha256 一致，上行 ${L.up_mbps} Mb`);
+    } else {
+      const det = j.detail || {};
+      toast(`租借失败：${det.reason || det.error || r.status}`);
+      addEvent('联邦', `节点 #${id} 租借失败：${det.reason || ''}`);
+    }
+    await edRefreshCapacity();
+    await edPreview();
+    return j;
   }
 
   async function verifySource(id) {
@@ -1661,7 +1693,7 @@
     editor: { open: openEditor, state: () => ({ spec: ED.spec, ok: ED.ok, km: ED.km, cell: ED.cell,
       appearance: ED.app, cap: ED.cap && ED.cap.capacity }),
       preview: edPreview, save: edSave, capacity: edRefreshCapacity,
-      verifySource, probeUplink, sources: () => (ED.sources || []) } };
+      verifySource, leaseCheck, probeUplink, sources: () => (ED.sources || []) } };
 
   // ---------- 启动 ----------
   document.getElementById('btnReload').onclick = () => { loadUniverse(); };

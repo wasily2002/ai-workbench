@@ -161,8 +161,8 @@ def main():
                str((st.get("attest") or {}).get("uplink_source")))
             row = cli.get("/api/planet/capacity", headers=H).json()["sources"]
             me = [x for x in row if x["id"] == sid][0]
-            ck("C5 已验证节点按 60% 计入（usable≈storage×0.6×availability）",
-               abs(me["usable_storage_bytes"] - me["storage_bytes"] * 0.6 * me["availability"]) < 1e6,
+            ck("C5 只握手节点按 45% 计入（R207 起：握手≠借得出，要过租借才 60%）",
+               abs(me["usable_storage_bytes"] - me["storage_bytes"] * 0.45 * me["availability"]) < 1e6,
                f'usable={me["usable_storage_bytes"]/1024**3:.1f} GB')
 
             # ---- D 出口真测 ----

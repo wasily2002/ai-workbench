@@ -345,7 +345,6 @@ def planet_uplink_probe(body: dict, request: Request):
 
 @router.post("/api/planet/sources/{source_id}/verify")
 def planet_verify_source(source_id: int, request: Request, confirm: int = 0):
-    """真握手：向节点要签名证明，通过才 verified=1，并把容量换成**对端实测**的值。"""
     if not confirm:
         raise HTTPException(400, "confirm_required")
     with get_conn() as conn:
@@ -382,6 +381,118 @@ def planet_verify_source(source_id: int, request: Request, confirm: int = 0):
                                   "endpoint": r.get("endpoint")})
     return {"verified": True, "source_id": source_id, "latency_ms": r["latency_ms"],
             "capacity": r["capacity"], "attest": r.get("attest"),
+            "effective": {"storage_gb": round(caps["storage_gb"], 2),
+                          "compute_cells_per_sec": round(caps["compute_cells_per_sec"], 0),
+                          "uplink_mbps": round(caps["uplink_mbps"], 1)}}
+
+
+# ---------------------------------------------------------------- 真租借：写进去 / 读回来（R207）
+
+def _shard_dir():
+    from app.config import settings
+    p = os.path.join(str(settings.WORKBENCH_WORKSPACE), "planet_shards")
+    os.makedirs(p, exist_ok=True)
+    return p
+
+
+def _shard_path(key: str) -> str:
+    safe = "".join(c for c in key if c.isalnum() or c in "-_.")
+    if not safe or safe != key:
+        raise HTTPException(400, "bad_shard_key")
+    return os.path.join(_shard_dir(), safe)
+
+
+@router.put("/api/planet/shard/{key}")
+async def planet_shard_put(key: str, request: Request):
+    """对端把一片世界数据写到这里。必须带 HMAC 签名（key|sha256(body)），验签通过才落盘。
+    返回的 disk_free_bytes 是对端**自己**磁盘的真实剩余空间，用于给容量封顶。"""
+    import hashlib
+    path = _shard_path(key)
+    body = await request.body()
+    if not body:
+        raise HTTPException(400, "empty_body")
+    if len(body) > 64 * 1024 * 1024:
+        raise HTTPException(413, "shard_too_large")
+    sha = hashlib.sha256(body).hexdigest()
+    if request.headers.get("x-planet-sig") != pb.shard_sig(key, sha):
+        raise HTTPException(403, "bad_shard_sig")
+    t0 = time.perf_counter()
+    tmp = path + ".part"
+    with open(tmp, "wb") as f:
+        f.write(body)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    import shutil
+    free = shutil.disk_usage(_shard_dir()).free
+    return {"key": key, "bytes": len(body), "sha256": sha, "ms": ms,
+            "disk_free_bytes": free, "disk_path": _shard_dir()}
+
+
+@router.get("/api/planet/shard/{key}")
+def planet_shard_get(key: str, meta: int = 0):
+    from fastapi.responses import FileResponse
+    path = _shard_path(key)
+    if not os.path.isfile(path):
+        raise HTTPException(404, "shard_not_found")
+    if meta:
+        import hashlib
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for blk in iter(lambda: f.read(1 << 20), b""):
+                h.update(blk)
+        return {"key": key, "bytes": os.path.getsize(path), "sha256": h.hexdigest()}
+    return FileResponse(path, media_type="application/octet-stream")
+
+
+@router.delete("/api/planet/shard/{key}")
+def planet_shard_delete(key: str, request: Request):
+    path = _shard_path(key)
+    if request.headers.get("x-planet-sig") != pb.shard_sig(key, "delete"):
+        raise HTTPException(403, "bad_shard_sig")
+    if os.path.isfile(path):
+        os.remove(path)
+        return {"deleted": True, "key": key}
+    return {"deleted": False, "key": key}
+
+
+@router.post("/api/planet/sources/{source_id}/lease-check")
+def planet_lease_check(source_id: int, request: Request, confirm: int = 0,
+                       mb: float = Query(8.0)):
+    """真租借校验：往对端真写几片随机数据 → 逐片读回比对 sha256 → 删掉。
+    通过才算「它真借得出容量」，折扣从 45%（只握手）升到 60%（握手+租借）。"""
+    if not confirm:
+        raise HTTPException(400, "confirm_required")
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM planet_capacity_sources WHERE id=?", (source_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "source_not_found")
+        d = dict(row)
+        if d.get("kind") != "node":
+            raise HTTPException(400, "only_nodes_can_lease")
+        endpoint = (d.get("endpoint") or "").strip()
+        if not endpoint:
+            raise HTTPException(400, "endpoint_required")
+        if not d.get("verified"):
+            raise HTTPException(409, {"error": "not_verified", "hint": "先握手验证，再租借校验"})
+        r = pb.lease_check(endpoint, d.get("node_id") or "", mb=mb)
+        if r.get("ok"):
+            conn.execute(
+                """UPDATE planet_capacity_sources SET lease_ok=1, lease_at=datetime('now'),
+                     lease_up_mbps=?, lease_down_mbps=?, leased_bytes=?, lease_free_bytes=?,
+                     lease_error=NULL WHERE id=?""",
+                (r["up_mbps"], r["down_mbps"], r["bytes"], r["free_bytes"], source_id))
+        else:
+            conn.execute(
+                """UPDATE planet_capacity_sources SET lease_ok=0, lease_at=datetime('now'),
+                     lease_error=? WHERE id=?""", (str(r.get("reason")), source_id))
+        conn.commit()
+        caps = pb.capacity(conn)
+    if not r.get("ok"):
+        raise HTTPException(503, {"error": "lease_failed", "reason": r.get("reason"),
+                                  "endpoint": r.get("endpoint")})
+    return {"lease_ok": True, "source_id": source_id, "lease": r,
             "effective": {"storage_gb": round(caps["storage_gb"], 2),
                           "compute_cells_per_sec": round(caps["compute_cells_per_sec"], 0),
                           "uplink_mbps": round(caps["uplink_mbps"], 1)}}
