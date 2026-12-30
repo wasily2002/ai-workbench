@@ -1,0 +1,10 @@
+[r212-a-gl-planet] -> D:\wbshots\r212-r212-a-gl-planet.png
+[r212-b-gl-with-rings] -> D:\wbshots\r212-r212-b-gl-with-rings.png
+[r212-c-gl-sky] -> D:\wbshots\r212-r212-c-gl-sky.png
+PASS  星球走的是 WebGL 真球体（不是 2D 兜底）  renderer=ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11) err=None
+PASS  明暗界线仍在（受光侧远亮于夜面）  lit=89.2 night=7.0
+PASS  球体边缘有过渡灰（抗锯齿，不是硬边）  edge=[14.7, 12.8, 19.0, 21.7, 43.5, 42.6, 42.6, 42.5, 40.1, 38.9, 38.4, 38.4, 53.4]
+PASS  自转 2.5 s 后地表像素确有变化  diff=24.64
+PASS  受光面积占比几乎不变 → 光向固定在空间，不随地表自转  0.440 → 0.440
+PASS  全程无 JS 报错
+RESULT PASS

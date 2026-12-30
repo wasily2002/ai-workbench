@@ -1203,14 +1203,7 @@
           g0 = g0 * (1 - k) + 247 * k;
           b0 = b0 * (1 - k) + 255 * k;
         }
-        // 山体明暗（只在陆地有起伏，海上保持平）
-        const gx2 = hAt(x + 2, y) - hAt(x - 2, y);
-        const gy2 = hAt(x, y + 2) - hAt(x, y - 2);
-        const shade = clamp(0.5 - (gx2 * 5.2 + gy2 * 4.2), 0, 1);
-        if (n > shelfT) {
-          const f = clamp(1 + (shade - 0.5) * 1.2, 0.55, 1.5);
-          r0 *= f; g0 *= f; b0 *= f;
-        }
+        // 山体起伏不烘进颜色了（交给 WebGL 法线贴图做真实光照），高程只用于生成法线
         img.data[i] = r0; img.data[i + 1] = g0; img.data[i + 2] = b0; img.data[i + 3] = 255;
 
         // 云：独立一层，按 cloud 参数控制（不能太厚，否则把地表盖成白球）
@@ -1224,7 +1217,23 @@
     }
     g.putImageData(img, 0, 0);
     cg.putImageData(cimg, 0, 0);
-    const pack = { color: c, cloud: cloud };
+    // 法线贴图：由高程场求坡度，RG 编码切空间法线（山脊要靠法线才受光）
+    const nimg = g.createImageData(W, H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const dxh = hAt(x + 1, y) - hAt(x - 1, y);
+        const dyh = hAt(x, y + 1) - hAt(x, y - 1);
+        nimg.data[i] = Math.round((clamp(-dxh * 22, -1, 1) * 0.5 + 0.5) * 255);
+        nimg.data[i + 1] = Math.round((clamp(-dyh * 22, -1, 1) * 0.5 + 0.5) * 255);
+        nimg.data[i + 2] = 255;
+        nimg.data[i + 3] = 255;
+      }
+    }
+    const ncv = document.createElement('canvas');
+    ncv.width = W; ncv.height = H;
+    ncv.getContext('2d').putImageData(nimg, 0, 0);
+    const pack = { color: c, cloud: cloud, normal: ncv };
     if (PLANET_TEX.size > 24) PLANET_TEX.clear();
     PLANET_TEX.set(key, pack);
     return pack;
@@ -1266,6 +1275,167 @@
       ctx.drawImage(tex, sx, 0, 1, H, p.x + u * r - cw / 2, p.y - hh / 2, cw, hh);
     }
     ctx.restore();
+  }
+
+  // ---------- 真三维星球：离屏 WebGL 球体 ----------
+  // 为什么要它：2D 画法只能把明暗烘进贴图，光向会跟着地表自转走。这里用真球面网格 +
+  // 真法线贴图，光源方向固定在视空间，山体起伏走凹凸法线，自转时明暗界线不动。
+  const GL3D = { tried: false, ok: false, err: null, canvas: null, gl: null, prog: null,
+    mesh: null, tex: new WeakMap(), stats: { ms: 0, calls: 0 } };
+
+  const GL_VS = `
+    attribute vec3 aPos; attribute vec2 aUV;
+    uniform float uSpin; uniform float uStretch;
+    varying vec2 vUV; varying vec3 vN; varying vec3 vP;
+    void main() {
+      vUV = vec2(fract(aUV.x + uSpin), aUV.y);
+      vN = normalize(aPos);
+      vP = vec3(aPos.x * uStretch, aPos.y, aPos.z);
+      // 深度取反：默认 LESS 会保留 z 更小的背面，把球前表面压到后面去了
+      gl_Position = vec4(vP.xy * 0.94, -aPos.z * 0.94, 1.0);
+    }`;
+  const GL_FS = `
+    precision mediump float;
+    uniform sampler2D uAlbedo; uniform sampler2D uNormal;
+    uniform vec3 uLight; uniform vec3 uAtmo; uniform float uBump;
+    varying vec2 vUV; varying vec3 vN; varying vec3 vP;
+    void main() {
+      vec3 n = normalize(vN);
+      vec3 up = vec3(0.0, 1.0, 0.0);
+      vec3 east = normalize(cross(up, n));
+      vec3 north = cross(n, east);
+      vec3 t = texture2D(uNormal, vUV).xyz * 2.0 - 1.0;
+      vec3 nn = normalize(n + (east * t.x + north * t.y) * uBump);
+      vec3 alb = texture2D(uAlbedo, vUV).rgb;
+      float diff = max(dot(nn, uLight), 0.0);
+      // 大气让明暗界线不那么硬：掠射区有一段很窄的半影
+      float soft = smoothstep(0.0, 0.18, diff);
+      vec3 col = alb * (0.030 + 1.10 * diff * (0.55 + 0.45 * soft));
+      col = mix(vec3(dot(col, vec3(0.299, 0.587, 0.114))), col, 1.18);
+      float rim = pow(1.0 - max(n.z, 0.0), 3.2);
+      col += uAtmo * rim * (0.10 + 0.90 * max(dot(n, uLight), 0.0));
+      // 光在穿过大气时被染暖：贴着明暗界线给一点橙
+      float tw = exp(-pow((dot(n, uLight) - 0.10) / 0.16, 2.0));
+      col += vec3(1.0, 0.62, 0.34) * tw * 0.085 * max(dot(n, uLight) + 0.35, 0.0);
+      gl_FragColor = vec4(col, 1.0);
+    }`;
+
+  function initGL3D() {
+    if (GL3D.tried) return GL3D.ok;
+    GL3D.tried = true;
+    try {
+      const cv = document.createElement('canvas');
+      cv.width = 512; cv.height = 512;
+      const gl = cv.getContext('webgl', { premultipliedAlpha: false, alpha: true, antialias: true });
+      if (!gl) throw new Error('no webgl');
+      const sh = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        return s;
+      };
+      const prog = gl.createProgram();
+      gl.attachShader(prog, sh(gl.VERTEX_SHADER, GL_VS));
+      gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, GL_FS));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+      gl.useProgram(prog);
+
+      // 球面网格（经纬），UV 直接做等距柱状
+      const LAT = 48, LON = 96;
+      const pos = [], uv = [], idx = [];
+      for (let i = 0; i <= LAT; i++) {
+        const th = i / LAT * Math.PI;
+        for (let j = 0; j <= LON; j++) {
+          const ph = j / LON * Math.PI * 2;
+          pos.push(Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph));
+          uv.push(j / LON, 1 - i / LAT);
+        }
+      }
+      for (let i = 0; i < LAT; i++) {
+        for (let j = 0; j < LON; j++) {
+          const a = i * (LON + 1) + j, b = a + LON + 1;
+          idx.push(a, b, a + 1, b, b + 1, a + 1);
+        }
+      }
+      const buf = (arr, n) => {
+        const b = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+        const loc = gl.getAttribLocation(prog, n);
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, n === 'aUV' ? 2 : 3, gl.FLOAT, false, 0, 0);
+        return b;
+      };
+      buf(pos, 'aPos'); buf(uv, 'aUV');
+      const ib = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+
+      gl.enable(gl.DEPTH_TEST);
+      gl.clearColor(0, 0, 0, 0);
+      GL3D.canvas = cv; GL3D.gl = gl; GL3D.prog = prog;
+      GL3D.loc = {
+        albedo: gl.getUniformLocation(prog, 'uAlbedo'),
+        normal: gl.getUniformLocation(prog, 'uNormal'),
+        spin: gl.getUniformLocation(prog, 'uSpin'),
+        stretch: gl.getUniformLocation(prog, 'uStretch'),
+        light: gl.getUniformLocation(prog, 'uLight'),
+        atmo: gl.getUniformLocation(prog, 'uAtmo'),
+        bump: gl.getUniformLocation(prog, 'uBump'),
+      };
+      gl.uniform1i(GL3D.loc.albedo, 0);
+      gl.uniform1i(GL3D.loc.normal, 1);
+      GL3D.ok = true;
+    } catch (e) {
+      GL3D.err = String(e && e.message || e);
+      GL3D.ok = false;
+    }
+    return GL3D.ok;
+  }
+
+  function glTex(cv, unit) {
+    const gl = GL3D.gl;
+    const t = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+    return t;
+  }
+
+  // 返回一张 size×size 的 canvas；球体占内切圆，外面留一点透明边做抗锯齿
+  function renderPlanetGL(t, size, spin) {
+    if (!initGL3D()) return null;
+    const gl = GL3D.gl, cv = GL3D.canvas;
+    const px = Math.max(32, Math.min(1024, Math.ceil(size * 1.08 / 8) * 8));   // 8 px 一档，缩放时少反复重建画布
+    if (cv.width !== px) { cv.width = px; cv.height = px; }
+    const pack = planetTexture(t);
+    let tt = GL3D.tex.get(pack);
+    if (!tt) {
+      tt = { albedo: glTex(pack.color, 0), normal: glTex(pack.normal, 1) };
+      GL3D.tex.set(pack, tt);
+    }
+    gl.viewport(0, 0, cv.width, cv.height);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(GL3D.prog);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tt.albedo);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tt.normal);
+    gl.uniform1f(GL3D.loc.spin, spin);
+    const C = planetPalette(t);
+    const atmo = C.a ? C.a.atmo : 0.32;
+    // 视空间光源：和 2D 的 SUN_DIR 对齐（左上偏前）。侧向分量给足，明暗界线才会落在球面内
+    const L = [SUN_DIR.x * 0.95, -SUN_DIR.y * 0.95, 0.55];
+    const len = Math.hypot(L[0], L[1], L[2]);
+    gl.uniform3f(GL3D.loc.light, L[0] / len, L[1] / len, L[2] / len);
+    gl.uniform3f(GL3D.loc.atmo, 0.30 + atmo * 0.45, 0.42 + atmo * 0.30, 0.55 + atmo * 0.35);
+    gl.uniform1f(GL3D.loc.bump, 0.55);
+    gl.uniform1f(GL3D.loc.stretch, 1.0);
+    gl.drawElements(gl.TRIANGLES, 48 * 96 * 6, gl.UNSIGNED_SHORT, 0);
+    return cv;
   }
 
   // ---------- 星球：按真实照片的成象逻辑画（一个太阳方向 → 明暗界线 + 晨昏线 + 大气边缘）----------
@@ -1329,17 +1499,28 @@
     const spin = ((a ? a.seed : 3) * 0.137 + time * 0.000012 * (1 + (a ? a.sat : 0.5))) % 1;
     ctx.save();
     ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.clip();
-    // 先铺一层底（贴图边缘抗锯齿用），再投影本色与云层
-    const bg = ctx.createLinearGradient(p.x - r * sx, p.y - r * sy, p.x + r * sx, p.y + r * sy);
-    bg.addColorStop(0, C.deep);
-    bg.addColorStop(0.45, C.mid);
-    bg.addColorStop(1, C.lit);
-    ctx.fillStyle = bg;
-    ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
-    projectSphere(tex.color, p, r, spin, 1);
-    // 云层：转得比地表快一点，真实照片里云是独立一层
-    const cloudAmt = a ? clamp(a.clouds, 0, 1) : 0.28;
-    if (cloudAmt > 0.02) projectSphere(tex.cloud, p, r, spin * 1.13 + 0.05, 0.55);
+    // 有 WebGL 就画真球体（真法线、光向固定在视空间，山体起伏走法线贴图）；
+    // 没有就退回 2D 投影 + 屏幕空间的明暗界线（老路，保留做兜底）
+    const glc = r >= 10 ? renderPlanetGL(t, Math.round(r * 2), spin) : null;
+    if (glc) {
+      const dd = r * 2 / 0.94;
+      ctx.drawImage(glc, p.x - dd / 2, p.y - dd / 2, dd, dd);
+      // 云层仍用 2D 投影叠在球面上（GL 的贴图里不含云）
+      const cloudAmt0 = a ? clamp(a.clouds, 0, 1) : 0.28;
+      if (cloudAmt0 > 0.02) projectSphere(tex.cloud, p, r, spin * 1.13 + 0.05, 0.55);
+    } else {
+      // 先铺一层底（贴图边缘抗锯齿用），再投影本色与云层
+      const bg = ctx.createLinearGradient(p.x - r * sx, p.y - r * sy, p.x + r * sx, p.y + r * sy);
+      bg.addColorStop(0, C.deep);
+      bg.addColorStop(0.45, C.mid);
+      bg.addColorStop(1, C.lit);
+      ctx.fillStyle = bg;
+      ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+      projectSphere(tex.color, p, r, spin, 1);
+      // 云层：转得比地表快一点，真实照片里云是独立一层
+      const cloudAmt = a ? clamp(a.clouds, 0, 1) : 0.28;
+      if (cloudAmt > 0.02) projectSphere(tex.cloud, p, r, spin * 1.13 + 0.05, 0.55);
+    }
 
     // ③ 行星环投在球面上的暗带（真实土星环会在球面留一道影子）
     if (a && a.rings) {
@@ -1353,7 +1534,8 @@
       ctx.restore();
     }
 
-    // ④ 明暗界线：从光源侧到背光侧，夜面几乎纯黑（真实照片就是这样）
+    // ④ 明暗界线：GL 版已由着色器按真法线算，这里只在 2D 兜底时补
+    if (!glc) {
     const tg = ctx.createLinearGradient(
       p.x + r * sx, p.y + r * sy, p.x - r * sx, p.y - r * sy);
     tg.addColorStop(0.00, 'rgba(0,0,0,0)');
@@ -1364,9 +1546,10 @@
     tg.addColorStop(1.00, 'rgba(0,0,0,0.97)');
     ctx.fillStyle = tg;
     ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+    }
 
-    // ④b 晨昏线暖色：光线斜穿大气层被红化，晨昏线附近一圈偏橙（真实照片里很明显）
-    if (atmo > 0.02) {
+    // ④b 晨昏线暖色：光线斜穿大气层被红化（GL 版已在着色器里做过，避免叠两次）
+    if (atmo > 0.02 && !glc) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const wg = ctx.createLinearGradient(
@@ -1382,15 +1565,18 @@
       ctx.restore();
     }
 
-    // ⑤ 边缘压暗（球感），中心留亮
+    // ⑤ 边缘压暗（球感），中心留亮：GL 版已经有边缘菲涅耳，只在兜底时补
+    if (!glc) {
     const lg = ctx.createRadialGradient(p.x, p.y, r * 0.55, p.x, p.y, r);
     lg.addColorStop(0, 'rgba(0,0,0,0)');
     lg.addColorStop(1, 'rgba(0,0,0,0.42)');
     ctx.fillStyle = lg;
     ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+    }
     ctx.restore();
 
-    // ⑥ 受光侧高光（很轻，别做成塑料球）
+    // ⑥ 受光侧高光（很轻，别做成塑料球）——GL 版不加，避免变塑料
+    if (!glc) {
     const hg = ctx.createRadialGradient(
       p.x + r * sx * 0.45, p.y + r * sy * 0.45, 0,
       p.x + r * sx * 0.45, p.y + r * sy * 0.45, r * 0.62);
@@ -1401,6 +1587,7 @@
     ctx.fillStyle = hg;
     ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
     ctx.restore();
+    }
 
     // ⑦ 受光边缘那道大气弧（只画朝阳半边）
     if (atmo > 0.02) {
@@ -2151,6 +2338,16 @@
     },
     debugStats: () => ({ stars: stars.length, milkyway: !!mwCanvas, nebs: nebulas.length,
       spike: stars.filter(s => s.spike).length, nebCanvas: !!nebCanvas }),
+    // WebGL 球体通路自查（ok=false 说明退回 2D 兜底）
+    glInfo: () => {
+      const gl = GL3D.gl;
+      let renderer = 'n/a';
+      try {
+        const dbg = gl && gl.getExtension('WEBGL_debug_renderer_info');
+        if (dbg) renderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+      } catch (e) { /* 忽略 */ }
+      return { ok: GL3D.ok, err: GL3D.err, renderer, size: GL3D.canvas ? GL3D.canvas.width : 0 };
+    },
     // 星际尘埃云自查：覆盖率与亮度标准差（有无体积感）
     nebStats: () => {
       if (!nebCanvas) return null;
