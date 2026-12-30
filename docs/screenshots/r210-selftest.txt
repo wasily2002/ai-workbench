@@ -1,0 +1,9 @@
+[r210-a-relief] -> D:\wbshots\r210-r210-a-relief.png
+[r210-b-ringlets] -> D:\wbshots\r210-r210-b-ringlets.png
+[r210-c-sky-diffraction] -> D:\wbshots\r210-r210-c-sky-diffraction.png
+PASS  有星芒的亮星存在（衍射环只画在它们身上）  spike=23 / stars=1400
+PASS  贴图相邻像素亮度差达标 → 山体有明暗起伏  nbr=4.46 sd=42.24
+PASS  受光半球横线亮度标准差达标（有海陆）  stdev=42.03 r=90
+PASS  环面径向剖面峰谷交替次数达标 → 环被细分成多条环缝  turns=42
+PASS  全程无 JS 报错
+RESULT PASS

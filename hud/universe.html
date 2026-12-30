@@ -986,6 +986,14 @@
         lv.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.strokeStyle = lv;
         ctx.beginPath(); ctx.moveTo(sx, sy - L); ctx.lineTo(sx, sy + L); ctx.stroke();
+        // 第一绕射环（真实光学系统在亮星周围留一圈很淡的衍射环）
+        ctx.strokeStyle = `rgba(255,255,255,${0.09 * a})`;
+        ctx.lineWidth = Math.max(0.4, r * 0.3);
+        ctx.beginPath(); ctx.arc(sx, sy, r * 2.6, 0, TAU); ctx.stroke();
+        if (s.mag > 0.97) {
+          ctx.strokeStyle = `rgba(210,230,255,${0.05 * a})`;
+          ctx.beginPath(); ctx.arc(sx, sy, r * 4.4, 0, TAU); ctx.stroke();
+        }
       }
     }
     ctx.globalAlpha = 1;
@@ -1096,6 +1104,17 @@
     const cLo = pct(cA, 0.60), cHi = pct(cA, 0.98);
 
     q = 0;
+    // 山体自阴影：用地表高度场在贴图空间求梯度，和「贴图空间的光向」做点积。
+    // 真实三维里光向是固定的，这里退一步把光向锚在贴图上（随地表一起转），
+    // 换来的是山脊有亮边、谷地有暗边，整颗球不再是一层平色。
+    const hAt = (xx, yy) => {
+      if (xx < 0 || xx >= W || yy < 0 || yy >= H) return 0;
+      const k = yy * W + xx;
+      const v = nA[k];
+      if (v <= landT) return 0;
+      // 高程 = 大陆抬升 + 细节起伏（细节决定山脊走向，否则只有大块高地）
+      return (v - landT) / Math.max(1e-6, 1 - landT) + (dA[k] - detMid) * 0.9;
+    };
     for (let y = 0; y < H; y++) {
       const lat = Math.abs(y / H - 0.5) * 2;               // 0 赤道 1 极
       for (let x = 0; x < W; x++) {
@@ -1137,6 +1156,14 @@
           r0 = r0 * (1 - k) + 240 * k;
           g0 = g0 * (1 - k) + 247 * k;
           b0 = b0 * (1 - k) + 255 * k;
+        }
+        // 山体明暗（只在陆地有起伏，海上保持平）
+        const gx2 = hAt(x + 2, y) - hAt(x - 2, y);
+        const gy2 = hAt(x, y + 2) - hAt(x, y - 2);
+        const shade = clamp(0.5 - (gx2 * 5.2 + gy2 * 4.2), 0, 1);
+        if (n > shelfT) {
+          const f = clamp(1 + (shade - 0.5) * 1.2, 0.55, 1.5);
+          r0 *= f; g0 *= f; b0 *= f;
         }
         img.data[i] = r0; img.data[i + 1] = g0; img.data[i + 2] = b0; img.data[i + 3] = 255;
 
@@ -1312,16 +1339,21 @@
       ctx.stroke();
     }
 
-    // ⑧ 行星环：做成有宽度的环带（含一道卡西尼缝），后半圈在球后、前半圈压过球面
+    // ⑧ 行星环：程序化细化成多条环缝（不是五根粗线），后半圈在球后、前半圈压过球面
     if (a && a.rings) {
       const tilt = -0.34;
-      const BANDS = [
-        { rr: 1.72, w: 0.10, al: 0.10 },
-        { rr: 1.86, w: 0.14, al: 0.16 },
-        { rr: 2.02, w: 0.09, al: 0.20 },   // 缝
-        { rr: 2.18, w: 0.16, al: 0.14 },
-        { rr: 2.38, w: 0.07, al: 0.08 },
-      ];
+      const seedR = (a.seed || 7) * 1.7;
+      const rin = 1.34, rout = 2.44;
+      const ringlets = [];
+      for (let rr = rin; rr <= rout; rr += 0.008) {
+        // 环缝：三层不同频率的条纹叠加，衰减到 0 就形成卡西尼缝那样的大空档
+        const nz = 0.55 + 0.45 * Math.sin(rr * 41 + seedR * 3.1) * Math.sin(rr * 13.7 + seedR)
+          + 0.22 * Math.sin(rr * 97 + seedR * 0.7);
+        let al = clamp(nz, 0, 1) * 0.15;
+        if (rr > 1.90 && rr < 1.98) al *= 0.12;      // 主缝（卡西尼）
+        if (rr > 1.62 && rr < 1.66) al *= 0.25;      // 次缝
+        if (al > 0.015) ringlets.push({ rr, al, w: 0.0125 });
+      }
       const bands = (clipFront) => {
         ctx.save();
         ctx.translate(p.x, p.y);
@@ -1331,9 +1363,9 @@
           ctx.rect(-r * 2.8, 0, r * 5.6, r * 1.4);
           ctx.clip();
         }
-        for (const b of BANDS) {
+        for (const b of ringlets) {
           ctx.strokeStyle = hexA(C.limb, b.al);
-          ctx.lineWidth = Math.max(1, r * b.w);
+          ctx.lineWidth = Math.max(0.7, r * b.w);
           ctx.beginPath();
           ctx.ellipse(0, 0, r * b.rr, r * b.rr * 0.26, 0, 0, TAU);
           ctx.stroke();
@@ -2044,7 +2076,8 @@
       const p = worldToScreen(t.x, t.y);
       return { x: p.x, y: p.y, r: Math.max(3, t.r * cam.zoom) };
     },
-    debugStats: () => ({ stars: stars.length, milkyway: !!mwCanvas, nebs: nebulas.length }),
+    debugStats: () => ({ stars: stars.length, milkyway: !!mwCanvas, nebs: nebulas.length,
+      spike: stars.filter(s => s.spike).length }),
     // 贴图自查：返回本色贴图的亮度标准差与云层不透明度均值（取证用）
     texStats: () => {
       const t = defaultWorldId ? targetById.get('w:' + defaultWorldId) : null;
@@ -2061,7 +2094,16 @@
         }
         const m = lum.reduce((x, y) => x + y, 0) / lum.length;
         const sd = Math.sqrt(lum.reduce((s, v) => s + (v - m) * (v - m), 0) / lum.length);
-        return { mean: +m.toFixed(1), sd: +sd.toFixed(2), alpha: +(aSum / (d.length / 4) / 255).toFixed(3) };
+        // 相邻像素亮度差均值：体现山体明暗（relief）有多强
+        let nb = 0, cnt = 0;
+        for (let y = 0; y < cv.height; y++) {
+          for (let x = 0; x + 1 < cv.width; x++) {
+            nb += Math.abs(lum[y * cv.width + x + 1] - lum[y * cv.width + x]);
+            cnt++;
+          }
+        }
+        return { mean: +m.toFixed(1), sd: +sd.toFixed(2), nbr: +(nb / cnt).toFixed(2),
+          alpha: +(aSum / (d.length / 4) / 255).toFixed(3) };
       };
       return { color: read(pack.color), cloud: read(pack.cloud) };
     },
