@@ -288,6 +288,9 @@
   let stars = [];
   let nebulas = [];
   let nebCanvas = null;
+  // 前景尘埃：挡在我们和远景星之间的一层暗尘（乘性叠加，压暗 + 红化）
+  let dustCanvas = null, dustMask = null, dustXf = null, dustOn = true, twFreeze = false;
+  const DUST_W = 700, DUST_H = 500;
   let ws = null;
   let mouse = { down: false, moved: false, sx: 0, sy: 0 };
   let lastT = performance.now();
@@ -447,6 +450,7 @@
         mag,
         c: pickSpectrum(),
         spike: mag > 0.95,                                 // ~1.3% 亮星有星芒
+        near: mag > 0.82,                                  // 离我们最近的亮星：画在尘埃之上，不被消光
         tw: Math.random() * TAU,
         twa: mag > 0.7 ? 0.12 : 0.03,                      // 只有亮星闪，且很轻
       };
@@ -458,6 +462,60 @@
     ];
     buildMilkyWay();
     buildNebula();
+    buildDust();
+  }
+
+  // 前景尘埃：真实银河里，银盘上的尘埃云就挡在我们和背景恒星之间。
+  // 用「乘性叠加」表达：白 = 没尘埃（不改变画面），暗棕 = 有尘埃 →
+  // 星光被压暗，而且蓝端压得比红端狠，于是尘埃后面的星看起来变红（星际红化）。
+  function buildDust() {
+    const DW = DUST_W, DH = DUST_H;
+    const c = document.createElement('canvas');
+    c.width = DW; c.height = DH;
+    const g = c.getContext('2d');
+    const img = g.createImageData(DW, DH);
+    const mask = new Float32Array(DW * DH);
+    const raw = new Float32Array(DW * DH);
+    // 两遍：先算原始柱密度，再按分位数映射——噪声的具体分布无所谓，覆盖率稳定
+    for (let y = 0; y < DH; y++) {
+      const v = y / DH;
+      for (let x = 0; x < DW; x++) {
+        const u = x / DW;
+        // 银盘走向：一条斜带，尘埃贴着盘面聚集（离盘面越远越薄）
+        const axis = 0.28 + u * 0.46;
+        const band = Math.exp(-Math.pow(Math.abs(v - axis) / 0.14, 2));
+        const n = fbm2(u * 9 + 3, v * 9 + 7, 41, 4);
+        const fil = fbm2(u * 18 + 31, v * 18 + 9, 133, 4);      // 细丝：高频噪声定纤维走向
+        // 大尺度云 + 细丝同时偏高才积尘 → 纤维状尘埃带，不是一层均匀的雾
+        raw[y * DW + x] = band * (0.55 * n + 0.75 * fil) * (0.55 + 0.45 * band);
+      }
+    }
+    const step = Math.max(1, Math.floor(raw.length / 40000));
+    const samp = [];
+    for (let i = 0; i < raw.length; i += step) samp.push(raw[i]);
+    samp.sort((a, b) => a - b);
+    const q = (p) => samp[Math.min(samp.length - 1, Math.floor(p * samp.length))];
+    const lo = q(0.52), hi = q(0.985);
+    for (let i = 0; i < raw.length; i++) {
+      let d = clamp((raw[i] - lo) / Math.max(1e-6, hi - lo), 0, 1);
+      d = Math.pow(d, 0.85) * 0.95;
+      mask[i] = d;
+      const j = i * 4;
+      // 乘性颜色：白=无尘埃；蓝端压得比红端狠 → 后面的星被消光并红化
+      img.data[j] = Math.round(255 * (1 - 0.42 * d));
+      img.data[j + 1] = Math.round(255 * (1 - 0.58 * d));
+      img.data[j + 2] = Math.round(255 * (1 - 0.72 * d));
+      img.data[j + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    dustCanvas = c; dustMask = mask;
+  }
+
+  function dustAt(u, v) {
+    if (!dustMask) return 0;
+    const x = clamp(Math.floor(u * DUST_W), 0, DUST_W - 1);
+    const y = clamp(Math.floor(v * DUST_H), 0, DUST_H - 1);
+    return dustMask[y * DUST_W + x];
   }
 
   // 星际尘埃云：一次性在离屏画布上画出「有体积」的团块，而不是几个径向渐变圆
@@ -1002,12 +1060,35 @@
       ctx.restore();
     }
 
-    // 前场恒星：按星等定亮度大小、按光谱定颜色；只有亮星有星芒
+    // 远景星 → 前景尘埃 → 近景亮星：真实的层次是「星在尘埃后面，亮星离我们最近」
+    drawStarPass(t, false);
+
+    if (dustCanvas && dustOn) {
+      const drift2 = 0;   // 尘埃是星际尺度的，画面上只跟相机视差，不做自身漂移（漂移会让 A/B 差分不可复现）
+      const sc2 = Math.max(W / 1400, H / 1000) * 1.18;
+      const w3 = 1400 * sc2, h3 = 1000 * sc2;
+      const dx0 = (W - w3) / 2 - cam.x * 0.028 + Math.sin(drift2) * 6;
+      const dy0 = (H - h3) / 2 - cam.y * 0.028 + Math.cos(drift2 * 0.9) * 5;
+      dustXf = { x: dx0, y: dy0, w: w3, h: h3 };
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.drawImage(dustCanvas, dx0, dy0, w3, h3);
+      ctx.restore();
+    }
+
+    drawStarPass(t, true);
+    ctx.globalAlpha = 1;
+  }
+
+  // 恒星按「近 / 远」两遍画：远的会被前景尘埃消光，近的压在尘埃之上
+  function drawStarPass(t, near) {
+    // 按星等定亮度大小、按光谱定颜色；只有亮星有星芒
     const ox = -cam.x * 0.06, oy = -cam.y * 0.06;
     for (const s of stars) {
+      if (!!s.near !== near) continue;
       const sx = ((s.x * W + ox * s.z) % W + W) % W;
       const sy = ((s.y * H + oy * s.z) % H + H) % H;
-      const tw = 1 + s.twa * Math.sin(t * 0.0013 + s.tw);
+      const tw = twFreeze ? 1 : 1 + s.twa * Math.sin(t * 0.0013 + s.tw);
       const a = clamp((0.10 + s.mag * 0.90) * tw, 0.05, 1);
       const r = Math.max(0.35, s.s * (0.8 + s.z * 0.45));
       ctx.globalAlpha = a;
@@ -2524,7 +2605,59 @@
       return { x: p.x, y: p.y, r: Math.max(3, t.r * cam.zoom) };
     },
     debugStats: () => ({ stars: stars.length, milkyway: !!mwCanvas, nebs: nebulas.length,
-      spike: stars.filter(s => s.spike).length, nebCanvas: !!nebCanvas }),
+      spike: stars.filter(s => s.spike).length, nebCanvas: !!nebCanvas,
+      near: stars.filter(s => s.near).length, dust: !!dustCanvas }),
+    // 前景尘埃自查：覆盖率 / 平均柱密度 / 起伏
+    dustStats: () => {
+      if (!dustMask) return null;
+      const n = dustMask.length;
+      let sum = 0, sum2 = 0, cov = 0;
+      for (let i = 0; i < n; i++) {
+        const d = dustMask[i];
+        sum += d; sum2 += d * d;
+        if (d > 0.3) cov++;
+      }
+      const m = sum / n;
+      return { cover: +(cov / n).toFixed(3), mean: +m.toFixed(3),
+               sd: +Math.sqrt(Math.max(0, sum2 / n - m * m)).toFixed(3) };
+    },
+    // 采样点：厚尘埃区 / 无尘埃区 / 落在厚尘埃里的近景亮星（画布像素坐标）
+    dustProbe: () => {
+      if (!dustMask || !dustXf) return null;
+      const out = { inside: [], outside: [], near: [] };
+      const ox = -cam.x * 0.06, oy = -cam.y * 0.06;
+      const scr = (s) => [((s.x * W + ox * s.z) % W + W) % W, ((s.y * H + oy * s.z) % H + H) % H];
+      // 用「恒星位置」当采样点：随机地面点常常没有星，差分就无从比
+      const far = [], nr = [];
+      for (const s of stars) (s.near ? nr : far).push(s);
+      const pos = new Map();
+      for (const s of stars) pos.set(s, scr(s));
+      const isolated = (s) => {
+        const [x, y] = pos.get(s);
+        for (const o of stars) {
+          if (o === s) continue;
+          const [xo, yo] = pos.get(o);
+          if (Math.abs(xo - x) < 10 && Math.abs(yo - y) < 10) return false;
+        }
+        return true;
+      };
+      for (const s of far) {
+        if (out.inside.length >= 40 && out.outside.length >= 40) break;
+        const [sx, sy] = pos.get(s);
+        if (sx < 20 || sx > W - 20 || sy < 80 || sy > H - 20) continue;
+        const d = dustAt((sx - dustXf.x) / dustXf.w, (sy - dustXf.y) / dustXf.h);
+        if (d > 0.55 && out.inside.length < 40 && isolated(s)) out.inside.push([sx, sy, +d.toFixed(2)]);
+        else if (d < 0.06 && out.outside.length < 40 && isolated(s)) out.outside.push([sx, sy, +d.toFixed(2)]);
+      }
+      for (const s of nr) {
+        const [sx, sy] = pos.get(s);
+        const d = dustAt((sx - dustXf.x) / dustXf.w, (sy - dustXf.y) / dustXf.h);
+        if (d > 0.45 && out.near.length < 12) out.near.push([sx, sy, +d.toFixed(2)]);
+      }
+      return out;
+    },
+    setDust: (on) => { dustOn = !!on; },
+    freezeTwinkle: (on) => { twFreeze = !!on; },   // 取证用：关掉闪烁，A/B 差分才只剩尘埃
     // WebGL 球体通路自查（ok=false 说明退回 2D 兜底）
     glInfo: () => {
       const gl = GL3D.gl;

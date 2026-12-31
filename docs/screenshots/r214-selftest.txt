@@ -1,0 +1,14 @@
+R214 宇宙页 前景尘埃层 + 星际消光/红化 自检  2027-01-01 00:23:11
+[r214-a-dust-on] -> D:\wbshots\r214-r214-a-dust-on.png
+[r214-b-dust-off] -> D:\wbshots\r214-r214-b-dust-off.png
+[r214-c-dust-sky] -> D:\wbshots\r214-r214-c-dust-sky.png
+PASS  前景尘埃层生成（盘面带 + 起伏）  cover=0.246 mean=0.184 sd=0.281
+PASS  恒星数没变，且划分出近景亮星层  stars=1400 near=90 spike=22
+PASS  取到厚尘埃区 / 无尘埃区采样点  inside=40 outside=40 nearStar=12
+PASS  厚尘埃区有足够多可比的星点  27 个
+PASS  厚尘埃区的远景星被压暗（消光真的发生）  开/关亮度比 0.635，89% 的星暗了 15% 以上
+PASS  无尘埃区的星完全不受影响（消光是局部的）  平均差 0.67（24 点）
+PASS  尘埃后的星偏红（蓝端被压得比红端狠）  B/R 1.063 → 0.788
+PASS  落在厚尘埃里的近景亮星不被消光（画在尘埃之上）  开/关亮度比 0.997（12 颗）
+PASS  全程无 JS 报错
+RESULT PASS

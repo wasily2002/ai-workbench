@@ -24,6 +24,7 @@
 | P2-视觉 | 星空与大气层的光：尘埃云体积 + 晨昏线暖色 + 散射光晕（R211） | `hud/universe.html`：`buildNebula / nebCanvas`、`drawPlanetSphere` ①b/④b | `R211_REPORT.md` | `scripts/r211_ui.py`（4/4：尘埃 sd 38.57、晨昏线 R−B +5.18、光晕 74.6 对 52.2） |
 | P2-视觉 | 星球改离屏 WebGL 真球体：真法线 + 光向固定在视空间（R212） | `hud/universe.html`：`initGL3D / renderPlanetGL / glTex / GL3D`、`planetTexture` 新增 `normal` | `R212_REPORT.md` | `scripts/r212_ui.py`（6/6：受光 89.2 / 夜面 7.0、受光占比 0.440→0.440、`__uni.glInfo()`） |
 | P2-视觉 | 行星环并进同一 GL 程序：真环面 + 球遮挡 + 真交点环影 + 云进着色器（R213） | `hud/universe.html`：`RING_VS / RING_FS`、`initGL3D` 里第二个 program 与环面缓冲、`renderPlanetGL` 先球后环、`GL_FS` 环影分支与 `uCloud` | `R213_REPORT.md` | `scripts/r213_ui.py`（7/7：环竖向 P90 0.40r、横向 2.20r、环影 −67.8、球内下半 26.2→88.1） |
+| P2-视觉 | 前景星际尘埃层：垫在银盘之上、近景亮星之下，产生消光与红化（R214） | `hud/universe.html`：`buildDust / dustAt / drawStarPass`、`drawBackground` 三段顺序（远景星→尘埃 multiply→近景星）、`stars[].near`、`__uni.dustStats / dustProbe / setDust / freezeTwinkle` | `R214_REPORT.md` | `scripts/r214_ui.py`（8/8：覆盖 0.246、厚尘区亮度比 0.635、无尘区差 0.67、B/R 1.063→0.788、近景星 0.997） |
 | P1 | 插件规范 + 运行时 + 内置插件 + 管理页 | `app/plugins.py`、`plugin_installs`、`/hud/plugins.html` | `PLUGIN_SPEC.md`、`VERIFIED_PLUGINS.md` | `RECEIPT_5_0.md` |
 | P2 | 插件沙箱 · 模板 · 校验 CLI · CI | `app/skill_sandbox.py`、`scripts/plugin_*`、CI | `PLUGIN_SPEC.md` | `RECEIPT_P2.md` |
 | P3 | ViewMode 抽象（FPS / 第三人称 / 俯视 / WebXR） | `hud/universe3d.html` 的 viewmode 层 | `UNIVERSE_3D.md`、`WORLD_3D.md` | `RECEIPT_P3.md` |
