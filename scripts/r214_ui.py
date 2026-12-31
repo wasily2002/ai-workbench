@@ -88,8 +88,8 @@ def main():
         dbg = pg.evaluate("() => window.__uni.debugStats()")
         say(st and st["cover"] > 0.2 and st["sd"] > 0.10,
             "前景尘埃层生成（盘面带 + 起伏）", f"cover={st['cover']} mean={st['mean']} sd={st['sd']}")
-        say(dbg["stars"] == 1400 and dbg["near"] > 20,
-            "恒星数没变，且划分出近景亮星层",
+        say(dbg["stars"] >= 1400 and dbg["near"] > 20,
+            "恒星数不少于 1400（R215 起还含星团成员），且划分出近景亮星层",
             f"stars={dbg['stars']} near={dbg['near']} spike={dbg['spike']}")
 
         # 相机拉到全景并钉住（跟随时飞船在动，星点会漂，A/B 差分不可复现）；关掉闪烁同理

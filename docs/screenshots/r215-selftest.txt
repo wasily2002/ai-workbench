@@ -1,0 +1,15 @@
+R215 宇宙页 星团（球状 + 疏散） 自检  2027-01-01 00:29:04
+[r215-a-clusters] -> D:\wbshots\r215-r215-a-clusters.png
+[r215-b-cluster-parallax] -> D:\wbshots\r215-r215-b-cluster-parallax.png
+[r215-c-globular-closeup] -> D:\wbshots\r215-r215-c-globular-closeup.png
+[r215-d-sky] -> D:\wbshots\r215-r215-d-sky.png
+PASS  生成了 4 个星团（2 球状 + 2 疏散）  glob:320颗/R=54px; glob:250颗/R=41px; open:66颗/R=79px; open:50颗/R=62px
+PASS  成员数符合星团规模（球状多、疏散少）  glob=[320, 250] open=[66, 50]
+PASS  球状星团核心密度显著高于外圈（真聚集，不是均匀撒点）  核心/外圈密度比 2.80 / 2.42
+PASS  球状星团核心密度远高于场星  核心/场星 密度比 53.4× / 69.9×（场星 0.0014/px²）
+PASS  球状星团成员在画布上确实偏红（B/R < 1）  0.897 / 0.833
+PASS  疏散星团成员确实偏蓝（B/R > 1）  1.480 / 1.495
+PASS  球状星团有外晕（团心比只有星点时更亮）  170:160 / 133:102
+PASS  星团随相机整体平移（半径不变 = 成员绑定同一视差层）  R 53.6 → 53.6px
+PASS  全程无 JS 报错
+RESULT PASS

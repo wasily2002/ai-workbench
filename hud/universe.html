@@ -291,6 +291,10 @@
   // 前景尘埃：挡在我们和远景星之间的一层暗尘（乘性叠加，压暗 + 红化）
   let dustCanvas = null, dustMask = null, dustXf = null, dustOn = true, twFreeze = false;
   const DUST_W = 700, DUST_H = 500;
+  // 星团：真实天空里星不是均匀撒开的 —— 有球状星团（古老、偏红、中心密到解不开）和疏散星团（年轻、偏蓝、松散）
+  let CLUSTERS = [];
+  let clusterHazeOn = true;
+  const CLUS_REF = 1400;            // 星团半径按这个参考宽度定义，换分辨率时整体等比缩放
   let ws = null;
   let mouse = { down: false, moved: false, sx: 0, sy: 0 };
   let lastT = performance.now();
@@ -439,6 +443,55 @@
     mwCanvas = c;
   }
 
+  // 星团：把「星是均匀撒的」这件事改掉。
+  // - 球状星团：上百亿年的老星群，星等集中在暗端、色温 3500–5000K（偏黄红），
+  //   面密度按 r^-1.8 向核心陡增，视觉上是一团糊在一起的「解不开的亮核 + 外晕」。
+  // - 疏散星团：几千万年的年轻星群，蓝白为主、成员少、分布松散，能看出单颗星。
+  // 成员全部钉在同一视差层（clusZ），相机移动时整团一起动，不会散架。
+  function buildClusters() {
+    const specs = [
+      { kind: 'glob', cx: 0.235, cy: 0.60, R: 50, n: 320, seed: 7, z: 0.34,
+        col: [[255, 216, 172], [255, 198, 150], [255, 234, 208], [246, 176, 132], [255, 244, 226]] },
+      { kind: 'glob', cx: 0.665, cy: 0.18, R: 38, n: 250, seed: 23, z: 0.30,
+        col: [[255, 210, 164], [255, 190, 144], [255, 228, 200], [240, 170, 128], [255, 240, 220]] },
+      { kind: 'open', cx: 0.545, cy: 0.19, R: 74, n: 66, seed: 41, z: 0.52,
+        col: [[198, 220, 255], [168, 199, 255], [224, 238, 255], [150, 186, 255]] },
+      { kind: 'open', cx: 0.385, cy: 0.84, R: 58, n: 50, seed: 59, z: 0.46,
+        col: [[206, 224, 255], [176, 204, 255], [232, 242, 255], [160, 192, 255]] },
+    ];
+    CLUSTERS = [];
+    for (const sp of specs) {
+      const mem = [];
+      for (let i = 0; i < sp.n; i++) {
+        const u = Math.random();
+        // 径向：球状 面密度 ~ r^-1.8（核心陡密），疏散 近似面积均匀、留一点核心
+        const rr = sp.kind === 'glob'
+          ? sp.R * Math.pow(u, 0.72)
+          : sp.R * Math.sqrt(u) * (Math.random() < 0.3 ? 0.42 : 1.0);
+        const ang = Math.random() * TAU;
+        const mag = sp.kind === 'glob'
+          ? Math.pow(Math.random(), 4.2) * 0.80            // 老星群：几乎全是暗星
+          : Math.pow(Math.random(), 2.0) * 0.95;
+        const c = sp.col[(Math.random() * sp.col.length) | 0];
+        mem.push({
+          x: sp.cx, y: sp.cy,
+          dx: Math.cos(ang) * rr, dy: Math.sin(ang) * rr,   // 相对团心的像素偏移（按 CLUS_REF 宽度定）
+          z: sp.z,
+          s: (sp.kind === 'glob' ? 0.30 : 0.34) + mag * (sp.kind === 'glob' ? 0.62 : 0.86),
+          mag,
+          c,
+          spike: mag > 0.92,
+          near: false,                                       // 星团都在远处，会被前景尘埃消光
+          tw: Math.random() * TAU,
+          twa: mag > 0.7 ? 0.10 : 0.03,
+          cl: CLUSTERS.length,
+        });
+      }
+      CLUSTERS.push({ kind: sp.kind, cx: sp.cx, cy: sp.cy, R: sp.R, n: sp.n, z: sp.z });
+      for (const m of mem) stars.push(m);
+    }
+  }
+
   function buildStars() {
     // 1400 颗前场恒星：星等幂律（绝大多数几乎看不见），亮星极少、才有星芒
     stars = Array.from({ length: 1400 }, () => {
@@ -463,6 +516,7 @@
     buildMilkyWay();
     buildNebula();
     buildDust();
+    buildClusters();     // 星团成员并进同一个 stars 表，沿用同一套绘制/消光逻辑
   }
 
   // 前景尘埃：真实银河里，银盘上的尘埃云就挡在我们和背景恒星之间。
@@ -1060,6 +1114,9 @@
       ctx.restore();
     }
 
+    // 星团外晕：真实球状星团肉眼看上去是一团「解不开的亮核」，不是一堆能分开的点
+    drawClusterHaze();
+
     // 远景星 → 前景尘埃 → 近景亮星：真实的层次是「星在尘埃后面，亮星离我们最近」
     drawStarPass(t, false);
 
@@ -1080,6 +1137,34 @@
     ctx.globalAlpha = 1;
   }
 
+  // 星团外晕：球状星团在肉眼里是「解不开的亮核 + 一圈外晕」，所以点之外还要一层柔光
+  function drawClusterHaze() {
+    if (!clusterHazeOn || !CLUSTERS.length) return;
+    const k = W / CLUS_REF;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const c of CLUSTERS) {
+      const cx = c.cx * W - cam.x * 0.06 * c.z;
+      const cy = c.cy * H - cam.y * 0.06 * c.z;
+      const rad = c.R * k * (c.kind === 'glob' ? 1.55 : 1.25);
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+      if (c.kind === 'glob') {
+        g.addColorStop(0, 'rgba(255,222,186,0.26)');
+        g.addColorStop(0.30, 'rgba(255,200,152,0.13)');
+        g.addColorStop(1, 'rgba(255,180,130,0)');
+      } else {
+        g.addColorStop(0, 'rgba(170,198,255,0.075)');
+        g.addColorStop(0.45, 'rgba(150,180,255,0.035)');
+        g.addColorStop(1, 'rgba(140,170,255,0)');
+      }
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   // 恒星按「近 / 远」两遍画：远的会被前景尘埃消光，近的压在尘埃之上
   function drawStarPass(t, near) {
     // 按星等定亮度大小、按光谱定颜色；只有亮星有星芒
@@ -1088,38 +1173,40 @@
       if (!!s.near !== near) continue;
       const sx = ((s.x * W + ox * s.z) % W + W) % W;
       const sy = ((s.y * H + oy * s.z) % H + H) % H;
+      const k = W / CLUS_REF;
+      const px2 = sx + (s.dx || 0) * k, py2 = sy + (s.dy || 0) * k;   // 星团成员：团心 + 偏移
       const tw = twFreeze ? 1 : 1 + s.twa * Math.sin(t * 0.0013 + s.tw);
       const a = clamp((0.10 + s.mag * 0.90) * tw, 0.05, 1);
       const r = Math.max(0.35, s.s * (0.8 + s.z * 0.45));
       ctx.globalAlpha = a;
       ctx.fillStyle = `rgb(${s.c[0]},${s.c[1]},${s.c[2]})`;
       ctx.beginPath();
-      ctx.arc(sx, sy, r, 0, TAU);
+      ctx.arc(px2, py2, r, 0, TAU);
       ctx.fill();
       if (s.spike) {
         // 十字星芒（真实望远镜衍射的简化）
         const L = r * (4.5 + s.mag * 3.0);
         const lw = Math.max(0.5, r * 0.45);
-        const lg = ctx.createLinearGradient(sx - L, sy, sx + L, sy);
+        const lg = ctx.createLinearGradient(px2 - L, py2, px2 + L, py2);
         lg.addColorStop(0, 'rgba(255,255,255,0)');
         lg.addColorStop(0.5, `rgba(255,255,255,${0.22 * a})`);
         lg.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.strokeStyle = lg;
         ctx.lineWidth = lw;
-        ctx.beginPath(); ctx.moveTo(sx - L, sy); ctx.lineTo(sx + L, sy); ctx.stroke();
-        const lv = ctx.createLinearGradient(sx, sy - L, sx, sy + L);
+        ctx.beginPath(); ctx.moveTo(px2 - L, py2); ctx.lineTo(px2 + L, py2); ctx.stroke();
+        const lv = ctx.createLinearGradient(px2, py2 - L, px2, py2 + L);
         lv.addColorStop(0, 'rgba(255,255,255,0)');
         lv.addColorStop(0.5, `rgba(255,255,255,${0.22 * a})`);
         lv.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.strokeStyle = lv;
-        ctx.beginPath(); ctx.moveTo(sx, sy - L); ctx.lineTo(sx, sy + L); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(px2, py2 - L); ctx.lineTo(px2, py2 + L); ctx.stroke();
         // 第一绕射环（真实光学系统在亮星周围留一圈很淡的衍射环）
         ctx.strokeStyle = `rgba(255,255,255,${0.09 * a})`;
         ctx.lineWidth = Math.max(0.4, r * 0.3);
-        ctx.beginPath(); ctx.arc(sx, sy, r * 2.6, 0, TAU); ctx.stroke();
+        ctx.beginPath(); ctx.arc(px2, py2, r * 2.6, 0, TAU); ctx.stroke();
         if (s.mag > 0.97) {
           ctx.strokeStyle = `rgba(210,230,255,${0.05 * a})`;
-          ctx.beginPath(); ctx.arc(sx, sy, r * 4.4, 0, TAU); ctx.stroke();
+          ctx.beginPath(); ctx.arc(px2, py2, r * 4.4, 0, TAU); ctx.stroke();
         }
       }
     }
@@ -2608,6 +2695,56 @@
       spike: stars.filter(s => s.spike).length, nebCanvas: !!nebCanvas,
       near: stars.filter(s => s.near).length, dust: !!dustCanvas }),
     // 前景尘埃自查：覆盖率 / 平均柱密度 / 起伏
+    setClusterHaze: (on) => { clusterHazeOn = !!on; },
+    // 星团：核心/外圈的面密度对比（用来判断"核心真的更密"，而不是均匀撒点）
+    clusterStats: () => {
+      const k = W / CLUS_REF;
+      const out = [];
+      for (let i = 0; i < CLUSTERS.length; i++) {
+        const c = CLUSTERS[i];
+        const R = c.R * k;
+        let n = 0, core = 0, shell = 0;
+        for (const s of stars) {
+          if (s.cl !== i) continue;
+          n++;
+          const d = Math.hypot((s.dx || 0) * k, (s.dy || 0) * k);
+          if (d <= R * 0.35) core++;
+          else if (d >= R * 0.65) shell++;
+        }
+        const coreArea = Math.PI * (R * 0.35) ** 2;
+        const shellArea = Math.PI * (R * R - (R * 0.65) ** 2);
+        const cd = core / coreArea, sd = shell / shellArea;
+        out.push({ kind: c.kind, cx: +(c.cx * W).toFixed(1), cy: +(c.cy * H).toFixed(1),
+                   R: +R.toFixed(1), n, core, shell,
+                   coreDens: +cd.toFixed(5), shellDens: +sd.toFixed(5), ratio: +(cd / Math.max(1e-6, sd)).toFixed(2) });
+      }
+      return { total: stars.length, fieldDens: +(stars.length / (W * H)).toFixed(5), clusters: out };
+    },
+    // 星团成员在画布上的真实色比（B/R）：球状星团该偏红、疏散星团该偏蓝
+    clusterColorProbe: () => {
+      const k = W / CLUS_REF;
+      const img = ctx.getImageData(0, 0, W, H).data;
+      const out = [];
+      for (let i = 0; i < CLUSTERS.length; i++) {
+        const c = CLUSTERS[i];
+        const cx = c.cx * W - cam.x * 0.06 * c.z, cy = c.cy * H - cam.y * 0.06 * c.z;
+        let R = 0, G = 0, B = 0, hit = 0;
+        for (const s of stars) {
+          if (s.cl !== i) continue;
+          const x = Math.round(cx + (s.dx || 0) * k), y = Math.round(cy + (s.dy || 0) * k);
+          if (x < 1 || y < 1 || x > W - 2 || y > H - 2) continue;
+          const o = (y * W + x) * 4;
+          const r = img[o], g = img[o + 1], b = img[o + 2];
+          if (r + g + b < 24) continue;         // 黑背景不算，只统计真的画出了星的地方
+          R += r; G += g; B += b; hit++;
+          if (hit >= 80) break;
+        }
+        out.push({ kind: c.kind, hit, r: hit ? +(R / hit).toFixed(1) : 0,
+                   g: hit ? +(G / hit).toFixed(1) : 0, b: hit ? +(B / hit).toFixed(1) : 0,
+                   br: hit ? +((B / hit) / (R / hit)).toFixed(3) : 0 });
+      }
+      return out;
+    },
     dustStats: () => {
       if (!dustMask) return null;
       const n = dustMask.length;
