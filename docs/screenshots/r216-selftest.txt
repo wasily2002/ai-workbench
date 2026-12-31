@@ -1,0 +1,14 @@
+R216 宇宙页 星云前后分层（前层气体遮蔽 + 发射） 自检  2027-01-01 00:49:11
+[r216-a-nebula-front] -> D:\wbshots\r216-r216-a-nebula-front.png
+[r216-b-nebula-back-only] -> D:\wbshots\r216-r216-b-nebula-back-only.png
+[r216-c-sky-with-front] -> D:\wbshots\r216-r216-c-sky-with-front.png
+PASS  星云密度图可用（有起伏、有覆盖）  mean=15.5 sd=38.57 cover=0.142 alpha=0.027
+PASS  取到浓星云里的远景星 / 云外远景星采样点  dense=60 clear=60 near=14 empty=14 （密度分位 hi=0.244 lo=0 top=0.473）
+PASS  云里 / 云外各有足够多可比的亮星  dense=39 clear=34
+PASS  云外远景星几乎不受前层气体影响（遮挡是局部的）  云外峰值比中位数 1.000（34 颗）
+PASS  嵌在浓星云里的远景星被前层气体遮淡（隔着气体看）  云里 0.955 vs 云外 1.000（39 颗）
+PASS  云里的星周围天光被提亮（前层气体自己在发光）  局部背景亮度比中位数 1.182
+PASS  云里没有星的空白处被前层气体提亮（气体自己在发光）  开/关天光比 1.137（14 点）
+PASS  压在云前面的近景亮星亮度不受影响（画在前层气体之后）  开/关峰值亮度比 1.001（14 颗）
+PASS  全程无 JS 报错
+RESULT PASS

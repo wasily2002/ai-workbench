@@ -285,9 +285,13 @@
   let meteors = [];
   let meteorTimer = 1.5;
   const scan = { active: false, r: 0, maxR: 1500, alpha: 0, cooldown: 0 };
+  let scanEnabled = true;   // 取证用：扫描脉冲会扫过整幅画面、随机提亮像素，量差分时必须关掉
   let stars = [];
   let nebulas = [];
   let nebCanvas = null;
+  // 星云的前后分层：气体既在我们与远景星之间（前层，遮淡后面的星），也在后面（背景辉光）
+  let nebAlpha = null, nebXf = null, nebFrontOn = true;
+  const NEB_W = 1400, NEB_H = 1000;
   // 前景尘埃：挡在我们和远景星之间的一层暗尘（乘性叠加，压暗 + 红化）
   let dustCanvas = null, dustMask = null, dustXf = null, dustOn = true, twFreeze = false;
   const DUST_W = 700, DUST_H = 500;
@@ -614,6 +618,30 @@
       g.globalCompositeOperation = 'source-over';
     }
     nebCanvas = c;
+    // 记一张降采样的密度图（alpha 即柱密度），后面判定「这颗星是否嵌在气体里」要用
+    const d = g.getImageData(0, 0, NW, NH).data;
+    const sw = NW >> 1, sh = NH >> 1;
+    const a = new Float32Array(sw * sh);
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        // 2×2 取平均：只取一个点会把「旁边很亮、这里刚好 0」的格子误判成无云
+        let s = 0;
+        for (let dy = 0; dy < 2; dy++) {
+          for (let dx = 0; dx < 2; dx++) {
+            s += d[((y * 2 + dy) * NW + (x * 2 + dx)) * 4 + 3];
+          }
+        }
+        a[y * sw + x] = s / (4 * 255);
+      }
+    }
+    nebAlpha = { w: sw, h: sh, a };
+  }
+
+  function nebAt(u, v) {
+    if (!nebAlpha) return 0;
+    const x = clamp(Math.floor(u * nebAlpha.w), 0, nebAlpha.w - 1);
+    const y = clamp(Math.floor(v * nebAlpha.h), 0, nebAlpha.h - 1);
+    return nebAlpha.a[y * nebAlpha.w + x];
   }
 
   // ---------- 数据 ----------
@@ -1106,11 +1134,12 @@
       const drift = t * 0.0000045;
       const sc = Math.max(W / 1400, H / 1000) * 1.18;
       const w2 = 1400 * sc, h2 = 1000 * sc;
+      const nx = (W - w2) / 2 - cam.x * 0.02 + Math.sin(drift) * 14;
+      const ny = (H - h2) / 2 - cam.y * 0.02 + Math.cos(drift * 0.8) * 9;
+      nebXf = { x: nx, y: ny, w: w2, h: h2 };
       ctx.save();
       ctx.globalAlpha = 0.5;
-      ctx.drawImage(nebCanvas,
-        (W - w2) / 2 - cam.x * 0.02 + Math.sin(drift) * 14,
-        (H - h2) / 2 - cam.y * 0.02 + Math.cos(drift * 0.8) * 9, w2, h2);
+      ctx.drawImage(nebCanvas, nx, ny, w2, h2);
       ctx.restore();
     }
 
@@ -1119,6 +1148,21 @@
 
     // 远景星 → 前景尘埃 → 近景亮星：真实的层次是「星在尘埃后面，亮星离我们最近」
     drawStarPass(t, false);
+
+    // 前层星云：气体也在我们和远景星之间。两件事同时发生——
+    // ① 遮蔽（multiply，按密度加权）：云里的远景星被压暗、带上气体的颜色，像隔着气体看；
+    // ② 发射（screen）：气体自己在发光，把这片天提亮。
+    // 压在云前面的近景亮星在下面才画，所以不受影响。
+    if (nebCanvas && nebFrontOn && nebXf) {
+      ctx.save();
+      ctx.globalAlpha = 0.62;
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.drawImage(nebCanvas, nebXf.x, nebXf.y, nebXf.w, nebXf.h);
+      ctx.globalAlpha = 0.22;
+      ctx.globalCompositeOperation = 'screen';
+      ctx.drawImage(nebCanvas, nebXf.x, nebXf.y, nebXf.w, nebXf.h);
+      ctx.restore();
+    }
 
     if (dustCanvas && dustOn) {
       const drift2 = 0;   // 尘埃是星际尺度的，画面上只跟相机视差，不做自身漂移（漂移会让 A/B 差分不可复现）
@@ -2153,7 +2197,7 @@
       ctx.stroke();
       ctx.restore();
     }
-    if (scan.active) {
+    if (scan.active && scanEnabled) {
       const s = worldToScreen(ship.x, ship.y);
       ctx.save();
       ctx.strokeStyle = `rgba(125,211,252,${0.5 * scan.alpha})`;
@@ -2696,6 +2740,55 @@
       near: stars.filter(s => s.near).length, dust: !!dustCanvas }),
     // 前景尘埃自查：覆盖率 / 平均柱密度 / 起伏
     setClusterHaze: (on) => { clusterHazeOn = !!on; },
+    setNebFront: (on) => { nebFrontOn = !!on; },
+    // 取证用：关掉扫描脉冲（它会扫过整幅画面、随机提亮像素，任何 A/B 差分都会被它污染）
+    setScan: (on) => { scanEnabled = !!on; if (!on) { scan.active = false; scan.alpha = 0; scan.cooldown = 0; } },
+    // 星云前后分层：取出「嵌在浓星云里的远景星 / 云外远景星 / 云里的近景亮星 / 云里没有星的空白」
+    // 浓 / 淡 的判据不用写死阈值，按密度图自身分位数取（p92 / p40），换配色或改参数都不用改脚本
+    nebProbe: () => {
+      if (!nebAlpha || !nebXf) return null;
+      const k = W / CLUS_REF;
+      const ox = -cam.x * 0.06, oy = -cam.y * 0.06;
+      const scr = (s) => {
+        const sx = ((s.x * W + ox * s.z) % W + W) % W;
+        const sy = ((s.y * H + oy * s.z) % H + H) % H;
+        return [sx + (s.dx || 0) * k, sy + (s.dy || 0) * k];
+      };
+      const dens = (x, y) => nebAt((x - nebXf.x) / nebXf.w, (y - nebXf.y) / nebXf.h);
+      // 分位数
+      const samp = [];
+      for (let i = 0; i < nebAlpha.a.length; i += 3) samp.push(nebAlpha.a[i]);
+      samp.sort((p, q) => p - q);
+      const q = (p) => samp[Math.min(samp.length - 1, Math.floor(p * samp.length))];
+      const qHi = q(0.95), qLo = q(0.40), qTop = q(0.995), qNear = q(0.85);
+
+      const posAll = stars.map(scr);
+      const out = { q: { hi: +qHi.toFixed(3), lo: +qLo.toFixed(3), top: +qTop.toFixed(3) },
+                    dense: [], clear: [], near: [], empty: [] };
+      for (let i = 0; i < stars.length; i++) {
+        const s = stars[i], p = posAll[i];
+        if (p[0] < 30 || p[0] > W - 30 || p[1] < 95 || p[1] > H - 30) continue;
+        const d = dens(p[0], p[1]);
+        if (s.near) {
+          if (d > qNear && out.near.length < 14) out.near.push([+p[0].toFixed(1), +p[1].toFixed(1), +d.toFixed(3)]);
+          continue;
+        }
+        if (s.mag >= 0.8) continue;                    // 带星芒的亮星不适合量对比度
+        if (d >= qHi && out.dense.length < 60) out.dense.push([+p[0].toFixed(1), +p[1].toFixed(1), +d.toFixed(3)]);
+        else if (d <= qLo && out.clear.length < 60) out.clear.push([+p[0].toFixed(1), +p[1].toFixed(1), +d.toFixed(3)]);
+      }
+      // 云里没有星的空白处：验证前层气体本身把这片天提亮了
+      for (let n = 0; n < 40000 && out.empty.length < 14; n++) {
+        const x = 30 + Math.random() * (W - 60), y = 95 + Math.random() * (H - 130);
+        if (dens(x, y) < qTop) continue;
+        let busy = false;
+        for (const p of posAll) {
+          if (Math.abs(p[0] - x) < 15 && Math.abs(p[1] - y) < 15) { busy = true; break; }
+        }
+        if (!busy) out.empty.push([+x.toFixed(1), +y.toFixed(1), 0]);
+      }
+      return out;
+    },
     // 星团：核心/外圈的面密度对比（用来判断"核心真的更密"，而不是均匀撒点）
     clusterStats: () => {
       const k = W / CLUS_REF;
