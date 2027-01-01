@@ -2377,7 +2377,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     const st = shipStats();
     const boost = keys.has('boost') && ship.energy > 0;
     // 转向：角加速度 + 角速度上限（有惯性，不瞬时转向）
-    const targetTurn = keys.has('left') ? -st.turnMax : keys.has('right') ? st.turnMax : 0;
+    // R224：左右符号按坐标约定重算，不再凭手感。
+    // 船头方向 F = (sin h, 0, cos h)；相机在船尾，视线沿 F，屏幕右向 R = (cos yaw, -sin yaw)，
+    // yaw = h + π ⇒ R = (-cos h, 0, sin h)。而 dF/dh = (cos h, 0, -sin h) = −R，
+    // 也就是「h 增大」= 机头在屏幕里向左偏。所以 A/← 要给正角速度、D/→ 给负角速度。
+    const targetTurn = keys.has('left') ? st.turnMax : keys.has('right') ? -st.turnMax : 0;
     ship.turn = ship.turn || 0;
     const dTurn = st.turnAcc * dt;
     ship.turn += Math.max(-dTurn, Math.min(dTurn, targetTurn - ship.turn));
@@ -2779,7 +2783,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     }
     rctx.save();
     rctx.translate(RS / 2, RS / 2);
-    rctx.rotate(-ship.heading);
+    // R224：雷达是「北朝上·+x 朝右」的世界俯视图（目标点画在 (Δx, Δz)），
+    // 所以船头 (sin h, cos h) 换算到画布角度是 π − h；原来写 −h 会让箭头始终指着船尾。
+    rctx.rotate(Math.PI - ship.heading);
     rctx.fillStyle = '#e0f2fe';
     rctx.beginPath(); rctx.moveTo(0, -5); rctx.lineTo(3.4, 4); rctx.lineTo(-3.4, 4); rctx.closePath(); rctx.fill();
     rctx.restore();
