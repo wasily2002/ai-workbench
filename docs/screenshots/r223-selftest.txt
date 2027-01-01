@@ -1,0 +1,14 @@
+[r223-a-shadow-only] -> D:\wbshots\r223-r223-a-shadow-only.png
+[r223-b-shadow-off] -> D:\wbshots\r223-r223-b-shadow-off.png
+[r223-c-shadow-on] -> D:\wbshots\r223-r223-c-shadow-on.png
+[crop-a-shadow-only] -> D:\wbshots\r223-crop-a-shadow-only.png
+[crop-b-shadow-off] -> D:\wbshots\r223-crop-b-shadow-off.png
+[crop-c-shadow-on] -> D:\wbshots\r223-crop-c-shadow-on.png
+PASS  高度贴图已生成：陆地约占 38%、陆地平均高程落在中段（海面恒 0，所以海不投影）  陆地占比 38.0%，陆地平均高程 134.2/255，陆地 199229 / 海面 325059 像素
+PASS  正对机位下山影存在且不过量（5%–20% 的盘面，太少=没做，太多=整球发灰）  相位 0°：盘面被影覆盖 7.9%，平均影深 0.061，最深 1.00，球半径 97.5px（K=25）
+PASS  太阳越贴地面、影子越长（相位 0° → 20° → 35°，覆盖比例上升）  0°: 7.9% → 20°: 10.8% → 35°: 13.8%
+PASS  太阳转到星球背后（z<0）影子淡出：那时影子朝远离镜头方向投，本来就看不见  相位 90°：覆盖 0.00%（阈值 ≤2%）
+PASS  开影子只是把山影处压暗：整体亮度小幅下降、暗像素上升（不是整球调暗）  盘面平均亮度 59.3 → 57.2（降 3.5%），暗像素 35.7% → 39.4%
+PASS  关掉影子回到基线（两次关闭读数一致，说明这条通路可反复 A/B）  亮度 59.32 / 59.16，暗像素 0.357 / 0.364
+PASS  全程无 JS 报错
+RESULT PASS

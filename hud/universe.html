@@ -1577,7 +1577,26 @@
     const ncv = document.createElement('canvas');
     ncv.width = W; ncv.height = H;
     ncv.getContext('2d').putImageData(nimg, 0, 0);
-    const pack = { color: c, cloud: cloud, normal: ncv, lights: lights,
+    // 高度贴图（R223 地形自阴影用）：把高程场烘成灰度。
+    // 海面一律 0（水面没有地形挡光），陆地 0..1 抬成 0..255。
+    // 着色器拿它沿「太阳在切空间里的水平方向」逐步抬升比对，就能判出山体挡住自己身后的地面。
+    const hcv = document.createElement('canvas');
+    hcv.width = W; hcv.height = H;
+    const hctx = hcv.getContext('2d');
+    const himg = hctx.createImageData(W, H);
+    let hSum = 0, hLand = 0, hSea = 0;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const k = y * W + x, i = k * 4;
+        const n = nA[k];
+        const hh = n > landT ? clamp(0.5 + hAt(x, y) * 0.5, 0, 1) : 0;
+        const g8 = Math.round(hh * 255);
+        himg.data[i] = g8; himg.data[i + 1] = g8; himg.data[i + 2] = g8; himg.data[i + 3] = 255;
+        if (n > landT) { hLand++; hSum += g8; } else hSea++;
+      }
+    }
+    hctx.putImageData(himg, 0, 0);
+    const pack = { color: c, cloud: cloud, normal: ncv, lights: lights, height: hcv,
       lightsMeta: {
         amt: lightsAmt,
         litPx, landPx, litOnSea,
@@ -1585,6 +1604,12 @@
         meanLit: litPx ? litSum / litPx : 0,
         // 每个高程档的平均灯光强度（0..255）：越靠海岸越亮，用来验「跟着地形走」
         bandDensity: lBand.map((s, i) => (lBandN[i] ? s / lBandN[i] : 0)),
+      },
+      heightMeta: {
+        landPx: hLand, seaPx: hSea,
+        landShare: hLand / Math.max(1, hLand + hSea),
+        meanLandH: hLand ? hSum / hLand : 0,      // 陆地平均高度（0..255）
+        maxH: 255,
       } };
     if (PLANET_TEX.size > 24) PLANET_TEX.clear();
     PLANET_TEX.set(key, pack);
@@ -1633,7 +1658,8 @@
   // 为什么要它：2D 画法只能把明暗烘进贴图，光向会跟着地表自转走。这里用真球面网格 +
   // 真法线贴图，光源方向固定在视空间，山体起伏走凹凸法线，自转时明暗界线不动。
   const GL3D = { tried: false, ok: false, err: null, canvas: null, gl: null, prog: null,
-    mesh: null, tex: new WeakMap(), stats: { ms: 0, calls: 0 }, tilt: 0 };
+    mesh: null, tex: new WeakMap(), stats: { ms: 0, calls: 0 }, tilt: 0,
+    shadowOn: true, shadowOnly: false, shadowK: 25.0 };   // R223 地形自阴影：默认开，取证可单独关/单独看
 
   // 行星环：真环面几何（不是 2D 椭圆），和球共用同一个深度缓冲，所以球会挡住球后的半圈
   const RING_VS = `
@@ -1712,14 +1738,37 @@
   const GL_FS = `
     precision highp float;
     uniform sampler2D uAlbedo; uniform sampler2D uNormal; uniform sampler2D uCloud;
-    uniform sampler2D uLights;
+    uniform sampler2D uLights; uniform sampler2D uHeight;
     uniform float uNight;
     uniform vec3 uLight; uniform vec3 uAtmo; uniform float uAtmoAmt; uniform float uAtmoOnly;
     uniform float uBump; uniform float uCloudAmt;
     uniform float uRingOn; uniform vec3 uRingN; uniform vec2 uRingR; uniform float uRingSeed;
     uniform float uRingDetail;
+    // R223 地形自阴影
+    uniform float uShadowOn;      // 0 = 关掉（取证基线），1 = 开
+    uniform float uShadowOnly;    // 1 = 只输出阴影项（灰阶），用于逐像素对表
+    uniform float uShadowK;       // 垂直夸张系数：地形起伏相对星球半径极小，放大太多整颗球都会花
     varying vec2 vUV; varying vec2 vCUV; varying vec3 vN; varying vec3 vP;
     float rh11(float x) { return fract(sin(x * 127.1) * 43758.5453); }
+    // 地平线遮挡（horizon mapping）：从当前点沿太阳的切空间水平方向一步步往外走，
+    // 只要某一步的地形高度高过「本点高度 + 该步的日照抬升」，这一点就在山影里。
+    // 水平分量越小（太阳越贴着地面）影子越长 —— 真实地形就是这样，日出日落时阴影拉得很长。
+    float terrainShadow(vec2 uv, float sz, vec2 sdir, float h0) {
+      float hl = length(sdir);
+      if (hl < 0.02) return 0.0;                       // 正午直射：几乎没有投影
+      vec2 d = sdir / hl;
+      float rise = (sz / hl) * uShadowK;               // 每走一步，光线允许抬升多少（uShadowK 是垂直夸张）
+      float base = uv.y;
+      float sh = 0.0;
+      for (int i = 1; i <= 7; i++) {
+        float t = float(i) * 0.0105;                   // 步长（贴图 uv）：1024×512 上约 5–10 像素
+        vec2 s = vec2(fract(uv.x + d.x * t), clamp(base + d.y * t, 0.002, 0.998));
+        float hh = texture2D(uHeight, s).r;
+        float need = h0 + t * rise;
+        sh = max(sh, (hh - need) * 8.0);               // 越高出得越多，影子越实
+      }
+      return clamp(sh, 0.0, 1.0);
+    }
     void main() {
       // 法线用解析式：球面点 (x,y) 直接给出 (x,y,sqrt(1-x²-y²))。
       // 网格是 48×96 的低模，插值法线在球缘会偏平（nz 偏小 → 边缘辉光被放大），
@@ -1740,7 +1789,17 @@
       float diff = max(dot(nn, uLight), 0.0);
       // 大气让明暗界线不那么硬：掠射区有一段很窄的半影
       float soft = smoothstep(0.0, 0.18, diff);
-      vec3 col = alb * (0.030 + 1.10 * diff * (0.55 + 0.45 * soft));
+      // 地形自阴影（R223）：山体挡住自己身后的地面，只在受光面里压暗，不参与夜侧
+      float h0 = texture2D(uHeight, vUV).r;
+      vec2 sdir = vec2(dot(uLight, east), dot(uLight, north));
+      float shd = uShadowOn * terrainShadow(vUV, max(uLight.z, 0.0), sdir, h0);
+      // 影子只在受光面里才算数：夜侧本来就没有阳光，谈不上「被挡住」
+      shd *= smoothstep(0.0, 0.25, dot(n, uLight));
+      // 太阳转到星球背后（uLight.z < 0）时，影子朝远离镜头的方向投，看不见 → 直接淡出
+      shd *= smoothstep(0.0, 0.20, uLight.z);
+      float lit = diff * (1.0 - 0.80 * shd);
+      if (uShadowOnly > 0.5) { gl_FragColor = vec4(vec3(shd), 1.0); return; }
+      vec3 col = alb * (0.030 + 1.10 * lit * (0.55 + 0.45 * soft));
       col = mix(vec3(dot(col, vec3(0.299, 0.587, 0.114))), col, 1.18);
       // 大气边缘辉光：与 2D 兜底（atmoRim）同一条公式，uAtmo 是行星自己的大气色，uAtmoAmt 是强度
       float rim = pow(1.0 - max(n.z, 0.0), 3.2);
@@ -1758,8 +1817,7 @@
       float cityVis = city * night * (1.0 - 0.72 * cm);
       col += vec3(1.00, 0.84, 0.62) * cityVis * 1.05;
       // 夜侧大气那点极弱的散射（airglow）：不给满球，只在贴着球缘的一圈
-      col += uAtmo * uAtmoAmt * rim * 0.22 * (1.0 - smoothstep(-0.50, 0.02, ndl));
-      // 取证模式：只输出大气这一项（把球面本色、云、环影全关掉），用来和 2D 的 atmoRim 逐像素对表
+      col += uAtmo * uAtmoAmt * rim * 0.22 * (1.0 - smoothstep(-0.50, 0.02, ndl));      // 取证模式：只输出大气这一项（把球面本色、云、环影全关掉），用来和 2D 的 atmoRim 逐像素对表
       if (uAtmoOnly > 0.5) {
         // 放大 6× 再输出：这两项在 8bit 上本来只有 1–10 级，不放大比不出差异（两条路径同样放大）
         gl_FragColor = vec4((uAtmo * uAtmoAmt * rim * (0.10 + 0.90 * max(dot(n, uLight), 0.0))
@@ -1856,6 +1914,10 @@
         normal: gl.getUniformLocation(prog, 'uNormal'),
         cloud: gl.getUniformLocation(prog, 'uCloud'),
         lights: gl.getUniformLocation(prog, 'uLights'),
+        height: gl.getUniformLocation(prog, 'uHeight'),
+        shadowOn: gl.getUniformLocation(prog, 'uShadowOn'),
+        shadowOnly: gl.getUniformLocation(prog, 'uShadowOnly'),
+        shadowK: gl.getUniformLocation(prog, 'uShadowK'),
         night: gl.getUniformLocation(prog, 'uNight'),
         cloudAmt: gl.getUniformLocation(prog, 'uCloudAmt'),
         spin: gl.getUniformLocation(prog, 'uSpin'),
@@ -1875,6 +1937,7 @@
       gl.uniform1i(GL3D.loc.normal, 1);
       gl.uniform1i(GL3D.loc.cloud, 2);
       gl.uniform1i(GL3D.loc.lights, 3);
+      gl.uniform1i(GL3D.loc.height, 4);
 
       // ---- 环：第二个程序 + 环面网格（外 2.44r、内 1.34r 的圆环，128 段） ----
       const rprog = gl.createProgram();
@@ -1970,7 +2033,7 @@
     let tt = GL3D.tex.get(pack);
     if (!tt) {
       tt = { albedo: glTex(pack.color, 0), normal: glTex(pack.normal, 1), cloud: glTex(pack.cloud, 2),
-        lights: glTex(pack.lights, 3) };
+        lights: glTex(pack.lights, 3), height: glTex(pack.height, 4) };
       GL3D.tex.set(pack, tt);
     }
     gl.viewport(0, 0, cv.width, cv.height);
@@ -1988,6 +2051,7 @@
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tt.normal);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, tt.cloud);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, tt.lights);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, tt.height);
     gl.uniform1f(GL3D.loc.night, GL3D.nightOn === false ? 0 : 1);
     gl.uniform1f(GL3D.loc.spin, spin);
     gl.uniform1f(GL3D.loc.cloudAmt, a2 ? clamp(a2.clouds, 0, 1) : 0.28);
@@ -2003,6 +2067,9 @@
     gl.uniform1f(GL3D.loc.atmoAmt, atmo);
     gl.uniform1f(GL3D.loc.atmoOnly, GL3D.atmoOnly ? 1 : 0);
     gl.uniform1f(GL3D.loc.bump, 0.55);
+    gl.uniform1f(GL3D.loc.shadowOn, GL3D.shadowOn === false ? 0 : 1);
+    gl.uniform1f(GL3D.loc.shadowOnly, GL3D.shadowOnly ? 1 : 0);
+    gl.uniform1f(GL3D.loc.shadowK, GL3D.shadowK == null ? 25.0 : GL3D.shadowK);
     gl.uniform1f(GL3D.loc.stretch, 1.0);
     // 环影用到的环面参数（没开环就关掉）
     const tilt = GL3D.tilt || -1.31;                       // 环面绕 x 轴倾斜 ≈75°，屏幕 y 压到 0.26
@@ -3164,6 +3231,46 @@
       }
       return { cx: +p.x.toFixed(1), cy: +p.y.toFixed(1), r: +r.toFixed(1),
                tiltCos: +Math.cos(-1.31).toFixed(3), surgeOn: GL3D.surgeOn !== false, pts };
+    },
+    // ── 地形自阴影（R223）──
+    setShadow: (on) => { GL3D.shadowOn = !!on; },
+    setShadowOnly: (on) => { GL3D.shadowOnly = !!on; },
+    setShadowK: (k) => { GL3D.shadowK = +k; },
+    // 高度贴图统计：陆地占比、陆地平均高程（0..255）。海面恒 0，所以海不会投影
+    heightStats: () => {
+      const t = defaultWorldId ? targetById.get('w:' + defaultWorldId) : null;
+      if (!t) return null;
+      return planetTexture(t).heightMeta;
+    },
+    // 读「只有阴影项」的灰阶盘面：mean 越大表示盘上被山影盖住的比例越高。
+    // 同时给 landed 掩膜下的分布（阴影只该出现在受光面，所以夜侧恒 0）
+    glShadow: (step) => {
+      if (!GL3D.ok || !GL3D.canvas) return null;
+      const src = GL3D.canvas, px = src.width;
+      const cv = document.createElement('canvas');
+      cv.width = px; cv.height = px;
+      const g2 = cv.getContext('2d');
+      g2.clearRect(0, 0, px, px);
+      g2.drawImage(src, 0, 0);
+      const im = g2.getImageData(0, 0, px, px).data;
+      const rpx = px * (GL3D.lastSc || 0.395) / 2;
+      const cx = px / 2, cy = px / 2;
+      const st = Math.max(1, step || 3);
+      let n = 0, hit = 0, s = 0, maxV = 0;
+      const hist = [0, 0, 0, 0, 0];
+      for (let y = 0; y < px; y += st) {
+        for (let x = 0; x < px; x += st) {
+          const dx = x - cx, dy = y - cy;
+          if (dx * dx + dy * dy > Math.pow(rpx * 0.94, 2)) continue;
+          const v = im[(y * px + x) * 4] / 255;
+          n++; s += v;
+          if (v >= 0.15) hit++;
+          if (v > maxV) maxV = v;
+          hist[Math.min(4, Math.floor(v * 5))]++;
+        }
+      }
+      return { n, mean: n ? +(s / n).toFixed(4) : 0, cover: n ? +(hit / n).toFixed(4) : 0,
+               maxV: +maxV.toFixed(3), hist, rpx: +rpx.toFixed(1) };
     },
     // 直接从 GL 离屏画布读整块球面（R222）：不掺背景星、飞船、UI，相位与夜灯的 A/B 差分才干净。
     // 主画布上读会被「飞船飞过、星点闪烁」污染 —— 实测同一设置两帧就有 27% 像素差 ≥8 级。
