@@ -83,6 +83,31 @@
   .loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:30;
     background:radial-gradient(circle at 50% 40%,#081426,#02040a 70%);font-size:13px;color:#93c5fd}
   .loading.hide{display:none}
+
+  /* 本世界游戏：屏幕居中弹窗（工作台内，不弹浏览器），画布用 /hud/js/stardust.js 同一份引擎 */
+  .gmodal{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
+    background:rgba(2,4,10,.72);padding:24px}
+  .gmodal.show{display:flex}
+  .gcard{width:min(1120px,88vw);height:min(740px,82vh);display:flex;flex-direction:column;
+    background:rgba(6,12,26,.96);border:1px solid rgba(96,165,250,.28);border-radius:14px;
+    box-shadow:0 24px 60px rgba(0,0,0,.55);overflow:hidden}
+  .ghead{display:flex;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid rgba(96,165,250,.18)}
+  .ghead h3{margin:0;font-size:15px}
+  .ghead .muted{flex:1;font-size:11.5px}
+  .gbody{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:12px;padding:12px;min-height:0}
+  .gstage{position:relative;min-height:0;border-radius:10px;overflow:hidden;
+    background:radial-gradient(120% 90% at 50% 0%,rgba(14,30,62,.9),rgba(2,6,18,.98))}
+  .gstage canvas{display:block;width:100%;height:100%}
+  .gline{position:absolute;left:12px;top:10px;display:flex;gap:14px;font-size:12.5px;color:#cfe0ff;z-index:3}
+  .gline b{color:#fff;font-variant-numeric:tabular-nums}
+  .gside{display:flex;flex-direction:column;gap:10px;min-height:0;overflow:auto}
+  .gsect h4{margin:0 0 6px;font-size:11.5px;color:#93c5fd}
+  .gitem{padding:7px 9px;border-radius:8px;border:1px solid transparent;cursor:pointer;font-size:12.5px}
+  .gitem:hover{background:rgba(96,165,250,.08)}
+  .gitem.on{background:rgba(59,130,246,.18);border-color:rgba(96,165,250,.45)}
+  .gitem .gm{font-size:11px;color:var(--muted)}
+  .gfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;
+    border-top:1px solid rgba(96,165,250,.18);font-size:12px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -97,7 +122,7 @@
     <span id="viewModeTag" class="badge">第三人称</span>
     
     <div class="top-actions">
-      <a class="btn" href="/hud/games.html">本世界游戏</a>
+      <button class="btn" id="btnGames">本世界游戏</button>
       <a class="btn" href="/hud/universe.html">返回星图</a>
       <a class="btn" href="/static/app.html">返回工作台</a>
     </div>
@@ -159,10 +184,38 @@
   </div>
 </aside>
 
+<div class="gmodal" id="gmodal" aria-hidden="true">
+  <div class="gcard">
+    <div class="ghead">
+      <h3 id="gmTitle">本世界游戏</h3>
+      <span class="muted" id="gmMeta">—</span>
+      <button class="icon-btn" id="gmClose" title="关闭">×</button>
+    </div>
+    <div class="gbody">
+      <div class="gstage" id="gmStage">
+        <canvas id="gmCv"></canvas>
+        <div class="gline"><span>时间 <b id="gmTime">—</b></span><span>星尘 <b id="gmScore">0</b></span></div>
+      </div>
+      <div class="gside">
+        <div class="gsect"><h4>这个世界的游戏</h4><div id="gmList" class="muted">加载中…</div></div>
+        <div class="gsect"><h4>排行榜（每人最好一局）</h4><div id="gmBoard" class="muted">—</div></div>
+      </div>
+    </div>
+    <div class="gfoot">
+      <span id="gmHint">方向键 / WASD 移动 · 触到星尘即得分 · 时间到自动结算上排行榜</span>
+      <span style="display:flex;gap:8px;align-items:center">
+        <a class="btn" href="/hud/games.html">游戏工作台 / 新建</a>
+        <button class="btn primary" id="gmStart" disabled>开始</button>
+      </span>
+    </div>
+  </div>
+</div>
+
 <div class="loading" id="loading">正在生成星球表面…</div>
 <div class="err" id="err"></div>
 
 <script src="/static/vendor/three.min.js"></script>
+<script src="/hud/js/stardust.js"></script>
 <script type="module">
 import { createScene } from '/hud/js/planet/scene.js';
 import { buildTerrain } from '/hud/js/planet/terrain.js';
@@ -257,6 +310,112 @@ async function boot() {
     document.body.dataset.cam = camera.position.toArray().map(v => Math.round(v)).join(',');
     $('coordVal').textContent = `${Math.round(player.pos.x)} , ${Math.round(player.pos.z)}`;
   });
+
+  // ---- 本世界游戏：在这个世界里直接玩（引擎 = /hud/js/stardust.js，与游戏工作台同一份） ----
+  const GM = { open: false, games: [], game: null, eng: null, settled: null };
+  // 与其它工作台页一致：地址上的 ?token= 落到 localStorage，否则页面里的写接口会 401
+  try { const q0 = new URLSearchParams(location.search); if (q0.get('token')) localStorage.setItem('wb_token', q0.get('token')); } catch (e) {}
+  const gtok = () => { const t = localStorage.getItem('wb_token') || ''; return t ? { authorization: 'Bearer ' + t } : {}; };
+  async function gapi(path, opt) {
+    const r = await fetch(path, { ...(opt || {}), headers: { ...gtok(), 'content-type': 'application/json' } });
+    const t = await r.text();
+    let j = {};
+    try { j = t ? JSON.parse(t) : {}; } catch (e) { j = {}; }
+    if (!r.ok) throw new Error(j.detail || j.error || ('HTTP ' + r.status));
+    return j;
+  }
+  const gesc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function board(items) {
+    if (!items || !items.length) return '<span class="muted">还没有人玩过。</span>';
+    return '<table style="width:100%;border-collapse:collapse;font-size:12px">' +
+      '<thead><tr><th style="text-align:left;color:#93c5fd">#</th><th style="text-align:left;color:#93c5fd">玩家</th>' +
+      '<th style="text-align:right;color:#93c5fd">分</th><th style="text-align:right;color:#93c5fd">局</th></tr></thead><tbody>' +
+      items.map(x => `<tr><td>${x.rank}</td><td>用户 ${gesc(x.user_id)}</td>` +
+        `<td style="text-align:right">${x.score}</td><td style="text-align:right">${x.runs}</td></tr>`).join('') +
+      '</tbody></table>';
+  }
+  function renderGmList() {
+    $('gmList').innerHTML = GM.games.map(g => `<div class="gitem${GM.game && GM.game.gid === g.gid ? ' on' : ''}" data-gid="${gesc(g.gid)}">` +
+      `<div>${gesc(g.name)}</div><div class="gm">最高 ${g.best_score} 分 · 玩过 ${g.plays} 次</div></div>`).join('');
+    $('gmList').querySelectorAll('.gitem').forEach(el => el.onclick = () => pickGame(el.dataset.gid));
+  }
+  async function pickGame(gid) {
+    const g = await gapi('/api/games/' + encodeURIComponent(gid));
+    GM.game = g;
+    $('gmTitle').textContent = g.name;
+    $('gmMeta').textContent = `最高 ${g.best_score} · 我的最好 ${g.personal_best} · ${g.kind_label}（${g.config.duration_s}s / ${g.config.orbs} 颗）`;
+    $('gmTime').textContent = (g.config.duration_s || 30) + 's';
+    $('gmScore').textContent = '0';
+    $('gmStart').disabled = false;
+    $('gmStart').textContent = '开始';
+    $('gmBoard').innerHTML = board(g.leaderboard || []);
+    renderGmList();
+  }
+  async function openGames() {
+    $('gmodal').classList.add('show');
+    $('gmodal').setAttribute('aria-hidden', 'false');
+    GM.open = true;
+    if (!GM.eng) GM.eng = new WBStardust($('gmCv'), $('gmStage'));
+    try {
+      const j = await gapi('/api/games?world_id=' + encodeURIComponent(worldId));
+      GM.games = j.items || [];
+    } catch (e) { GM.games = []; }
+    if (!GM.games.length) {
+      $('gmList').innerHTML = '<span class="muted">这个世界还没有游戏。用下面「游戏工作台 / 新建」建一个。</span>';
+      $('gmTitle').textContent = '本世界游戏';
+      $('gmMeta').textContent = worldId;
+      $('gmStart').disabled = true;
+      $('gmBoard').innerHTML = '<span class="muted">—</span>';
+      return;
+    }
+    renderGmList();
+    if (!GM.game || !GM.games.some(g => g.gid === GM.game.gid)) await pickGame(GM.games[0].gid);
+    else renderGmList();
+  }
+  function closeGames() {
+    if (GM.eng) GM.eng.stop();
+    $('gmodal').classList.remove('show');
+    $('gmodal').setAttribute('aria-hidden', 'true');
+    GM.open = false;
+  }
+  function startEmbedded() {
+    if (!GM.game || !GM.eng) return;
+    GM.settled = null;
+    $('gmScore').textContent = '0';
+    $('gmStart').textContent = '进行中…';
+    $('gmHint').textContent = '进行中 · 方向键 / WASD 移动，吃掉星尘';
+    GM.eng.start(GM.game.config, {
+      onTick: (s) => { $('gmScore').textContent = s.score; $('gmTime').textContent = s.left.toFixed(1) + 's'; },
+      onEnd: (r) => settleEmbedded(r),
+    });
+  }
+  async function settleEmbedded(r) {
+    GM.settled = r;
+    $('gmStart').textContent = '再来一局';
+    $('gmHint').textContent = `结算：拾到 ${r.got} / ${r.orbs} 颗星尘（${r.score} 分）`;
+    try {
+      const out = await gapi('/api/games/' + encodeURIComponent(GM.game.gid) + '/score',
+        { method: 'POST', body: JSON.stringify({ score: r.score, duration_ms: r.duration_ms, detail: { collected: r.got, orbs: r.orbs } }) });
+      $('gmBoard').innerHTML = board(out.leaderboard || []);
+      $('gmHint').textContent += ` · 我的最好 ${out.personal_best}`;
+      const g = await gapi('/api/games/' + encodeURIComponent(GM.game.gid));
+      GM.game = g;
+      $('gmMeta').textContent = `最高 ${g.best_score} · 我的最好 ${g.personal_best} · ${g.kind_label}`;
+    } catch (e) {
+      $('gmHint').textContent += ' · 成绩没记上（' + e.message + '）';
+    }
+  }
+  $('btnGames').onclick = openGames;
+  $('gmClose').onclick = closeGames;
+  $('gmStart').onclick = () => startEmbedded();
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && GM.open) closeGames(); }, true);
+  window.__wbgame = {
+    state: () => ({ open: GM.open, world: worldId, games: GM.games.length, gid: GM.game && GM.game.gid,
+      running: !!(GM.eng && GM.eng.running), score: GM.eng ? GM.eng.score : 0, settled: GM.settled,
+      planet: { speed: $('speedVal').textContent, coord: $('coordVal').textContent } }),
+    open: () => openGames(), close: () => closeGames(), start: () => startEmbedded(),
+    hurry: () => GM.eng && GM.eng.hurry(), pick: (gid) => pickGame(gid),
+  };
 
   // 供验收脚本读取
   window.__planet = {

@@ -50,6 +50,8 @@
 
 | P3-世界 | 宇宙页不再有对抗玩法，游戏只建在自己的世界里：删敌方单位/开火/雷达红点/击落任务/`kill` 统计，`X` 键改 `G` 进「我的游戏」；游戏表挂 `world_id`+`owner_id` 按世界隔离，模板只有「星尘收集」，战争词名直接 `war_not_allowed`，排行榜按每人最好一局（R227） | `hud/universe3d.html`（删 `spawnEnemies`/`fire`/敌人分支）、`app/migrations/114_world_games.sql`、`app/games.py`、`app/games_api.py`、`hud/games.html`、`hud/nav.js`、`hud/planet.html` | `R227_REPORT.md` | `scripts/r227_games.py`（19/19：残留词 `[]`、按 X 前后 stats 一致、A/B 世界 1/0、他人删 403、越界分 400、点开始非背景像素 4.7%） |
 
+| P3-世界 | 游戏回到世界里：引擎抽到 `hud/js/stardust.js`（`WBStardust`，单点维护、只在开局时吃键并走捕获阶段拦截），星球页「本世界游戏」改成屏幕居中弹层里直接玩，结算写同一份排行榜（R228） | `hud/js/stardust.js`、`hud/games.html`（删内联 physics/draw）、`hud/planet.html`（`#gmodal` + `__wbgame`）、`?token=` 落 localStorage | `R228_REPORT.md` | `scripts/r228_game_in_world.py`（13/13：弹层 1120×740 居中、按 WASD 星球坐标不变 `0,46`、弹层内结算 plays 2→3、关闭后 WASD 交回角色） |
+
 ## R200 补了什么（P7 的两条断链）
 
 1. **P7-1 表格预览以前是假的**：`view.sheet` 把 `.xlsx` 当文本读 → 二进制乱码，只能提示「请下载」。

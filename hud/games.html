@@ -126,9 +126,12 @@
   </div>
 </aside>
 
+<script src="/hud/js/stardust.js"></script>
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
+  // 与其它工作台页一致：地址上的 ?token= 落到 localStorage，否则页面自己的写接口全是 401
+  try { const q = new URLSearchParams(location.search); if (q.get('token')) localStorage.setItem('wb_token', q.get('token')); } catch (e) {}
   const TOKEN = localStorage.getItem('wb_token') || '';
   const H = () => TOKEN ? { authorization: 'Bearer ' + TOKEN } : {};
   const J = (h) => ({ ...h, 'content-type': 'application/json' });
@@ -214,132 +217,34 @@
   }
 
   // ---------------- 游戏本体：星尘收集 ----------------
-  const G = { t: 0, left: 0, orbs: [], ship: { x: 0, z: 0, vx: 0, vz: 0 }, score: 0, last: 0, raf: 0, size: 1000, dur: 30 };
-  const cv = $('cv'), ctx = cv.getContext('2d');
-  const keys = new Set();
-
-  function resize() {
-    const r = $('stage').getBoundingClientRect();
-    cv.width = Math.max(320, Math.round(r.width));
-    cv.height = Math.max(240, Math.round(r.height));
-  }
-  addEventListener('resize', resize);
-
-  function spawnOrbs(n) {
-    G.orbs = [];
-    const half = G.size / 2;
-    for (let i = 0; i < n; i++) {
-      G.orbs.push({ x: (Math.random() - 0.5) * G.size * 0.86, z: (Math.random() - 0.5) * G.size * 0.86,
-                    ph: Math.random() * 6.28, got: false });
-    }
-    // 玩家从中心出发（与星球页一致：世界坐标单位为 1，1 km ≈ 屏幕上按视野缩放）
-    G.ship.x = 0; G.ship.z = 0; G.ship.vx = 0; G.ship.vz = 0;
-  }
+  // 引擎抽到 /hud/js/stardust.js 了：星球页的弹窗里玩的是同一份代码，改一处两边一起变
+  const cv = $('cv');
+  const ENG = new WBStardust(cv, $('stage'));
 
   function startGame() {
     if (!S.game) return;
-    G.size = S.game.config.world_size || 1000;
-    G.dur = S.game.config.duration_s || 30;
-    G.left = G.dur; G.score = 0; G.last = performance.now(); G.running = true;
-    spawnOrbs(S.game.config.orbs || 18);
     $('ov').classList.add('hide');
     $('footState').textContent = '进行中';
+    $('hudScore').textContent = '0';
+    $('hudTime').textContent = (S.game.config.duration_s || 30) + 's';
+    ENG.start(S.game.config, {
+      onTick: (s) => {
+        $('hudScore').textContent = s.score;
+        $('hudTime').textContent = s.left.toFixed(1) + 's';
+      },
+      onEnd: (r) => finish(r),
+    });
     cv.focus();
-    loop();
   }
 
-  function loop() {
-    cancelAnimationFrame(G.raf);
-    const step = (now) => {
-      const dt = Math.min(0.05, (now - G.last) / 1000);
-      G.last = now;
-      if (G.running) {
-        G.left -= dt;
-        if (G.left <= 0) { G.left = 0; finish(); }
-        else { physics(dt); draw(); G.raf = requestAnimationFrame(step); return; }
-      }
-      draw();
-    };
-    G.raf = requestAnimationFrame(step);
-  }
-
-  function physics(dt) {
-    const acc = 520, max = 300;
-    let ax = 0, az = 0;
-    if (keys.has('left')) ax -= 1;
-    if (keys.has('right')) ax += 1;
-    if (keys.has('up')) az -= 1;
-    if (keys.has('down')) az += 1;
-    const L = Math.hypot(ax, az) || 1;
-    G.ship.vx += (ax / L) * acc * dt;
-    G.ship.vz += (az / L) * acc * dt;
-    const sp = Math.hypot(G.ship.vx, G.ship.vz);
-    if (sp > max) { G.ship.vx *= max / sp; G.ship.vz *= max / sp; }
-    if (!ax && !az) { G.ship.vx *= Math.pow(0.02, dt); G.ship.vz *= Math.pow(0.02, dt); }
-    G.ship.x += G.ship.vx * dt; G.ship.z += G.ship.vz * dt;
-    const half = G.size / 2;
-    G.ship.x = Math.max(-half, Math.min(half, G.ship.x));
-    G.ship.z = Math.max(-half, Math.min(half, G.ship.z));
-    // 拾取：半径 34 单位
-    for (const o of G.orbs) {
-      if (o.got) continue;
-      if (Math.hypot(o.x - G.ship.x, o.z - G.ship.z) < 34) { o.got = true; G.score++; }
-    }
-    $('hudScore').textContent = G.score;
-    $('hudTime').textContent = G.left.toFixed(1) + 's';
-  }
-
-  function proj(x, z) {   // 世界 → 屏幕（等距缩放到画布）
-    const k = Math.min(cv.width, cv.height) / (G.size * 1.08);
-    return [cv.width / 2 + x * k, cv.height / 2 + z * k];
-  }
-
-  function draw() {
-    ctx.clearRect(0, 0, cv.width, cv.height);
-    // 网格（世界的坐标系感）
-    const k = Math.min(cv.width, cv.height) / (G.size * 1.08);
-    const step = G.size / 8;
-    ctx.strokeStyle = 'rgba(96,165,250,.10)';
-    ctx.lineWidth = 1;
-    for (let i = -4; i <= 4; i++) {
-      const p = proj(i * step, 0), q = proj(i * step, G.size / 2);
-      const r = proj(0, i * step), s2 = proj(G.size / 2, i * step);
-      ctx.beginPath(); ctx.moveTo(p[0], proj(0, -G.size / 2)[1]); ctx.lineTo(q[0], proj(0, G.size / 2)[1]); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(proj(-G.size / 2, 0)[0], r[1]); ctx.lineTo(proj(G.size / 2, 0)[0], s2[1]); ctx.stroke();
-    }
-    // 星尘
-    const tt = performance.now() / 1000;
-    for (const o of G.orbs) {
-      if (o.got) continue;
-      const [x, y] = proj(o.x, o.z);
-      const pulse = 0.75 + 0.25 * Math.sin(tt * 2.4 + o.ph);
-      const g = ctx.createRadialGradient(x, y, 0, x, y, 16 * pulse);
-      g.addColorStop(0, 'rgba(125,211,252,.95)');
-      g.addColorStop(0.45, 'rgba(56,189,248,.45)');
-      g.addColorStop(1, 'rgba(56,189,248,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 16 * pulse, 0, 6.283); ctx.fill();
-    }
-    // 玩家
-    const [px, py] = proj(G.ship.x, G.ship.z);
-    ctx.save();
-    ctx.translate(px, py);
-    const ang = Math.atan2(G.ship.vz, G.ship.vx);
-    ctx.rotate(ang);
-    ctx.fillStyle = '#e6f1ff';
-    ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-9, 8); ctx.lineTo(-5, 0); ctx.lineTo(-9, -8); ctx.closePath(); ctx.fill();
-    ctx.restore();
-    ctx.strokeStyle = 'rgba(56,189,248,.45)'; ctx.beginPath(); ctx.arc(px, py, 22, 0, 6.283); ctx.stroke();
-  }
-
-  async function finish() {
-    G.running = false;
+  async function finish(r) {
     $('footState').textContent = '已结算';
-    const dur = Math.round(G.dur * 1000);
+    const G = { score: r.score, orbs: r.orbs };
     let extra = '';
     try {
       const out = await api('/api/games/' + encodeURIComponent(S.game.gid) + '/score',
-        { method: 'POST', body: JSON.stringify({ score: G.score, duration_ms: dur,
-          detail: { collected: G.score, orbs: G.orbs.length } }) });
+        { method: 'POST', body: JSON.stringify({ score: G.score, duration_ms: r.duration_ms,
+          detail: { collected: G.score, orbs: G.orbs } }) });
       extra = `· 我的最好 ${out.personal_best}`;
       renderBoard(out.leaderboard || []);
       await loadGames();
@@ -347,7 +252,7 @@
       extra = '· 成绩没记上（' + e.message + '）';
     }
     $('ovTitle').textContent = `结算：${G.score} 分`;
-    $('ovDesc').textContent = `拾到 ${G.score} / ${G.orbs.length} 颗星尘 ${extra}`;
+    $('ovDesc').textContent = `拾到 ${G.score} / ${G.orbs} 颗星尘 ${extra}`;
     $('ovBtn').textContent = '再来一局';
     $('ov').classList.remove('hide');
   }
@@ -378,13 +283,7 @@
   }
 
   // ---------------- 输入 ----------------
-  const KEYMAP = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
-                   KeyA: 'left', KeyD: 'right', KeyW: 'up', KeyS: 'down' };
-  addEventListener('keydown', (e) => {
-    const k = KEYMAP[e.code];
-    if (k) { keys.add(k); e.preventDefault(); }
-  });
-  addEventListener('keyup', (e) => { const k = KEYMAP[e.code]; if (k) keys.delete(k); });
+  // 方向键 / WASD 由引擎自己接管（只在开局时吃键，捕获阶段拦下，不影响别处的按键）
 
   $('worldSel').onchange = async () => {
     S.world = $('worldSel').value; S.game = null;
@@ -406,19 +305,21 @@
     } catch (e) { S.uid = 0; }
   })();
 
-  resize();
-  (async () => {
+  ;(async () => {
     await loadWorlds();
     await loadKinds();
     await loadGames();
-    draw();
+    ENG.resize();
   })();
 
-  // 取证钩子：只读
+  // 取证钩子：只读（hurry 只用于缩短一局，不改计分口径）
   window.__wbgames = {
-    state: () => ({ world: S.world, games: S.games.length, gid: S.game && S.game.gid, running: G.running, score: G.score }),
+    state: () => ({ world: S.world, games: S.games.length, gid: S.game && S.game.gid,
+                    running: ENG.running, score: ENG.score, left: Number(ENG.left.toFixed(2)),
+                    got: ENG.orbs.filter(o => o.got).length, orbs: ENG.orbs.length }),
     worlds: () => S.worlds, kinds: () => S.kinds,
     pick: (gid) => selectGame(gid),
+    hurry: () => ENG.hurry(),
   };
 })();
 </script>
