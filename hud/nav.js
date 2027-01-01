@@ -23,7 +23,7 @@
   const MORE = [
     ['crm.html', '商机'],
     ['index.html', '驾驶舱'], ['universe.html', '星图'], ['universe3d.html', '星图 3D'],
-    ['planet.html', '我的星球'], ['world.html', '图书馆'], ['copilot.html', '副驾'],
+    ['planet.html', '我的星球'], ['chain3d.html', '门牌号链'], ['world.html', '图书馆'], ['copilot.html', '副驾'],
     ['group.html', '群聊'], ['indoor.html', '室内'], ['micro.html', '微观'],
     ['model3d.html', '建模'], ['machining.html', '加工仿真'], ['entity.html', '意识体'], ['evolve.html', '进化'],
     ['inbox.html', '网页收藏'],

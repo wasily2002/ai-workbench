@@ -44,6 +44,8 @@
 | P7-1 | 文件查看器：六种渲染模式 + 缺插件自动装 | `app/viewer.py`、`app/viewer_client.js`、`app/viewer_api.py`、`/api/files/{id}/raw|text|view-plan|view|sheet` | `FILE_VIEWER.md` | R200（本轮补 `.xlsx` 真解析） |
 | P7-2 | AI 文件整理：建议 / 勾选 / 可逆执行 | `app/ai_organize.py`、`app/ai_organize_api.py`、`tests/test_organize.py`、`/api/ai/organize/*` | `AI_ORGANIZE.md` | R200（本轮补对话入口） |
 
+| P2-合规 | 门牌号 + 区块链存证：`name@wb` 当世界地址，登记/撤销/邮件摘要入链，链只存摘要不存正文，6 类登记交易无代币无挖矿，合规 9 项由代码事实推出（R225） | `app/chain_core.py`、`app/chain_api.py`、`app/migrations/113_chain_mailbox.sql`、`hud/chain3d.html`、`hud/js/chain3d.js`、`/api/chain/*` | `R225_REPORT.md` | `scripts/r225_chain.py`（22/22）+ `tests/test_chain_core.py`（6 passed） |
+
 ## R200 补了什么（P7 的两条断链）
 
 1. **P7-1 表格预览以前是假的**：`view.sheet` 把 `.xlsx` 当文本读 → 二进制乱码，只能提示「请下载」。

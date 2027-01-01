@@ -167,6 +167,17 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       `scripts/r224_ui.py` 6/6：A 键 Δh +1.02 rad、船头投影 −175.5 px（左）；D 键 Δh −2.06 rad、+175.5 px（右）；
       雷达箭头「尖−重心」方向与 `(sin h,cos h)` 点积 +0.99/+1.00/+1.00（原来恒为负）。`docs/R224_REPORT.md`。
       仍留：跟船机位的 `cam.yaw` 只在归位时对齐船头，转大角度后船会侧着飞（训练用的固定机位，要不要改成追尾跟转另议）。
+- [x] **门牌号 + 区块链存证（邮件）** — R225 落地。`name@wb` 当世界地址（独立 Ed25519 密钥、登记即入块、
+      撤销为终态）；站内信只把 `subject_digest/body_digest/att_count` 锚进链，正文与附件原文只留本地
+      `mail_addr_msgs`，收件人可自算 SM3 与链上摘要比对。链是 6 种登记类交易的联盟链（`ASSET_LIKE`
+      在 `_payload_ok` 直接拒，无余额/转账/代币/挖矿），摘要 SM3、签名 Ed25519，块头哈希链 + Merkle 根 +
+      节点签名，`verify_chain` 10 项。合规 9 项逐条由代码事实推出（未备案 8/9 → 回填备案号 9/9，写链留痕）。
+      `hud/chain3d.html` 三维看链：块沿 +X 排开 + Z 正弦摆动、块高随交易数放大、点块在正上方长 Merkle 树。
+      `scripts/r225_chain.py` 22/22（含篡改一字节被 `tx_digest` 抓到后还原）、`tests/test_chain_core.py` 6 passed。
+      `docs/R225_REPORT.md`。
+      仍留：多节点真实组网与 NAT 穿透只有 `node_join` 登记 + 手工 `export/import`（`nodes=1`）；门牌号固定后缀
+      `@wb`，自有域名后缀与密钥导出迁移未做；备案号是演示值；与既有外部 IMAP/SMTP（`app/mail_api.py`）
+      尚未打通「同一封信本地留档 + 链上锚定」的自动流程。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算
