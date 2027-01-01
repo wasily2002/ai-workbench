@@ -1,0 +1,14 @@
+[r218-a-ringlets] -> D:\wbshots\r218-r218-a-ringlets.png
+[r218-b-ringlets-off] -> D:\wbshots\r218-r218-b-ringlets-off.png
+[r218-c-ring-far] -> D:\wbshots\r218-r218-c-ring-far.png
+[r218-d-ring-gaps] -> D:\wbshots\r218-r218-d-ring-gaps.png
+PASS  拉近后细节等级自动拉高  detail=0.655（rpx=91.5px）
+PASS  细环让环沿半径出现颗粒状条纹  detail=1 的高频起伏 18.30 vs detail=0 的 10.16（95 点，比值 1.80×）
+PASS  细环也让总体 alpha 离散度变大  sd 39.70 vs 33.54
+PASS  加细环不改变整体厚度（总亮度守恒）  平均 alpha 63.1 vs 67.1
+PASS  小半径上自动降为低频（不会起摩尔纹）  detail=0
+PASS  恩克环缝在环上可见（缝心比两侧暗一半以上）  缝心 alpha 0 vs 两侧 74（rpx=100px，缝宽 0.033≈3px）
+PASS  基勒缝在环上可见  缝心 alpha 3 vs 两侧 163（缝宽 0.014≈1.4px，取缝内最小值避开像素量化）
+PASS  GL 通路在位（环影与环共用同一套环缝公式）
+PASS  全程无 JS 报错
+RESULT PASS

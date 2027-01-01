@@ -1499,30 +1499,50 @@
   const RING_VS = `
     attribute vec3 aPos; attribute float aR;
     uniform float uTilt; uniform float uScale;
-    varying float vR; varying vec3 vW;
+    varying float vR; varying vec3 vW; varying float vAng;
     void main() {
       // 绕 x 轴倾斜：屏幕 y 压成 cos(tilt)，深度给出 sin(tilt)
       vec3 p = vec3(aPos.x, aPos.y * cos(uTilt), aPos.y * sin(uTilt));
       vR = aR; vW = p;
+      vAng = atan(aPos.y, aPos.x);
       gl_Position = vec4(p.xy * uScale, -p.z * uScale, 1.0);
     }`;
   const RING_FS = `
     precision highp float;
     uniform vec3 uColor; uniform vec3 uDust; uniform vec3 uLight; uniform vec3 uView;
-    uniform float uSeed; uniform float uSurge;
+    uniform float uSeed; uniform float uSurge; uniform float uDetail;
     uniform vec2 uRange;
-    varying float vR; varying vec3 vW;
+    varying float vR; varying vec3 vW; varying float vAng;
+    float h11(float x) { return fract(sin(x * 127.1) * 43758.5453); }
+    // 环粒沿半径叠成上千条细环（真实环是无数冰块叠出来的，不是一块板）。
+    // 频率必须跟着屏幕像素走：环带在屏幕上只有 30px 时最多画十来个环，拉到 150px 才上几十个，
+    // 否则细环周期掉到亚像素、直接被采样抹平或起摩尔纹（R213 踩过一次）
+    float ringlets(float rr, float det) {
+      float f = 20.0 + 22.0 * det;          // 每单位半径上的环数（≈ 环带像素数 / 3）
+      float x = rr * f;
+      float i = floor(x); float fr = x - i;
+      float a = h11(i * 1.7 + uSeed);
+      float b = h11((i + 1.0) * 1.7 + uSeed);
+      float s = fr * fr * (3.0 - 2.0 * fr);
+      return mix(a, b, s);
+    }
     void main() {
       float rr = vR;
       // 环物质是冰屑 + 尘埃：低频大尺度分区（A/B/C 环）+ 中频细纹，不要高频正弦，
       // 高频在小半径下会走样成一根根细线（R213 第一版就是这样）
-      float nz = 0.80
+      float lowf = 0.80
                + 0.13 * sin(rr * 8.3 + uSeed * 1.7)
                + 0.09 * sin(rr * 21.0 - uSeed * 2.3)
                + 0.04 * sin(rr * 54.0 + uSeed * 0.7);
+      // 细环（均值保持不动，只加起伏；起伏幅度随细节等级放大）
+      float nz = lowf + (ringlets(rr, uDetail) - 0.5) * (0.12 + 0.46 * uDetail);
+      // 环内的密度波：沿角向缓慢起伏，形成略弯的亮弧而不是同心死环
+      nz *= 0.90 + 0.14 * sin(vAng * 11.0 + rr * 6.0);
       float al = clamp(nz, 0.0, 1.0) * 0.80;
       if (rr > 1.90 && rr < 1.98) al *= 0.10;   // 卡西尼缝
       if (rr > 1.62 && rr < 1.68) al *= 0.32;   // 次缝
+      if (rr > 2.205 && rr < 2.238) al *= 0.06; // 恩克环缝（宽 0.033，靠近外缘）
+      if (rr > 2.262 && rr < 2.276) al *= 0.18; // 基勒缝（更窄）
       if (rr < 1.55) al *= 0.50;                // 内侧 C 环更稀薄
       // 环缘淡出，别出现硬边
       al *= smoothstep(uRange.x, uRange.x + 0.05, rr) * (1.0 - smoothstep(uRange.y - 0.08, uRange.y, rr));
@@ -1554,7 +1574,9 @@
     uniform sampler2D uAlbedo; uniform sampler2D uNormal; uniform sampler2D uCloud;
     uniform vec3 uLight; uniform vec3 uAtmo; uniform float uBump; uniform float uCloudAmt;
     uniform float uRingOn; uniform vec3 uRingN; uniform vec2 uRingR; uniform float uRingSeed;
+    uniform float uRingDetail;
     varying vec2 vUV; varying vec2 vCUV; varying vec3 vN; varying vec3 vP;
+    float rh11(float x) { return fract(sin(x * 127.1) * 43758.5453); }
     void main() {
       vec3 n = normalize(vN);
       vec3 up = vec3(0.0, 1.0, 0.0);
@@ -1588,10 +1610,17 @@
             vec3 hit = normalize(vN) + d * tHit;
             float rr2 = length(hit);
             if (rr2 > uRingR.x && rr2 < uRingR.y) {
-              // 和 RING_FS 用同一套低频环带，影子才和看得见的环对得上
+              // 和 RING_FS 用同一套低频环带 + 细环 + 环缝，影子才和看得见的环对得上
               float a = 0.66 + 0.16 * sin(rr2 * 8.3 + uRingSeed * 1.7)
                       + 0.10 * sin(rr2 * 21.0 - uRingSeed * 2.3);
+              float fk = 20.0 + 22.0 * uRingDetail;
+              float xi = floor(rr2 * fk); float xf = rr2 * fk - xi;
+              float ra = rh11(xi * 1.7 + uRingSeed);
+              float rb = rh11((xi + 1.0) * 1.7 + uRingSeed);
+              a += ((mix(ra, rb, xf * xf * (3.0 - 2.0 * xf))) - 0.5) * (0.12 + 0.46 * uRingDetail);
               if (rr2 > 1.90 && rr2 < 1.98) a *= 0.12;
+              if (rr2 > 2.205 && rr2 < 2.238) a *= 0.06;
+              if (rr2 > 2.262 && rr2 < 2.276) a *= 0.18;
               col *= 1.0 - 0.40 * clamp(a, 0.0, 1.0);
             }
           }
@@ -1708,6 +1737,7 @@
         surge: gl.getUniformLocation(rprog, 'uSurge'),
         light: gl.getUniformLocation(rprog, 'uLight'),
         seed: gl.getUniformLocation(rprog, 'uSeed'),
+        detail: gl.getUniformLocation(rprog, 'uDetail'),
         range: gl.getUniformLocation(rprog, 'uRange'),
         aPos: gl.getAttribLocation(rprog, 'aPos'),
         aR: gl.getAttribLocation(rprog, 'aR'),
@@ -1802,6 +1832,12 @@
     gl.uniform3f(GL3D.loc.ringN, 0, -Math.sin(tilt), Math.cos(tilt));
     gl.uniform2f(GL3D.loc.ringR, 1.34, 2.44);
     gl.uniform1f(GL3D.loc.ringSeed, (a2 && a2.seed) || 7);
+    // 细环等级：环在屏幕上有多少像素，就上多少细节（小行星不上细纹，免得起摩尔纹）
+    const rS = (GL3D.lastW || 512) * sc / 2;
+    const rdet = GL3D.detailOverride != null ? GL3D.detailOverride
+               : Math.max(0, Math.min(1, (rS - 26) / 100));
+    GL3D.ringDetail = rdet;
+    gl.uniform1f(GL3D.loc.ringDetail, rdet);
     gl.drawElements(gl.TRIANGLES, GL3D.sBuf.n, gl.UNSIGNED_SHORT, 0);
 
     // 环：同一深度缓冲，球自然挡住球后那半圈
@@ -1827,6 +1863,7 @@
       gl.uniform1f(GL3D.rloc.surge, GL3D.surgeOn === false ? 0.0 : 1.0);
       gl.uniform3f(GL3D.rloc.light, L[0] / len, L[1] / len, L[2] / len);
       gl.uniform1f(GL3D.rloc.seed, (a2 && a2.seed) || 7);
+      gl.uniform1f(GL3D.rloc.detail, rdet);
       gl.uniform2f(GL3D.rloc.range, 1.34, 2.44);
       gl.drawElements(gl.TRIANGLES, GL3D.rbuf.n, gl.UNSIGNED_SHORT, 0);
       gl.depthMask(true);
@@ -2960,6 +2997,31 @@
                      a: +(A / n).toFixed(1), br: +((B / n) / Math.max(1e-6, R / n)).toFixed(3) });
       }
       return { px, rpx: +rpx.toFixed(2), items };
+    },
+    // 细环等级（0=只用低频，1=上千条细环）；用于验证「小半径自动降细节」
+    ringDetail: () => (GL3D.ringDetail == null ? null : +GL3D.ringDetail.toFixed(3)),
+    setRingDetail: (v) => { GL3D.detailOverride = (v == null ? null : +v); },
+    // 沿半径做单像素扫描（GL 画布直读）：返回 n 个点的 rr 与 alpha/亮度，用来量细环与环缝
+    ringScan: (n) => {
+      if (!GL3D.ok || !GL3D.canvas) return null;
+      const src = GL3D.canvas, px = src.width;
+      const cv = document.createElement('canvas');
+      cv.width = px; cv.height = px;
+      const g2 = cv.getContext('2d');
+      g2.clearRect(0, 0, px, px);
+      g2.drawImage(src, 0, 0);
+      const im = g2.getImageData(0, 0, px, px).data;
+      const rpx = px * (GL3D.lastSc || 0.395) / 2;
+      const cx = px / 2, cy = px / 2;
+      const N = Math.max(8, n || 200), r0 = 1.30, r1 = 2.46;
+      const items = [];
+      for (let i = 0; i < N; i++) {
+        const rr = r0 + (r1 - r0) * i / (N - 1);
+        const x = Math.round(cx + rr * rpx);
+        const k = (cy * px + x) * 4;
+        items.push({ rr: +rr.toFixed(4), r: im[k], g: im[k + 1], b: im[k + 2], a: im[k + 3] });
+      }
+      return { px, rpx: +rpx.toFixed(2), n: N, items };
     },
     // 星际尘埃云自查：覆盖率与亮度标准差（有无体积感）
     nebStats: () => {
