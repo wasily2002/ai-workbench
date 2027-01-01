@@ -1,0 +1,14 @@
+PASS  两个独立节点（node_id / 公钥都不同，各一套 workspace）  A=self-d70f08202e93 B=self-8a44ab65635d
+PASS  A 节点登记门牌号并出块 #1  tx=200 seal=200 高度=None
+PASS  A 显式把 B 加进联盟（读对端 node/info 登记，带公钥）  200 peer=self-8a44ab65635d 公钥=8a44ab65
+PASS  双向登记：B 那边也认识 A（不是单向「我认识你」）  B 的对端 = ['self-d70f08202e93']
+PASS  B 同步拉到 A 的块：两节点同高、链头哈希一致  A #1 4a29fe768f9b / B #1 4a29fe768f9b
+PASS  B 出块 #2 后 A 同步拉回：反向也通  A #2 ddce7640b7d5 / B #2 ddce7640b7d5
+PASS  对端块的签名用 peer 公钥验过，两边整链校验都通过  A ok=True / B ok=True
+PASS  同高不同块：A 的节点页报出与 B 的分叉  高度 #3 conflict=['self-8a44ab65635d']
+PASS  把 B 的 #3 块直接塞给 A：被拒 fork_conflict，A 不重组、不丢本地块  rejected=['fork_conflict']，A 高度 3（本地头未变）
+PASS  资产/代币类交易仍直接拒（联盟互联没带来任何币）  400 {'error': 'unknown_kind', 'allowed': ['addr_register', 'addr_revoke', 'mail_anchor', 'evidence_anchor', 'node_join', 'compliance_filing']}
+PASS  合规里「数据境内存储 / 不涉代币」仍 ok，且写出了联盟对端数  score=8/9（备案号未回填，属基线）· 全部数据落在本机 workspace 的 SQLite；联盟互联只走「显式加入」的节点地址（已登记外部节点 0 
+PASS  节点页列本机与对端，3D 场景里长出节点标记（球 + 连到链头的线）  标记 6 个 · 对端 ['self-8a44ab65635d']
+PASS  全程无 JS 报错  []
+ALL PASS

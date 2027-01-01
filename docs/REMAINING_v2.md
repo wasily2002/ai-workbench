@@ -201,6 +201,16 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       顺手修 R227 的真 bug：`games.html` 没像其它工作台页那样把地址上的 `?token=` 落进 localStorage，
       页面自己提交成绩一直是 401 `login_required`（R227 只验到「能进局、有画面」，没验页面入库，所以漏了）。
       仍留：弹层里没有「在这个世界里新建」表单（引导到游戏工作台，避免两处各写一套新建逻辑）；模板仍只有收集一种。
+- [x] **联盟链两个真节点互联（追块成真、分叉不重组）** — R229 落地。两个独立 uvicorn 实例 / 两套 workspace /
+      两把节点密钥；`chain_peers` 表 + `POST /api/chain/peer/add`（读对端 `node/info` 拿 id+公钥、带对端 token 做
+      **双向登记**）、`POST /api/chain/sync`（拉 `export?from=本地高+1` + 可选推送）、`GET /api/chain/peers`（每次顺手问
+      对端 info 再算分叉）。验签公钥表改 `merged_pubmap`（本机节点 ∪ 已显式加入的对端，TOFU），`verify_chain` 同步改；
+      `import_blocks` 遇同高不同块从 skipped 改成 `rejected: fork_conflict`，**不做最长链重组**（登记类链重组会让已发回执失效）。
+      `hud/chain3d` 新增「节点」页签 + `gNodes` 层（节点球 + 连到链头的线，一致绿/不一致琥珀），链页补「联盟对端」计数。
+      `scripts/r229_federation.py` 12/12（A #1 4a29fe→B 同高同头、B 出块 A 拉回同头、`#3 conflict=[对端]`、
+      硬塞对端块 `fork_conflict` 本地头不变、代币类仍 400、合规 8/9 基线、3D 标记 6 个、无 JS 报错）。`docs/R229_REPORT.md`。
+      仍留：出块权没有共识轮转（谁点谁出）；对端公钥只做 TOFU，无证书链；跨机部署需 HTTPS + 已备案域名；
+      门牌号自有域名后缀与密钥导出迁移仍未做。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

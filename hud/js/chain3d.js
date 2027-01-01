@@ -48,6 +48,7 @@
     stats: null, blocks: [], detail: null, selected: 0, tab: 'chain',
     addresses: [], mails: [], mail: null, comp: null, myAddr: '', folder: 'inbox',
     busy: false, verified: null,
+    node: null, peers: [], fork: null,
   };
 
   function toast(text, kind) {
@@ -62,7 +63,7 @@
   const V = { yaw: -0.95, pitch: 0.30, dist: 44, target: new THREE.Vector3(0, 0, 0), touched: false };
   const CAM = { yaw: -0.95, pitch: 0.30, dist: 44, target: new THREE.Vector3(0, 0, 0) };
   const HELIX_R = 9, HELIX_STEP = 0.30, BLOCK_GAP = 2.2;
-  let renderer, scene, camera, gChain, gPool, gTree, gLights;
+  let renderer, scene, camera, gChain, gPool, gTree, gNodes, gLights;
   const pickables = [];
   let autoSpin = true, lastInput = 0;
   let raycaster, pointer = new THREE.Vector2(-2, -2), hovered = null;
@@ -93,6 +94,7 @@
     gChain = new THREE.Group(); scene.add(gChain);
     gPool = new THREE.Group(); scene.add(gPool);
     gTree = new THREE.Group(); scene.add(gTree);
+    gNodes = new THREE.Group(); scene.add(gNodes);
 
     // 地面网格：给空间一个尺度参照（链长几十米），不参与拾取、不抢视线
     const grid = new THREE.GridHelper(160, 40, 0x18253c, 0x101a2c);
@@ -192,6 +194,54 @@
     highlight(S.selected);
     rebuildPool();
     if (S.detail) buildMerkle(S.detail);
+    rebuildNodes();
+  }
+
+  /* 联盟节点层：每个节点一个球，一根线连到链头。
+   * 只画「真的加进来的」节点（/api/chain/peers），没有对端时这一层就是空的。
+   * 颜色口径：本机=蓝；对端与链头一致=绿；对端高度不同=琥珀；连线透明表示未同步。 */
+  function rebuildNodes() {
+    if (!gNodes) return;
+    while (gNodes.children.length) {
+      const o = gNodes.children.pop();
+      o.geometry && o.geometry.dispose();
+      o.material && (o.material.map && o.material.map.dispose(), o.material.dispose());
+    }
+    const n = S.blocks.length;
+    const headPos = n ? blockPos(n - 1, n) : new THREE.Vector3(0, 0, 0);
+    const nodes = [];
+    if (S.node) {
+      nodes.push({ id: S.node.node_id, label: '本机', height: S.node.height,
+                   head: S.node.head_hash, self: true });
+    }
+    (S.peers || []).forEach(p => nodes.push({
+      id: p.peer_id, label: p.name || p.peer_id, height: p.height, head: p.head_hash,
+      self: false, url: p.url, ahead: p.ahead,
+    }));
+    const myH = S.node ? S.node.height : 0;
+    const myHead = S.node ? S.node.head_hash : '';
+    nodes.forEach((nd, i) => {
+      const ang = (i / Math.max(1, nodes.length)) * Math.PI * 2;
+      const pos = new THREE.Vector3(headPos.x + Math.cos(ang) * 7.2,
+                                    headPos.y + 6.4 + Math.sin(ang) * 1.1 + Math.sin(i * 1.7) * 0.4,
+                                    headPos.z + Math.sin(ang) * 5.0);
+      const agree = nd.height === myH && (!nd.head || !myHead || nd.head === myHead);
+      const col = nd.self ? 0x38bdf8 : (agree ? 0x38d39f : 0xffcc66);
+      const ball = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(nd.self ? 0.95 : 0.8, 0),
+        new THREE.MeshStandardMaterial({ color: col, metalness: 0.35, roughness: 0.4,
+          emissive: new THREE.Color(col).multiplyScalar(0.28) }));
+      ball.position.copy(pos);
+      ball.userData.nodeId = nd.id;
+      gNodes.add(ball);
+      const geom = new THREE.BufferGeometry().setFromPoints([headPos.clone(), pos.clone()]);
+      gNodes.add(new THREE.Line(geom, new THREE.LineBasicMaterial({
+        color: col, transparent: true, opacity: agree ? 0.7 : 0.28 })));
+      const lbl = makeLabel(`${nd.label} · #${nd.height ?? 0}`, 0.72,
+                            nd.self ? '#cfe0ff' : (agree ? '#9ff0cd' : '#ffe1a8'));
+      lbl.position.copy(pos.clone().add(new THREE.Vector3(0, 1.15, 0)));
+      gNodes.add(lbl);
+    });
   }
 
   // 首次载入按链长把相机摆到「整条链刚好在画面里」。
@@ -437,6 +487,71 @@
     if (S.tab === 'addr') return renderAddrTab(p);
     if (S.tab === 'mail') return renderMailTab(p);
     if (S.tab === 'gov') return renderGovTab(p);
+    if (S.tab === 'nodes') return renderNodesTab(p);
+  }
+
+  /* 联盟节点页：本节点自述 + 对端名单 + 加入/同步/移除。
+   * 这一页要说清一件事实：链是**两个以上真节点**在互相同步，不是一句口号。 */
+  function renderNodesTab(p) {
+    const me = S.node || {};
+    const fork = S.fork || {};
+    p.innerHTML = `
+      <div class="grid2">
+        <div class="stat"><i>本节点高度</i><b>${me.height ?? '—'}</b></div>
+        <div class="stat"><i>联盟对端</i><b>${(S.peers || []).length}</b></div>
+      </div>
+      <div class="kv"><span>本节点 ID</span><b class="mono">${esc(short(me.node_id, 20))}</b></div>
+      <div class="kv"><span>链头</span><b class="mono">${esc(short(me.head_hash, 22))}</b></div>
+      <div class="kv"><span>对端一致性</span><b>${(fork.conflict || []).length
+        ? '<span style="color:#ffb3b3">有分叉</span>'
+        : ((fork.agree || []).length ? '<span style="color:#9ff0cd">同高同链头</span>' : '—')}</b></div>
+      <div class="kv"><span>加入方式</span><b>显式加入（不自动发现、不公网广播）</b></div>
+      ${(S.peers || []).length ? (S.peers || []).map(x => `
+        <div class="kv"><span>${esc(x.name || x.peer_id)}</span>
+          <b class="mono">#${x.height} ${x.ahead > 0 ? `（领先 ${x.ahead}）` : (x.ahead < 0 ? `（落后 ${-x.ahead}）` : '（同高）')}</b></div>
+        <div class="hint mono" style="margin:-4px 0 6px">${esc(x.url)}</div>`).join('')
+        : '<div class="hint">还没有对端。填一个节点地址（例如 http://127.0.0.1:8040）把另一台拉进来。</div>'}
+      <div class="kv"><span>加入对端 URL</span></div>
+      <input id="peerUrl" placeholder="http://127.0.0.1:8040" style="width:100%">
+      <div class="kv"><span>对端写权限 token（可选，用于双向登记）</span></div>
+      <input id="peerTok" placeholder="对端登录 token" style="width:100%">
+      <div class="row stretch" style="margin-top:8px">
+        <button class="primary" id="btnPeerAdd">加入</button>
+        <button class="ok" id="btnSync">双向同步</button>
+      </div>
+      ${(S.peers || []).length ? '<div class="row stretch" style="margin-top:8px"><button id="btnSyncPush">同步并推送</button><button id="btnPeerDrop">移除最后一个对端</button></div>' : ''}
+      <div class="hint">同步规则：只接「接得上」的块（prev / 块哈希 / Merkle / 签名四道全过）；同高不同块视为分叉，保留本地块并记审计，<b>不做最长链重组</b>——登记类链重组会让已经发出的回执失效。</div>
+    `;
+    $('btnPeerAdd').onclick = () => act('加入对端', async () => {
+      const url = ($('peerUrl').value || '').trim();
+      if (!url) throw new Error('先填节点地址');
+      const r = await api('/api/chain/peer/add', {
+        url, peer_token: ($('peerTok').value || '').trim(),
+        self_url: (location.origin || '').replace(/\/$/, ''),
+      });
+      toast(`已加入 ${r.peer.peer_id}（对端高度 #${r.peer_info.height}）`, 'ok');
+      await loadNodes(); renderPanel();
+    });
+    $('btnSync').onclick = () => act('同步', async () => {
+      const r = await api('/api/chain/sync', {});
+      const pulled = (r.report || []).reduce((a, x) => a + (x.pulled || 0), 0);
+      toast(`同步完成：接入 ${pulled} 块`, 'ok');
+      await refreshAll();
+    });
+    if ($('btnSyncPush')) $('btnSyncPush').onclick = () => act('同步并推送', async () => {
+      const r = await api('/api/chain/sync', { push: true });
+      const pulled = (r.report || []).reduce((a, x) => a + (x.pulled || 0), 0);
+      const pushed = (r.report || []).reduce((a, x) => a + (x.pushed || 0), 0);
+      toast(`同步：接入 ${pulled} 块 / 推送 ${pushed} 块`, 'ok');
+      await refreshAll();
+    });
+    if ($('btnPeerDrop')) $('btnPeerDrop').onclick = () => act('移除', async () => {
+      const last = (S.peers || [])[S.peers.length - 1];
+      if (!last) return;
+      await api('/api/chain/peer/remove', { peer_id: last.peer_id });
+      toast('已移除 ' + last.peer_id, 'ok');
+      await loadNodes(); renderPanel();
+    });
   }
 
   function renderChainTab(p) {
@@ -452,6 +567,7 @@
       <div class="kv"><span>摘要算法</span><b>${(s.hash_alg || '').toUpperCase()}</b></div>
       <div class="kv"><span>门牌号后缀</span><b>@${esc(s.addr_domain || '')}</b></div>
       <div class="kv"><span>节点数</span><b>${s.nodes ?? 1}</b></div>
+      <div class="kv"><span>联盟对端</span><b>${(S.peers || []).length}</b></div>
       <div class="kv"><span>链头</span><b class="mono">${esc(short(s.head_hash, 22))}</b></div>
       <div class="kv"><span>链头时间</span><b>${esc(fmtTs(s.head_ts))}</b></div>
       <div class="row stretch">
@@ -736,6 +852,14 @@
 
   async function loadCompliance() { S.comp = await api('/api/chain/compliance'); }
 
+  async function loadNodes() {
+    const r = await api('/api/chain/peers');
+    S.node = r.me || null;
+    S.peers = r.items || [];
+    S.fork = r.fork || null;
+    rebuildNodes();
+  }
+
   async function selectBlock(height) {
     S.selected = height;
     highlight(height);
@@ -757,6 +881,7 @@
     await loadAddresses();
     await loadMail();
     await loadCompliance();
+    await loadNodes();
     if (S.selected) {
       S.detail = await api('/api/chain/block/' + S.selected);
       buildMerkle(S.detail);
@@ -778,9 +903,14 @@
     state: () => ({ tab: S.tab, selected: S.selected, stats: S.stats,
                     verified: S.verified, comp: S.comp,
                     addrs: S.addresses.map(a => a.addr),
-                    mails: S.mails.map(m => m.id) }),
+                    mails: S.mails.map(m => m.id),
+                    node: S.node, peers: S.peers.map(x => ({ id: x.peer_id, h: x.height, ahead: x.ahead })),
+                    fork: S.fork, nodeMarkers: gNodes ? gNodes.children.length : 0 }),
     select: h => selectBlock(h),
     tab: t => setTab(t),
+    sync: () => api('/api/chain/sync', {}),
+    addPeer: (url, tok) => api('/api/chain/peer/add', { url, peer_token: tok || '',
+      self_url: (location.origin || '').replace(/\/$/, '') }),
   };
 
   (async () => {
@@ -788,6 +918,7 @@
     try {
       await refreshAll();
       setTab('chain');
+      window.WBCHAIN.ready = true;    // 首屏（含节点层）加载完才置位，取证脚本据此再切页签
     } catch (e) {
       $('foot').textContent = '链数据读取失败：' + e.message;
     }

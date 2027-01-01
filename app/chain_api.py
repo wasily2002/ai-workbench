@@ -317,3 +317,172 @@ def chain_import(body: dict, request: Request):
     _need_uid(request)
     with get_conn() as c:
         return cc.import_blocks(c, body or {})
+
+
+# ------------------------------------------------- 联盟节点真实互联（R229）
+def _http_json(url: str, body: dict | None = None, token: str = "",
+               timeout: float = 8.0) -> dict:
+    """节点间的最小 HTTP 调用：只要 JSON，失败就把原因原样抛给上层。
+
+    刻意不用第三方向标库：两节点互调只用到 GET/POST JSON，urllib 足够，
+    也少一个依赖面。
+    """
+    import urllib.error
+    import urllib.request
+
+    data = None if body is None else json.dumps(body).encode()
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, data=data, headers=headers,
+                                 method="POST" if data is not None else "GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            t = r.read().decode()
+            return json.loads(t) if t else {}
+    except urllib.error.HTTPError as e:
+        t = e.read().decode()
+        try:
+            j = json.loads(t)
+        except Exception:
+            j = {"raw": t}
+        raise HTTPException(e.code, j.get("detail") or j.get("error") or "peer_http_error")
+    except Exception as e:  # 连不上 / 超时 / 不是 JSON
+        raise HTTPException(502, "peer_unreachable: " + str(e)[:120])
+
+
+def _bearer(request: Request) -> str:
+    auth = request.headers.get("authorization", "")
+    return auth.split(" ", 1)[1].strip() if auth.lower().startswith("bearer ") else ""
+
+
+@router.get("/api/chain/node/info")
+def chain_node_info():
+    """本节点自述：id / 公钥 / 高度 / 链头。对端加我们时就是读这个。"""
+    with get_conn() as c:
+        cc.ensure_self_node(c)
+        return cc.node_info(c)
+
+
+@router.get("/api/chain/peers")
+def chain_peers():
+    """对端名单 + 分叉体检。
+
+    每次读名单都顺手问一句对端 `node/info`（3 秒超时，连不上就沿用上次记录）：
+    节点页要能立刻看出「同高不同块」这种分叉，靠的是刚问到的高度，不是上次同步时的旧值。
+    """
+    with get_conn() as c:
+        rows = [dict(r) for r in c.execute("SELECT peer_id, url FROM chain_peers").fetchall()]
+    for r in rows:
+        try:
+            info = _http_json(r["url"] + "/api/chain/node/info", timeout=3.0)
+            with get_conn() as c:
+                cc.peer_touch(c, r["peer_id"], info.get("height", 0), info.get("head_hash", ""))
+        except HTTPException:
+            pass
+    with get_conn() as c:
+        rows = cc.peer_list(c)
+        return {"ok": True, "items": rows, "fork": cc.peer_fork_report(c, rows),
+                "me": cc.node_info(c)}
+
+
+@router.post("/api/chain/peer/add")
+def chain_peer_add(body: dict, request: Request):
+    """把一个节点加进联盟：先读它的 node/info 拿到 id 与公钥，再（尽力）让它也认识我们。"""
+    _need_uid(request)
+    url = (body.get("url") or "").strip().rstrip("/")
+    if not url:
+        raise HTTPException(400, "url_required")
+    info = _http_json(url + "/api/chain/node/info")
+    if not info.get("node_id"):
+        raise HTTPException(502, "peer_bad_info")
+    with get_conn() as c:
+        me = cc.node_info(c)
+        row = cc.peer_register(c, info["node_id"], url, info.get("pubkey", ""),
+                               body.get("name") or info.get("node_id"),
+                               note=body.get("note") or "")
+        cc.peer_touch(c, info["node_id"], info.get("height", 0), info.get("head_hash", ""))
+        row = dict(c.execute("SELECT * FROM chain_peers WHERE peer_id = ?",
+                             (info["node_id"],)).fetchone())
+    # 双向：把本节点地址告诉对端，让它也把我们登记上（对端没开写权限就只记单向）
+    reciprocal = None
+    try:
+        reciprocal = _http_json(url + "/api/chain/peer/add",
+                                {"url": body.get("self_url") or "", "name": body.get("self_name") or me["node_id"]},
+                                token=body.get("peer_token") or "")
+    except HTTPException as e:
+        reciprocal = {"ok": False, "detail": str(e.detail)}
+    if reciprocal and reciprocal.get("ok"):
+        with get_conn() as c:
+            cc.audit(c, "peer_two_way", subject=row["peer_id"],
+                     detail={"url": url})
+            c.commit()
+    return {"ok": True, "peer": row, "peer_info": info, "me": me,
+            "reciprocal": reciprocal}
+
+
+@router.post("/api/chain/peer/remove")
+def chain_peer_remove(body: dict, request: Request):
+    _need_uid(request)
+    peer_id = (body.get("peer_id") or "").strip()
+    if not peer_id:
+        raise HTTPException(400, "peer_id_required")
+    with get_conn() as c:
+        ok = cc.peer_remove(c, peer_id)
+    if not ok:
+        raise HTTPException(404, "not_found")
+    return {"ok": True, "peer_id": peer_id}
+
+
+@router.post("/api/chain/sync")
+def chain_sync(body: dict, request: Request):
+    """跟对端追块 +（可选）把自己多出来的块推给对端。
+
+    只做「接得上就接」：块要过 prev/哈希/Merkle/签名四道，同高不同块记 fork_conflict
+    并保留本地块 —— 登记类联盟链不做最长链重组（重组会让已发出的回执失效）。
+    """
+    _need_uid(request)
+    token = _bearer(request)
+    only = (body.get("peer_id") or "").strip()
+    report = []
+    with get_conn() as c:
+        peers = [r for r in cc.peer_list(c) if (not only or r["peer_id"] == only)]
+        if only and not peers:
+            raise HTTPException(404, "not_found")
+    for p in peers:
+        item = {"peer_id": p["peer_id"], "url": p["url"], "pulled": 0, "pushed": 0,
+                "rejected": [], "error": ""}
+        try:
+            with get_conn() as c:
+                my_h = cc.head_height(c)
+            got = _http_json(f"{p['url']}/api/chain/export?from={my_h + 1}&limit=800")
+            with get_conn() as c:
+                r1 = cc.import_blocks(c, got)
+                item["pulled"] = r1.get("added", 0)
+                item["rejected"] += r1.get("rejected") or []
+                item["height_after_pull"] = r1.get("head")
+            info = _http_json(p["url"] + "/api/chain/node/info")
+            item["peer_height"] = info.get("height")
+            if body.get("push"):
+                with get_conn() as c:
+                    my_h2 = cc.head_height(c)
+                    exp = cc.export_chain(c, from_height=int(info.get("height") or 0) + 1, limit=800)
+                if exp.get("blocks"):
+                    sent = _http_json(p["url"] + "/api/chain/import", exp, token=token)
+                    item["pushed"] = sent.get("added", 0)
+                    item["push_rejected"] = sent.get("rejected") or []
+            with get_conn() as c:
+                cc.peer_touch(c, p["peer_id"], info.get("height", 0), info.get("head_hash", ""))
+                item["height_after"] = cc.head_height(c)
+        except HTTPException as e:
+            item["error"] = str(e.detail)
+        report.append(item)
+    with get_conn() as c:
+        rows = cc.peer_list(c)
+        fork = cc.peer_fork_report(c, rows)
+        me = cc.node_info(c)
+        cc.audit(c, "peer_sync", subject=",".join(x["peer_id"] for x in report),
+                 detail={"report": report})
+        c.commit()
+    return {"ok": all(not x["error"] for x in report), "report": report,
+            "peers": rows, "fork": fork, "me": me}

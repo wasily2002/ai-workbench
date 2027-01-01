@@ -488,8 +488,7 @@ def verify_chain(conn, deep: bool = True) -> dict:
         "SELECT * FROM chain_blocks ORDER BY height").fetchall()]
     add("blocks_present", True, f"{len(blocks)} 块")
 
-    pubmap = {r["node_id"]: r["pubkey"] for r in
-              conn.execute("SELECT node_id, pubkey FROM chain_nodes").fetchall()}
+    pubmap = merged_pubmap(conn)
 
     prev = GENESIS
     bad_link, bad_hash, bad_sig, bad_merkle = [], [], [], []
@@ -776,6 +775,7 @@ def compliance_report(conn) -> dict:
     asset_kinds = [k for k in KINDS if any(t in k for t in ASSET_LIKE)]
     external = int(conn.execute("SELECT COUNT(*) FROM chain_nodes WHERE is_self = 0")
                    .fetchone()[0])
+    peers_n = int(conn.execute("SELECT COUNT(*) FROM chain_peers").fetchone()[0])
     try:
         sm3_ok = HASH_ALG == "sm3" and h("wb") == hashlib.new("sm3", b"wb").hexdigest()
     except Exception:
@@ -804,13 +804,13 @@ def compliance_report(conn) -> dict:
          "policy": "《网络安全法》第 21 条"},
         {"key": "domestic", "label": "数据境内存储",
          "ok": True,
-         "detail": f"全部数据落在本机 workspace 的 SQLite；链无对外广播，只有显式 export/import "
-                   f"（当前已登记外部节点 {external} 个）",
+         "detail": f"全部数据落在本机 workspace 的 SQLite；联盟互联只走「显式加入」的节点地址"
+                   f"（已登记外部节点 {external} 个、联盟对端 {peers_n} 个），无公网广播、无自动发现",
          "policy": "《数据安全法》第 21 条 / 《个人信息保护法》第 40 条"},
         {"key": "no_token", "label": "不涉代币与挖矿",
          "ok": not asset_kinds,
          "detail": f"交易种类白名单 {len(KINDS)} 种，全部为登记/锚定类，无余额、无转账、无代币；"
-                   f"无手续费、无激励、无共识挖矿（单节点出块 + 联盟节点追块）",
+                   f"无手续费、无激励、无共识挖矿（本节点出块 + 联盟节点双向同步追块）",
          "policy": "《关于防范代币发行融资风险的公告》（94 号文）"},
         {"key": "data_minimization", "label": "最小必要留存",
          "ok": True,
@@ -869,8 +869,16 @@ def import_blocks(conn, payload: dict) -> dict:
         height = int(b.get("height") or 0)
         prev_head = (conn.execute("SELECT hash FROM chain_blocks WHERE height = ?",
                                   (height - 1,)).fetchone() or {"hash": GENESIS})["hash"]
-        if conn.execute("SELECT 1 FROM chain_blocks WHERE height = ?", (height,)).fetchone():
-            skipped += 1
+        exist = conn.execute("SELECT hash FROM chain_blocks WHERE height = ?",
+                             (height,)).fetchone()
+        if exist:
+            # 同高不同块 = 分叉。本实现不自动重组（登记类联盟链没有最长链奖励，
+            # 重组会让已经给出去的回执失效），保留本地块并把冲突记进审计。
+            if exist["hash"] != b.get("hash"):
+                rejected.append({"height": height, "why": "fork_conflict",
+                                 "local": exist["hash"][:16], "remote": (b.get("hash") or "")[:16]})
+            else:
+                skipped += 1
             continue
         if b.get("prev_hash") != prev_head:
             rejected.append({"height": height, "why": "prev_mismatch"})
@@ -886,8 +894,7 @@ def import_blocks(conn, payload: dict) -> dict:
             rejected.append({"height": height, "why": "merkle_mismatch"})
             continue
         node_id = b.get("proposer")
-        pub = (conn.execute("SELECT pubkey FROM chain_nodes WHERE node_id = ?",
-                            (node_id,)).fetchone() or {"pubkey": ""})["pubkey"]
+        pub = merged_pubmap(conn).get(node_id, "")
         if pub and not verify_sig(pub, b["hash"], b.get("sig") or ""):
             rejected.append({"height": height, "why": "sig_invalid"})
             continue
@@ -934,6 +941,104 @@ def stats(conn) -> dict:
             "SELECT COUNT(*) FROM chain_addresses WHERE status='revoked'").fetchone()[0]),
         "mails": int(conn.execute("SELECT COUNT(*) FROM mail_addr_msgs").fetchone()[0]),
         "nodes": int(conn.execute("SELECT COUNT(*) FROM chain_nodes").fetchone()[0]),
+        "peers": int(conn.execute("SELECT COUNT(*) FROM chain_peers").fetchone()[0]),
         "hash_alg": HASH_ALG, "addr_domain": ADDR_DOMAIN,
         "ts": now_iso(),
     }
+
+
+# ---------------------------------------------------------------- 联盟节点（R229）
+# 口径：不做自动发现、不做公网广播。一个节点只有被「显式加进来」才算联盟成员，
+# 名单落在 chain_peers 表里可查（这是中国大陆区块链信息服务的合规底线：
+# 谁在链上、谁能出块，必须可查，不能是匿名匿名）。
+def merged_pubmap(conn) -> dict:
+    """验签用的公钥表 = 本机/已登记上链的节点 ∪ 已显式加入的联盟节点。
+
+    本机节点自己的公钥在 chain_nodes；对端节点在我们 import 它的块之前，
+    它的公钥只可能来自 peer_register（TOFU：第一次加入时记下，之后一直用它验签）。
+    """
+    m = {r["node_id"]: r["pubkey"] for r in
+         conn.execute("SELECT node_id, pubkey FROM chain_nodes").fetchall()}
+    for r in conn.execute("SELECT peer_id, pubkey FROM chain_peers").fetchall():
+        if r["pubkey"]:
+            m.setdefault(r["peer_id"], r["pubkey"])
+    return m
+
+
+def node_info(conn) -> dict:
+    me = ensure_self_node(conn)
+    head = conn.execute("SELECT * FROM chain_blocks ORDER BY height DESC LIMIT 1").fetchone()
+    return {
+        "ok": True,
+        "node_id": me["node_id"],
+        "pubkey": me["pubkey"],
+        "alg": me["alg"],
+        "height": head_height(conn),
+        "head_hash": dict(head)["hash"] if head else GENESIS,
+        "pending": pending_count(conn),
+        "peers": int(conn.execute("SELECT COUNT(*) FROM chain_peers").fetchone()[0]),
+        "hash_alg": HASH_ALG,
+        "ts": now_iso(),
+    }
+
+
+def peer_list(conn) -> list[dict]:
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM chain_peers ORDER BY added_at").fetchall()]
+    my = head_height(conn)
+    for r in rows:
+        r["ahead"] = int(r["height"] or 0) - my      # >0 对端更高，<0 我们更高
+        r["same_chain"] = (r["height"] or 0) == my and bool(r["head_hash"])
+    return rows
+
+
+def peer_register(conn, peer_id: str, url: str, pubkey: str = "", name: str = "",
+                  role: str = "validator", note: str = "") -> dict:
+    peer_id = (peer_id or "").strip()
+    url = (url or "").strip().rstrip("/")
+    if not peer_id or not url:
+        raise ValueError("peer_id_and_url_required")
+    if not (url.startswith("http://") or url.startswith("https://")):
+        raise ValueError("bad_url")
+    old = conn.execute("SELECT * FROM chain_peers WHERE peer_id = ?", (peer_id,)).fetchone()
+    now = now_iso()
+    conn.execute(
+        """INSERT INTO chain_peers(peer_id,url,name,pubkey,role,height,head_hash,
+             added_at,last_seen,note) VALUES (?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(peer_id) DO UPDATE SET url=excluded.url, name=excluded.name,
+             pubkey=excluded.pubkey, role=excluded.role, note=excluded.note""",
+        (peer_id, url, name or peer_id, pubkey, role, 0, "", now, now, note))
+    conn.commit()
+    audit(conn, "peer_join" if not old else "peer_update", subject=peer_id,
+          detail={"url": url, "pubkey": pubkey[:16], "role": role})
+    conn.commit()
+    return dict(conn.execute("SELECT * FROM chain_peers WHERE peer_id = ?",
+                             (peer_id,)).fetchone())
+
+
+def peer_touch(conn, peer_id: str, height: int, head_hash: str = "") -> None:
+    conn.execute("UPDATE chain_peers SET height = ?, head_hash = ?, last_seen = ? "
+                 "WHERE peer_id = ?", (int(height or 0), head_hash or "",
+                                       now_iso(), peer_id))
+    conn.commit()
+
+
+def peer_remove(conn, peer_id: str) -> bool:
+    cur = conn.execute("DELETE FROM chain_peers WHERE peer_id = ?", (peer_id,))
+    conn.commit()
+    if cur.rowcount:
+        audit(conn, "peer_leave", subject=peer_id)
+        conn.commit()
+    return bool(cur.rowcount)
+
+
+def peer_fork_report(conn, peer_rows: list[dict]) -> dict:
+    """给页面/取证用的「分叉体检」：本机与每个对端在同高度上的链头是否一致。"""
+    head = conn.execute("SELECT * FROM chain_blocks ORDER BY height DESC LIMIT 1").fetchone()
+    my_h = head_height(conn)
+    my_hash = dict(head)["hash"] if head else GENESIS
+    same, diff = [], []
+    for r in peer_rows:
+        if (r["height"] or 0) == my_h:
+            (same if r["head_hash"] == my_hash else diff).append(r["peer_id"])
+    return {"height": my_h, "head_hash": my_hash, "agree": same, "conflict": diff}

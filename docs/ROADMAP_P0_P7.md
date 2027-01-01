@@ -52,6 +52,8 @@
 
 | P3-世界 | 游戏回到世界里：引擎抽到 `hud/js/stardust.js`（`WBStardust`，单点维护、只在开局时吃键并走捕获阶段拦截），星球页「本世界游戏」改成屏幕居中弹层里直接玩，结算写同一份排行榜（R228） | `hud/js/stardust.js`、`hud/games.html`（删内联 physics/draw）、`hud/planet.html`（`#gmodal` + `__wbgame`）、`?token=` 落 localStorage | `R228_REPORT.md` | `scripts/r228_game_in_world.py`（13/13：弹层 1120×740 居中、按 WASD 星球坐标不变 `0,46`、弹层内结算 plays 2→3、关闭后 WASD 交回角色） |
 
+| P2-合规 | 联盟链两节点真实互联：`chain_peers` 显式加入（读对端 node/info + 双向登记）、追块/推送同步、同高不同块记 `fork_conflict` 不重组；验签公钥表 = 本机节点 ∪ 已加入对端；3D 链页长出节点球与连线（R229） | `app/migrations/115_chain_peers.sql`、`app/chain_core.py`（`merged_pubmap`/`node_info`/`peer_*`/`peer_fork_report`）、`app/chain_api.py`（`/api/chain/node/info`、`/api/chain/peers`、`peer/add|remove`、`/api/chain/sync`）、`hud/js/chain3d.js`（`gNodes` + 节点页签） | `R229_REPORT.md` | `scripts/r229_federation.py`（12/12：两节点同高同头、`#3 conflict=[对端]`、硬塞对端块 `fork_conflict`、代币类仍 400、3D 标记 6 个） |
+
 ## R200 补了什么（P7 的两条断链）
 
 1. **P7-1 表格预览以前是假的**：`view.sheet` 把 `.xlsx` 当文本读 → 二进制乱码，只能提示「请下载」。
