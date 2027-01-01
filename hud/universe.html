@@ -1508,7 +1508,8 @@
     }`;
   const RING_FS = `
     precision highp float;
-    uniform vec3 uColor; uniform vec3 uLight; uniform float uSeed;
+    uniform vec3 uColor; uniform vec3 uDust; uniform vec3 uLight; uniform vec3 uView;
+    uniform float uSeed; uniform float uSurge;
     uniform vec2 uRange;
     varying float vR; varying vec3 vW;
     void main() {
@@ -1525,9 +1526,15 @@
       if (rr < 1.55) al *= 0.50;                // 内侧 C 环更稀薄
       // 环缘淡出，别出现硬边
       al *= smoothstep(uRange.x, uRange.x + 0.05, rr) * (1.0 - smoothstep(uRange.y - 0.08, uRange.y, rr));
+      // 颜色分层：内圈是干净的冰屑（偏蓝白），外圈混进暗尘埃（偏暖灰），真实环外缘确实比内缘脏
+      float fm = smoothstep(1.30, 2.45, rr);
+      vec3 base = mix(uColor, uDust, fm * 0.80);
       // 环面同样受光：正对光的一面亮，掠射时暗
       float d = abs(dot(normalize(vec3(0.0, -sin(1.31), cos(1.31))), uLight));
-      vec3 col = uColor * (0.55 + 0.55 * d);
+      // 前向散射（冲日增亮）：光和视线几乎同向时，冰屑把光前向散射回来，环会明显亮一档
+      float ph = clamp(abs(dot(normalize(uLight), normalize(uView))), 0.0, 1.0);
+      float surge = uSurge * (0.62 * pow(ph, 2.5));
+      vec3 col = base * (0.55 + 0.55 * d) * (1.0 + surge);
       gl_FragColor = vec4(col, clamp(al, 0.0, 0.92));
     }`;
   const GL_VS = `
@@ -1696,6 +1703,9 @@
         tilt: gl.getUniformLocation(rprog, 'uTilt'),
         scale: gl.getUniformLocation(rprog, 'uScale'),
         color: gl.getUniformLocation(rprog, 'uColor'),
+        dust: gl.getUniformLocation(rprog, 'uDust'),
+        view: gl.getUniformLocation(rprog, 'uView'),
+        surge: gl.getUniformLocation(rprog, 'uSurge'),
         light: gl.getUniformLocation(rprog, 'uLight'),
         seed: gl.getUniformLocation(rprog, 'uSeed'),
         range: gl.getUniformLocation(rprog, 'uRange'),
@@ -1810,7 +1820,11 @@
       gl.depthMask(false);
       gl.uniform1f(GL3D.rloc.tilt, tilt);
       gl.uniform1f(GL3D.rloc.scale, sc);
-      gl.uniform3f(GL3D.rloc.color, 0.88, 0.86, 0.82);
+      // 环物质：内圈干净冰屑（偏蓝白）→ 外圈带暗尘埃（偏暖灰）；两种颜色的分界由着色器按半径插值
+      gl.uniform3f(GL3D.rloc.color, 0.90, 0.94, 1.00);
+      gl.uniform3f(GL3D.rloc.dust, 0.88, 0.79, 0.68);
+      gl.uniform3f(GL3D.rloc.view, 0.0, 0.0, 1.0);          // 正交投影：视线在视空间里就是 +z
+      gl.uniform1f(GL3D.rloc.surge, GL3D.surgeOn === false ? 0.0 : 1.0);
       gl.uniform3f(GL3D.rloc.light, L[0] / len, L[1] / len, L[2] / len);
       gl.uniform1f(GL3D.rloc.seed, (a2 && a2.seed) || 7);
       gl.uniform2f(GL3D.rloc.range, 1.34, 2.44);
@@ -2900,6 +2914,53 @@
     },
     glDump: () => ({ sc: GL3D.lastSc, w: GL3D.lastW, tilt: GL3D.tilt }),
     setRingTilt: (v) => { GL3D.tilt = +v; },
+    // 取证用：开关环的前向散射（冲日增亮），做 A/B 差分
+    setRingBack: (on) => { GL3D.surgeOn = !!on; },
+    // 环上采样点（画布像素）：沿环长轴（θ=0 / π）按半径取，y 与星球中心同高，不会被球挡住
+    ringProbe: () => {
+      const t = defaultWorldId ? targetById.get('w:' + defaultWorldId) : null;
+      if (!t) return null;
+      const p = worldToScreen(t.x, t.y);
+      const r = Math.max(3, t.r * cam.zoom);
+      const radii = [1.37, 1.50, 1.72, 2.02, 2.20, 2.36];
+      const pts = [];
+      for (const rr of radii) {
+        pts.push({ rr, side: 'right', x: +(p.x + rr * r).toFixed(1), y: +p.y.toFixed(1) });
+        pts.push({ rr, side: 'left', x: +(p.x - rr * r).toFixed(1), y: +p.y.toFixed(1) });
+      }
+      return { cx: +p.x.toFixed(1), cy: +p.y.toFixed(1), r: +r.toFixed(1),
+               tiltCos: +Math.cos(-1.31).toFixed(3), surgeOn: GL3D.surgeOn !== false, pts };
+    },
+    // 直接从 GL 离屏画布读环：不掺背景星和大气，得到的是环自己的颜色与亮度
+    ringSample: () => {
+      if (!GL3D.ok || !GL3D.canvas) return null;
+      const src = GL3D.canvas, px = src.width;
+      const cv = document.createElement('canvas');
+      cv.width = px; cv.height = px;
+      const g2 = cv.getContext('2d');
+      g2.clearRect(0, 0, px, px);
+      g2.drawImage(src, 0, 0);
+      const im = g2.getImageData(0, 0, px, px).data;
+      const rpx = px * (GL3D.lastSc || 0.395) / 2;
+      const cx = px / 2, cy = px / 2;
+      const radii = [1.37, 1.50, 1.72, 1.86, 1.94, 2.02, 2.20, 2.36];
+      const items = [];
+      for (const rr of radii) {
+        let R = 0, G = 0, B = 0, A = 0, n = 0;
+        for (const sg of [-1, 1]) {
+          const x = Math.round(cx + sg * rr * rpx), y = Math.round(cy);
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const i = ((y + dy) * px + (x + dx)) * 4;
+              R += im[i]; G += im[i + 1]; B += im[i + 2]; A += im[i + 3]; n++;
+            }
+          }
+        }
+        items.push({ rr, r: +(R / n).toFixed(1), g: +(G / n).toFixed(1), b: +(B / n).toFixed(1),
+                     a: +(A / n).toFixed(1), br: +((B / n) / Math.max(1e-6, R / n)).toFixed(3) });
+      }
+      return { px, rpx: +rpx.toFixed(2), items };
+    },
     // 星际尘埃云自查：覆盖率与亮度标准差（有无体积感）
     nebStats: () => {
       if (!nebCanvas) return null;

@@ -1,0 +1,11 @@
+[r217-a-ring-lit] -> D:\wbshots\r217-r217-a-ring-lit.png
+[r217-b-ring-no-surge] -> D:\wbshots\r217-r217-b-ring-no-surge.png
+[r217-c-ring-surge-on] -> D:\wbshots\r217-r217-c-ring-surge-on.png
+PASS  WebGL 通路在位  ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)
+PASS  环在各个半径上都有像素（GL 画布直读）  7/8 个半径有环，rpx=78.5px
+PASS  环有颜色分层：内圈偏蓝白、外圈偏暖灰（混进尘埃）  内圈 B/R 1.118（RGB 81,87） vs 外圈 0.859（RGB 113,97）
+PASS  卡西尼缝仍在（缝心明显比两侧环带暗）  缝心 0.0 vs 内侧 125.6 / 外侧 132.2
+PASS  环有前向散射（冲日增亮）：关掉 surge 后环变暗  开/关亮度比 1.159（6 个半径）
+PASS  第二次开/关复测同样变暗（口径可重复）  第二次开/关亮度比 1.139（7 个半径）
+PASS  全程无 JS 报错
+RESULT PASS
