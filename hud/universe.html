@@ -218,7 +218,7 @@
     </details>
   </aside>
   <div class="hint panel">
-    <b>WASD</b> 飞行（A/D 边飞边转） · <b>Shift</b> 加力 · <b>空格</b> 刹车 · 点击锁定 · <b>E</b> 交互 · <b>F</b> 曲速 · <b>R</b> 扫描 · <b>H</b> 归航 · <b>拖拽</b> 平移 · <b>滚轮</b> 缩放
+    <b>WASD</b> 飞行（A/D 边飞边转） · <b>Shift</b> 加力 · <b>空格</b> 刹车 · 点击锁定 · <b>E</b> 交互 · <b>F</b> 曲速 · <b>R</b> 扫描 · <b>H</b> 归航 · <b>拖拽</b> 平移 · <b>右键/[ ]</b> 转相位 · <b>滚轮</b> 缩放
   </div>
   <div class="lockbar" id="lockBar">
     <span class="lock-dot"></span>
@@ -370,6 +370,37 @@
   // ---------- 星空：按真实星表口径生成（星等幂律 + 光谱色 + 银河带 + 尘埃带）----------
   let mwCanvas = null;      // 银河带（一次性离屏生成，画面上只做视差位移）
   const SUN_DIR = { x: -0.60, y: -0.52 };   // 全场共用一个恒星方向（真实照片里光也是从一个方向来）
+
+  // ── R222：恒星钉在世界坐标，相机绕星球转 → 相位跟着变 ─────────────────────
+  // 之前光向是「视空间常量」，怎么转都是同一片亮面，夜半球永远只剩球缘一条窄月牙（R220 已知限制）。
+  // SUN_BASE 就是 R219 定下的那组数（x=SUN_DIR.x*0.95、y=-SUN_DIR.y*0.95、z=0.55），
+  // 所以 sunOrbit=0 时与旧值逐位相同 —— 默认机位零回归。
+  // 旋转是绕竖直轴：y 分量不动，只转 (x,z)。φ=π 时光跑到星球背后，正对镜头的大半个球面就是夜侧。
+  const SUN_BASE = { x: SUN_DIR.x * 0.95, y: -SUN_DIR.y * 0.95, z: 0.55 };
+  let sunOrbit = 0;                        // 相机绕星球的方位角（弧度）；0 = 旧机位
+  function sunVec() {
+    const c = Math.cos(sunOrbit), s = Math.sin(sunOrbit);
+    return { x: SUN_BASE.x * c - SUN_BASE.z * s, y: SUN_BASE.y, z: SUN_BASE.x * s + SUN_BASE.z * c };
+  }
+  function sunV() {                        // 单位化（GL 侧自己也归一，2D 兜底直接用这组）
+    const v = sunVec(), n = Math.hypot(v.x, v.y, v.z) || 1;
+    return { x: v.x / n, y: v.y / n, z: v.z / n };
+  }
+  // 屏幕上的明暗分界方向（画布 y 向下）：侧向分量随方位角缩放，太阳转到背后时趋近 0（2D 兜底用）
+  function sunScreen() {
+    const v = sunVec();
+    return { x: SUN_DIR.x * (v.x / SUN_BASE.x), y: SUN_DIR.y };
+  }
+  // 改相位（弧度）。log=true 才写事件日志（拖拽过程中静默，松手时记一条）
+  function setSunOrbit(rad, log) {
+    sunOrbit = Math.atan2(Math.sin(rad), Math.cos(rad));   // 归一化到 (-π,π]
+    if (!log) return sunOrbit;
+    const v = sunVec();
+    const deg = Math.round(sunOrbit * 180 / Math.PI);
+    addEvent('相位', `太阳方位 ${deg}° · 深度 ${v.z.toFixed(2)}（${v.z < 0 ? '看夜侧' : '看昼侧'}）`);
+    return sunOrbit;
+  }
+
 
   // 光谱型 → 颜色/权重（M 型最多最暗、O/B 型极少最亮）
   const SPECTRA = [
@@ -948,6 +979,12 @@
     else if (e.code === 'KeyR') doScan();
     else if (e.code === 'KeyH') goHome();
     else if (e.code === 'Escape') unlock();
+    // R222：恒星在世界坐标里不动，改看的是相机方位 —— [ / ] 每按一次转 10°
+    else if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
+      const step = (e.code === 'BracketRight' ? 1 : -1) * 10 * Math.PI / 180;
+      setSunOrbit(sunOrbit + step, true);
+      e.preventDefault();
+    }
   });
   window.addEventListener('keyup', (e) => {
     const k = KEYMAP[e.code];
@@ -956,6 +993,15 @@
   canvas.addEventListener('mousemove', (e) => {
     if (mouse.down) {
       const dx = e.clientX - mouse.sx, dy = e.clientY - mouse.sy;
+      // 右键拖拽 = 绕星球转头看相位（R222）；左键仍是平移
+      if (mouse.btn === 2) {
+        if (Math.abs(dx) > 1) {
+          setSunOrbit(sunOrbit + dx * 0.006, false);
+          mouse.moved = true;
+          mouse.sx = e.clientX; mouse.sy = e.clientY;
+        }
+        return;
+      }
       if (Math.abs(dx) + Math.abs(dy) > 3) {
         mouse.moved = true;
         // 画面已随机头旋转，拖拽位移要按 cam.rot 反算回世界坐标
@@ -972,10 +1018,14 @@
     canvas.style.cursor = hit ? 'pointer' : 'crosshair';
   });
   canvas.addEventListener('mousedown', (e) => {
-    mouse.down = true; mouse.moved = false;
+    mouse.down = true; mouse.moved = false; mouse.btn = e.button;
     mouse.sx = e.clientX; mouse.sy = e.clientY;
   });
   window.addEventListener('mouseup', (e) => {
+    if (mouse.down && mouse.btn === 2 && mouse.moved) {
+      setSunOrbit(sunOrbit, true);       // 松手才记一条
+    }
+    mouse.btn = -1;
     if (mouse.down && !mouse.moved && e.button === 0) {
       const hit = pickTarget(e.clientX, e.clientY);
       if (hit && hit.kind === 'world' && hit.isDefault) {
@@ -1943,8 +1993,9 @@
     gl.uniform1f(GL3D.loc.cloudAmt, a2 ? clamp(a2.clouds, 0, 1) : 0.28);
     gl.uniform1f(GL3D.loc.scale, sc);
     const atmo = C.a ? C.a.atmo : 0.32;
-    // 视空间光源：和 2D 的 SUN_DIR 对齐（左上偏前）。侧向分量给足，明暗界线才会落在球面内
-    const L = [SUN_DIR.x * 0.95, -SUN_DIR.y * 0.95, 0.55];
+    // 视空间光源：由世界光向 sunVec() 换算而来（R222），默认机位与 R219 的常数一致
+    const sv = sunVec();
+    const L = [sv.x, sv.y, sv.z];
     const len = Math.hypot(L[0], L[1], L[2]);
     gl.uniform3f(GL3D.loc.light, L[0] / len, L[1] / len, L[2] / len);
     const ac = hexToRgb(C.atmo);                            // 大气色来自行星调色板，两条路径共用
@@ -2051,11 +2102,7 @@
   const ATMO_HAZE_K = 9.0;
   // 视空间光向（GL 用 -SUN_DIR.y：它的球面网格 y 轴朝上，与画布 y 向下相反）。
   // 2D 逐像素用的是同一组数，所以这里也取 -SUN_DIR.y，两侧明暗才对得上（R219 实测对不上发现）
-  const SUN_V = (() => {
-    const x = SUN_DIR.x * 0.95, y = -SUN_DIR.y * 0.95, z = 0.55;
-    const n = Math.hypot(x, y, z);
-    return { x: x / n, y: y / n, z: z / n };
-  })();
+  // 视空间光向从 sunV() 现算（R222 起随相机方位角变），这里不再存常量
   function atmoRim(q, ndl, atmo) {
     const nz = q >= 1 ? 0 : Math.sqrt(Math.max(0, 1 - q * q));
     return atmo * Math.pow(1 - nz, ATMO_RIM_POW) * (0.10 + 0.90 * Math.max(0, ndl));
@@ -2074,7 +2121,7 @@
     if (sx1 <= sx0 || sy1 <= sy0) return;
     const bw = sx1 - sx0, bh = sy1 - sy0;
     const img = ctx.getImageData(sx0, sy0, bw, bh); const d = img.data;
-    const ar = hexToRgb(C.atmo), L = SUN_V;
+    const ar = hexToRgb(C.atmo), L = sunV();
     for (let y = 0; y < bh; y++) {
       for (let x = 0; x < bw; x++) {
         const dx = (sx0 + x + 0.5 - p.x) / r, dy = (sy0 + y + 0.5 - p.y) / r;
@@ -2097,7 +2144,7 @@
   function drawPlanetSphere(t, p, r, time) {
     const C = planetPalette(t);
     const a = C.a;
-    const sx = SUN_DIR.x, sy = SUN_DIR.y;              // 指向光源
+    const ss = sunScreen(), sx = ss.x, sy = ss.y;      // 指向光源（R222 起随相机方位角变）
     const atmo = a ? a.atmo : 0.32;
 
     // ① 球外大气：同一个 atmoHaze() 采样成同心梯度（内外两条路径共用这一层，只画一次）。
@@ -2927,7 +2974,7 @@
   document.getElementById('edProbeUpRemote').onclick = () => probeUplink('remote');
 
 
-  window.__uni = { ship, cam, targets: () => targets, lock: () => lockId,
+  window.__uni = { ship, cam, canvas, targets: () => targets, lock: () => lockId,
     own: () => (defaultWorldId ? targetById.get('w:' + defaultWorldId) : null),
     // 自己的星球在屏幕上的位置与视觉半径（取证用：按真实画布像素核验明暗界线）
     ownScreen: () => {
@@ -3118,6 +3165,40 @@
       return { cx: +p.x.toFixed(1), cy: +p.y.toFixed(1), r: +r.toFixed(1),
                tiltCos: +Math.cos(-1.31).toFixed(3), surgeOn: GL3D.surgeOn !== false, pts };
     },
+    // 直接从 GL 离屏画布读整块球面（R222）：不掺背景星、飞船、UI，相位与夜灯的 A/B 差分才干净。
+    // 主画布上读会被「飞船飞过、星点闪烁」污染 —— 实测同一设置两帧就有 27% 像素差 ≥8 级。
+    glDisc: (step) => {
+      if (!GL3D.ok || !GL3D.canvas) return null;
+      const src = GL3D.canvas, px = src.width;
+      const cv = document.createElement('canvas');
+      cv.width = px; cv.height = px;
+      const g2 = cv.getContext('2d');
+      g2.clearRect(0, 0, px, px);
+      g2.drawImage(src, 0, 0);
+      const im = g2.getImageData(0, 0, px, px).data;
+      const rpx = px * (GL3D.lastSc || 0.395) / 2;
+      const cx = px / 2, cy = px / 2;
+      const st = Math.max(1, step || 3);
+      const out = [];
+      let n = 0, dark = 0, sl = 0, warm = 0;
+      for (let y = 0; y < px; y += st) {
+        for (let x = 0; x < px; x += st) {
+          const dx = x - cx, dy = y - cy;
+          if (dx * dx + dy * dy > Math.pow(rpx * 0.94, 2)) continue;
+          const k = (y * px + x) * 4;
+          const R = im[k], G = im[k + 1], B = im[k + 2];
+          const l = R * 0.299 + G * 0.587 + B * 0.114;
+          n++; sl += l;
+          if (l < 34) dark++;
+          // 暖色像素（城市灯光）：R 明显高于 B 且高于 G。地表受光面是偏绿的，不会被算进来
+          if (R - B >= 12 && R > G && G > B) warm++;
+          out.push(R, G, B);
+        }
+      }
+      return { rpx: +rpx.toFixed(1), n, dark: n ? +(dark / n).toFixed(3) : 0,
+               warm: n ? +(warm / n).toFixed(4) : 0, warmN: warm,
+               meanLum: n ? +(sl / n).toFixed(2) : 0, step: st, px: out };
+    },
     // 直接从 GL 离屏画布读环：不掺背景星和大气，得到的是环自己的颜色与亮度
     ringSample: () => {
       if (!GL3D.ok || !GL3D.canvas) return null;
@@ -3194,14 +3275,29 @@
       const im = ctx.getImageData(x, y, 1, 1).data;
       const dx = sg * q, dy = 0;
       const nz = Math.sqrt(Math.max(0, 1 - q * q));
-      const ndl = dx * SUN_V.x + dy * SUN_V.y + nz * SUN_V.z;
+      const L = sunV();
+      const ndl = dx * L.x + dy * L.y + nz * L.z;
       return { rgb: [im[0], im[1], im[2]], r: +r.toFixed(1), atmo, ar,
                ndl: +ndl.toFixed(3), rim: +atmoRim(q, ndl, atmo).toFixed(4), paintCalls: GL3D.paintCalls || 0,
-               L: [SUN_V.x, SUN_V.y, SUN_V.z], atmoOnly: !!GL3D.atmoOnly,
+               L: (() => { const v = sunVec(); return [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)]; })(), atmoOnly: !!GL3D.atmoOnly,
                force2D: !!GL3D.force2D };
     },
     // 冻结自转：行星表面会缓慢自转，A/B 差分前必须钉住，否则两次采样量到的不是同一块地表（R219）
     setSpinLock: (v) => { GL3D.spinLock = (v == null ? null : +v); },
+    // ── 恒星方位 / 相位（R222）──
+    // deg：相机绕星球的方位角（度），0 = 原机位；180 = 恒星转到星球背后，正对镜头的是夜侧
+    setSunOrbit: (deg) => +(setSunOrbit(+deg * Math.PI / 180, false) * 180 / Math.PI).toFixed(2),
+    sunInfo: () => {
+      const v = sunVec(), n = sunV(), ss = sunScreen();
+      return {
+        deg: +(sunOrbit * 180 / Math.PI).toFixed(2),
+        raw: [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)],
+        unit: [+n.x.toFixed(3), +n.y.toFixed(3), +n.z.toFixed(3)],
+        screen: [+ss.x.toFixed(3), +ss.y.toFixed(3)],
+        side: v.z < 0 ? 'night' : 'day',
+        phaseAlt: +(Math.atan2(Math.hypot(v.x, v.z), v.y) * 180 / Math.PI).toFixed(1),
+      };
+    },
     atmoRim: (q, ndl, atmo) => +atmoRim(q, ndl, atmo).toFixed(5),
     atmoHaze: (q, atmo) => +atmoHaze(q, atmo).toFixed(5),
     // ── 夜侧灯光（R220）──
@@ -3219,8 +3315,9 @@
       const p = worldToScreen(t.x, t.y), r = Math.max(3, t.r * cam.zoom);
       const d = dir || 'dark';
       // 亮侧在屏幕左上（SUN_DIR 是 -x,-y），夜侧就在右下
-      const sgx = d === 'dark' ? -SUN_DIR.x : SUN_DIR.x;
-      const sgy = d === 'dark' ? -SUN_DIR.y : SUN_DIR.y;
+      const SS = sunScreen();      // R222：明暗方向随相机方位角变，探针跟着走
+      const sgx = d === 'dark' ? -SS.x : SS.x;
+      const sgy = d === 'dark' ? -SS.y : SS.y;
       const nl = Math.hypot(sgx, sgy) || 1;
       const cx = p.x + sgx / nl * r * 0.52, cy = p.y + sgy / nl * r * 0.52;
       const rr = Math.max(2, r * (rad == null ? 0.26 : rad));
@@ -3255,6 +3352,40 @@
                mean: n ? [+(sr / n).toFixed(2), +(sg / n).toFixed(2), +(sb / n).toFixed(2)] : null,
                bright, p90: +mx.toFixed(1), topRgb, topLum, side: d };
     },
+    // 整盘统计（R222）：按 q<=0.94 采整块球面，报「暗像素占比」——相位从昼侧转到夜侧时，
+    // 这个占比应当从「只有球缘一条」涨到「大半个盘」。夜灯开/关用同一块像素做 A/B。
+    discStats: (step) => {
+      const t = defaultWorldId ? targetById.get('w:' + defaultWorldId) : null;
+      if (!t) return null;
+      const p = worldToScreen(t.x, t.y), r = Math.max(3, t.r * cam.zoom);
+      const x0 = Math.max(0, Math.round(p.x - r)), y0 = Math.max(0, Math.round(p.y - r));
+      const w = Math.min(ctx.canvas.width - x0, Math.round(r * 2) + 1);
+      const h = Math.min(ctx.canvas.height - y0, Math.round(r * 2) + 1);
+      if (w <= 0 || h <= 0) return null;
+      const st = Math.max(1, step || 3);
+      const im = ctx.getImageData(x0, y0, w, h).data;
+      let n = 0, dark = 0, mid = 0, bright = 0, sl = 0, sr = 0, sg = 0, sb = 0;
+      const px = [];
+      for (let y = 0; y < h; y += st) {
+        for (let x = 0; x < w; x += st) {
+          const dx = x - (p.x - x0), dy = y - (p.y - y0);
+          if (dx * dx + dy * dy > Math.pow(r * 0.94, 2)) continue;
+          const k = (y * w + x) * 4;
+          const R = im[k], G = im[k + 1], B = im[k + 2];
+          const l = R * 0.299 + G * 0.587 + B * 0.114;
+          n++; sl += l; sr += R; sg += G; sb += B;
+          if (l < 34) dark++;
+          if (l >= 34 && l < 70) mid++;
+          if (l >= 90) bright++;
+          px.push(R, G, B);
+        }
+      }
+      return { r: +r.toFixed(1), n, dark: n ? +(dark / n).toFixed(3) : 0,
+               mid: n ? +(mid / n).toFixed(3) : 0, bright: n ? +(bright / n).toFixed(3) : 0,
+               meanLum: n ? +(sl / n).toFixed(2) : 0,
+               meanRgb: n ? [+(sr / n).toFixed(1), +(sg / n).toFixed(1), +(sb / n).toFixed(1)] : null,
+               step: st, px };
+    },
     // 夜侧盘形像素转储（R220）：A/B 差分要用「同一点像素的两帧差」来判定灯光自己的亮度与色温，
     // 只看某一帧最亮的 5% 会混进地表受光面（实测会读成偏绿的地表而不是暖色灯）
     discDump: (dir, rad, step) => {
@@ -3262,8 +3393,9 @@
       if (!t) return null;
       const p = worldToScreen(t.x, t.y), r = Math.max(3, t.r * cam.zoom);
       const d = dir || 'dark';
-      const sgx = d === 'dark' ? -SUN_DIR.x : SUN_DIR.x;
-      const sgy = d === 'dark' ? -SUN_DIR.y : SUN_DIR.y;
+      const SS = sunScreen();      // R222：明暗方向随相机方位角变
+      const sgx = d === 'dark' ? -SS.x : SS.x;
+      const sgy = d === 'dark' ? -SS.y : SS.y;
       const nl = Math.hypot(sgx, sgy) || 1;
       const cx = p.x + sgx / nl * r * 0.52, cy = p.y + sgy / nl * r * 0.52;
       const rr = Math.max(2, r * (rad == null ? 0.42 : rad));
