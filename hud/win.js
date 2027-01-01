@@ -38,9 +38,10 @@
   .wbw .h .sp{flex:1}
   .wbw.max{border-radius:8px}
   .wbw iframe{flex:1;border:0;background:#fff;width:100%}
-  .wbw .fb{height:22px;display:flex;align-items:center;padding:0 8px;color:#6d7d99;font-size:10.5px;
-    background:#0a1120;border-top:1px solid rgba(96,165,250,.14);gap:8px}
-  .wbw .fb a{color:#8fb4ff;text-decoration:none}
+  /* R221：底栏不显示 URL。用户原话「不要显示浏览器外观，都要在工作台里边显示」——
+     地址栏是浏览器的东西，工作台窗口里只留操作提示 */
+  .wbw .fb{height:22px;display:flex;align-items:center;justify-content:flex-end;padding:0 8px;
+    color:#6d7d99;font-size:10.5px;background:#0a1120;border-top:1px solid rgba(96,165,250,.14);gap:8px}
   .wbw .fb .tip{margin-left:auto;color:#55637d}
   .wbw.min{height:34px !important}
   .wbw.min iframe,.wbw.min .fb{display:none}
@@ -146,20 +147,16 @@
         '<button data-a="min" title="最小化">—</button>' +
         '<button data-a="close" title="关闭（Esc）">×</button></div>' +
       (opt.url ? '<iframe referrerpolicy="no-referrer" loading="lazy"></iframe>' : '') +
-      '<div class="fb"><span class="u"></span><span class="tip">双击标题栏最大化 · Esc 关闭本窗 · Ctrl+Shift+W 全关</span></div>' +
+      '<div class="fb"><span class="tip"></span></div>' +
       '<i class="rz"></i>';
     document.body.appendChild(el);
     wins.push(el);
 
     el.querySelector('.h b').textContent = opt.title || '窗口';
+    el.querySelector('.fb .tip').textContent =
+      opt.tip || '双击标题栏最大化 · Esc 关闭本窗 · Ctrl+Shift+W 全关';
     const ifr = el.querySelector('iframe');
-    const uEl = el.querySelector('.fb .u');
-    if (opt.url) {
-      ifr.src = opt.url;
-      uEl.textContent = opt.url.length > 62 ? opt.url.slice(0, 61) + '…' : opt.url;
-    } else {
-      uEl.textContent = '（无地址）';
-    }
+    if (opt.url && ifr) ifr.src = opt.url;
 
     el.addEventListener('pointerdown', () => { el.style.zIndex = ++z; }, true);
 
@@ -216,5 +213,58 @@
     return el;
   }
 
-  window.WBWin = {open, closeAll, dock: list, undock, addDock: dock, toast, count: () => wins.length};
+  // ── R221：一切都在工作台里显示 ──────────────────────────────────────────
+  // 用户原话：「不要显示浏览器外观，都要在工作台里边显示」。两类来源以前会弹出浏览器自己的
+  // 窗口/标签页（露出地址栏、标签条），现在统一改成工作台内的浮窗：
+  //   1) <a target="_blank">（邮件正文链接、客户来信、插件「看项目」、群聊图片…）
+  //   2) window.open(...)（copilot 的网页来源、home 的兜底）
+  // 站内同一页内的导航不受影响：只有 target=_blank、跨源绝对地址、以及 window.open 才被接管。
+  function absUrl(u) {
+    try {
+      const x = new URL(u, location.href);
+      return (x.protocol === 'http:' || x.protocol === 'https:') ? x.href : null;
+    } catch (e) { return null; }
+  }
+
+  function titleFor(a, url) {
+    const t = (a.getAttribute('title') || a.textContent || '').replace(/\s+/g, ' ').trim();
+    if (t) return t.slice(0, 28);
+    try { const p = new URL(url).pathname.split('/').pop(); return p || '页面'; } catch (e) { return '页面'; }
+  }
+
+  function openUrl(url, title) {
+    const abs = absUrl(url);
+    if (!abs) return null;
+    const cross = abs.indexOf(location.origin + '/') !== 0;
+    return open({
+      title: title || '页面', url: abs,
+      w: Math.min(980, innerWidth - 80), h: Math.min(720, innerHeight - 60),
+      tip: cross ? '外部站点若禁止内嵌会留白 · Esc 关闭本窗' : '双击标题栏最大化 · Esc 关闭本窗',
+    });
+  }
+
+  addEventListener('click', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('a') : null;
+    if (!a) return;
+    const href = a.getAttribute('href') || '';
+    if (!href || href === '#' || /^(javascript|mailto|tel):/i.test(href)) return;
+    const abs = absUrl(href);
+    if (!abs) return;
+    const blank = (a.getAttribute('target') || '').toLowerCase() === '_blank';
+    const cross = abs.indexOf(location.origin + '/') !== 0;
+    if (!blank && !cross) return;                 // 站内链接：本来就在工作台里，不接管
+    e.preventDefault();
+    e.stopPropagation();
+    openUrl(abs, titleFor(a, abs));
+  }, true);
+
+  const nativeOpen = window.open;
+  window.open = function (url) {
+    if (!url || url === 'about:blank' || url === '') return nativeOpen.apply(window, arguments);
+    const w = openUrl(url, '页面');
+    if (w) return null;                            // 已经在工作台里开了，没有新浏览器窗口
+    return nativeOpen.apply(window, arguments);
+  };
+
+  window.WBWin = {open, openUrl, closeAll, dock: list, undock, addDock: dock, toast, count: () => wins.length};
 })();

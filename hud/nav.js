@@ -127,6 +127,22 @@ body.hudnav-rail #wbStatus{padding-left:calc(var(--wb-rail-w) + 8px)}
     }
   })();
 
+  // R221：被工作台浮窗（iframe）装进来的页面不再造一份侧栏/底栏。
+  // 否则「在工作台里打开邮件」会得到「工作台 → 浮窗 → 又一层工作台导航」，看上去像把整个
+  // 工作台塞进了窗口，还白占掉一圈宽度。嵌入模式下只露页面内容本身。
+  const EMBEDDED = (() => { try { return window.top !== window.self; } catch (e) { return true; } })();
+
+  // R221：「一切都在工作台里显示」——把 win.js 跟着 nav.js 一起加载。
+  // 以前只有 home.html / universe3d.html 引了它，别的页面点外链就直接弹新浏览器标签，
+  // 用户看到的是浏览器自己的窗口和地址栏。现在全站都带上 WBWin，外链与新窗口一律进工作台浮窗。
+  (function loadWin() {
+    if (EMBEDDED || window.WBWin) return;      // 浮窗里不再套浮窗
+    const s = document.createElement('script');
+    s.src = HUD + 'win.js';
+    s.defer = true;
+    document.head.appendChild(s);
+  })();
+
   const LOGIN_URL = '/login.html';
   function authBad(msg) {
     if (document.getElementById('wbAuthBar')) return;
@@ -177,6 +193,18 @@ body.hudnav-rail #wbStatus{padding-left:calc(var(--wb-rail-w) + 8px)}
   const svg = (d) => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
 
   function build() {
+    // 嵌入模式：把自带 nav 收掉，让页面内容铺满浮窗（R221）
+    if (EMBEDDED) {
+      const host = document.getElementById('hudNav');
+      if (host) host.remove();
+      const top = document.querySelector('.top');
+      if (top) top.remove();
+      document.documentElement.dataset.wbEmbed = '1';
+      const st2 = document.createElement('style');
+      st2.textContent = 'html[data-wb-embed="1"] body{padding-left:0 !important;padding-bottom:0 !important}';
+      document.head.appendChild(st2);
+      return;
+    }
     const el = document.getElementById('hudNav');
     if (!el || el.dataset.ready === '1') return;
     el.dataset.ready = '1';
@@ -314,6 +342,8 @@ body.hudnav-rail #wbStatus{padding-left:calc(var(--wb-rail-w) + 8px)}
       kv('令牌', token() ? '已持有' : '无') +
       kv('模式', '本地信任（读接口放行）');
   };
+
+  // R221：被工作台浮窗（iframe）装进来的页面不再造一份侧栏/底栏（见 build() 顶部）。
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', build, { once: true });

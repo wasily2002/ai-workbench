@@ -1,0 +1,8 @@
+PASS  点击 target=_blank 链接：在工作台浮窗里打开，没有新浏览器标签  浏览器页数 1→1，浮窗数 1，iframe.src=http://127.0.0.1:8031/node/info
+PASS  浮窗里没有地址栏（.fb 不显示 URL）  hasBar=False，底栏文案=「双击标题栏最大化 · Esc 关闭本窗」
+PASS  window.open 被接管：也在浮窗里开，没有新浏览器标签  浏览器页数 1→1，浮窗数 2，src=https://example.com/r221-probe
+PASS  站内菜单导航不受影响（仍在本页跳转，不开浮窗）  当前地址 files.html，浮窗数 0
+PASS  浮窗里的页面不再套一层工作台导航（嵌入模式收起侧栏与顶部让位）  有 #hudNav=False，body padding-left=0px，data-wb-embed=1
+PASS  Esc 关掉最上层浮窗  1 → 0
+PASS  全程无 JS 报错
+RESULT PASS
