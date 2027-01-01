@@ -211,6 +211,20 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       硬塞对端块 `fork_conflict` 本地头不变、代币类仍 400、合规 8/9 基线、3D 标记 6 个、无 JS 报错）。`docs/R229_REPORT.md`。
       仍留：出块权没有共识轮转（谁点谁出）；对端公钥只做 TOFU，无证书链；跨机部署需 HTTPS + 已备案域名；
       门牌号自有域名后缀与密钥导出迁移仍未做。
+- [x] **联盟链出块权轮转（验证者按 node_id 轮转出块、非轮次只排队不抢块）** — R230 落地。
+      验证者名单 = 本机节点 ∪ `chain_peers` 里 `role='validator'` 的对端，**按 `node_id` 字符串序**排序（纯字典序，
+      不含本地时间/插入序，两端必然算出同一答案）；第 h 块由 `vs[(h-1) % n]` 出。`seal()` 在 `n>1` 且不是自己轮次时
+      返回 `not_your_turn`（API 层 403 + detail 写明该谁出）；单节点 `n=1` 不受限，避免把单机使用锁死。
+      非轮次时**不抢着出块而是排队**：`register_address/revoke_address` 发现这笔交易没进块就把状态表回滚到上链前的样子
+      （状态表只反映链上状态，否则整链校验报「物化视图与链上重放不一致」），返回 `queued:true / height:null`；
+      交易留 pending，等本机轮次随块上链（#2 实测块内 2 笔 = 排队的旧交易 + 新交易）。本机落后对端时 `/seal` 先回
+      409 `out_of_sync`（拿旧链头出块必然 prev 对不上，等于自己造分叉）。
+      `GET /api/chain/validators` 多返回 `local_height / peer_height / behind / sync_needed`；`hud/chain3d` 链页加
+      「出块轮次」「本机落后 N 块」两行 + 非轮次时出块按钮 disabled、节点页加验证者名单与「下一块 #h 该谁出」。
+      `scripts/r230_rotation.py` 20/20（单节点 C 不受限、两端名单/轮次一致、非轮次排队且状态表不脏、403 not_your_turn、
+      排队交易随轮次上链、五块 proposer 严格交替并与 schedule 对齐、两端 verify 通过、按钮禁用态与三项截图、无 JS 报错）。
+      `docs/R230_REPORT.md`。仍留：轮转不加白名单/权重（等权一人一块）；对端公钥只做 TOFU，无证书链；
+      跨机部署需 HTTPS + 已备案域名；门牌号自有域名后缀与密钥导出迁移仍未做。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

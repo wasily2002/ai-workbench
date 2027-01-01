@@ -48,7 +48,7 @@
     stats: null, blocks: [], detail: null, selected: 0, tab: 'chain',
     addresses: [], mails: [], mail: null, comp: null, myAddr: '', folder: 'inbox',
     busy: false, verified: null,
-    node: null, peers: [], fork: null,
+    node: null, peers: [], fork: null, turn: null,
   };
 
   function toast(text, kind) {
@@ -506,6 +506,14 @@
         ? '<span style="color:#ffb3b3">有分叉</span>'
         : ((fork.agree || []).length ? '<span style="color:#9ff0cd">同高同链头</span>' : '—')}</b></div>
       <div class="kv"><span>加入方式</span><b>显式加入（不自动发现、不公网广播）</b></div>
+      <div class="kv"><span>出块权</span><b>${((S.turn || {}).validators || []).length} 个验证者按 node_id 轮转</b></div>
+      ${((S.turn || {}).validators || []).map(vv => `
+        <div class="kv"><span>${esc(vv.name)}${vv.kind === 'self' ? '（本机）' : ''}</span>
+          <b class="mono">${esc(short(vv.node_id, 18))}</b></div>`).join('')}
+      <div class="kv"><span>下一块 #${(S.turn || {}).next_height ?? '—'} 该谁出</span>
+        <b>${(S.turn || {}).my_turn !== false
+          ? '<span style="color:#9ff0cd">轮到本机</span>'
+          : esc(((S.turn || {}).expected_name) || '')}</b></div>
       ${(S.peers || []).length ? (S.peers || []).map(x => `
         <div class="kv"><span>${esc(x.name || x.peer_id)}</span>
           <b class="mono">#${x.height} ${x.ahead > 0 ? `（领先 ${x.ahead}）` : (x.ahead < 0 ? `（落后 ${-x.ahead}）` : '（同高）')}</b></div>
@@ -557,6 +565,8 @@
   function renderChainTab(p) {
     const s = S.stats || {};
     const v = S.verified;
+    const t = S.turn || {};
+    const myTurn = t.my_turn !== false;
     p.innerHTML = `
       <div class="grid2">
         <div class="stat"><i>链高度</i><b>${s.height ?? '—'}</b></div>
@@ -568,10 +578,14 @@
       <div class="kv"><span>门牌号后缀</span><b>@${esc(s.addr_domain || '')}</b></div>
       <div class="kv"><span>节点数</span><b>${s.nodes ?? 1}</b></div>
       <div class="kv"><span>联盟对端</span><b>${(S.peers || []).length}</b></div>
+      <div class="kv"><span>出块轮次</span><b>${myTurn
+        ? '轮到本机'
+        : '轮到 ' + esc(t.expected_name || t.expected_proposer || '—')}</b></div>
+      ${(t.behind || 0) > 0 ? `<div class="kv"><span>本机落后</span><b style="color:#ffd79a">${t.behind} 块 · 先点同步再出块</b></div>` : ''}
       <div class="kv"><span>链头</span><b class="mono">${esc(short(s.head_hash, 22))}</b></div>
       <div class="kv"><span>链头时间</span><b>${esc(fmtTs(s.head_ts))}</b></div>
       <div class="row stretch">
-        <button class="primary" id="btnSeal">出块</button>
+        <button class="primary" id="btnSeal"${myTurn ? '' : ' disabled style="opacity:.45;cursor:not-allowed"'}>出块</button>
         <button class="ok" id="btnVerify">校验整链</button>
       </div>
       ${v ? `<div class="hint" style="margin-top:12px">
@@ -582,7 +596,19 @@
       <div class="hint">画面是第一视角的真实链条：螺旋向上 = 时间向前，方块越高 = 这块钱的交易越多。点方块可展开它自己的 Merkle 树。</div>
     `;
     $('btnSeal').onclick = () => act('出块', async () => {
-      const r = await api('/api/chain/seal', {});
+      const t = S.turn || {};
+      if (t.sync_needed) throw new Error(`本机落后 ${t.behind} 块，先同步对端再出块`);
+      let r;
+      try {
+        r = await api('/api/chain/seal', {});
+      } catch (e) {
+        // 403 的 detail 是个对象（该谁出、几个验证者），409 的是落后信息；都翻成人话。
+        let d = null;
+        try { d = JSON.parse(e.message); } catch (_) { d = null; }
+        if (d && d.error === 'out_of_sync') throw new Error(`本机落后 ${d.behind} 块，先同步对端再出块`);
+        if (d && d.expected) throw new Error(`#${d.height} 该 ${d.expected_name || d.expected} 出，不是本机轮次`);
+        throw e;
+      }
       if (!r.ok) throw new Error(r.error || '出块失败');
       toast(`已出块 #${r.height}（${r.tx_count} 笔）`, 'ok');
       await refreshAll();
@@ -857,6 +883,7 @@
     S.node = r.me || null;
     S.peers = r.items || [];
     S.fork = r.fork || null;
+    S.turn = await api('/api/chain/validators');
     rebuildNodes();
   }
 
@@ -905,7 +932,11 @@
                     addrs: S.addresses.map(a => a.addr),
                     mails: S.mails.map(m => m.id),
                     node: S.node, peers: S.peers.map(x => ({ id: x.peer_id, h: x.height, ahead: x.ahead })),
-                    fork: S.fork, nodeMarkers: gNodes ? gNodes.children.length : 0 }),
+                    fork: S.fork, nodeMarkers: gNodes ? gNodes.children.length : 0,
+                    turn: S.turn ? { n: (S.turn.validators || []).length,
+                                     next: S.turn.next_height,
+                                     expected: S.turn.expected_proposer,
+                                     mine: S.turn.my_turn } : null }),
     select: h => selectBlock(h),
     tab: t => setTab(t),
     sync: () => api('/api/chain/sync', {}),

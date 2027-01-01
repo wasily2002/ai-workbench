@@ -384,6 +384,17 @@ def seal(conn, max_txs: int = 200, proposer_note: str = "") -> dict:
     try:
         node = ensure_self_node(conn)
         priv, _ = node_key()
+        # 出块权：验证者名单按 node_id 排序后轮转，第 h 块由 vs[(h-1) % n] 出。
+        # 排序在两端算出来一定一致（纯字符串序），所以两个节点对「谁该出下一块」不会吵架；
+        # 不是自己的轮次就拒绝，避免两边各自出块把链劈开。
+        vs = validators(conn)
+        next_h = head_height(conn) + 1
+        expect = vs[(next_h - 1) % len(vs)] if vs else node
+        if len(vs) > 1 and expect["node_id"] != node["node_id"]:
+            return {"ok": False, "error": "not_your_turn",
+                    "detail": {"height": next_h, "expected": expect["node_id"],
+                               "expected_name": expect.get("name"),
+                               "validators": [v["node_id"] for v in vs]}}
         rows = conn.execute(
             "SELECT * FROM chain_txs WHERE status = 'pending' ORDER BY ts, txid LIMIT ?",
             (max(1, int(max_txs)),)).fetchall()
@@ -581,6 +592,7 @@ def register_address(conn, addr: str, display_name: str = "", owner_id: int = 0,
     exist = address_row(conn, a)
     if exist and exist["status"] == "active":
         return {"ok": False, "error": "addr_taken", "addr": a}
+    pre = dict(exist) if exist else None
     priv, pub = addr_key(a)
     payload = {"addr": a, "pubkey": pub, "display_name": display_name or a.split("@")[0],
                "owner_id": int(owner_id or 0), "note": note or ""}
@@ -598,10 +610,27 @@ def register_address(conn, addr: str, display_name: str = "", owner_id: int = 0,
     audit(conn, "address_register", actor=str(owner_id or "local"), subject=a,
           detail={"pubkey": pub, "txid": res["txid"]})
     conn.commit()
-    seal(conn)      # 登记即时入块：门牌号要立刻可被第三方验证
+    sealed = seal(conn)     # 登记即时入块：门牌号要立刻可被第三方验证
     row = address_row(conn, a)
     tx = conn.execute("SELECT height, txid FROM chain_txs WHERE txid = ?",
                       (res["txid"],)).fetchone()
+    if tx is None or tx["height"] is None:
+        # 本机不是出块轮次（或出块失败）：交易留作 pending，状态表回到上链前的样子。
+        # 不能把「还没上链」的门牌号先写进状态表，否则整链校验会报状态表与重放不一致。
+        if pre is None:
+            conn.execute("DELETE FROM chain_addresses WHERE addr = ?", (a,))
+        else:
+            conn.execute(
+                """UPDATE chain_addresses SET display_name=?, owner_id=?, owner_pubkey=?,
+                     status=?, note=?, revoked_height=? WHERE addr = ?""",
+                (pre["display_name"], pre["owner_id"], pre["owner_pubkey"], pre["status"],
+                 pre["note"], pre["revoked_height"], a))
+        conn.commit()
+        row = address_row(conn, a)
+        return {"ok": True, "queued": True, "pending": True, "addr": a, "pubkey": pub,
+                "height": None, "txid": res["txid"], "address": row,
+                "hint": ("本机此刻不是出块轮次，交易已排队；轮到本机出块时随块上链，"
+                         "也可以在对端出块后同步过来")}
     return {"ok": True, "addr": a, "pubkey": pub,
             "height": (tx["height"] if tx else None), "txid": res["txid"],
             "address": row}
@@ -626,8 +655,14 @@ def revoke_address(conn, addr: str, owner_id: int = 0) -> dict:
     audit(conn, "address_revoke", actor=str(owner_id or "local"), subject=a,
           detail={"txid": res["txid"]})
     conn.commit()
-    seal(conn)
-    return {"ok": True, "addr": a, "txid": res["txid"]}
+    sealed = seal(conn)
+    tx = conn.execute("SELECT height FROM chain_txs WHERE txid = ?", (res["txid"],)).fetchone()
+    if tx is None or tx["height"] is None:
+        conn.execute("UPDATE chain_addresses SET status='active' WHERE addr = ?", (a,))
+        conn.commit()
+        return {"ok": True, "queued": True, "pending": True, "addr": a, "txid": res["txid"],
+                "height": None, "hint": "本机不是出块轮次，撤销交易已排队，轮到本机时随块上链"}
+    return {"ok": True, "addr": a, "txid": res["txid"], "height": tx["height"]}
 
 
 # ------------------------------------------------------------------ 站内邮件
@@ -691,6 +726,7 @@ def send_mail(conn, from_addr: str, to_addr: str, subject: str, body: str,
     sealed = seal(conn)
     return {"ok": True, "msgid": msgid, "txid": res["txid"], "body_digest": body_digest,
             "audit": report, "height": sealed.get("height"),
+            "queued": sealed.get("error") == "not_your_turn",
             "block": sealed.get("hash")}
 
 
@@ -810,7 +846,8 @@ def compliance_report(conn) -> dict:
         {"key": "no_token", "label": "不涉代币与挖矿",
          "ok": not asset_kinds,
          "detail": f"交易种类白名单 {len(KINDS)} 种，全部为登记/锚定类，无余额、无转账、无代币；"
-                   f"无手续费、无激励、无共识挖矿（本节点出块 + 联盟节点双向同步追块）",
+                   f"无手续费、无激励、无共识挖矿（验证者名单按 node_id 轮转出块，"
+                   f"当前 {len(validators(conn))} 个验证者；联盟节点双向同步追块）",
          "policy": "《关于防范代币发行融资风险的公告》（94 号文）"},
         {"key": "data_minimization", "label": "最小必要留存",
          "ok": True,
@@ -1042,3 +1079,50 @@ def peer_fork_report(conn, peer_rows: list[dict]) -> dict:
         if (r["height"] or 0) == my_h:
             (same if r["head_hash"] == my_hash else diff).append(r["peer_id"])
     return {"height": my_h, "head_hash": my_hash, "agree": same, "conflict": diff}
+
+
+# ------------------------------------------------------------ 出块权（R230）
+def validators(conn) -> list[dict]:
+    """验证者名单 = 本机节点 ∪ 已加入的联盟节点（role=validator），按 node_id 排序。
+
+    排序必须两端算出来一致，所以只用 node_id 字符串序（纯单色字典序，没有任何本地时间/插入序），
+    否则两个节点会对「谁该出下一块」得出不同答案，直接分叉。
+    """
+    me = ensure_self_node(conn)
+    vs = [{"node_id": me["node_id"], "pubkey": me["pubkey"], "name": "本机节点",
+           "kind": "self", "url": ""}]
+    for r in conn.execute("SELECT * FROM chain_peers WHERE role = 'validator'").fetchall():
+        vs.append({"node_id": r["peer_id"], "pubkey": r["pubkey"],
+                   "name": r["name"] or r["peer_id"], "kind": "peer", "url": r["url"]})
+    out, seen = [], set()
+    for v in sorted(vs, key=lambda x: x["node_id"]):
+        if v["node_id"] in seen:
+            continue
+        seen.add(v["node_id"])
+        out.append(v)
+    return out
+
+
+def proposer_schedule(conn, count: int = 8) -> list[dict]:
+    vs = validators(conn)
+    me = ensure_self_node(conn)["node_id"]
+    h0 = head_height(conn)
+    out = []
+    for i in range(max(1, int(count))):
+        h = h0 + 1 + i
+        p = vs[(h - 1) % len(vs)]
+        out.append({"height": h, "proposer": p["node_id"], "name": p["name"],
+                    "kind": p["kind"], "mine": p["node_id"] == me})
+    return out
+
+
+def turn_info(conn) -> dict:
+    vs = validators(conn)
+    me = ensure_self_node(conn)["node_id"]
+    h = head_height(conn) + 1
+    expect = vs[(h - 1) % len(vs)]
+    return {"validators": vs, "next_height": h,
+            "expected_proposer": expect["node_id"], "expected_name": expect["name"],
+            "my_turn": expect["node_id"] == me or len(vs) == 1,
+            "single_node": len(vs) == 1,
+            "schedule": proposer_schedule(conn, 6)}

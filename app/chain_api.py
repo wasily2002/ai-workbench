@@ -132,11 +132,50 @@ def chain_submit(body: dict, request: Request):
         return res
 
 
+def _peer_heights(rows) -> tuple[int, int]:
+    """(本机高度, 对端报的最高高度)。对端高度只在算「本机落后几块」时用，不参与轮次计算。"""
+    hs = []
+    for p in rows:
+        ji = _http_json(f"{p['url']}/api/chain/node/info")
+        if isinstance(ji.get("height"), int):
+            hs.append(int(ji["height"]))
+    return (max(hs) if hs else 0), (len(hs))
+
+
 @router.post("/api/chain/seal")
 def chain_seal(request: Request, body: dict | None = None):
     _need_uid(request)
     with get_conn() as c:
-        return cc.seal(c, max_txs=int((body or {}).get("max_txs") or 200))
+        local_h = cc.head_height(c)
+        peers = cc.peer_list(c)
+    top_h, probed = _peer_heights(peers)
+    # 落后于对端时先同步再出块：拿旧链头出的块必然 prev 对不上，等于自己给自己造分叉。
+    if probed and top_h > local_h:
+        raise HTTPException(409, {"error": "out_of_sync", "local_height": local_h,
+                                  "peer_height": top_h, "behind": top_h - local_h,
+                                  "hint": "先同步对端，再出块"})
+    with get_conn() as c:
+        out = cc.seal(c, max_txs=int((body or {}).get("max_txs") or 200))
+        if out.get("error") == "not_your_turn":
+            raise HTTPException(403, out.get("detail") or "not_your_turn")
+        return out
+
+
+@router.get("/api/chain/validators")
+def chain_validators():
+    """验证者名单 + 下一块该谁出（两端算出来一定一致，否则就会分叉）。"""
+    with get_conn() as c:
+        info = cc.turn_info(c)
+        peers = cc.peer_list(c)
+        local_h = cc.head_height(c)
+    top_h, probed = _peer_heights(peers)
+    # 本机落后时，「下一块该谁出」这一步仍按本机链头算（对端算它的），但要让用户先同步，
+    # 否则两边各按各的高度算，看着像吵架。
+    return {"ok": True, **info, "local_height": local_h,
+            "peer_height": top_h if probed else local_h,
+            "behind": max(0, top_h - local_h) if probed else 0,
+            "sync_needed": bool(probed) and top_h > local_h,
+            "ts": cc.now_iso()}
 
 
 @router.get("/api/chain/verify")

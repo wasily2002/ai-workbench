@@ -1,0 +1,21 @@
+PASS  单节点（n=1）登记门牌号即时出块，不受轮转限制（C 拿到 #1）  200 高度=1 n=1
+PASS  两端算出的验证者名单完全一致（同序同 node_id，纯字典序，无本地时间参与）  ['self-7fdfbf846110', 'self-e266577a895a']
+PASS  两端对「第 1 块该谁出」算出一致答案  #1 -> self-7fdfbf846110
+PASS  不是轮次的节点（B）登记门牌号 → 交易排队，不抢着出块  queued=True height=None
+PASS  排队不污染状态表：还没上链的门牌号不写进状态表，整链校验仍通过  ok=True []
+PASS  不在轮次的节点直接 /seal 被拒：403 not_your_turn，detail 写明该谁出  403 #1 expected=self-7fdfbf846110
+PASS  轮到 A 出块：登记即入块 #1  高度=1
+PASS  对端同步后同高同头  A #1 / B #1
+PASS  B 轮到 #2：此前排队的交易随块一起上链（不丢）  高度=2
+PASS  该块里既有排队的旧交易也有新交易  块内交易 2 笔
+PASS  #3 轮到 A：出块成功，两端同步后同高同头  #3 A#3 B#3
+PASS  #4 轮到 B：出块成功，两端同步后同高同头  #4 A#4 B#4
+PASS  #5 轮到 A：出块成功，两端同步后同高同头  #5 A#5 B#5
+PASS  五块 proposer 严格交替、与轮转规则逐块对齐（不是谁点谁出）  #1->self-7fdfb / #2->self-e2665 / #3->self-7fdfb / #4->self-e2665 / #5->self-7fdfb
+PASS  schedule 与轮转规则一致（页面排期是算出来的，不是写死的）  #6:self-e26 / #7:self-7fd / #8:self-e26 / #9:self-7fd
+PASS  两端整链校验都通过（含状态表与链上重放比对）  A=True B=True [][]
+PASS  A 页：不在轮次，按钮 disabled  #6 mine=False disabled=True
+PASS  B 页：轮到本机，按钮可用  #6 mine=True disabled=False
+PASS  节点页列出验证者名单与「下一块该谁出」  2 个验证者按 node_id 轮转 | 下一块 #6 该谁出
+PASS  全程无 JS 报错  []
+ALL PASS
