@@ -182,6 +182,15 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       仍留：多节点真实组网与 NAT 穿透只有 `node_join` 登记 + 手工 `export/import`（`nodes=1`）；门牌号固定后缀
       `@wb`，自有域名后缀与密钥导出迁移未做；备案号是演示值；与既有外部 IMAP/SMTP（`app/mail_api.py`）
       尚未打通「同一封信本地留档 + 链上锚定」的自动流程。
+- [x] **宇宙页的对抗玩法整块拆掉，游戏只建在自己的世界里** — R227 落地。宇宙页是公共视图，摧毁类玩法不该污染它：
+      `hud/universe3d.html` 删掉敌方单位生成/移动、开火判定、雷达红点、`interact()` 的敌人分支、`stats.kills`
+      与任务里的「击落 1 架无人机」，`X` 键改 `G` 进「我的游戏」，`__uni3d.fire` 移除（`enemies` 留空数组避免老脚本报错）。
+      游戏改成世界的附属物：`world_games` / `world_game_runs`（`world_id` + `owner_id`，别人看不见、别人删不掉），
+      模板只有 `collect`「星尘收集」（30 s / 18 颗，纯收集无对抗），`BANNED_WORDS` 让「击落无人机大赛」这类名字直接
+      400 `war_not_allowed`，分数上限 5000 且排行榜按「每人最好一局」聚合。`hud/games.html` 三栏、纯 canvas 可玩，
+      nav 与「我的星球」顶栏都有入口。`scripts/r227_games.py` 19/19（残留词 `[]`、按 X 前后 stats 不变、A/B 世界隔离 1/0、
+      他人删 403、越界分 400、点开始非背景像素 4.7%、无 JS 报错）。`docs/R227_REPORT.md`。
+      仍留：模板只有收集一种，是否再加计时/收集类未定；游戏只在 `hud/games.html` 里玩，还没嵌回宇宙页的世界卡片。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

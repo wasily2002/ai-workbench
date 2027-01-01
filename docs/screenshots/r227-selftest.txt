@@ -1,0 +1,20 @@
+PASS  宇宙 3D 页里不再出现 开火/击落/无人机/炸弹/战斗 这些词  残留 = []
+PASS  没有开火能力、也没有敌人实体  __uni3d.fire = False，enemies = 0
+PASS  任务只剩扫描/采集/曲跃迁（「击落 1 架无人机」已删）  ['scan', 'collect', 'warp']
+PASS  数据里没有 kills 字段，HUD 里没有「击落 / 存档」  stats keys = ['collected', 'deaths', 'distance', 'scanned', 'warps']
+PASS  按 X 什么都没发生（统计前后完全一致）  {'scanned': 0, 'collected': 0, 'warps': 0, 'deaths': 0, 'distance': 0} → {'scanned': 0, 'collected': 0, 'warps': 0, 'deaths': 0, 'distance': 0}
+PASS  模板只有收集类，接口明示 war_allowed=false  kinds = ['collect']
+PASS  未登录不能往世界里建游戏  401 login_required
+PASS  登录后能在自己的世界里建游戏  200 gid=g_c5f23b
+PASS  游戏挂在 world_id 上：A 世界查得到，B 世界查不到  A=1 个 / B=0 个
+PASS  名字里带战争词直接拒（做了也不许叫战争名）  400 war_not_allowed
+PASS  别人删不掉我的游戏  403
+PASS  成绩累加 plays / best_score，personal_best 只取本人最好  best=30 plays=2 mine=30
+PASS  排行榜每人只留最好一局（两个玩家两条，按分排序）  #1 u1=30(2局) / #2 u2=5(1局)
+PASS  越界分数被拒（不许前端塞离谱分上排行榜）  400
+PASS  游戏页列出的是真实游戏（点开后选中态正确）  世界=w_lib_t_193eae80（期望 w_lib_t_193eae80），列表 1 条，当前游戏 g_c5f23b
+PASS  页面给了「开始」与排行榜，不是空壳  length(bodyText)=540
+PASS  点「开始」真的进局：画布上画出了网格/星尘/玩家（非背景像素占比）  running=True，非背景像素 4.7%
+PASS  本人可以删掉自己的游戏  200
+PASS  全程无 JS 报错  []
+ALL PASS

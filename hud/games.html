@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Workbench · 我的世界 · 游戏</title>
+<style>
+  :root{
+    --bg:#02040a; --panel:rgba(6,12,26,.86); --border:rgba(96,165,250,.22);
+    --text:#dbeafe; --muted:#7c93b8; --cyan:#38bdf8; --green:#34d399; --amber:#fbbf24;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);
+    font:14px/1.55 "Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif}
+  .wrap{position:fixed;left:208px;right:404px;top:0;bottom:44px;display:flex;flex-direction:column;
+    padding:16px 18px 0;overflow:hidden}
+  .head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:12px}
+  .head h1{margin:0;font-size:19px;font-weight:700;color:#e6f1ff}
+  .head h1 b{color:var(--cyan)}
+  .head .sub{color:var(--muted);font-size:12px;margin-top:2px}
+  .cols{flex:1;display:grid;grid-template-columns:264px minmax(0,1fr);gap:16px;min-height:0;padding-bottom:16px}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;
+    box-shadow:0 10px 30px rgba(0,0,0,.42);backdrop-filter:blur(9px)}
+  .left{display:flex;flex-direction:column;gap:12px;min-height:0}
+  .card{padding:12px 13px}
+  .card h4{margin:0 0 8px;font-size:12px;color:#93c5fd;letter-spacing:.5px}
+  select,input{width:100%;background:rgba(2,6,23,.9);border:1px solid rgba(96,165,250,.3);color:var(--text);
+    border-radius:8px;padding:7px 9px;font:13px "Noto Sans SC",system-ui;outline:none}
+  select:focus,input:focus{border-color:rgba(56,189,248,.7)}
+  .btn{display:inline-block;padding:7px 12px;border-radius:8px;border:1px solid rgba(96,165,250,.35);
+    background:rgba(59,130,246,.16);color:#dbeafe;font-size:12.5px;cursor:pointer}
+  .btn:hover{background:rgba(59,130,246,.3)}
+  .btn.primary{background:linear-gradient(135deg,#2563eb,#0ea5e9);border-color:transparent;color:#fff;font-weight:600}
+  .btn.ghost{background:transparent;color:#9fb4d6}
+  .btn[disabled]{opacity:.45;cursor:not-allowed}
+  .list{flex:1;overflow:auto;min-height:0}
+  .gitem{padding:9px 10px;border-radius:9px;border:1px solid transparent;cursor:pointer;margin-bottom:6px}
+  .gitem:hover{background:rgba(96,165,250,.08)}
+  .gitem.on{background:rgba(59,130,246,.18);border-color:rgba(96,165,250,.45)}
+  .gitem .n{display:flex;justify-content:space-between;gap:8px;font-size:13px}
+  .gitem .m{font-size:11.5px;color:var(--muted);margin-top:2px}
+  .tag{font-size:10.5px;padding:1px 7px;border-radius:999px;border:1px solid rgba(96,165,250,.3);color:#bfdbfe}
+  .right{display:flex;flex-direction:column;min-height:0}
+  #stage{flex:1;position:relative;min-height:0;border-radius:12px;overflow:hidden;background:
+    radial-gradient(120% 90% at 50% 0%,rgba(14,30,62,.9),rgba(2,6,18,.98))}
+  #cv{display:block;width:100%;height:100%}
+  .hudline{position:absolute;left:14px;top:12px;display:flex;gap:16px;font-size:12.5px;color:#cfe0ff;z-index:3}
+  .hudline b{color:#fff;font-variant-numeric:tabular-nums}
+  /* 遮罩只用半透明底，不加 backdrop-filter：一加模糊，它下面的 HUD 文字就被糊成一团 */
+  .overlay{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
+    text-align:center;padding:24px;background:rgba(2,6,18,.62)}
+  .overlay h3{margin:0;font-size:17px}
+  .overlay p{margin:0;color:var(--muted);font-size:12.5px;max-width:430px}
+  .overlay.hide{display:none}
+  .foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 2px;font-size:12px;color:var(--muted)}
+  .kv{display:flex;gap:14px}
+  .kv b{color:#e6f1ff}
+  /* 右侧操作面板由 nav.js 的 .sidebar 管；这是页面内部右栏 */
+  .aside{position:fixed;right:16px;top:64px;bottom:60px;width:372px;display:flex;flex-direction:column;gap:12px;z-index:6}
+  .aside .card{padding:12px 13px;overflow:auto}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{text-align:left;padding:5px 6px;border-bottom:1px solid rgba(96,165,250,.12)}
+  th{color:#93c5fd;font-weight:600}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  .empty{color:var(--muted);font-size:12px;padding:8px 2px}
+  .warn{color:var(--amber);font-size:11.5px}
+</style>
+</head>
+<body>
+<nav id="hudNav"></nav><script src="nav.js" defer></script>
+
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1>我的世界 · <b>游戏</b></h1>
+      <div class="sub">游戏只活在自己的世界里：别人看不到你的游戏，也不影响宇宙页。这是工作台内的页面，不弹浏览器。</div>
+    </div>
+    <div class="kv" id="headStats"><span>游戏 <b id="stGames">0</b></span><span>开局 <b id="stPlays">0</b></span></div>
+  </div>
+  <div class="cols">
+    <div class="left">
+      <div class="panel card">
+        <h4>我的世界</h4>
+        <select id="worldSel"></select>
+        <div class="empty" id="worldHint">—</div>
+      </div>
+      <div class="panel card" style="display:flex;flex-direction:column;min-height:0;flex:1">
+        <h4>这个世界的游戏</h4>
+        <div class="list" id="gameList"><div class="empty">加载中…</div></div>
+      </div>
+    </div>
+    <div class="right panel" style="padding:0">
+      <div id="stage">
+        <canvas id="cv"></canvas>
+        <div class="hudline"><span>时间 <b id="hudTime">—</b></span><span>星尘 <b id="hudScore">0</b></span><span id="hudName" style="color:#9fb4d6">未选中游戏</span></div>
+        <div class="overlay" id="ov">
+          <h3 id="ovTitle">先在左边选一个游戏</h3>
+          <p id="ovDesc">游戏是「在自己世界里建」的：右侧可以新建一个「星尘收集」，然后在中间这块画布里玩，成绩会记到排行榜。</p>
+          <div><button class="btn primary" id="ovBtn">新建星尘收集</button></div>
+        </div>
+      </div>
+      <div class="foot">
+        <span>方向键 / WASD 移动 · 触到星尘即得分 · 时间到自动结算并上排行榜</span>
+        <span id="footState" class="muted">—</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<aside class="aside">
+  <div class="panel card">
+    <h4>新建一个游戏（放进这个城市/星球）</h4>
+    <input id="gName" placeholder="游戏名，如「夜航拾星」" maxlength="40">
+    <div style="height:8px"></div>
+    <select id="gKind"></select>
+    <div class="empty" id="kindDesc">—</div>
+    <div style="display:flex;gap:8px;margin-top:8px">
+      <button class="btn primary" id="btnCreate" style="flex:1">建到我的世界</button>
+      <button class="btn ghost" id="btnDel">删除</button>
+    </div>
+    <div class="warn" id="createHint"></div>
+  </div>
+  <div class="panel card" style="flex:1;min-height:0">
+    <h4>排行榜（每人最好一局）</h4>
+    <div id="board"><div class="empty">—</div></div>
+  </div>
+</aside>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const TOKEN = localStorage.getItem('wb_token') || '';
+  const H = () => TOKEN ? { authorization: 'Bearer ' + TOKEN } : {};
+  const J = (h) => ({ ...h, 'content-type': 'application/json' });
+
+  const S = { worlds: [], world: '', games: [], game: null, kinds: [], running: false, uid: 0 };
+
+  async function api(path, opt) {
+    const r = await fetch(path, { ...(opt || {}), headers: J(opt && opt.headers ? opt.headers : H()) });
+    const t = await r.text();
+    let j = {}; try { j = t ? JSON.parse(t) : {}; } catch (e) { j = { raw: t }; }
+    if (!r.ok) throw new Error((j && (j.detail || j.error)) || ('HTTP ' + r.status));
+    return j;
+  }
+
+  // ---------------- 世界列表 ----------------
+  async function loadWorlds() {
+    let items = [];
+    try {
+      const j = await fetch('/api/worlds?limit=100', { headers: H() }).then(r => r.json());
+      items = Array.isArray(j) ? j : (j.items || []);
+    } catch (e) { items = []; }
+    S.worlds = items.map(w => ({ id: w.world_id, name: w.name || w.world_id })).filter(w => w.id);
+    if (!S.worlds.length) S.worlds = [{ id: 'local', name: '本机世界（未建世界时）' }];
+    const sel = $('worldSel');
+    sel.innerHTML = S.worlds.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('');
+    // 默认落在自己的世界：优先 isDefault，其次第一个
+    const def = items.find(w => w.is_default || w.isDefault) || items[0];
+    S.world = (def && def.world_id) || S.worlds[0].id;
+    sel.value = S.world;
+    $('worldHint').textContent = `${S.worlds.length} 个世界可选 · 当前 ${S.world}`;
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+  // ---------------- 模板 ----------------
+  async function loadKinds() {
+    const j = await api('/api/games/kinds');
+    S.kinds = j.items || [];
+    $('gKind').innerHTML = S.kinds.map(k => `<option value="${k.kind}">${esc(k.label)}</option>`).join('');
+    showKindDesc();
+  }
+  function showKindDesc() {
+    const k = S.kinds.find(x => x.kind === $('gKind').value);
+    $('kindDesc').textContent = k ? `${k.desc}（限时 ${k.defaults.duration_s}s，星尘 ${k.defaults.orbs} 颗）` : '—';
+  }
+
+  // ---------------- 游戏列表 ----------------
+  async function loadGames() {
+    const j = await api('/api/games?world_id=' + encodeURIComponent(S.world));
+    S.games = j.items || [];
+    renderGames();
+    const st = await api('/api/games/stats?world_id=' + encodeURIComponent(S.world));
+    $('stGames').textContent = st.games; $('stPlays').textContent = st.plays;
+  }
+  function renderGames() {
+    const box = $('gameList');
+    if (!S.games.length) { box.innerHTML = '<div class="empty">这个世界还没有游戏。右边「新建一个游戏」建一个。</div>'; return; }
+    box.innerHTML = S.games.map(g => `
+      <div class="gitem${S.game && S.game.gid === g.gid ? ' on' : ''}" data-gid="${g.gid}">
+        <div class="n"><span>${esc(g.name)}</span><span class="tag">${esc(g.kind_label)}</span></div>
+        <div class="m">最高 ${g.best_score} 分 · 玩过 ${g.plays} 次 · ${g.owner_id === S.uid ? '我建的' : '别人建的'}</div>
+      </div>`).join('');
+    box.querySelectorAll('.gitem').forEach(el => el.onclick = () => selectGame(el.dataset.gid));
+  }
+
+  async function selectGame(gid) {
+    const g = await api('/api/games/' + encodeURIComponent(gid));
+    S.game = g;
+    renderGames();
+    $('hudName').textContent = g.name;
+    $('hudScore').textContent = '0';
+    $('hudTime').textContent = (g.config.duration_s || 30) + 's';
+    $('ovTitle').textContent = g.name;
+    $('ovDesc').textContent = `最高 ${g.best_score} 分 · 我的最好 ${g.personal_best} 分 · ${g.kind_label}（${g.config.duration_s}s / ${g.config.orbs} 颗星尘）`;
+    $('ovBtn').textContent = '开始';
+    $('ov').classList.remove('hide');
+    renderBoard(g.leaderboard || []);
+  }
+
+  function renderBoard(items) {
+    if (!items || !items.length) { $('board').innerHTML = '<div class="empty">还没有人玩过。</div>'; return; }
+    $('board').innerHTML = `<table><thead><tr><th>#</th><th>玩家</th><th class="num">分数</th><th class="num">局数</th></tr></thead>
+      <tbody>${items.map(r => `<tr><td>${r.rank}</td><td>用户 ${r.user_id}</td><td class="num">${r.score}</td><td class="num">${r.runs}</td></tr>`).join('')}</tbody></table>`;
+  }
+
+  // ---------------- 游戏本体：星尘收集 ----------------
+  const G = { t: 0, left: 0, orbs: [], ship: { x: 0, z: 0, vx: 0, vz: 0 }, score: 0, last: 0, raf: 0, size: 1000, dur: 30 };
+  const cv = $('cv'), ctx = cv.getContext('2d');
+  const keys = new Set();
+
+  function resize() {
+    const r = $('stage').getBoundingClientRect();
+    cv.width = Math.max(320, Math.round(r.width));
+    cv.height = Math.max(240, Math.round(r.height));
+  }
+  addEventListener('resize', resize);
+
+  function spawnOrbs(n) {
+    G.orbs = [];
+    const half = G.size / 2;
+    for (let i = 0; i < n; i++) {
+      G.orbs.push({ x: (Math.random() - 0.5) * G.size * 0.86, z: (Math.random() - 0.5) * G.size * 0.86,
+                    ph: Math.random() * 6.28, got: false });
+    }
+    // 玩家从中心出发（与星球页一致：世界坐标单位为 1，1 km ≈ 屏幕上按视野缩放）
+    G.ship.x = 0; G.ship.z = 0; G.ship.vx = 0; G.ship.vz = 0;
+  }
+
+  function startGame() {
+    if (!S.game) return;
+    G.size = S.game.config.world_size || 1000;
+    G.dur = S.game.config.duration_s || 30;
+    G.left = G.dur; G.score = 0; G.last = performance.now(); G.running = true;
+    spawnOrbs(S.game.config.orbs || 18);
+    $('ov').classList.add('hide');
+    $('footState').textContent = '进行中';
+    cv.focus();
+    loop();
+  }
+
+  function loop() {
+    cancelAnimationFrame(G.raf);
+    const step = (now) => {
+      const dt = Math.min(0.05, (now - G.last) / 1000);
+      G.last = now;
+      if (G.running) {
+        G.left -= dt;
+        if (G.left <= 0) { G.left = 0; finish(); }
+        else { physics(dt); draw(); G.raf = requestAnimationFrame(step); return; }
+      }
+      draw();
+    };
+    G.raf = requestAnimationFrame(step);
+  }
+
+  function physics(dt) {
+    const acc = 520, max = 300;
+    let ax = 0, az = 0;
+    if (keys.has('left')) ax -= 1;
+    if (keys.has('right')) ax += 1;
+    if (keys.has('up')) az -= 1;
+    if (keys.has('down')) az += 1;
+    const L = Math.hypot(ax, az) || 1;
+    G.ship.vx += (ax / L) * acc * dt;
+    G.ship.vz += (az / L) * acc * dt;
+    const sp = Math.hypot(G.ship.vx, G.ship.vz);
+    if (sp > max) { G.ship.vx *= max / sp; G.ship.vz *= max / sp; }
+    if (!ax && !az) { G.ship.vx *= Math.pow(0.02, dt); G.ship.vz *= Math.pow(0.02, dt); }
+    G.ship.x += G.ship.vx * dt; G.ship.z += G.ship.vz * dt;
+    const half = G.size / 2;
+    G.ship.x = Math.max(-half, Math.min(half, G.ship.x));
+    G.ship.z = Math.max(-half, Math.min(half, G.ship.z));
+    // 拾取：半径 34 单位
+    for (const o of G.orbs) {
+      if (o.got) continue;
+      if (Math.hypot(o.x - G.ship.x, o.z - G.ship.z) < 34) { o.got = true; G.score++; }
+    }
+    $('hudScore').textContent = G.score;
+    $('hudTime').textContent = G.left.toFixed(1) + 's';
+  }
+
+  function proj(x, z) {   // 世界 → 屏幕（等距缩放到画布）
+    const k = Math.min(cv.width, cv.height) / (G.size * 1.08);
+    return [cv.width / 2 + x * k, cv.height / 2 + z * k];
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    // 网格（世界的坐标系感）
+    const k = Math.min(cv.width, cv.height) / (G.size * 1.08);
+    const step = G.size / 8;
+    ctx.strokeStyle = 'rgba(96,165,250,.10)';
+    ctx.lineWidth = 1;
+    for (let i = -4; i <= 4; i++) {
+      const p = proj(i * step, 0), q = proj(i * step, G.size / 2);
+      const r = proj(0, i * step), s2 = proj(G.size / 2, i * step);
+      ctx.beginPath(); ctx.moveTo(p[0], proj(0, -G.size / 2)[1]); ctx.lineTo(q[0], proj(0, G.size / 2)[1]); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(proj(-G.size / 2, 0)[0], r[1]); ctx.lineTo(proj(G.size / 2, 0)[0], s2[1]); ctx.stroke();
+    }
+    // 星尘
+    const tt = performance.now() / 1000;
+    for (const o of G.orbs) {
+      if (o.got) continue;
+      const [x, y] = proj(o.x, o.z);
+      const pulse = 0.75 + 0.25 * Math.sin(tt * 2.4 + o.ph);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, 16 * pulse);
+      g.addColorStop(0, 'rgba(125,211,252,.95)');
+      g.addColorStop(0.45, 'rgba(56,189,248,.45)');
+      g.addColorStop(1, 'rgba(56,189,248,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 16 * pulse, 0, 6.283); ctx.fill();
+    }
+    // 玩家
+    const [px, py] = proj(G.ship.x, G.ship.z);
+    ctx.save();
+    ctx.translate(px, py);
+    const ang = Math.atan2(G.ship.vz, G.ship.vx);
+    ctx.rotate(ang);
+    ctx.fillStyle = '#e6f1ff';
+    ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-9, 8); ctx.lineTo(-5, 0); ctx.lineTo(-9, -8); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(56,189,248,.45)'; ctx.beginPath(); ctx.arc(px, py, 22, 0, 6.283); ctx.stroke();
+  }
+
+  async function finish() {
+    G.running = false;
+    $('footState').textContent = '已结算';
+    const dur = Math.round(G.dur * 1000);
+    let extra = '';
+    try {
+      const out = await api('/api/games/' + encodeURIComponent(S.game.gid) + '/score',
+        { method: 'POST', body: JSON.stringify({ score: G.score, duration_ms: dur,
+          detail: { collected: G.score, orbs: G.orbs.length } }) });
+      extra = `· 我的最好 ${out.personal_best}`;
+      renderBoard(out.leaderboard || []);
+      await loadGames();
+    } catch (e) {
+      extra = '· 成绩没记上（' + e.message + '）';
+    }
+    $('ovTitle').textContent = `结算：${G.score} 分`;
+    $('ovDesc').textContent = `拾到 ${G.score} / ${G.orbs.length} 颗星尘 ${extra}`;
+    $('ovBtn').textContent = '再来一局';
+    $('ov').classList.remove('hide');
+  }
+
+  // ---------------- 新建 / 删除 ----------------
+  async function createGame() {
+    const name = $('gName').value.trim();
+    if (!name) { $('createHint').textContent = '先取个名字。'; return; }
+    try {
+      const g = await api('/api/games', { method: 'POST', body: JSON.stringify({
+        world_id: S.world, name, kind: $('gKind').value }) });
+      $('createHint').textContent = '';
+      $('gName').value = '';
+      await loadGames();
+      await selectGame(g.gid);
+    } catch (e) {
+      $('createHint').textContent = '建不了：' + e.message;
+    }
+  }
+  async function delGame() {
+    if (!S.game) return;
+    try {
+      await api('/api/games/' + encodeURIComponent(S.game.gid), { method: 'DELETE' });
+      S.game = null; $('ovTitle').textContent = '已删除'; $('ovDesc').textContent = '这个游戏从我的世界里删掉了。';
+      $('ovBtn').textContent = '新建星尘收集'; $('ov').classList.remove('hide');
+      await loadGames(); renderBoard([]); $('hudName').textContent = '未选中游戏';
+    } catch (e) { $('createHint').textContent = '删不了：' + e.message; }
+  }
+
+  // ---------------- 输入 ----------------
+  const KEYMAP = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
+                   KeyA: 'left', KeyD: 'right', KeyW: 'up', KeyS: 'down' };
+  addEventListener('keydown', (e) => {
+    const k = KEYMAP[e.code];
+    if (k) { keys.add(k); e.preventDefault(); }
+  });
+  addEventListener('keyup', (e) => { const k = KEYMAP[e.code]; if (k) keys.delete(k); });
+
+  $('worldSel').onchange = async () => {
+    S.world = $('worldSel').value; S.game = null;
+    $('worldHint').textContent = `当前 ${S.world}`;
+    $('ovTitle').textContent = '先在左边选一个游戏';
+    $('ov').classList.remove('hide'); renderBoard([]);
+    await loadGames();
+  };
+  $('gKind').onchange = showKindDesc;
+  $('btnCreate').onclick = createGame;
+  $('btnDel').onclick = delGame;
+  $('ovBtn').onclick = () => { if (S.game) startGame(); else { $('gName').focus(); } };
+
+  // 取当前用户 id（用于「我建的」标记）
+  (async () => {
+    try {
+      const me = await fetch('/api/auth/me', { headers: H() }).then(r => r.json());
+      S.uid = me.id || me.user_id || (me.user && me.user.id) || 0;
+    } catch (e) { S.uid = 0; }
+  })();
+
+  resize();
+  (async () => {
+    await loadWorlds();
+    await loadKinds();
+    await loadGames();
+    draw();
+  })();
+
+  // 取证钩子：只读
+  window.__wbgames = {
+    state: () => ({ world: S.world, games: S.games.length, gid: S.game && S.game.gid, running: G.running, score: G.score }),
+    worlds: () => S.worlds, kinds: () => S.kinds,
+    pick: (gid) => selectGame(gid),
+  };
+})();
+</script>
+</body>
+</html>

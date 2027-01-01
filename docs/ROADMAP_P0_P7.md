@@ -48,6 +48,8 @@
 
 | P3-操控 | 跟船机位追尾跟转：机位方位追 `h+π`（最小角差 + 指数趋近，tau 0.35 s），船头恒朝屏幕上方；机身按 turn 侧倾 ±17°（euler `YXZ`）；拖拽释放自由视角、`H` 接管（R226） | `hud/universe3d.html`：`camFollow`、`updateCamera` 的追尾段、`stepPhysics` 后的 `shipGroup.rotation.z`、`pointerdown` 释放、`__uni3d.setCamFollow / camFollowState` | `R226_REPORT.md` | `scripts/r226_cam.py`（14/14：ΔcamYaw 1.530 vs Δh 1.551、船头 x −6.6px / 旧行为 −457px、roll −16°、拖拽释放后不被抢回） |
 
+| P3-世界 | 宇宙页不再有对抗玩法，游戏只建在自己的世界里：删敌方单位/开火/雷达红点/击落任务/`kill` 统计，`X` 键改 `G` 进「我的游戏」；游戏表挂 `world_id`+`owner_id` 按世界隔离，模板只有「星尘收集」，战争词名直接 `war_not_allowed`，排行榜按每人最好一局（R227） | `hud/universe3d.html`（删 `spawnEnemies`/`fire`/敌人分支）、`app/migrations/114_world_games.sql`、`app/games.py`、`app/games_api.py`、`hud/games.html`、`hud/nav.js`、`hud/planet.html` | `R227_REPORT.md` | `scripts/r227_games.py`（19/19：残留词 `[]`、按 X 前后 stats 一致、A/B 世界 1/0、他人删 403、越界分 400、点开始非背景像素 4.7%） |
+
 ## R200 补了什么（P7 的两条断链）
 
 1. **P7-1 表格预览以前是假的**：`view.sheet` 把 `.xlsx` 当文本读 → 二进制乱码，只能提示「请下载」。

@@ -763,7 +763,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     <div class="row"><span class="k">能量</span><div class="bar"><i id="hudEnergy"></i></div></div>
     <div class="row"><span class="k">船体</span><div class="bar hull"><i id="hudHull"></i></div></div>
     <div class="row"><span class="k">扫描</span><span id="hudScan">就绪</span></div>
-    <div class="row"><span class="k">击落 / 存档</span><span id="hudKills">0 · <span id="saveState" class="muted">—</span></span></div>
+    <div class="row"><span class="k">存档</span><span id="hudKills"><span id="saveState" class="muted">—</span></span></div>
     <div class="row"><span class="k">视野</span><span id="hudPresence" title="与本机后端 observe 同一套视锥判据">—</span></div>
   </section>
 
@@ -785,7 +785,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   <div class="lockbar" id="lockBar">
     <span class="lock-dot"></span><span id="lockName">—</span>
     <span id="lockDist" class="muted">0u</span>
-    <span class="muted"><kbd>E</kbd> 交互/进楼 <kbd>F</kbd> 曲速 <kbd>X</kbd> 开火</span>
+    <span class="muted"><kbd>E</kbd> 交互/进楼 <kbd>F</kbd> 曲速</span>
   </div>
 
   <div class="actionbar">
@@ -816,7 +816,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     </div>
   </div>
 
-  <div class="hint panel"><b>WASD</b> 推进 · <b>Shift</b> 加力 · <b>空格</b> 刹车 · 拖拽转视角 · 滚轮缩放 · <b>P</b> 宇航器 · <b>R</b> 扫描 · <b>X</b> 开火</div>
+  <div class="hint panel"><b>WASD</b> 推进 · <b>Shift</b> 加力 · <b>空格</b> 刹车 · 拖拽转视角 · 滚轮缩放 · <b>P</b> 宇航器 · <b>R</b> 扫描 · <b>G</b> 我的游戏</div>
 
   <div class="radar-wrap panel">
     <canvas id="radar"></canvas>
@@ -1026,12 +1026,13 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     return (isFinite(lat) && isFinite(lon)) ? { lat, lon } : null;
   })();
   let worldIdForChannel = null;
-  let stats = { scanned: 0, collected: 0, warps: 0, kills: 0, deaths: 0, distance: 0 };
+  let stats = { scanned: 0, collected: 0, warps: 0, deaths: 0, distance: 0 };
+  // R227：这个系统不做对抗类玩法。原来这里有一条「锁定并摧毁敌方单位」的任务，
+  // 连同整套敌方单位实体与射击反馈一起删掉了；想玩带输赢的玩法，走「我的世界 → 游戏」。
   const MISSIONS = [
     { id: 'scan', title: '扫描 5 个目标', goal: 5 },
     { id: 'collect', title: '采集 3 块数据碎片', goal: 3 },
     { id: 'warp', title: '完成 2 次曲速跃迁', goal: 2 },
-    { id: 'kill', title: '击落 1 架无人机', goal: 1 },
   ];
   let missions = MISSIONS.map(m => ({ ...m, progress: 0, done: false }));
   const achievements = [];
@@ -1137,7 +1138,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   const shipGroup = new THREE.Group();
   scene.add(shipGroup);
   const otherShips = new Map();
-  const enemies = [];
+  const enemies = [];   // R227：战争功能已移除，这里恒为空；保留名是为了老脚本访问 __uni3d.enemies 不报错
   const tracers = [];
   let scanSphere = null;
 
@@ -2108,7 +2109,6 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     planetJobs.length = 0;
     if (planetPumpTimer) { clearTimeout(planetPumpTimer); planetPumpTimer = null; }
     targets = []; byId = new Map(); edges.length = 0; objects.length = 0;
-    for (const en of enemies) scene.remove(en.mesh);
     enemies.length = 0;
   }
   async function loadUniverse() {
@@ -2287,8 +2287,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       if (w) addEdge(n, w, 0x155e75, false);
     });
 
-    // 无人机
-    spawnEnemies(3);
+    // R227：不再生成任何敌方单位，对抗玩法整体移除（详见 docs/R227_REPORT.md）。
     // 世界频道
     worldIdForChannel = defaultWorldId || (worldsArr[0] && worldsArr[0].data.world_id) || null;
     connectWs();
@@ -2309,31 +2308,6 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     }));
     scene.add(line);
     edges.push({ line, curve, strong, aId: a.id, bId: b.id });
-  }
-
-  // ---------- 无人机 ----------
-  function spawnEnemies(n) {
-    for (let i = 0; i < n; i++) {
-      const body = new THREE.Mesh(
-        new THREE.OctahedronGeometry(6, 0),
-        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x7f1d1d, emissiveIntensity: 1.1 })
-      );
-      const ang = Math.random() * TAU, ring = 500 + Math.random() * 400;
-      body.position.set(Math.cos(ang) * ring, 8, Math.sin(ang) * ring);
-      scene.add(body);
-      const label = makeLabel('⚠ 无人机', '#fca5a5');
-      label.position.copy(body.position).add(new THREE.Vector3(0, 16, 0));
-      scene.add(label);
-      const idx = enemies.length;
-      const tg = { id: 'e:' + idx, kind: 'enemy', name: '无人机 ' + (idx + 1), x: body.position.x, z: body.position.z,
-                   r: 8, mesh: body, label, data: {}, discovered: true, enemy: null };
-      body.userData.targetId = tg.id;
-      objects.push(body);
-      const en = { mesh: body, label, hp: 2, cool: 2, dead: false, orbit: Math.random() * TAU, tg };
-      tg.enemy = en;
-      targets.push(tg); byId.set(tg.id, tg);
-      enemies.push(en);
-    }
   }
 
   // ---------- 主循环 ----------
@@ -2430,34 +2404,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     if (ship.hull < 100) ship.hull = clamp(ship.hull + 1.6 * dt, 0, 100);
     dirty = true;
   }
-  function stepEnemies(dt) {
-    for (const en of enemies) {
-      if (en.dead) continue;
-      const p = en.mesh.position;
-      const d = Math.hypot(ship.x - p.x, ship.z - p.z);
-      const ang = Math.atan2(ship.x - p.x, ship.z - p.z);
-      if (d < 700 && d > 80) {
-        p.x += Math.sin(ang) * 42 * dt;
-        p.z += Math.cos(ang) * 42 * dt;
-      } else if (d <= 80) {
-        en.orbit += dt * 0.9;
-        p.x += Math.sin(en.orbit) * 26 * dt;
-        p.z += Math.cos(en.orbit) * 26 * dt;
-      } else {
-        en.orbit += dt * 0.25;
-        p.x += Math.cos(en.orbit) * 30 * dt;
-        p.z += Math.sin(en.orbit) * 30 * dt;
-      }
-      en.mesh.rotation.y += dt * 1.6;
-      en.label.position.set(p.x, p.y + 16, p.z);
-      en.tg.x = p.x; en.tg.z = p.z;
-      en.cool -= dt;
-      if (d < 95 && en.cool <= 0) {
-        en.cool = 3.2;
-        damageShip(4);
-        tracer(p, new THREE.Vector3(ship.x, 2, ship.z), 0xf87171);
-      }
-    }
+  function stepEnemies(dt) {   // R227：没有敌人了，只留尾迹生命衰减
     for (let i = tracers.length - 1; i >= 0; i--) {
       const tr = tracers[i];
       tr.life -= dt;
@@ -2726,7 +2673,6 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     $('hudEnergy').style.width = ship.energy.toFixed(0) + '%';
     $('hudHull').style.width = ship.hull.toFixed(0) + '%';
     $('hudScan').textContent = scan.cooldown > 0 ? `冷却 ${scan.cooldown.toFixed(1)}s` : '就绪';
-    $('hudKills').firstChild.nodeValue = `${stats.kills} · `;
     if (lockId) {
       const t = byId.get(lockId);
       if (t) {
@@ -2801,13 +2747,6 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         : t.kind === 'node' ? '#34d399' : '#fbbf24';
       rctx.beginPath(); rctx.arc(RS / 2 + dx, RS / 2 + dy, t.kind === 'world' ? 3 : 2, 0, TAU); rctx.fill();
       if (lockId === t.id) { rctx.strokeStyle = '#fff'; rctx.beginPath(); rctx.arc(RS / 2 + dx, RS / 2 + dy, 5, 0, TAU); rctx.stroke(); }
-    }
-    for (const en of enemies) {
-      if (en.dead) continue;
-      const dx = (en.mesh.position.x - ship.x) * k, dy = (en.mesh.position.z - ship.z) * k;
-      if (Math.hypot(dx, dy) > RS / 2 - 6) continue;
-      rctx.fillStyle = '#f87171';
-      rctx.beginPath(); rctx.arc(RS / 2 + dx, RS / 2 + dy, 2.4, 0, TAU); rctx.fill();
     }
     rctx.save();
     rctx.translate(RS / 2, RS / 2);
@@ -2886,9 +2825,6 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       addEvent('握手', `与空间站 ${t.name} 握手成功`);
       toast(`握手 ${t.name}`);
       ship.energy = clamp(ship.energy + 10, 0, 100);
-    } else if (t.kind === 'enemy') {
-      toast('按 X 开火击落无人机');
-      return;
     } else {
       if (t.collected) { toast('该碎片已采集'); return; }
       t.collected = true;
@@ -3334,28 +3270,8 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       else toast('点离星体太远，再点准一点');
     });
   }
-  function fire() {
-    const t = lockId ? byId.get(lockId) : null;
-    if (!t) { toast('锁定无人机后开火'); return; }
-    const en = t.kind === 'enemy' ? t.enemy : null;
-    if (!en || en.dead) { toast('锁定无人机后开火'); return; }
-    if (dist2(ship, { x: en.mesh.position.x, z: en.mesh.position.z }) > 500) { toast('目标超出射程'); return; }
-    tracer(new THREE.Vector3(ship.x, 2, ship.z), en.mesh.position.clone(), 0x7dd3fc);
-    en.hp -= 1;
-    if (en.hp <= 0) {
-      en.dead = true;
-      scene.remove(en.mesh); scene.remove(en.label);
-      const ti = objects.indexOf(en.mesh); if (ti >= 0) objects.splice(ti, 1);
-      const tj = targets.indexOf(t.tg); if (tj >= 0) targets.splice(tj, 1);
-      byId.delete(t.id);
-      if (lockId === t.id) { lockId = null; $('lockBar').classList.remove('show'); }
-      stats.kills++; progress('kill');
-      addEvent('战斗', '击落一架无人机');
-      toast('击落无人机');
-      unlockAch('first_blood', '首次击落');
-      dirty = true;
-    }
-  }
+  // R227：原 fire() 已删除 —— 这个系统不实现战争功能。想玩带对抗的玩法，走「我的世界 → 游戏」。
+
 
   // ---------- 存档 ----------
   async function loadState() {
@@ -3372,7 +3288,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
         ship.heading = Number(s.heading) || 0;
         ship.energy = Number(s.energy ?? 100); ship.hull = Number(s.hull ?? 100);
         if (Math.hypot(ship.x, ship.z) > 2500) { ship.x = 0; ship.z = 0; ship.vx = 0; ship.vz = 0; }
-        stats = { scanned: 0, collected: 0, warps: 0, kills: 0, deaths: 0, distance: 0, ...(s.stats || {}) };
+        stats = { scanned: 0, collected: 0, warps: 0, deaths: 0, distance: 0, ...(s.stats || {}) };
         if (Array.isArray(s.missions) && s.missions.length) {
           for (const m of missions) {
             const saved = s.missions.find(x => x.id === m.id);
@@ -3568,7 +3484,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     if (e.code === 'KeyE') interact();
     else if (e.code === 'KeyF') warpToLocked();
     else if (e.code === 'KeyR') doScan();
-    else if (e.code === 'KeyX') fire();
+    else if (e.code === 'KeyG') { location.href = '/hud/games.html'; }   // R227：游戏在自己的世界里
     else if (e.code === 'KeyH') { resetCamera(); }
     else if (e.code === 'KeyP') toggleShipModal();
   });
@@ -12801,7 +12717,7 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     }, 500);
   }
   // 暴露只读调试句柄，便于自动化验收
-  window.__uni3d = { ship, cam, targets: () => targets, enemies, stats: () => stats, missions: () => missions, save: saveState, lock: (id) => lockTarget(byId.get(id)), others: () => otherShips.size, frames: () => frameCount, elapsed: () => elapsed, interact, scan: doScan, warp: warpToLocked, fire, keys, scene, camera, planetTextures, planetRing, atmosphereMesh, PLANET_LOOK, THREE, chainRecord,
+  window.__uni3d = { ship, cam, targets: () => targets, enemies, stats: () => stats, missions: () => missions, save: saveState, lock: (id) => lockTarget(byId.get(id)), others: () => otherShips.size, frames: () => frameCount, elapsed: () => elapsed, interact, scan: doScan, warp: warpToLocked, keys, scene, camera, planetTextures, planetRing, atmosphereMesh, PLANET_LOOK, THREE, chainRecord,
                  // R226：追尾跟转的取证钩子。camInfo() 直接给出「机位与船尾差了多远」，
                  // 脚本据此判「船头是否始终朝屏幕上方」，不用去猜像素。
                  setCamFollow: (on, tau) => { camFollow.on = !!on; if (tau) camFollow.tau = +tau; },
