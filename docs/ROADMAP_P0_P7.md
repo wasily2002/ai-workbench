@@ -46,6 +46,8 @@
 
 | P2-合规 | 门牌号 + 区块链存证：`name@wb` 当世界地址，登记/撤销/邮件摘要入链，链只存摘要不存正文，6 类登记交易无代币无挖矿，合规 9 项由代码事实推出（R225） | `app/chain_core.py`、`app/chain_api.py`、`app/migrations/113_chain_mailbox.sql`、`hud/chain3d.html`、`hud/js/chain3d.js`、`/api/chain/*` | `R225_REPORT.md` | `scripts/r225_chain.py`（22/22）+ `tests/test_chain_core.py`（6 passed） |
 
+| P3-操控 | 跟船机位追尾跟转：机位方位追 `h+π`（最小角差 + 指数趋近，tau 0.35 s），船头恒朝屏幕上方；机身按 turn 侧倾 ±17°（euler `YXZ`）；拖拽释放自由视角、`H` 接管（R226） | `hud/universe3d.html`：`camFollow`、`updateCamera` 的追尾段、`stepPhysics` 后的 `shipGroup.rotation.z`、`pointerdown` 释放、`__uni3d.setCamFollow / camFollowState` | `R226_REPORT.md` | `scripts/r226_cam.py`（14/14：ΔcamYaw 1.530 vs Δh 1.551、船头 x −6.6px / 旧行为 −457px、roll −16°、拖拽释放后不被抢回） |
+
 ## R200 补了什么（P7 的两条断链）
 
 1. **P7-1 表格预览以前是假的**：`view.sheet` 把 `.xlsx` 当文本读 → 二进制乱码，只能提示「请下载」。

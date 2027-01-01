@@ -1006,6 +1006,11 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   const arrive = { on: false, t0: 0, dur: 2600, yaw0: 0, dist0: 300, dist1: 300 };
   // 轨道相机：null = 跟船；有 target = 绕某颗天体（滚轮缩放、拖拽转向都复用 cam.yaw/pitch）
   const viewOrbit = { target: null, dist: 0, R: 0 };
+  // R226：跟船机位「追尾跟转」。原来 cam.yaw 只在归位时对齐船头，转大角度后相机不动、
+  // 船自己转过去 → 玩家看到的是飞船侧着飞（机头朝画面侧边）。现在默认让机位追着船头走，
+  // 船头恒朝屏幕上方，转向的反馈交给世界旋转（这是空战/赛车追尾视角的通行做法）。
+  // 拖拽 = 玩家要自己看，立即释放为自由视角；H 归位重新接管。
+  const camFollow = { on: true, tau: 0.35, free: 0 };
   const keys = new Set();
   let targets = [];           // {id,kind,name,x,z,r,mesh,label,data,discovered,isDefault,...}
   let byId = new Map();
@@ -2492,6 +2497,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       toast('视角归位');
     }
     cam.yaw = ship.heading + Math.PI; cam.pitch = 0.52; cam.dist = 300;
+    camFollow.on = true;   // R226：归位＝重新交给追尾跟转
   }
   function updateCamera(dt) {    // 轨道相机（?view=orbit|approach 进入）：绕天体转，而不是绕船转。
     // R124：取证钩子。相机每帧都会被这里重写，脚本摆好的机位下一帧就被冲掉 ——
@@ -2517,6 +2523,16 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       camera.position.lerp(new THREE.Vector3(cx, cy, cz), 1 - Math.pow(0.0015, dt));
       camera.lookAt(t0);
       return;
+    }
+    // R226：追尾跟转。机位方位角以时间常数 tau 追 `h + π`（船尾方向），
+    // 用最小角差而不是直接赋值：直接赋值会让机位和船头逐帧硬粘，转弯看起来是「世界瞬时跳一下」。
+    // 抵达环绕期间（arrive.on）由它自己写 yaw，这里让位，否则两处抢同一变量。
+    if (camFollow.on && !arrive.on) {
+      const want = ship.heading + Math.PI;
+      let d = want - cam.yaw;
+      d = Math.atan2(Math.sin(d), Math.cos(d));   // 归一到 (−π, π]，否则跨 ±π 时会绕一圈
+      cam.yaw += d * (1 - Math.exp(-dt / Math.max(0.01, camFollow.tau)));
+      camFollow.free = Math.abs(d) > 0.06 ? camFollow.free + dt : Math.max(0, camFollow.free - dt);
     }
     const target = tmpV.set(ship.x, 4, ship.z);
     const sp = Math.hypot(ship.vx, ship.vz);
@@ -2623,6 +2639,18 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
     stepEnemies(dt);
     shipGroup.position.set(ship.x, 2, ship.z);
     shipGroup.rotation.y = ship.heading;
+    // R226：机位改成追尾跟转后，船头恒在屏幕上方 —— 转弯只剩「世界在转」，机身一点姿态都不给，
+    // 观感就像镜头在替玩家转方向盘。这里按转向角速度给机身一个侧倾补回手感。
+    // 模型局部 +Z 是机头：绕 Z 转 θ>0 会把 +X 抬起，而相机沿着 +Z 看，+X 在屏幕左侧，
+    // 所以「左倾」要负角；turn>0 就是左转，于是 want = −0.55·turn，限幅 ±0.30 rad（≈17°）。
+    // 侧倾必须在偏航之后作用，所以 euler order 用 'YXZ'（默认 XYZ 会先侧倾再偏航，轴就歪了）。
+    {
+      if (shipGroup.rotation.order !== 'YXZ') shipGroup.rotation.order = 'YXZ';
+      const want = clamp(-(ship.turn || 0) * 0.55, -0.30, 0.30);
+      ship.roll = (ship.roll || 0) + (want - (ship.roll || 0)) * (1 - Math.exp(-dt / 0.22));
+      if (Math.abs(ship.roll) < 0.002) ship.roll = 0;
+      shipGroup.rotation.z = ship.roll;
+    }
     updateCamera(dt);
     updatePlanetLods();
     updateScaleBar();
@@ -3572,6 +3600,9 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
       const dx = e.clientX - lastX, dy = e.clientY - lastY;
       if (Math.abs(dx) + Math.abs(dy) > 3) {
         dragMoved = true;
+        // R226：拖了一下就说明玩家要自己看，立刻从追尾跟转里放出来，
+        // 否则松手后机位又慢慢飘回船尾，手感是「镜头跟你抢方向盘」。
+        if (camFollow.on) { camFollow.on = false; toast('自由视角（H 回到追船）'); }
         cam.yaw -= dx * 0.005;
         cam.pitch = clamp(cam.pitch + dy * 0.004, 0.05, 1.4);
         lastX = e.clientX; lastY = e.clientY;
@@ -12771,6 +12802,13 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
   }
   // 暴露只读调试句柄，便于自动化验收
   window.__uni3d = { ship, cam, targets: () => targets, enemies, stats: () => stats, missions: () => missions, save: saveState, lock: (id) => lockTarget(byId.get(id)), others: () => otherShips.size, frames: () => frameCount, elapsed: () => elapsed, interact, scan: doScan, warp: warpToLocked, fire, keys, scene, camera, planetTextures, planetRing, atmosphereMesh, PLANET_LOOK, THREE, chainRecord,
+                 // R226：追尾跟转的取证钩子。camInfo() 直接给出「机位与船尾差了多远」，
+                 // 脚本据此判「船头是否始终朝屏幕上方」，不用去猜像素。
+                 setCamFollow: (on, tau) => { camFollow.on = !!on; if (tau) camFollow.tau = +tau; },
+                 camFollowState: () => ({ on: camFollow.on, tau: camFollow.tau,
+                                          err: +Math.atan2(Math.sin(ship.heading + Math.PI - cam.yaw),
+                                                           Math.cos(ship.heading + Math.PI - cam.yaw)).toFixed(4),
+                                          free: +camFollow.free.toFixed(2) }),
                  engine: () => ({ online: engineState.online, latency: engineState.latency, error: engineState.lastError }),
                  sun: setSunAzimuth,
                  reload: () => loadUniverse(),

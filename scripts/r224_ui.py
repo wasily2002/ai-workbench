@@ -13,6 +13,7 @@ r"""R224 取证：宇宙页（3D）飞船左右转向方向 + 雷达箭头朝向
   4) 无 JS 报错
 """
 import json
+import os
 import sys
 import urllib.request
 from pathlib import Path
@@ -21,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT))
 
-BASE = "http://127.0.0.1:8034"
+BASE = os.environ.get("WB_BASE", "http://127.0.0.1:8034").rstrip("/")
 USER, PWD = "r224demo", "r224-demo-pass"
 OUT, ok_all = [], True
 
@@ -99,7 +100,10 @@ def main():
         pg.wait_for_timeout(4000)
         pg.evaluate("""() => { const U = window.__uni3d;
             U.ship.vx = 0; U.ship.vz = 0; U.ship.vy = 0; U.ship.turn = 0;
-            U.ship.heading = 0; U.cam.dist = 300; window.__wbCamLock = false; }""")
+            U.ship.heading = 0; U.cam.dist = 300; window.__wbCamLock = false;
+            // R226 起机位默认「追尾跟转」，船头恒朝屏幕上方 → 本脚本「船头偏到左右侧」的判据会读成 0。
+            // 这里要验的是**世界坐标约定**（哪边是左），不是机位行为，所以先释放成固定机位。
+            if (U.setCamFollow) U.setCamFollow(false); }""")
         pg.wait_for_timeout(1000)
 
         def hold(key, ms, settle=900):
