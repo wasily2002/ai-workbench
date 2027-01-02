@@ -542,6 +542,29 @@ $('landing').onchange = async () => {
   toast(r && r.ok ? '已保存，下次进工作台就落这一页' : '保存失败');
 };
 
+/* ---------------- 本机信任（免登录） ---------------- */
+/* 这个开关以前只认环境变量 WB_LOCAL_TRUST，改一次要重启进程；现在落 settings 表，
+   点一下立即生效。卡片里必须写清"只影响回环地址"，不然容易被当成"给外人开门"。 */
+let LT_ON = null;
+async function ltLoad() {
+  const r = await j('/api/local-trust');
+  if (!r || !r.ok) { $('ltPill').textContent = '读取失败'; return; }
+  LT_ON = !!r.enabled;
+  $('ltPill').textContent = LT_ON ? '已开' : '已关';
+  $('ltPill').classList.toggle('on', LT_ON);
+  const src = r.source === 'setting' ? '设置页保存的值' :
+    (r.source === 'env' ? '环境变量 WB_LOCAL_TRUST' : '默认值（开）');
+  $('ltHint').textContent = '生效来源：' + src + '。' + (r.scope || '');
+}
+$('ltToggle').onclick = async () => {
+  if (LT_ON === null) return;
+  const next = !LT_ON;
+  const r = await post('/api/local-trust', {enabled: next});
+  if (r && r.ok) { toast(next ? '已开：本机打开工作台不用登录' : '已关：本机也要先登录'); ltLoad(); }
+  else toast('保存失败：' + ((r && r.error) || ''));
+};
+
 mailLoad();
 dvLoad();
 landingLoad();
+ltLoad();

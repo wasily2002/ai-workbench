@@ -2551,6 +2551,12 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   }
 
   function frame(t) {
+    // R251：浮窗里有 3D 页在跑时让出 GPU（nav.js 的 window.__hudPaused）。
+    // 只排下一帧、什么都不算，帧计数/物理/渲染全部跳过；恢复后 dt 从新的一帧重新取，
+    // 不会因为"暂停了很久"来一次瞬移。
+    if (window.__hudPaused && window.__hudPaused()) {
+      last = t; requestAnimationFrame(frame); return;
+    }
     const rawDt = (t - last) / 1000;                 // 墙钟帧间隔（性能统计用，不钳位）
     const dt = Math.min(0.05, rawDt);                // 仿真步长（钳位，防止卡顿后瞬移）
     last = t; elapsed += dt; frameCount++;

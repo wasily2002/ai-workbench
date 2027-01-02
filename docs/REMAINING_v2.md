@@ -64,6 +64,14 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       附件就地预览（图片/PDF/文本）+「存到文件」落 R249 授权根并留痕；邮件头 12 行详情；垃圾箱行内「还原/彻底删除」+「清空」；打印走隐藏 iframe，不弹浏览器窗口。
       后端新增 `app/mail_client.py` + `app/mail_client_api.py`（10 路由）、迁移 122。自检 `scripts/r250_check.py` 28/28。未做：Foxmail 的「按会话聚合自动归档规则富编辑」「本地全文索引加速」。`docs/R250_REPORT.md`。
 
+- [x] **浅色独立页收壳 + 商机整删除 + 本机信任开关 + 浮窗让 GPU** — R251 落地。
+      `web/app.html`（旧外壳）与 6 个过渡 stub、`admin/inbox/invoices` 三页文件删除，旧地址按 `_LEGACY` 表 307 进工作台；
+      审批与举报重做为 `hud/admin.html`（带左侧菜单，挂在「系统」组）；`login/reset/offline` 保留但统一到蓝黑主题；
+      商机（`app/crm_api.py` + `hud/crm.html/js`）整套删除，`/hud/crm.html` 307 到邮件页；
+      本机信任从环境变量改成设置页开关（`settings.local_trust.enabled` > 环境变量 > 默认开，`/api/local-trust`）；
+      浮窗里跑 3D 时宿主页暂停渲染（`nav.js` 闸门 + `win.js` 400ms 轮询派发 `hud-pause`）。
+      自检 `scripts/r251_check.py` 33/33、`tests/test_r251_shell.py` 20 passed、截图四张 + `hudPaused 0→1→0` 实测。`docs/R251_REPORT.md`。
+
 - [x] **向量检索（混合召回）** — R201 落地。不走 LanceDB/Qdrant（要额外服务进程，本机 4 GB 内存吃不下），
       改成**进程内 SQLite 存 int8 量化向量 + numpy 矩阵乘**：`app/chunk_index.py`（表 `cvec` + `meta`）、
       FTS 与向量两路 **RRF(k=60)** 融合（`app/search_api.py::hybrid_search`）、每条命中带

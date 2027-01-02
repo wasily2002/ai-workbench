@@ -354,3 +354,14 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 - `POST /api/mail/trash/restore` `{ids}` → `{ok,restored}`；`POST /api/mail/trash/empty` → `{ok,purged}`
 - 发送侧补字段：`POST /api/mail/send_rich` 与 `POST /api/mail/drafts/{did}/send` 现在都落 `body_html`（发出去的是富文本，不是纯文本）
 - 迁移：`122_mail_signatures.sql`（`mail_signatures`）
+
+## R251 · 收壳 / 商机删除 / 本机信任开关
+
+- `GET  /api/local-trust` → `{ok, enabled, source: setting|env|default, env, scope}`
+- `POST /api/local-trust` `{enabled: true|false}` → 落 `settings.local_trust.enabled`，立即生效；非法值回 `{ok:false}`
+- 旧浅色页跳转（307，表在 `app/main.py` 的 `_LEGACY`）：
+  `/static/app.html`、`/app.html` → `/hud/home.html`；`admin.html` → `/hud/admin.html`（新页）；
+  `inbox.html` → `/hud/inbox.html`；`invoices.html`、`compliance.html` → `/hud/finance.html`；
+  `licensing.html` → `/hud/pay.html`；`rules.html` → `/hud/settings.html`；
+  `index.html`、`dashboard.html` → `/hud/home.html`；`universe.html`、`world_runner.html` → `/hud/universe3d.html?enter=1`
+- `/hud/crm.html` → `/hud/mail.html`（商机整套删除，接口 `/api/crm/*` 已 404）

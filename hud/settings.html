@@ -84,6 +84,18 @@
       </div>
 
       <div class="card" style="margin-top:14px">
+        <div class="hd"><h2>本机信任（免登录）</h2><span class="sp"></span>
+          <span class="pill" id="ltPill">读取中</span></div>
+        <div class="muted" style="font-size:12px;margin-bottom:8px;line-height:1.7">
+          开：在这台电脑上用 <span class="mono">127.0.0.1</span> 打开工作台时，不用登录就按「本机操作者」算，
+          接口直接可用。<b>关</b>：连本机也要先登录 —— 换人用这台电脑、或者要把工作台临时给局域网里别人看时关掉。
+          不管开关怎么设，<b>局域网 / 公网</b>来的请求一律要登录。</div>
+        <div class="kv"><b>当前状态</b><span>
+          <button class="btn" id="ltToggle">切换</button></span></div>
+        <div class="hint" id="ltHint">读取中…</div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
         <div class="hd"><h2>邮件账号</h2><span class="sp"></span><span class="pill" id="mailPill">—</span>
           <a class="btn" href="/hud/mail.html">打开邮件</a></div>
         <div class="muted" style="font-size:12px;margin-bottom:8px;line-height:1.7">

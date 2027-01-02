@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>审批与举报 · AI 工作台</title>
+<link rel="stylesheet" href="/hud/side.css">
+<style>
+  .wrap { max-width: 1180px; }
+  .hd4 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+  .hd4 h2 { margin: 0; }
+  .hd4 .sp { flex: 1; }
+  table.t { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.t th { text-align: left; color: var(--ink-3); font-weight: 500; font-size: 11.5px;
+    padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  table.t td { padding: 8px; border-bottom: 1px solid rgba(96,165,250,.10); vertical-align: top; }
+  table.t tr:last-child td { border-bottom: 0; }
+  table.t td.mono { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: var(--ink-2); }
+  .st { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 10.5px;
+    border: 1px solid var(--line); color: var(--ink-2); white-space: nowrap; }
+  .st.pending, .st.open { color: #ffd479; border-color: rgba(255,176,32,.4); background: rgba(255,176,32,.08); }
+  .st.approved, .st.resolved { color: #9ff0c6; border-color: rgba(61,220,151,.35); background: rgba(61,220,151,.08); }
+  .st.rejected { color: #ffb3b3; border-color: rgba(255,92,92,.35); background: rgba(255,92,92,.08); }
+  .acts { display: flex; gap: 6px; }
+  .acts .btn { height: 26px; padding: 0 9px; font-size: 11.5px; }
+  .acts .yes { border-color: rgba(61,220,151,.45); color: #9ff0c6; }
+  .acts .no { border-color: rgba(255,92,92,.45); color: #ffb3b3; }
+  .tbl-wrap { overflow: auto; }
+  .zero { color: var(--ink-3); font-size: 12.5px; padding: 14px 2px; }
+  .tip { color: var(--ink-3); font-size: 11.5px; margin: 6px 0 0; }
+</style>
+</head>
+<body>
+<nav id="hudNav"></nav>
+<script src="/hud/nav.js"></script>
+
+<div class="wrap">
+  <h1>审批与举报</h1>
+  <div class="sub">高风险操作要有人拍板、被举报的内容要在 48 小时内处理 —— 这两件事原来在旧浅色后台页里（/static/admin.html），
+    现在搬进工作台，左侧菜单「系统 › 审批与举报」随时能进。</div>
+
+  <div class="grid g2" style="grid-template-columns:1fr;">
+
+    <div class="card">
+      <div class="hd4">
+        <h2>审批（高风险操作）</h2>
+        <span class="pill" id="apPill">读取中</span>
+        <span class="sp"></span>
+        <button class="btn" id="apReload">刷新</button>
+      </div>
+      <div class="tbl-wrap">
+        <table class="t">
+          <thead><tr><th>#</th><th>类型</th><th>对象</th><th>申请人</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="approvals"></tbody>
+        </table>
+      </div>
+      <p class="tip">「通过」= 这条高风险操作可以继续执行；「驳回」= 请求作废。已经有结论的单子不再显示按钮。</p>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="hd4">
+        <h2>举报（48 小时内处理）</h2>
+        <span class="pill" id="rpPill">读取中</span>
+        <span class="sp"></span>
+        <button class="btn" id="rpReload">刷新</button>
+      </div>
+      <div class="tbl-wrap">
+        <table class="t">
+          <thead><tr><th>#</th><th>对象</th><th>原因</th><th>状态</th><th>处理</th></tr></thead>
+          <tbody id="reports"></tbody>
+        </table>
+      </div>
+      <p class="tip">「已处理」会把状态置为 resolved 并记下处理人；要留处理说明的话，填在右侧输入框再点。</p>
+    </div>
+
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+function api(method, url, body) {
+  return fetch(url, {
+    method,
+    headers: {'Content-Type': 'application/json'},
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }).then(async (r) => {
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((j && (j.detail || j.error)) || ('HTTP ' + r.status));
+    return j;
+  });
+}
+
+let toastTimer = null;
+function toast(msg, bad) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.style.borderColor = bad ? 'rgba(255,92,92,.5)' : 'rgba(96,165,250,.28)';
+  t.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('on'), 2600);
+}
+
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
+  (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+function pill(el, n, pending) {
+  el.textContent = n ? (n + ' 条' + (pending ? '待处理' : '')) : '空';
+  el.classList.toggle('on', !!n);
+}
+
+async function loadApprovals() {
+  try {
+    const rows = await api('GET', '/api/admin/approvals');
+    const pend = rows.filter((a) => a.status === 'pending').length;
+    pill($('apPill'), rows.length, pend);
+    $('approvals').innerHTML = rows.length ? rows.map((a) => `<tr>
+      <td class="mono">${a.id}</td>
+      <td>${esc(a.type)}</td>
+      <td class="mono">${esc(a.ref_id)}</td>
+      <td>${esc(a.requester_id || '-')}</td>
+      <td><span class="st ${esc(a.status)}">${esc(a.status)}</span></td>
+      <td>${a.status === 'pending'
+        ? `<div class="acts"><button class="btn yes" data-ap="${a.id}" data-ok="1">通过</button>
+           <button class="btn no" data-ap="${a.id}" data-ok="0">驳回</button></div>`
+        : '—'}</td></tr>`).join('') : '<tr><td colspan="6" class="zero">暂无审批单</td></tr>';
+  } catch (e) {
+    pill($('apPill'), 0);
+    $('approvals').innerHTML = `<tr><td colspan="6" class="zero">读取失败：${esc(e.message)}</td></tr>`;
+  }
+}
+
+async function loadReports() {
+  try {
+    const rows = await api('GET', '/api/admin/reports');
+    pill($('rpPill'), rows.length, rows.filter((r) => r.status === 'open').length);
+    $('reports').innerHTML = rows.length ? rows.map((r) => `<tr>
+      <td class="mono">${r.id}</td>
+      <td class="mono">${esc(r.target_type)}:${esc(r.target_id)}</td>
+      <td>${esc(r.reason || '')}</td>
+      <td><span class="st ${esc(r.status)}">${esc(r.status)}</span></td>
+      <td>${r.status === 'open'
+        ? `<div class="acts"><button class="btn yes" data-rp="${r.id}">已处理</button></div>`
+        : esc(r.resolution || '—')}</td></tr>`).join('') : '<tr><td colspan="5" class="zero">暂无举报</td></tr>';
+  } catch (e) {
+    pill($('rpPill'), 0);
+    $('reports').innerHTML = `<tr><td colspan="5" class="zero">读取失败：${esc(e.message)}</td></tr>`;
+  }
+}
+
+document.addEventListener('click', async (e) => {
+  const ap = e.target.closest('[data-ap]');
+  if (ap) {
+    const ok = ap.dataset.ok === '1';
+    try {
+      await api('POST', '/api/admin/approvals/' + ap.dataset.ap + '/decide', {approve: ok});
+      toast('已' + (ok ? '通过' : '驳回'));
+      loadApprovals();
+    } catch (err) { toast('失败：' + err.message, true); }
+    return;
+  }
+  const rp = e.target.closest('[data-rp]');
+  if (rp) {
+    try {
+      await api('POST', '/api/admin/reports/' + rp.dataset.rp + '/resolve',
+        {status: 'resolved', resolution: '已核实处理', action: 'none'});
+      toast('已标记处理完成');
+      loadReports();
+    } catch (err) { toast('失败：' + err.message, true); }
+  }
+});
+
+$('apReload').onclick = loadApprovals;
+$('rpReload').onclick = loadReports;
+loadApprovals();
+loadReports();
+</script>
+</body>
+</html>

@@ -8,7 +8,8 @@
 */
 (function () {
   var RETIRED = {
-    'crm.html':      ['商机（邮件驱动的询盘 → 报价 → 跟进）已从菜单撤下：这条线已经并进邮件工作台，不再单独占一个入口。', 'mail.html'],
+    // R251：crm.html 已连同 crm.js / app/crm_api.py 一起删除，老链接由 /hud/crm.html 路由 307 到邮件页，
+    // 所以这里不再需要它的说明条。
     'universe.html': ['星图（2D 宇宙视图）已并入「我的世界」里的「星图」场景，不再单独占一个入口。', 'universe3d.html'],
     'index.html':    ['驾驶舱（地表开车 + 遥测仪表盘）和「我的世界」的地表场景是同一套东西，已从菜单撤下。', 'universe3d.html'],
     'micro.html':    ['微观（厘米级六轴机械臂抓放）已从菜单撤下：它是实验台，不是日常要用的功能。', 'model3d.html'],

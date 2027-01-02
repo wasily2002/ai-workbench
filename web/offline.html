@@ -12,7 +12,25 @@
   p{color:#64748b;margin:6px 0}
   a{display:inline-block;margin-top:14px;padding:8px 16px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-size:13px}
 </style>
-</head>
+<style>
+/* R251：主题统一 —— 与工作台同一套蓝黑（原来这三页是浅色，从工作台跳过来像掉出系统） */
+:root{--bg:#05080f;--card:#0b1526;--ink:#e6eefc;--muted:#93a4c4;--line:rgba(96,165,250,.22);
+  --primary:#2f6bff;--primary-soft:rgba(47,107,255,.16);--deep:#070d1b;--deep2:#0d1526;
+  --solid:#060d1a;--soft:#0a1322;--bad:#ff5c5c;--ok:#3ddc97}
+html,body{background:#05080f;color:#e6eefc}
+.frame,.box,.shell{background:#0b1526}
+header,.card{background:#0b1526;border-color:rgba(96,165,250,.22)}
+input,select,textarea{background:#060d1a;color:#e6eefc;border-color:rgba(96,165,250,.22)}
+input::placeholder{color:#5f7396}
+input:focus{border-color:#2f6bff;box-shadow:0 0 0 3px rgba(47,107,255,.18)}
+button{color:#e6eefc}
+button.primary{background:#2f6bff;color:#fff}
+.key-btn{background:transparent;color:#9fc0ff;border-color:rgba(47,107,255,.6)}
+.key-btn:hover{background:rgba(47,107,255,.14)}
+.close{color:#5f7396}
+.close:hover{background:rgba(96,165,250,.12);color:#e6eefc}
+code{color:#c7d5ea}
+</style></head>
 <body>
   <div class="box">
     <h1>当前离线</h1>

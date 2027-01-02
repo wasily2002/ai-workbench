@@ -64,6 +64,23 @@
   // 一次清空即可，不依赖浏览器标签页，所以也不会留下关不掉的残留。
   const wins = [];
 
+  // R251：浮窗里跑着 3D 页时，让宿主页把渲染停下来（老机器两个 WebGL 上下文同吃 GPU 会掉到 5fps）。
+  // 判定只看窗口里 iframe 的地址是不是 3D 页、且没被最小化；用 400ms 轮询兜住"最小化/关闭/全部关闭"
+  // 这些不走 open/close 函数的路径，只有状态变化时才派发事件，不制造噪声。
+  const GL_RE = /(universe3d|world3d|chain3d|model3d|indoor|planet)\.html/i;
+  let glBusy = null;
+  function syncGlBusy() {
+    const busy = wins.some((el) => {
+      if (el.classList.contains('min')) return false;
+      const i = el.querySelector('iframe');
+      return !!(i && GL_RE.test(i.src || ''));
+    });
+    if (busy === glBusy) return;
+    glBusy = busy;
+    try { dispatchEvent(new CustomEvent('hud-pause', {detail: {on: busy}})); } catch (e) { /* 老浏览器 */ }
+  }
+  setInterval(syncGlBusy, 400);
+
   function closeAll() {
     let c = 0;
     while (wins.length) { try { wins.pop().remove(); c += 1; } catch (e) { /* 已移除 */ } }

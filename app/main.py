@@ -211,6 +211,35 @@ if os.path.isdir(WEB_DIR):
     def static_status_gone():
         return RedirectResponse("/hud/status.html", status_code=307)
 
+    # R251：浅色独立页收壳 —— 页面本体全部搬进工作台（带左侧菜单、同一套蓝黑），
+    # 旧地址一律 307 过去，书签/文档里的老链接点进来不会撞 404，也不会掉出工作台。
+    #   app.html        → 首页（旧版浅色外壳，菜单里的「工作台概览」已摘掉）
+    #   admin.html      → /hud/admin.html（审批与举报，本轮新做的工作台版）
+    #   inbox.html      → /hud/inbox.html（网页收藏；邮件在 /hud/mail.html）
+    #   invoices.html   → /hud/finance.html（发票与红冲，财务页里本来就有）
+    #   六个过渡 stub   → 各自真正的落点
+    _LEGACY = {
+        "app": "/hud/home.html",
+        "admin": "/hud/admin.html",
+        "inbox": "/hud/inbox.html",
+        "invoices": "/hud/finance.html",
+        "index": "/hud/home.html",
+        "dashboard": "/hud/home.html",
+        "licensing": "/hud/pay.html",
+        "compliance": "/hud/finance.html",
+        "rules": "/hud/settings.html",
+        "universe": "/hud/universe3d.html?enter=1",
+        "world_runner": "/hud/universe3d.html?enter=1",
+    }
+
+    @app.get("/static/{page}.html")
+    def static_legacy_gone(page: str):
+        """老浅色页的 /static 链接：文件已删，按表跳进工作台对应页。"""
+        target = _LEGACY.get(os.path.basename(page or "").lower())
+        if not target:
+            return JSONResponse({"detail": "page_not_found"}, status_code=404)
+        return RedirectResponse(target, status_code=307)
+
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
     @app.get("/")
@@ -238,6 +267,10 @@ if os.path.isdir(WEB_DIR):
         safe = os.path.basename(page)
         target = os.path.join(WEB_DIR, f"{safe}.html")
         if not os.path.exists(target):
+            # R251：文件已删的老浅色页，按 _LEGACY 表跳进工作台；表里没有才 404。
+            legacy = _LEGACY.get(str(safe).lower())
+            if legacy:
+                return RedirectResponse(legacy, status_code=307)
             return JSONResponse({"detail": "page_not_found"}, status_code=404)
         return FileResponse(target)
 
@@ -255,6 +288,17 @@ if os.path.isdir(HUD_DIR):
         路由必须声明在 `/hud` 静态挂载之前，才抢得到这条路径。
         """
         return RedirectResponse("/hud/home.html", status_code=307)
+
+    @app.get("/hud/crm.html")
+    def hud_crm_gone():
+        """R251：商机（询盘 → 加工/外贸报价单 xlsx → 跟进）整套删除。
+
+        用户口径是「商机不要了」，而且这条线本来就是 CNC 报价的业务，属于致远时代官网
+        报价系统那边；工作台里再留一份，等于又一个进不去的死入口。页面与后端
+        （`hud/crm.html`、`hud/crm.js`、`app/crm_api.py`）都删了，这里只留跳转到邮件页 ——
+        询盘往来本来就在邮件里。
+        """
+        return RedirectResponse("/hud/mail.html", status_code=307)
 
     app.mount("/hud", StaticFiles(directory=HUD_DIR, html=True), name="hud")
 SITE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "site")

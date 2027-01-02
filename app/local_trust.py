@@ -17,9 +17,31 @@ from app.db import get_conn
 
 LOCAL_USERNAME = "local"
 LOOPBACK = ("127.0.0.1", "::1", "localhost", "testclient")
+SETTING_KEY = "local_trust.enabled"   # R251：设置页能改的那个开关（settings 表里存 "1"/"0"）
+
+
+def _setting():
+    """设置页的开关值；没设过（或库还没建好）就回 None，交给环境变量兜底。"""
+    try:
+        from app.db import get_conn
+        with get_conn() as c:
+            r = c.execute("SELECT value FROM settings WHERE key=?", (SETTING_KEY,)).fetchone()
+        if r and r[0] in ("0", "1"):
+            return r[0] == "1"
+    except Exception:
+        return None
+    return None
 
 
 def trust_enabled() -> bool:
+    """开关优先级：设置页（settings 表）> 环境变量 `WB_LOCAL_TRUST` > 默认开。
+
+    以前只有环境变量，改一次得重启进程；R251 起在「设置」里点一下就落库立即生效，
+    环境变量仍然是"最后兜底"——没在界面上动过的时候，`WB_LOCAL_TRUST=0` 照样能关。
+    """
+    s = _setting()
+    if s is not None:
+        return s
     return os.environ.get("WB_LOCAL_TRUST", "1") != "0"
 
 

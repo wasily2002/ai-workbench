@@ -122,3 +122,9 @@ $env:WORKBENCH_WORKSPACE='D:\wbshots\r200uiws'
 - 诉求：邮件页要「和 Foxmail 一样」，收件箱里的功能补齐。
 - 结果：`hud/mail.html`+`hud/mail.js` 整页重写——富文本正文 + 工具栏、多份签名（默认签名自动插入）、收件人补全、排序与分页加载、右键菜单、快捷键、阅读窗格右/下切换、附件就地预览与「存到文件」（落 R249 授权根、留痕可追溯）、邮件头 12 行详情、垃圾箱还原/彻底删除/清空、打印（隐藏 iframe，不弹浏览器）。后端新开 `app/mail_client.py`+`mail_client_api.py`，`box()` 支持 sort/asc 与 has_more，发送落 body_html。
 - 取证：`scripts/r250_check.py` 28/28、`tests/test_mail_workbench.py` 10 passed、八张截图 `docs/screenshots/r250-*.png`；`docs/R250_REPORT.md`。
+
+### R251 · 浅色独立页收壳 + 商机整删除 + 本机信任开关 + 浮窗让 GPU
+
+- 诉求：「工作台左侧菜单要一致存在，好多页面都没有」「都要在工作台里展示，不要弹浏览器」；上一轮留的 CRM 待决、本机信任开关、浮窗吃 GPU 三件也在这一轮收口。
+- 结果：`web/` 只剩 login/reset/offline（统一暗色）；`app.html` + 6 个过渡 stub + `admin/inbox/invoices` 删除并按表 307 进工作台；审批与举报做成 `hud/admin.html`（菜单「系统」组）；商机页面与后端整套删除（`/api/crm/*` 404）；本机信任做成设置页开关（落 settings 表、环境变量兜底）；浮窗跑 3D 时宿主页让出 GPU（`hud-pause` + `window.__hudPaused()`）。
+- 取证：`scripts/r251_check.py` 33/33、`tests/test_r251_shell.py` 20 passed、`tests/test_hud_shell.py`+`test_r246_no_ticket_feature.py` 45 passed、四张截图、`hudPaused 0→1→0` 实测；`docs/R251_REPORT.md`。

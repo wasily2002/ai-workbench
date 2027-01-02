@@ -10,6 +10,16 @@
 (() => {
   'use strict';
 
+  // R251：页面里"谁在跑 3D"的统一暂停闸门。
+  // 浮窗（win.js）里开着 3D 页时，宿主页再各跑一套渲染循环，老机器直接掉到 5fps。
+  // 约定：3D 页在自己的渲染循环里读 `window.__hudPaused()`，为真就只排下一帧、不做活儿。
+  let _paused = false;
+  addEventListener('hud-pause', (e) => {
+    _paused = !!(e && e.detail && e.detail.on);
+    document.documentElement.dataset.hudPaused = _paused ? '1' : '0';
+  });
+  window.__hudPaused = () => _paused;
+
   // R174b：菜单链接一律用 /hud/ 绝对前缀。根路径 `/` 现在就是首页（世界统一入口），
   // 用相对 href 时浏览器会把 'home.html' 解析成 /home.html —— 首页点菜单全 404。
   const HUD = '/hud/';
@@ -53,7 +63,7 @@
       ['market.html', '插件市场', '按 registry 验签安装插件：sha256 + Ed25519'],
       ['plugins.html', '已装插件', '看已装插件、权限与沙箱实测结果'],
       ['control.html', 'PC 控制', '浏览本机文件、跑白名单命令（高风险，默认关）'],
-      ['/static/app.html', '工作台概览', '旧版浅色外壳，只留作对照'],
+      ['admin.html', '审批与举报', '高风险操作的审批单、举报工单；本机操作者在这里拍板'],
     ]],
   ];
 

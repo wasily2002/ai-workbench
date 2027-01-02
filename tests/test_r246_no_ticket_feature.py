@@ -44,7 +44,8 @@ def test_no_ticket_sweep_task():
 
 
 def test_no_ticket_ui_left():
-    for rel in ("hud/status.html", "web/app.html", "web/admin.html"):
+    # R251：web/app.html、web/admin.html 已被删除（收壳进工作台），扫的对象改成现在真正在的页面
+    for rel in ("hud/status.html", "hud/admin.html", "hud/mail.html"):
         with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
             text = f.read()
         assert "工单" not in text, f"{rel} 里还留着「工单」"

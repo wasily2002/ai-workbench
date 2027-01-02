@@ -36,17 +36,20 @@ def test_nav_js_is_served_and_single_source(client):
     assert r.status_code == 200
     js = r.text
     # R242：目录收成 3 组 14 项后，必须仍在导航里的核心页
+    # R251：`/static/app.html`（旧浅色外壳）已摘掉，换成工作台内的「审批与举报」
     for item in ("universe3d.html", "copilot.html", "evolve.html",
-                 "chain3d.html", "market.html", "/static/app.html", "finance.html"):
+                 "chain3d.html", "market.html", "admin.html", "finance.html"):
         assert item in js, f"导航里缺 {item}"
+    assert "/static/app.html" not in js, "旧浅色外壳还挂在菜单里"
     # R237：函数改名后这里一直挂着旧名 shiftTopLayers，属于测试跟不上实现
     assert "hudnav-pad" in js and "shiftEdgeLayers" in js, "满高页/全屏页的自适应逻辑没了"
 
 
 # R242：用户点名从菜单撤下的六页。它们仍能通过老链接打开，但导航里不该再占位置，
 # 并且在页面顶部要有一条「这页是什么、搬去哪了」的说明（hud/js/retired.js）。
+# R251：`crm`（商机）已从"撤下"升级为"删除"——页面与 app/crm_api.py 一起清掉，见 test_r251_shell.py。
 RETIRED = {
-    "index": "驾驶舱", "universe": "星图", "crm": "商机",
+    "index": "驾驶舱", "universe": "星图",
     "micro": "微观", "entity": "意识体",
 }
 
