@@ -83,7 +83,7 @@
 |---|---|
 | 新测试 `tests/test_r248_mail_driver.py` | **23 passed**（归集/幂等/线程归并/三种触发模式/真发信参数/引用原文/轮数上限/人工回不计 AI 轮/发不出去也留痕/批量只回"最后一封是来信"/API 全链路/落点偏好/页面与导航存在） |
 | `tests/test_hud_shell.py` | PAGES 加 `mailchat`，**41 passed** |
-| 全量 `pytest tests -q` | 见下方「回归」一行 |
+| 全量 `pytest tests -q` | **929 passed / 38 failed**（38 条与 R247 的 905/38 是同一批环境依赖既有失败，一条没新增） |
 | 接口自检 `scripts/r248_audit.py`（8061 实机） | **11/11 通过**（含 `/` 按落点 307 到 `mailchat.html`） |
 | 实机截图 | `docs/screenshots/r248-a-settings.png`（设置页全貌：邮件账号卡 + 新增落点下拉）、`r248-c-mailchat.png`（三条对话：私人=不自动回/仅收不发；排产与报价=AI 会接）、`r248-e-driver.png`（驱动卡全字段） |
 
