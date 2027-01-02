@@ -165,7 +165,7 @@ def _escalate(conn, row, to_level, reason):
             assignee, "ticket.assigned",
             f"你接手了工单 #{row['id']}（{LEVEL_NAMES.get(to_level)}）",
             f"「{row['subject']}」按值班表自动派给你，原因：{reason}。",
-            link=f"/status.html#ticket-{row['id']}",
+            link=f"/hud/status.html#ticket-{row['id']}",
             ref_type="ticket", ref_id=row["id"],
             dedupe_key=f"ticket:{row['id']}:assigned:{to_level}", conn=conn)
         out["assignee_id"] = assignee
@@ -196,7 +196,7 @@ def sweep_once(now=None):
                         f"SLA 临近：工单 #{row['id']} 剩余 {max(st['remaining_seconds'], 0) // 60} 分钟",
                         f"「{row['subject']}」{target} 线剩余 {st['remaining_seconds']}s，"
                         f"优先级 {st['priority']}，请尽快处理。",
-                        link=f"/status.html#ticket-{row['id']}",
+                        link=f"/hud/status.html#ticket-{row['id']}",
                         ref_type="ticket", ref_id=row["id"],
                         dedupe_key=f"ticket:{row['id']}:{key}", conn=conn)
                     res["due_soon"] += 1
@@ -211,7 +211,7 @@ def sweep_once(now=None):
                         f"SLA 超时：工单 #{row['id']} 已破线",
                         f"「{row['subject']}」{target} 线超时 {-st['remaining_seconds'] // 60} 分钟，"
                         f"优先级 {st['priority']}。",
-                        link=f"/status.html#ticket-{row['id']}",
+                        link=f"/hud/status.html#ticket-{row['id']}",
                         ref_type="ticket", ref_id=row["id"],
                         dedupe_key=f"ticket:{row['id']}:breach:{target}", conn=conn)
                     res["breached"] += 1
@@ -228,7 +228,7 @@ def sweep_once(now=None):
                         f"工单 #{row['id']} 升级至 {esc['level_name']}",
                         f"「{row['subject']}」因 {target} 超时由 {LEVEL_NAMES.get(esc['from'])} 升到 "
                         f"{esc['level_name']}，请按值班流程接管。",
-                        link=f"/status.html#ticket-{row['id']}",
+                        link=f"/hud/status.html#ticket-{row['id']}",
                         ref_type="ticket", ref_id=row["id"],
                         dedupe_key=f"ticket:{row['id']}:escalate:{want}", conn=conn)
                     res["escalated"].append(esc)

@@ -11,7 +11,9 @@ import pytest
 
 HUD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hud")
 PAGES = ["index", "copilot", "evolve", "files", "indoor", "micro", "universe",
-         "universe3d", "planet", "plugins", "market", "control", "world", "world3d"]
+         "universe3d", "planet", "plugins", "market", "control", "world", "world3d",
+         "status", "mail", "chain3d", "settings", "pay", "site", "home", "group",
+         "model3d", "games", "inbox"]
 
 
 def read(name):
@@ -62,10 +64,64 @@ def test_machining_is_gone_not_just_retired(client):
         assert client.get(path).status_code == 404, f"{path} 还挂着 CNC 接口"
 
 
+def test_status_page_lives_inside_the_shell(client):
+    """R245：状态页不再是浅色独立页，而是工作台里的一页；老地址 307 过去。
+
+    旧 `web/status.html` 没有左侧菜单、也不在工作台里，点进来像掉出了工作台。
+    现在本体是 `hud/status.html`（带统一外壳），`/status.html` 与 `/static/status.html`
+    两条历史地址必须跳过去，不能 404、也不能再送出旧页面。
+    """
+    assert not os.path.exists(os.path.join(os.path.dirname(HUD), "web", "status.html")), \
+        "旧的状态页还在"
+    page = read("status.html")
+    for need in ('id="hudNav"', "nav.js", "运行状态"):
+        assert need in page, f"hud/status.html 缺 {need}"
+    for old in ("/status.html", "/static/status.html"):
+        r = client.get(old, follow_redirects=False)
+        assert r.status_code in (307, 302), f"{old} 没有跳转"
+        assert "/hud/status.html" in r.headers.get("location", ""), f"{old} 跳错地方"
+
+
+def test_every_hud_page_keeps_the_left_nav(client):
+    """R245：左侧菜单必须「一致存在」—— hud 下每个页面都要挂统一导航与小窗接管。
+
+    以前只有 PAGES 里列的 14 个页面被测到，后来新增的邮件/门牌号链/设置/收银台/主页屏
+    全在测试覆盖之外，于是「有的页有菜单、有的页没有」这种不一致能一直活着。
+    """
+    missing = []
+    for name in sorted(os.listdir(HUD)):
+        if not name.endswith(".html"):
+            continue
+        html = read(name)
+        if 'id="hudNav"' not in html or "nav.js" not in html:
+            missing.append(name)
+    assert not missing, f"这些页面没有左侧导航：{missing}"
+
+
+def test_blank_target_is_always_intercepted(client):
+    """R245：不许出现「点一下就弹真浏览器」。
+
+    hud 里允许写 `target="_blank"`，但前提是页面引了 nav.js —— nav.js 会加载 win.js，
+    把新窗口/站外链接都改到工作台浮窗里打开（R221 的接管点）。没引 nav.js 的页面写了
+    `target="_blank"` 就真的会弹出浏览器。
+    """
+    offenders = []
+    for name in sorted(os.listdir(HUD)):
+        if not name.endswith(".html"):
+            continue
+        html = read(name)
+        if 'target="_blank"' in html and "nav.js" not in html:
+            offenders.append(name)
+    assert not offenders, f"这些页面的新窗口链接没被接管：{offenders}"
+
+
 def test_nav_links_cover_every_page(client):
     """导航里必须能走到每一个**现役**功能页，否则用户进了某页就出不去；撤下的页反过来。"""
     js = client.get("/hud/nav.js").text
-    live = [p for p in PAGES if p not in ("world3d",) and p not in RETIRED]
+    # pay（收银台，从群聊/报价跳进来）与 site（主页屏，从首页进）是**上下文页**，
+    # 不给它们单独的菜单项；world3d 是被 iframe 装的世界页，同样不进菜单。
+    CONTEXT_PAGES = ("world3d", "pay", "site")
+    live = [p for p in PAGES if p not in CONTEXT_PAGES and p not in RETIRED]
     for page in live:
         assert f"{page}.html" in js, f"导航里进不到 {page}.html"
     for page in RETIRED:

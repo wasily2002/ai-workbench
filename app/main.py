@@ -196,6 +196,21 @@ def health():
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "web")
 if os.path.isdir(WEB_DIR):
+    @app.get("/status.html")
+    def status_gone():
+        """R245：状态页搬进工作台（`/hud/status.html`），老地址一律 307 过去。
+
+        旧页是浅色独立页（web/status.html），既没有左侧菜单，也不在工作台里 —— 点进来
+        像掉出了工作台。现在页面本体在 hud 里、带统一外壳，这里只留跳转；
+        `/static/status.html` 那条历史链接同理（app.html 里的入口也改成新地址）。
+        这两条必须声明在 `/static` 静态挂载之前。
+        """
+        return RedirectResponse("/hud/status.html", status_code=307)
+
+    @app.get("/static/status.html")
+    def static_status_gone():
+        return RedirectResponse("/hud/status.html", status_code=307)
+
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
     @app.get("/")

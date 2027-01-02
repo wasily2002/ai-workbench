@@ -152,7 +152,7 @@ footer{position:fixed;bottom:0;left:0;right:0;background:#0b1324;color:#8b9bb8;b
   <h1><span class="mark">W</span>AI Workbench</h1>
   <div class="search"><input id="global-search" placeholder="搜索知识库…（Enter）"/></div>
   <nav>
-    <a href="/static/status.html">状态</a>
+    <a href="/hud/status.html">状态</a>
     <a href="/static/admin.html">后台</a>
     <a href="/hud/">驾驶舱</a>
     <a href="/static/login.html" onclick="doLogout();return false;">退出</a>
@@ -319,7 +319,7 @@ VIEWS.home = async (main) => {
         ${Object.keys(tasks).length ? `<table><tbody>
           ${Object.entries(tasks).map(([k,v])=>`<tr><td class="mono">${esc(k)}</td><td style="text-align:right"><b>${esc(v)}</b></td></tr>`).join('')}
         </tbody></table>` : '<p class="muted">暂无后台任务数据。</p>'}
-        <p class="muted" style="margin-top:10px">调度器健康与降级判定见 <a href="/static/status.html">状态页</a> · <a href="/api/health" target="_blank">/api/health</a></p>
+        <p class="muted" style="margin-top:10px">调度器健康与降级判定见 <a href="/hud/status.html">状态页</a> · <a href="/api/health" target="_blank">/api/health</a></p>
       </div>
     </div>`;
 };
@@ -1054,7 +1054,7 @@ VIEWS.settings = async (main) => {
     <div class="card">
       <h2>相关入口</h2>
       <div class="row">
-        <a href="/static/status.html"><button class="ghost">状态看板</button></a>
+        <a href="/hud/status.html"><button class="ghost">状态看板</button></a>
         <a href="/static/admin.html"><button class="ghost">管理后台</button></a>
         <a href="/hud/"><button class="ghost">HUD 驾驶舱</button></a>
         <a href="/site/"><button class="ghost">讲解站</button></a>

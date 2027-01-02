@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI Workbench · 运行状态</title>
+<style>
+  :root{
+    --bg:#050b18; --line:rgba(125,211,252,.16); --fg:#e6f1ff; --dim:#8aa4bf;
+    --card:rgba(12,26,46,.92); --blue:#38bdf8; --ok:#34d399; --warn:#fbbf24; --bad:#f87171;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 700px at 50% -20%,#0b2544 0%,var(--bg) 60%,#02060f 100%);
+       color:var(--fg);font-family:"Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
+  header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;
+         border-bottom:1px solid var(--line);background:rgba(5,11,24,.86);position:sticky;top:0;z-index:5;backdrop-filter:blur(6px)}
+  .brand{font-size:15px;letter-spacing:.3px}
+  .brand b{color:#9fd8f5;font-weight:600}
+  main{max-width:1080px;margin:0 auto;padding:22px 20px 60px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--dim);font-size:13px;line-height:1.7;margin-bottom:16px}
+  .card{background:linear-gradient(180deg,var(--card),rgba(8,16,30,.92));border:1px solid var(--line);
+        border-radius:14px;padding:14px 16px;margin-bottom:14px}
+  .card h2{font-size:14px;margin:0 0 4px;color:#cfe9ff;font-weight:600;letter-spacing:.3px}
+  .card .why{color:var(--dim);font-size:12px;line-height:1.7;margin:0 0 10px}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  @media(max-width:820px){.kpis{grid-template-columns:repeat(2,1fr)}}
+  .kpi{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .kpi .num{font-size:22px;font-weight:700;color:#9fd8f5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .kpi .lbl{font-size:12px;color:var(--dim);margin-top:3px}
+  .row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px dashed rgba(125,211,252,.12)}
+  .row:first-of-type{border-top:0}
+  .row .nm{font-weight:500;min-width:190px;font-size:13px}
+  .row .tg{color:var(--dim);font-size:12px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pill{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:#9fd8f5;white-space:nowrap}
+  .pill.ok{color:#6ee7b7;border-color:rgba(52,211,153,.35)}
+  .pill.warn{color:#fcd34d;border-color:rgba(251,191,36,.35)}
+  .pill.bad{color:#fca5a5;border-color:rgba(248,113,113,.35)}
+  .dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:#475569;flex:0 0 8px}
+  .dot.ok{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .dot.warn{background:var(--warn)}
+  .dot.bad{background:var(--bad)}
+  .hint{color:var(--dim);font-size:12px;line-height:1.7}
+  button{font:inherit;font-size:12.5px;padding:6px 12px;border-radius:9px;cursor:pointer;
+         border:1px solid rgba(125,211,252,.35);background:rgba(56,189,248,.12);color:#dff3ff}
+  button:hover{background:rgba(56,189,248,.22)}
+  button.ghost{background:transparent;color:var(--dim)}
+  pre{background:#02060f;border:1px solid var(--line);color:#9db6cd;padding:12px;border-radius:10px;
+      font-size:11.5px;overflow:auto;margin:0;font-family:ui-monospace,Consolas,monospace;line-height:1.6}
+  details summary{cursor:pointer;color:#9fd8f5;font-size:12.5px;margin-bottom:8px}
+  .toast{position:fixed;right:18px;bottom:18px;background:#0b2237;border:1px solid var(--line);
+         padding:10px 14px;border-radius:10px;font-size:13px;display:none}
+</style>
+</head>
+<body>
+<nav id="hudNav"></nav><script src="nav.js" defer></script>
+
+<header>
+  <div class="brand">AI Workbench · <b>运行状态</b></div>
+  <div style="display:flex;gap:8px;align-items:center">
+    <span class="hint" id="stamp">读取中…</span>
+    <button class="ghost" id="btnReload">刷新</button>
+    <button class="ghost" id="btnAuto">自动刷新：开</button>
+  </div>
+</header>
+
+<main>
+  <h1>运行状态</h1>
+  <div class="sub">
+    这一页只读，专门回答「现在到底正常不正常」：服务在不在、后台任务有没有在跑、发信/支付这些外部通道
+    是真配了还是模拟、有没有人在线、工单有没有超时。所有数字都来自本机接口，不缓存、不猜。
+  </div>
+
+  <div class="card">
+    <h2>服务本身 <span id="healthPill" class="pill">读取中</span></h2>
+    <div class="why">四项分别是本机库里有多少文件、检索切了多少块、数据库结构走到第几版、以及用的是哪个库文件。
+      迁移版本小于后端要求时，多半是启动时升级失败，去看服务日志。</div>
+    <div class="kpis">
+      <div class="kpi"><div class="num" id="k-files">-</div><div class="lbl">文件</div></div>
+      <div class="kpi"><div class="num" id="k-chunks">-</div><div class="lbl">检索分块</div></div>
+      <div class="kpi"><div class="num" id="k-schema">-</div><div class="lbl">迁移版本</div></div>
+      <div class="kpi"><div class="num" id="k-db">-</div><div class="lbl">数据库文件</div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>后台任务 <span id="task-sum" class="pill"></span></h2>
+    <div class="why">这些是常驻的后台线程：对账、退款重试、留存清理、算力争议、发件箱投递、链上锚定重试、
+      检查点、工单巡检、世界心跳。绿点＝线程活着；灰点＝注册了但没跑起来（通常是被环境变量关掉了）。</div>
+    <div id="tasks" class="rows"></div>
+    <div class="hint" id="tasksPending" style="margin-top:8px"></div>
+  </div>
+
+  <div class="card">
+    <h2>外部通道（真实 / 模拟）</h2>
+    <div class="why">支付、微信、电子签、发票、实名、分账、注册、公证、锚定这九路，<b>模拟</b>表示没配密钥、
+      走的是本地假通道（能跑通流程，但不会真扣钱/真发短信）。要转真实，去设置里填对应服务商的密钥。</div>
+    <div id="providers" class="rows"></div>
+  </div>
+
+  <div class="card">
+    <h2>实时通道 <span id="ws-sum" class="pill"></span></h2>
+    <div class="why">世界页靠 WebSocket 推位置与事件，这里列的是「现在有几个世界房间、各有多少个连接」。
+      没人在线时就是空的，不代表功能坏了。</div>
+    <div id="ws" class="rows"></div>
+  </div>
+
+  <div class="card">
+    <h2>二次验证</h2>
+    <div class="why">改密、退款、分账这类敏感操作，开启 TOTP 后必须带一次性验证码；没开就只校验密码。
+      这里的判断来自服务端真实开关，不是这一页自己编的。</div>
+    <div id="stepup" class="rows"></div>
+  </div>
+
+  <div class="card">
+    <h2>工单 SLA <span id="sla-sum" class="pill"></span></h2>
+    <div class="why">未关闭工单按优先级算剩余时间，剩不到 25% 算临近超时，过了算超时。超时的单会被后台巡检升级。</div>
+    <div id="sla" class="rows"></div>
+  </div>
+
+  <div class="card">
+    <h2>原始返回</h2>
+    <div class="why">上面每个数字的来源。排查时直接看这里，比看卡片更快。</div>
+    <details><summary>展开 /api/health 原始 JSON</summary><pre id="raw">读取中…</pre></details>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const token = () => localStorage.getItem('wb_token') || '';
+  const lan = () => localStorage.getItem('wb_lan_token') || '';
+
+  async function api(u) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (token()) headers.Authorization = 'Bearer ' + token();
+    if (lan()) headers['X-Workbench-Token'] = lan();
+    const r = await fetch(u, { headers, cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status + ' ' + u);
+    return r.json();
+  }
+  function toast(msg) {
+    const t = $('toast');
+    t.textContent = msg; t.style.display = 'block';
+    clearTimeout(toast._t); toast._t = setTimeout(() => { t.style.display = 'none'; }, 2600);
+  }
+  const row = (dot, name, text, pill, pillCls) =>
+    `<div class="row"><span class="dot ${dot}"></span><span class="nm">${esc(name)}</span>` +
+    `<span class="tg">${esc(text)}</span>` +
+    (pill ? `<span class="pill ${pillCls || ''}">${esc(pill)}</span>` : '') + `</div>`;
+
+  async function loadHealth() {
+    try {
+      const h = await api('/api/health');
+      const ok = !!h.ok;
+      $('healthPill').textContent = ok ? '正常' : '异常';
+      $('healthPill').className = 'pill ' + (ok ? 'ok' : 'bad');
+      $('k-files').textContent = h.files ?? '-';
+      $('k-chunks').textContent = h.chunks ?? '-';
+      $('k-schema').textContent = h.schema_versions ?? '-';
+      $('k-db').textContent = String(h.db || '-').split(/[\\/]/).pop() || '-';
+      $('raw').textContent = JSON.stringify(h, null, 2);
+    } catch (e) {
+      $('healthPill').textContent = '连不上服务';
+      $('healthPill').className = 'pill bad';
+      $('raw').textContent = 'error: ' + e.message;
+    }
+  }
+
+  async function loadTasks() {
+    try {
+      const [t, reg] = await Promise.all([api('/api/tasks/status'), api('/api/tasks/registered')]);
+      $('task-sum').textContent = `${reg.count} 项注册 / ${reg.running} 项运行中`;
+      $('task-sum').className = 'pill ' + (reg.count === reg.running ? 'ok' : 'warn');
+      $('tasks').innerHTML = (reg.tasks || []).map((x) =>
+        row(x.started ? 'ok' : '', x.name, x.target || '', x.started ? 'running' : 'idle',
+            x.started ? 'ok' : '')).join('') || '<div class="hint">没有注册任务</div>';
+      $('tasksPending').textContent =
+        `待处理：发件箱 ${t.outbox_pending ?? 0} · 待对账分账 ${t.settlement_submitted ?? 0} · ` +
+        `待红冲 ${t.redflush_pending ?? 0} · 留存到期 ${t.retention_due ?? 0}`;
+    } catch (e) { $('tasks').innerHTML = '<div class="hint">读取失败：' + esc(e.message) + '</div>'; }
+  }
+
+  async function loadProviders() {
+    try {
+      const p = await api('/api/providers/status');
+      const rows = Object.entries(p || {});
+      $('providers').innerHTML = rows.map(([k, v]) => {
+        const real = (v.provider || 'mock') !== 'mock';
+        return row(v.ready ? 'ok' : 'warn', k,
+          '配置：' + (v.configured ? '已填密钥' : '未配置') + (v.ready ? ' · 可用' : ' · 未就绪'),
+          v.provider || 'mock', real ? 'ok' : 'warn');
+      }).join('') || '<div class="hint">没有通道</div>';
+    } catch (e) { $('providers').innerHTML = '<div class="hint">读取失败：' + esc(e.message) + '</div>'; }
+  }
+
+  async function loadWs() {
+    try {
+      const w = await api('/api/ws/rooms');
+      const rooms = w.rooms || [];
+      const clients = rooms.reduce((a, x) => a + (x.clients || 0), 0);
+      $('ws-sum').textContent = `${rooms.length} 个房间 / ${clients} 个连接`;
+      $('ws-sum').className = 'pill ' + (rooms.length ? 'ok' : '');
+      $('ws').innerHTML = rooms.length
+        ? rooms.map((x) => row('ok', x.world_id, (x.clients || 0) + ' 个客户端', 'live', 'ok')).join('')
+        : '<div class="hint">暂时没人在世界里，所以是空的。</div>';
+    } catch (e) { $('ws').innerHTML = '<div class="hint">读取失败：' + esc(e.message) + '</div>'; }
+  }
+
+  async function loadStepup() {
+    try {
+      const s = await api('/api/auth/2fa/status');
+      $('stepup').innerHTML =
+        row(s.totp_enabled ? 'ok' : '', 'TOTP 二次验证',
+            s.totp_enabled ? `已开启 · 备份码还剩 ${s.backup_codes_remaining ?? 0} 枚`
+                           : '未开启（敏感操作只校验密码）',
+            s.step_up_required ? 'step-up' : 'password', s.totp_enabled ? 'ok' : 'warn');
+    } catch (e) {
+      $('stepup').innerHTML = '<div class="hint">未登录或没带令牌，读不到二次验证状态。</div>';
+    }
+  }
+
+  async function loadSla() {
+    try {
+      const s = await api('/api/admin/tickets/sla/summary');
+      $('sla-sum').textContent = `未关闭 ${s.total_open ?? 0} 单`;
+      $('sla-sum').className = 'pill ' + (s.breached ? 'bad' : s.warning ? 'warn' : 'ok');
+      const pr = Object.entries(s.by_priority || {}).map(([k, v]) => k + ' ' + v).join(' / ');
+      const mins = s.next_due ? Math.round((s.next_due.remaining_seconds || 0) / 60) : null;
+      $('sla').innerHTML =
+        row(s.breached ? 'bad' : 'ok', '已超时', (s.breached || 0) + ' 单',
+            s.breached ? 'breach' : 'ok', s.breached ? 'bad' : 'ok') +
+        row(s.warning ? 'warn' : 'ok', '临近超时', (s.warning || 0) + ' 单（剩余不足 25%）',
+            'warn', s.warning ? 'warn' : '') +
+        row('', '已升级', (s.escalated || 0) + ' 单', '', '') +
+        row('', '按优先级', pr || '—', '', '') +
+        row('', '站内通知', ((s.notify && s.notify.total) || 0) + ' 条 · 未读 ' +
+            ((s.notify && s.notify.unread) || 0) + ' 条', 'inbox', '') +
+        row('', '当前值班',
+            ['L1', 'L2', 'L3'].map((n, i) => {
+              const v = s.oncall && s.oncall[String(i + 1)];
+              return n + ' ' + (v ? '#' + v.user_id : '—');
+            }).join(' / '), s.oncall && (s.oncall['1'] || s.oncall['2'] || s.oncall['3']) ? 'oncall' : 'off', '') +
+        (s.next_due
+          ? `<div class="hint" style="margin-top:6px">最近到期：#${esc(s.next_due.ticket_id)} · ${esc(s.next_due.priority)} · ` +
+            `剩余 ${mins < 0 ? '已超 ' + Math.abs(mins) : mins} 分钟</div>`
+          : '<div class="hint" style="margin-top:6px">暂无未关闭工单</div>');
+    } catch (e) { $('sla').innerHTML = '<div class="hint">读取失败：' + esc(e.message) + '</div>'; }
+  }
+
+  let auto = localStorage.getItem('wb_status_auto') !== '0';
+  let timer = null;
+  function paintAuto() { $('btnAuto').textContent = '自动刷新：' + (auto ? '开' : '关'); }
+  function start() {
+    clearInterval(timer);
+    if (auto) timer = setInterval(refresh, 15000);
+  }
+  async function refresh() {
+    await Promise.all([loadHealth(), loadTasks(), loadProviders(), loadWs(), loadStepup(), loadSla()]);
+    $('stamp').textContent = '上次刷新 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  }
+  $('btnReload').onclick = () => { refresh().then(() => toast('已刷新')); };
+  $('btnAuto').onclick = () => {
+    auto = !auto;
+    localStorage.setItem('wb_status_auto', auto ? '1' : '0');
+    paintAuto(); start();
+  };
+  paintAuto();
+  refresh();
+  start();
+})();
+</script>
+</body>
+</html>

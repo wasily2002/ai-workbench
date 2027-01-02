@@ -421,6 +421,16 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       （六页撤下口径改五页）。`tests/test_hud_shell.py` 新增 `test_machining_is_gone_not_just_retired`
       （文件不存在 + 307 + 两接口 404）。取证：`scripts/r244_audit.py`、`docs/screenshots/r244-a-home-nav.png`；
       回归 159 passed / 2 failed（既有 AI 断言）。`docs/R244_REPORT.md`。
+
+- [x] **状态页搬进工作台 + 左侧菜单全站补齐** — R245 落地。新建 `hud/status.html`（深色外壳、左侧导航、
+      六张卡：服务本身/后台任务/外部通道/实时通道/二次验证/工单 SLA，每卡一句白话说明，刷新 + 15 s 自动刷新，
+      原始 JSON 折进 details）；`/status.html` 与 `/static/status.html` 两条 307 → `/hud/status.html`；
+      删 `web/status.html`，`web/app.html` 三处链接改指新址，`app/tickets_sla.py` 工单 link 改 `#ticket-N`；
+      `hud/nav.js` 系统组新增「运行状态」；`hud/pay.html`、`hud/site.html` 补 `<nav id="hudNav">` + nav.js
+      （此前是仅有的两个没菜单的 hud 页）。测试：`test_hud_shell.py` PAGES 14→25，新增「老地址 307」「hud 每页必须有菜单」
+      「写了 target=_blank 必须引 nav.js」三条；40 passed。取证：`scripts/r245_status.py`（0 个 hud 页缺菜单、
+      307 全通过、菜单宽 208 px、任务 9/9、通道 9 行）、`docs/screenshots/r245-a-status.png`；回归 184 passed / 2 failed（既有 AI 断言）。
+      `docs/R245_REPORT.md`。仍留：`web/` 下 app.html/admin.html/inbox.html/invoices.html 等浅色独立页尚未收壳。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算
