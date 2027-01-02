@@ -937,7 +937,7 @@ def _latest_world_id() -> str | None:
     return row["world_id"] if row else None
 
 
-@skill("bench.pin", "在最近的楼的某间房里钉一张工位（中观→微观），给出抓取的深链", "room, floor?", "⌗")
+@skill("bench.pin", "在最近的楼的某间房里记下一张工位（中观→微观），只登记不跳页", "room, floor?", "⌗")
 def s_bench_pin(args: dict):
     scene = _latest_scene()
     if not scene:
@@ -956,12 +956,13 @@ def s_bench_pin(args: dict):
         conn.commit()
         row = conn.execute("SELECT id FROM micro_benches WHERE scene_id=? AND room=?",
                            (scene["id"], hit["name"])).fetchone()
-    link = f"/hud/micro.html?bench={row['id']}"
-    return {"text": (f"已在「{scene['name']}」的「{hit['name']}」钉好工位 #{row['id']}：这张桌子的"
-                     f"厘米级抓放会记在同一条链路上。去抓东西：{link}"),
+    # R263：微观页（hud/micro.html）已物理删除，工位只作为一条记录留在库里，
+    # 不再给一个点进去必然跳走的深链——描述里也不许再写「给出抓取的深链」。
+    return {"text": (f"已在「{scene['name']}」的「{hit['name']}」记下工位 #{row['id']}"
+                     f"（{hit['area']} m²）：这张桌子的厘米级抓放会记在同一条链路上。"),
             "card": _kv("工位（中观→微观）", [
                 ("楼", scene["name"]), ("房间", hit["name"]), ("工位", f"#{row['id']}"),
-                ("面积", f"{hit['area']} m²"), ("链接", link)])}
+                ("面积", f"{hit['area']} m²")])}
 
 
 @skill("model.build", "按一句话描述生成三维模型（家具/建筑构件，带真实尺寸），并给可打开的三维视图",

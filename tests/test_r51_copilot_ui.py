@@ -6,14 +6,18 @@ markdown 表格的类名与判定函数、会话级模型的分支（PATCH 会�
 
 from pathlib import Path
 
-HTML = (Path(__file__).resolve().parents[1] / "hud" / "copilot.html").read_text(encoding="utf-8")
+ROOT = Path(__file__).resolve().parents[1]
+HTML = (ROOT / "hud" / "copilot.html").read_text(encoding="utf-8")
+# R262：副驾不再自带渲染器，Markdown 统一走工作台共用的一份 /hud/md.js
+MD = (ROOT / "hud" / "md.js").read_text(encoding="utf-8")
 
 
 def test_markdown_tables_are_rendered():
-    assert "isTableSep" in HTML and "tableHtml" in HTML
-    assert 'class="md-tbl"' in HTML and ".tblwrap" in HTML
+    assert "isTableSep" in MD and "tableHtml" in MD
+    assert '<script src="/hud/md.js"></script>' in HTML, "副驾没加载共用渲染器"
+    assert 'class="md-tbl"' in MD and ".tblwrap" in HTML
     # 表格必须在段落兜底之前被拦下，否则会先被当成一段文字
-    assert HTML.index("isTableRow(ln) && i + 1 < lines.length") < HTML.index("if ((m = ln.match(/^(#{1,6})")
+    assert MD.index("isTableRow(ln) && i + 1 < lines.length") < MD.index("if ((m = ln.match(/^(#{1,6})")
 
 
 def test_session_model_picker_is_session_scoped():

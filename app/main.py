@@ -328,6 +328,32 @@ if os.path.isdir(HUD_DIR):
         """
         return RedirectResponse("/hud/mail.html", status_code=307)
 
+    # R263：R242 撤下的三页统一「真删」——驾驶舱 / 微观 / 意识体。
+    # 页面文件已删（hud/index.html、hud/micro.html、hud/entity.html），这里只留跳转，
+    # 让老书签点进来落到今天该去的地方，而不是 404。必须声明在 `/hud` 静态挂载之前。
+    @app.get("/hud/index.html")
+    def hud_index_gone():
+        """驾驶舱（地表开车 + 遥测）—— 开车已经并进「我的世界」的地表场景。"""
+        return RedirectResponse("/hud/home.html", status_code=307)
+
+    @app.get("/hud/micro.html")
+    def hud_micro_gone():
+        """微观（厘米级六轴机械臂抓放）—— 用户明确「不要微观」，页面与入口一并清掉，
+        机械臂正逆解与抓放规划仍在 `app/micro.py`（世界里的物件摆放要用），只是不再单占一页。"""
+        return RedirectResponse("/hud/home.html", status_code=307)
+
+    @app.get("/hud/entity.html")
+    def hud_entity_gone():
+        """意识体（给动物/人/车建 DID 身份）—— 身份登记走门牌号链，不再单独一页。"""
+        return RedirectResponse("/hud/chain3d.html", status_code=307)
+
+    @app.get("/hud")
+    @app.get("/hud/")
+    def hud_dir_gone():
+        """以前 `/hud/` 由静态挂载的 `html=True` 兜到 `index.html`；那个文件删了，
+        目录地址得自己接住，否则点 `/hud/` 会掉进 404。"""
+        return RedirectResponse("/hud/home.html", status_code=307)
+
     app.mount("/hud", StaticFiles(directory=HUD_DIR, html=True), name="hud")
 SITE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "site")
 if os.path.isdir(SITE_DIR):

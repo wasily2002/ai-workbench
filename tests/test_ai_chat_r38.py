@@ -96,6 +96,9 @@ def test_upload_dir_is_readable_by_fs_edit(tmp_path, monkeypatch):
 def test_page_ships_attach_pin_feedback_edit():
     from pathlib import Path as P
     html = (P(__file__).resolve().parents[1] / "hud" / "copilot.html").read_text(encoding="utf-8")
-    for token in ["id=\"attach\"", "uploadFiles", "data-op=\"pin\"", "data-act=\"up\"", "data-act=\"down\"",
+    # 上传入口后来从单独的 `#attach` 按钮改成了输入框左边的「+」菜单（`#plus` + `#pmenu` + `#file`），
+    # 老断言一直钉着那个早就不存在的 id，属于测试跟不上实现。
+    for token in ["id=\"plus\"", "id=\"pmenu\"", "id=\"file\"", "uploadFiles", "data-op=\"pin\"",
+                  "data-act=\"up\"", "data-act=\"down\"",
                   "data-act=\"edit\"", "/truncate", "userHtml", "takeAttachments"]:
         assert token in html, f"copilot.html 缺少 {token}"

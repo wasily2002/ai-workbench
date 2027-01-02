@@ -1,24 +1,20 @@
-/* R242：从菜单撤下的五个页面（商机 / 星图 / 驾驶舱 / 微观 / 意识体）。
+/* R242：从菜单撤下的页面，进来给一条「这页是什么、搬去哪了」的说明条。
  * R244：加工仿真不在这里了 —— 那一页连同后端（CNC 材料/工艺/机床/刀路）已整体删除，
  *       老链接由 app/main.py 的 /hud/machining.html 路由 307 到首页。
- *
-用户的原话是「这些是做什么的、是不是没啥用」，所以不是删文件，而是把入口撤掉、
-页面保留（书签/直达链接还能打开），并在顶上老实写一句：这页是什么、搬到哪儿去了。
-这样任何一条老链接点进来都不会看到「莫名其妙的仪表盘」，而是看到一句人话。
-*/
+ * R263：驾驶舱(index) / 微观(micro) / 意识体(entity) 三页已**物理删除**，老链接由 app/main.py
+ *       各自 307 走（首页 / 首页 / 门牌号链），所以这里不再给它们留说明条；
+ *       这份 RETIRED 现在只剩「文件还在、只是不进菜单」的页。
+ */
 (function () {
   var RETIRED = {
     // R251：crm.html 已连同 crm.js / app/crm_api.py 一起删除，老链接由 /hud/crm.html 路由 307 到邮件页，
     // 所以这里不再需要它的说明条。
-    'universe.html': ['星图（2D 宇宙视图）已并入「我的世界」里的「星图」场景，不再单独占一个入口。', 'universe3d.html'],
-    'index.html':    ['驾驶舱（地表开车 + 遥测仪表盘）和「我的世界」的地表场景是同一套东西，已从菜单撤下。', 'universe3d.html'],
-    'micro.html':    ['微观（厘米级六轴机械臂抓放）已从菜单撤下：它是实验台，不是日常要用的功能。', 'model3d.html'],
-    'entity.html':   ['意识体（给动物/人/车建 DID 身份）已从菜单撤下：身份登记走门牌号链，不再单独一页。', 'chain3d.html']
+    'universe.html': ['星图（2D 宇宙视图）已并入「我的世界」里的「星图」场景，不再单独占一个入口。', 'universe3d.html']
   };
   var path = location.pathname;
   var file = (path.split('/').pop() || '').split('?')[0];
-  // `/hud/` 这种目录地址由 static 的 html=True 兜到 index.html，得按 index 认
-  if (!file) file = 'index.html';
+  // `/hud/` 这种目录地址以前由 static 的 html=True 兜到 index.html（R263 起 index.html 已删，
+  // 目录地址改由 app/main.py 的 /hud 路由 307 到首页），这里不再按 index 认。
   var r = RETIRED[file];
   if (!r) return;
   function paint() {

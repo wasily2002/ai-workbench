@@ -18,3 +18,4 @@ mcp>=1.2,<2   # D4 MCP 服务端（FastMCP 在 mcp 2.x 被改名，须锁 <2）
 llama-cpp-python>=0.3.38
 diskcache>=5.6
 openpyxl>=3.1   # R178 商业闭环：报价单 xlsx 生成
+xlrd>=2.0.1     # R263：邮箱附件里的 .xls（97-2003 老格式）也要能直接看，靠它读格

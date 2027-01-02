@@ -332,7 +332,7 @@
   }
 
   // 能「点开直接看」的：图片/PDF/纯文本，以及 R261 后端能拆成表格或段落的 Office 文件
-  const PREVIEWABLE = /^(image\/|text\/|application\/(pdf|json|vnd\.ms-excel|vnd\.ms-powerpoint|vnd\.openxmlformats-officedocument|vnd\.oasis\.opendocument|rtf|msword))|\.(md|txt|log|csv|tsv|json|x?html?|xlsx|xlsm|docx|pptx|odt|ods|odp)$/i;
+  const PREVIEWABLE = /^(image\/|text\/|application\/(pdf|json|vnd\.ms-excel|vnd\.ms-powerpoint|vnd\.openxmlformats-officedocument|vnd\.oasis\.opendocument|rtf|msword))|\.(md|txt|log|csv|tsv|json|x?html?|xlsx|xlsm|xls|docx|pptx|odt|ods|odp)$/i;
   const ATT_BAD = /^(old_excel|unsupported|parse_failed)$/;   // 后端说「拆不动」，就不要显示「预览」按钮
   function attRow(a) {
     const prev = PREVIEWABLE.test(a.mime || '') || PREVIEWABLE.test(a.filename || '');

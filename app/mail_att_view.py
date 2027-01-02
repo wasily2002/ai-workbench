@@ -78,6 +78,50 @@ def _sheet(path: Path) -> dict:
     return {"ok": True, "kind": "sheet", "sheets": out}
 
 
+def _xls_sheet(path: Path) -> dict:
+    """老的 .xls（Excel 97-2003）走 xlrd 2.x：它只读 xls，xlsx 仍交给 openpyxl。"""
+    import xlrd
+
+    bk = xlrd.open_workbook(filename=str(path), on_demand=True)
+    out = []
+    try:
+        for sh in bk.sheets():
+            rows, truncated = [], False
+            for i in range(sh.nrows):
+                if i >= MAX_ROWS:
+                    truncated = True
+                    break
+                if sh.ncols > MAX_COLS:
+                    truncated = True
+                vals = []
+                for j in range(min(sh.ncols, MAX_COLS)):
+                    c = sh.cell(i, j)
+                    if c.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                        vals.append("")
+                    elif c.ctype == xlrd.XL_CELL_DATE:
+                        try:
+                            vals.append(xlrd.xldate_as_datetime(c.value, bk.datemode).strftime("%Y-%m-%d %H:%M:%S").replace(" 00:00:00", ""))
+                        except Exception:
+                            vals.append(_cell(c.value))
+                    else:
+                        vals.append(_cell(c.value))
+                while vals and vals[-1] == "":
+                    vals.pop()
+                rows.append(vals)
+            while rows and all(c == "" for c in rows[-1]):
+                rows.pop()
+            out.append({"name": sh.name,
+                        "rows": rows,
+                        "n_cols": max([len(r) for r in rows] or [0]),
+                        "truncated": truncated})
+    finally:
+        try:
+            bk.release_resources()
+        except Exception:
+            pass
+    return {"ok": True, "kind": "sheet", "sheets": out}
+
+
 def _docx(path: Path) -> dict:
     from docx import Document
     from docx.table import Table
@@ -174,6 +218,8 @@ def view(att_id: int) -> dict:
     try:
         if ext in SHEET_EXT:
             return {**base, **_sheet(p)}
+        if ext == ".xls":
+            return {**base, **_xls_sheet(p)}
         if ext in DOC_EXT:
             return {**base, **_docx(p)}
         if ext in PPT_EXT:
@@ -184,9 +230,6 @@ def view(att_id: int) -> dict:
             return {**base, "kind": "raw", "raw_kind": "image"}
         if ext == ".pdf" or mime == "application/pdf":
             return {**base, "kind": "raw", "raw_kind": "pdf"}
-        if ext in {".xls"}:
-            return {**base, "ok": False, "error": "old_excel",
-                    "hint": "这是老的 .xls 格式，服务端没装 xlrd 解析器；先用 Excel 另存为 .xlsx，或直接下载看。"}
         return {**base, "ok": False, "error": "unsupported",
                 "hint": "这类文件不能在页面里直接看，点「下载」或「存到文件」再打开。"}
     except Exception as e:  # 损坏的文件不该把预览框打成白屏

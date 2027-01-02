@@ -22,7 +22,8 @@ OUT, ok_all = [], True
 
 ENTRIES = [
     ("home.html「进入 3D 世界」", "/hud/home.html", "a.btn.primary[data-wb3d]"),
-    ("index.html 世界入口", "/hud/index.html", "a.ghost[data-wb3d]"),
+    # R263：驾驶舱页（/hud/index.html）已删，原来那条入口探针改为迁到首页的图书馆卡片
+    ("home.html 图书馆", "/hud/home.html", "a.btn[href*='world.html']"),
     ("左侧导航「我的世界」", "/hud/home.html", "#hudNav a.item[data-wb3d]"),
 ]
 

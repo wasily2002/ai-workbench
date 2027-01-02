@@ -1002,6 +1002,15 @@
         <button class="primary" id="btnFiling">保存并写链</button>
         <button id="btnGoReload">重新核对</button>
       </div>
+      <div class="hint" style="margin-top:10px;line-height:1.7">
+        <b style="color:#bfdbfe">这个号只能你去申请，我不替你编</b>：备案号由属地网信办核发，随便填一个
+        数字会进链、也进不得监管系统的对账。三步拿到它 ——<br>
+        ① 在「区块链信息服务备案管理系统」用主体信息注册账号；<br>
+        ② 提交本服务的信息：服务名称「${esc(c.filing.service_name || 'AI Workbench 门牌号存证服务')}」、
+        运营主体「${esc(c.filing.operator || '（未填）')}」、节点类型「${esc(c.filing.node_role || '全节点')}」、
+        服务地域「${esc(c.filing.region || '中华人民共和国境内')}」、数据留存 ${c.filing.retention_days || 180} 天；<br>
+        ③ 审核通过后拿到形如「京网信备 110108xxxxxxxxxxxxx 号」的编号，粘到上面输入框 →「保存并写链」。
+      </div>
       <div class="hint">没有代币、没有挖矿、没有交易撮合：交易种类白名单 ${Object.keys(c.kinds).length} 种，
         全部是登记与摘要锚定。链上不放正文，邮件与附件原文只在这台机器上。</div>
     `;

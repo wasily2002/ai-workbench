@@ -10,7 +10,8 @@ import re
 import pytest
 
 HUD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hud")
-PAGES = ["index", "copilot", "evolve", "files", "indoor", "micro", "universe",
+# R263：index / micro / entity 三页已物理删除，从这份「现役页面」清单里去掉
+PAGES = ["copilot", "evolve", "files", "indoor", "universe",
          "universe3d", "planet", "plugins", "market", "control", "world", "world3d",
          "status", "mail", "chain3d", "settings", "pay", "site", "home", "group",
          "model3d", "games", "inbox", "finance", "mailchat"]
@@ -45,13 +46,39 @@ def test_nav_js_is_served_and_single_source(client):
     assert "hudnav-pad" in js and "shiftEdgeLayers" in js, "满高页/全屏页的自适应逻辑没了"
 
 
-# R242：用户点名从菜单撤下的六页。它们仍能通过老链接打开，但导航里不该再占位置，
+# R242：用户点名从菜单撤下的页。它们仍能通过老链接打开，但导航里不该再占位置，
 # 并且在页面顶部要有一条「这页是什么、搬去哪了」的说明（hud/js/retired.js）。
 # R251：`crm`（商机）已从"撤下"升级为"删除"——页面与 app/crm_api.py 一起清掉，见 test_r251_shell.py。
+# R263：`index`（驾驶舱）/ `micro`（微观）/ `entity`（意识体）也升级为**删除**——文件已清，
+#       老链接 307 走，见下面 test_retired_pages_are_really_gone。
 RETIRED = {
-    "index": "驾驶舱", "universe": "星图",
-    "micro": "微观", "entity": "意识体",
+    "universe": "星图",
 }
+
+
+def test_retired_pages_are_really_gone(client):
+    """R263：三页不再「留着但进不去」，而是文件都没了；老地址必须 307，不能 404。"""
+    for page, target in (("index", "/hud/home.html"),
+                         ("micro", "/hud/home.html"),
+                         ("entity", "/hud/chain3d.html")):
+        assert not os.path.exists(os.path.join(HUD, page + ".html")), f"{page}.html 文件还在"
+        r = client.get(f"/hud/{page}.html", follow_redirects=False)
+        assert r.status_code in (307, 302), f"/hud/{page}.html 应当跳走而不是 404"
+        assert target in r.headers.get("location", ""), f"/hud/{page}.html 跳错地方"
+    # `/hud/` 目录地址以前靠 static 的 index.html 兜，现在也要有个落点
+    r = client.get("/hud/", follow_redirects=False)
+    assert r.status_code in (307, 302), "/hud/ 目录地址不能 404"
+    assert "/hud/home.html" in r.headers.get("location", "")
+    # 后端引擎还在（世界里的物件摆放、身份登记要用），删的只是页面
+    assert os.path.exists(os.path.join(os.path.dirname(HUD), "app", "micro.py"))
+    assert os.path.exists(os.path.join(os.path.dirname(HUD), "app", "entity.py"))
+    # 页面删了，别处不许还挂着指向它们的链接
+    for name in os.listdir(HUD):
+        if not name.endswith(".html"):
+            continue
+        html = read(name)
+        for gone in ("/hud/index.html", "/hud/micro.html", "/hud/entity.html"):
+            assert gone not in html, f"{name} 还链着已删的 {gone}"
 
 
 def test_machining_is_gone_not_just_retired(client):

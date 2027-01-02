@@ -81,9 +81,19 @@ def test_stream_regen_without_history_is_400(client):
 
 
 def test_page_ships_markdown_renderer_and_controls():
-    """页面能力也要有断言：markdown、停止、重新生成、会话搜索——缺一个就不算"优秀对话工作台"。"""
+    """页面能力也要有断言：markdown、停止、重新生成、会话搜索——缺一个就不算"优秀对话工作台"。
+
+    R262 起 Markdown 渲染器不是副驾私有的了：实现全在 `hud/md.js`（`window.WBMD`），
+    副驾只转调。所以这里分两处断言：渲染能力在 md.js，交互控件仍在 copilot.html。
+    """
     from pathlib import Path
-    html = (Path(__file__).resolve().parents[1] / "hud" / "copilot.html").read_text(encoding="utf-8")
-    for token in ["function md(", "codeBlock", "data-act=\"regen\"", "id=\"stop\"", "abortCtl.abort()",
+    root = Path(__file__).resolve().parents[1] / "hud"
+    html = (root / "copilot.html").read_text(encoding="utf-8")
+    md = (root / "md.js").read_text(encoding="utf-8")
+    for token in ["function render(", "codeBlock", "tableHtml"]:
+        assert token in md, f"md.js 缺少 {token}"
+    assert '<script src="/hud/md.js"></script>' in html, "copilot.html 没加载共用渲染器"
+    assert "WBMD.render" in html, "copilot.html 的 md() 没有转调 WBMD.render"
+    for token in ["data-act=\"regen\"", "id=\"stop\"", "abortCtl.abort()",
                   "id=\"q\"", "window.__ai", "localStorage.setItem(SID_KEY"]:
         assert token in html, f"copilot.html 缺少 {token}"

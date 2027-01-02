@@ -58,13 +58,18 @@ def test_drive_deeplink_lands_and_drives():
     assert "get('drive')" in s
 
 
-def test_cockpit_has_visible_entry_card():
-    s = _read("hud/index.html")
-    assert 'id="goDrive"' in s
-    assert "/hud/universe3d.html?drive=1" in s
-    # 入口要放在首屏（值班条之后），不能埋到页面底部
-    head = s[: s.index('class="grid k4"')]
-    assert 'id="goDrive"' in head, "开车入口必须出现在第一屏卡片区之前"
+def test_drive_entry_lives_in_world_not_a_separate_cockpit_page():
+    """R263：驾驶舱页（hud/index.html）已删，开车入口改由「我的世界」承担。
+
+    以前这条断言钉的是 hud/index.html 里的 `#goDrive` 卡片；那页现在文件都没了，
+    入口在首页的「进入 3D 世界」与 universe3d 的 `#actDrive` 上，所以改成钉这两处，
+    并且反过来钉住「驾驶舱页不许回来」。
+    """
+    import os
+    assert not os.path.exists(ROOT / "hud" / "index.html"), "驾驶舱页已删，不该回来"
+    home = _read("hud/home.html")
+    assert "/hud/universe3d.html?enter=1" in home, "首页必须有进 3D 世界的入口"
+    assert "/hud/index.html" not in home, "首页不许再挂已删的驾驶舱链接"
 
 
 def test_universe_page_served_with_entry(client):
