@@ -11,6 +11,13 @@ $Probe = ($args -contains '-Probe') -or ($args -contains '--probe')
 $ErrorActionPreference = "Continue"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
+# 数据目录：不设 WORKBENCH_WORKSPACE 时默认落在 ~/.ai-workbench，也就是系统盘 C。
+# 库长到几百 MB 后 C 盘会被顶满（R253 就撞到过「磁盘满 → 备份失败」）。
+# 2027-01-02 起数据搬到 D:\ai-workbench-data；环境变量优先，多实例隔离时改它即可。
+if (-not $env:WORKBENCH_WORKSPACE) {
+    $defaultData = "D:\ai-workbench-data"
+    if (Test-Path $defaultData) { $env:WORKBENCH_WORKSPACE = $defaultData }
+}
 $Python = Join-Path $Root ".venv\Scripts\python.exe"
 if (-not (Test-Path $Python)) { $Python = "python" }
 

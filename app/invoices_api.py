@@ -91,6 +91,19 @@ def red_flush(invoice_id: int, body: dict | None = None):
     return res
 
 
+@router.post("/api/invoices/{invoice_id}/void")
+def void_invoice(invoice_id: int, body: dict | None = None):
+    """作废（当月开错、未交付/未认证）。票号不复用，票面留档；已红冲的票拒绝作废。"""
+    reason = ((body or {}).get("reason") or "").strip()
+    with get_conn() as conn:
+        try:
+            res = invoice_doc.void_invoice(conn, invoice_id, reason)
+        except TaxError as e:
+            raise _http(e) from e
+        conn.commit()
+    return res
+
+
 @router.get("/api/invoices/{invoice_id}/verify")
 def verify_invoice(invoice_id: int):
     with get_conn() as conn:

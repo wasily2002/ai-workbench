@@ -113,9 +113,11 @@ def fx_state() -> dict:
 
 def compliance_checklist() -> list[dict]:
     """把「要不要做、做了没有」摊成清单，避免报表好看但合规缺口没人认领。"""
+    # 只统计「真正有效」的蓝票：已冲红（red_flushed）和已作废（void）的票不再要求补买方税号——
+    # 票都作废了还报缺口，等于让财务去补一张根本不存在的票，这是把口径做错了，不是数据缺了。
     inv = _rows("SELECT COALESCE(jurisdiction,'CN') j, COUNT(*) n, "
                 "COALESCE(SUM(CASE WHEN buyer_tax_id IS NULL OR buyer_tax_id='' THEN 1 ELSE 0 END),0) no_tax "
-                "FROM invoices WHERE doc_type='blue' GROUP BY 1")
+                "FROM invoices WHERE doc_type='blue' AND status='issued' GROUP BY 1")
     by_j = {r["j"]: r for r in inv}
     cn = by_j.get("CN", {"n": 0, "no_tax": 0})
     eu = by_j.get("EU", {"n": 0, "no_tax": 0})

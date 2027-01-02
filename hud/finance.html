@@ -282,7 +282,8 @@
       <td>${r.currency || 'CNY'}</td>
       <td>${stName(r.status)}</td>
       <td>${(r.status === 'issued' && r.doc_type !== 'red')
-        ? `<button class="sm ghost" data-red="${r.id}" data-no="${r.invoice_no}">开红字票</button>` : ''}</td>
+        ? `<button class="sm ghost" data-red="${r.id}" data-no="${r.invoice_no}">开红字票</button>
+           <button class="sm ghost" data-void="${r.id}" data-no="${r.invoice_no}">作废</button>` : ''}</td>
     </tr>`).join('') || '<tr><td colspan="9" class="hint">还没有发票。</td></tr>';
   }
 
@@ -386,10 +387,20 @@
     } catch (e) { toast('开票失败：' + e.message); }
   }
 
-  // —— 红冲弹窗（不用浏览器 prompt，一律在工作台内弹）——
-  let redTarget = null;
+  // —— 红冲 / 作废弹窗（不用浏览器 prompt，一律在工作台内弹）——
+  let redTarget = null, dlgMode = 'red';
   function openRed(id, no) {
-    redTarget = id; $('dlgTitle').textContent = '开红字发票 · ' + no;
+    dlgMode = 'red'; redTarget = id; $('dlgTitle').textContent = '开红字发票 · ' + no;
+    $('dlgWhy').textContent = '中国红冲必须写原因（红字确认单摘要），欧盟/英国红字票也要注明原票号与原因。';
+    $('dlgOk').textContent = '确认红冲';
+    $('dlgReason').value = ''; $('mask').classList.add('on'); $('dlgReason').focus();
+  }
+  // 作废 ≠ 红冲：作废是当月开错、票还没交出去，票号保留不复用、票面留档，不进红字台账。
+  function openVoid(id, no) {
+    dlgMode = 'void'; redTarget = id; $('dlgTitle').textContent = '作废发票 · ' + no;
+    $('dlgWhy').textContent = '只用于当月开具、客户还没拿去认证的票（例如开错票、测试票）。' +
+      '已交付或已认证的票要走「开红字票」。作废后票号不复用，票面留档，不再计入报表与合规统计。';
+    $('dlgOk').textContent = '确认作废';
     $('dlgReason').value = ''; $('mask').classList.add('on'); $('dlgReason').focus();
   }
   $('dlgCancel').onclick = () => $('mask').classList.remove('on');
@@ -397,11 +408,16 @@
     const reason = $('dlgReason').value.trim();
     if (reason.length < 2) return toast('原因至少写两个字');
     try {
-      const r = await japi('POST', `/api/invoices/${redTarget}/red-flush`, { reason });
-      toast(r.idempotent ? '这张票早前已红冲：' + r.red_invoice_no : '已开红字票 ' + r.red_invoice_no);
+      if (dlgMode === 'void') {
+        const r = await japi('POST', `/api/invoices/${redTarget}/void`, { reason });
+        toast(r.idempotent ? '这张票早已作废' : '已作废 ' + (r.invoice_no || ''));
+      } else {
+        const r = await japi('POST', `/api/invoices/${redTarget}/red-flush`, { reason });
+        toast(r.idempotent ? '这张票早前已红冲：' + r.red_invoice_no : '已开红字票 ' + r.red_invoice_no);
+      }
       $('mask').classList.remove('on');
       await loadOverview(); await loadInvoices();
-    } catch (e) { toast('红冲失败：' + e.message); }
+    } catch (e) { toast((dlgMode === 'void' ? '作废' : '红冲') + '失败：' + e.message); }
   };
 
   async function taxQuote() {
@@ -439,7 +455,10 @@
     if (r) $('qRate').value = r.default_rate;
   };
   document.addEventListener('click', (e) => {
-    const b = e.target.closest ? e.target.closest('[data-red]') : null;
+    if (!e.target.closest) return;
+    const v = e.target.closest('[data-void]');
+    if (v) return openVoid(v.dataset.void, v.dataset.no);
+    const b = e.target.closest('[data-red]');
     if (b) openRed(b.dataset.red, b.dataset.no);
   });
   $('fxDay').value = new Date().toISOString().slice(0, 10);

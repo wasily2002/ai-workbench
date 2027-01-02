@@ -133,6 +133,34 @@ def issue(conn, order_id: int, *, jurisdiction: str = "CN", currency: str | None
             "compliance": compliance, "pdf_url": pdf_path}
 
 
+def void_invoice(conn, invoice_id: int, reason: str = "") -> dict:
+    """作废（void）：当月开具、未交付/未认证的票收回全部联次时用。
+
+    与红冲的区别是账务处理：作废是「这张票不算数」，不开负数票、不进红字台账；
+    红冲是已经交付或对方已认证，必须开一张负数红字票把它冲掉。
+    共同点：票号一律**不复用**，票面留档 —— 复用号码是税务口径里最硬的一条红线。
+    """
+    inv = conn.execute("SELECT * FROM invoices WHERE id=?", (invoice_id,)).fetchone()
+    if not inv:
+        raise TaxError("invoice_not_found")
+    doc_type = (inv["doc_type"] or "blue")
+    if doc_type == "red":
+        raise TaxError("red_doc_cannot_void", "红字票不能作废：作废它等于把原票的冲销抽掉，应作废原蓝票再重开")
+    if inv["status"] == "void":
+        return {"invoice_id": invoice_id, "status": "void", "idempotent": True,
+                "void_reason": inv["void_reason"]}
+    if inv["status"] == "red_flushed":
+        raise TaxError("already_red_flushed",
+                       "这张票已开红字票冲销，不能再作废：两套口径同时用会让账与票对不上")
+    reason = (reason or "").strip()
+    if len(reason) < 2:
+        raise TaxError("void_requires_reason", "作废必须写明原因（例如：开错票、客户退单、测试票）")
+    conn.execute("UPDATE invoices SET status='void', void_reason=?, voided_at=datetime('now') "
+                 "WHERE id=?", (reason, invoice_id))
+    return {"invoice_id": invoice_id, "invoice_no": inv["invoice_no"], "status": "void",
+            "void_reason": reason, "note": "票号不复用；票面留档，报表与合规统计不再计入"}
+
+
 def red_flush(conn, invoice_id: int, reason: str = "manual") -> dict:
     """红冲：开负数红字发票指向原票，原票转 red_flushed。中国口径要求理由。"""
     inv = conn.execute("SELECT * FROM invoices WHERE id=?", (invoice_id,)).fetchone()
