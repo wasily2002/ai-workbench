@@ -67,6 +67,7 @@ KINDS = {
     "compliance_filing": "备案信息变更",
     "gov_proposal": "治理提案（改验证者名单）",
     "gov_vote": "治理投票",
+    "gov_revoke": "治理提案撤回",
 }
 ASSET_LIKE = ("token", "coin", "transfer", "mint", "swap", "balance", "nft")
 
@@ -75,6 +76,9 @@ ADDR_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 
 DEFAULT_RETENTION_DAYS = 180
 MIN_RETENTION_DAYS = 180   # 网络安全法第 21 条：不少于六个月
+# 治理提案的有效期（块数）：到第 created+ttl 块还没过半就作废。
+# 只是新提案的默认值，真实值随提案交易上链，因此各节点对「第几块作废」的答案始终一致。
+GOV_TTL = max(1, int(os.getenv("WB_CHAIN_GOV_TTL") or 12))
 
 
 # ------------------------------------------------------------------ 路径/密钥
@@ -329,8 +333,9 @@ def _payload_ok(kind: str, payload: dict) -> tuple[bool, str]:
         "evidence_anchor": ("ref", "digest"),
         "node_join": ("node_id", "pubkey"),
         "compliance_filing": ("service_name",),
-        "gov_proposal": ("proposal_id", "target", "value", "proposer"),
+        "gov_proposal": ("proposal_id", "target", "value", "proposer", "ttl"),
         "gov_vote": ("proposal_id", "voter", "vote"),
+        "gov_revoke": ("proposal_id", "revoker"),
     }[kind]
     for k in need:
         if not str(payload.get(k) or "").strip():
@@ -515,13 +520,14 @@ def _apply_effect(conn, kind: str, payload: dict, height: int, txid: str) -> Non
              max(MIN_RETENTION_DAYS, int(payload.get("retention_days") or 0)
                  or DEFAULT_RETENTION_DAYS), now_iso()))
     elif kind == "gov_proposal":
+        ttl = max(1, int(payload.get("ttl") or GOV_TTL))
         conn.execute(
             """INSERT OR IGNORE INTO chain_gov_proposals(proposal_id,target,value,proposer,
-                 quorum_json,created_height,created_at,status)
-               VALUES (?,?,?,?,?,?,?,'pending')""",
+                 quorum_json,created_height,created_at,status,ttl,expires_height)
+               VALUES (?,?,?,?,?,?,?,'pending',?,?)""",
             (payload["proposal_id"], payload["target"], payload["value"],
              payload.get("proposer") or "", canonical(payload.get("quorum") or []),
-             height, now_iso()))
+             height, now_iso(), ttl, height + ttl))
         _gov_recount(conn, payload["proposal_id"], height)
     elif kind == "gov_vote":
         conn.execute(
@@ -530,6 +536,10 @@ def _apply_effect(conn, kind: str, payload: dict, height: int, txid: str) -> Non
             (payload["proposal_id"], payload.get("voter") or "", payload.get("vote") or "",
              height, now_iso()))
         _gov_recount(conn, payload["proposal_id"], height)
+    elif kind == "gov_revoke":
+        conn.execute("UPDATE chain_gov_proposals SET status='revoked', revoked_height=? "
+                     "WHERE proposal_id=? AND status='pending' AND apply_height IS NULL",
+                     (height, payload["proposal_id"]))
     elif kind == "node_join":
         conn.execute(
             """INSERT OR REPLACE INTO chain_nodes(node_id,name,pubkey,alg,is_self,role,
@@ -572,9 +582,40 @@ def _gov_recount(conn, proposal_id: str, at_height: int) -> None:
                      (status, apply_height, proposal_id))
 
 
+def _gov_close_due(conn, at_height: int) -> list[str]:
+    """到期的 pending 提案作废：`expires_height < at_height` 且没到生效高度的一律记 expired。
+
+    「过期」是随高度推进的事实，不是谁的本地操作——凡是按同一份链重放，结论都一样。
+    已经 approved 的提案不受影响（有定论了就不再收回）。
+    """
+    rows = conn.execute(
+        "SELECT proposal_id, expires_height FROM chain_gov_proposals "
+        "WHERE status = 'pending' AND apply_height IS NULL AND expires_height IS NOT NULL "
+        "AND expires_height < ?", (at_height,)).fetchall()
+    out = []
+    for r in rows:
+        conn.execute("UPDATE chain_gov_proposals SET status = 'expired' WHERE proposal_id = ?",
+                     (r["proposal_id"],))
+        out.append(r["proposal_id"])
+    return out
+
+
+def _gov_open_like(conn, target: str, value: str, quorum: list[str]):
+    """同一份「改谁成什么、且名单没变」还挂着一份 pending 提案时，不重复造第二份。"""
+    q = canonical(quorum)
+    for r in conn.execute("SELECT * FROM chain_gov_proposals WHERE status = 'pending' "
+                          "AND apply_height IS NULL").fetchall():
+        if r["target"] == target and r["value"] == value and (r["quorum_json"] or "") == q:
+            return r
+    return None
+
+
 def gov_apply_due(conn) -> list[dict]:
     """把已经到生效高度的治理结果落到本机记录上（角色只在这里被改）。"""
     h = head_height(conn)
+    expired = _gov_close_due(conn, h)
+    if expired:
+        conn.commit()
     rows = conn.execute(
         "SELECT * FROM chain_gov_proposals WHERE status = 'approved' AND applied_height IS NULL "
         "AND apply_height <= ? ORDER BY apply_height, proposal_id", (h,)).fetchall()
@@ -587,13 +628,14 @@ def gov_apply_due(conn) -> list[dict]:
                          "WHERE proposal_id = ?", (h, r["proposal_id"]))
             continue
         if target == me:
+            cur = conn.execute("SELECT role FROM chain_nodes WHERE node_id = ?", (me,)).fetchone()
             conn.execute("UPDATE chain_nodes SET role = ? WHERE node_id = ?", (value, me))
-            where = "self"
+            where = "self" if not cur or cur["role"] != value else "noop"
         else:
             cur = conn.execute("SELECT role FROM chain_peers WHERE peer_id = ?", (target,)).fetchone()
             if cur:
                 conn.execute("UPDATE chain_peers SET role = ? WHERE peer_id = ?", (value, target))
-                where = "peer"
+                where = "peer" if cur["role"] != value else "noop"
             else:
                 where = "not_local"
         conn.execute("UPDATE chain_gov_proposals SET applied_height = ?, status = 'applied' "
@@ -622,7 +664,11 @@ def gov_list(conn) -> list[dict]:
                     "proposer": r["proposer"], "quorum": quorum, "votes": votes,
                     "yes": yes, "no": no, "threshold": len(quorum) // 2 + 1,
                     "status": r["status"], "created_height": r["created_height"],
-                    "apply_height": r["apply_height"], "applied_height": r["applied_height"]})
+                    "apply_height": r["apply_height"], "applied_height": r["applied_height"],
+                    "ttl": r["ttl"], "expires_height": r["expires_height"],
+                    "left_blocks": (None if r["expires_height"] is None
+                                    else int(r["expires_height"]) - head_height(conn)),
+                    "revoked_height": r["revoked_height"]})
     return out
 
 
@@ -634,24 +680,27 @@ def gov_propose(conn, target: str, value: str) -> dict:
         return {"ok": False, "error": "bad_role", "hint": "value 只能是 validator 或 observer"}
     me = ensure_self_node(conn)
     quorum = _gov_quorum(conn)
+    opened = _gov_open_like(conn, target, value, quorum)
+    if opened:
+        return {"ok": True, "proposal_id": opened["proposal_id"], "existed": True,
+                "status": opened["status"], "apply_height": opened["apply_height"],
+                "hint": "同样内容已有一份提案在投票中，直接投那份就行"}
+    # nonce = 提案将落入的那一块高度：高度往前走，旧的过期/撤回后同参数还能重新提案，
+    # 而同一高度重复提交同一份内容仍会被去重（同一块里不会有两条一样的提案）。
+    nonce = head_height(conn) + 1
     pid = h(canonical({"kind": "role", "target": target, "value": value,
-                       "quorum": quorum}))[:16]
-    exist = conn.execute("SELECT * FROM chain_gov_proposals WHERE proposal_id = ?",
-                         (pid,)).fetchone()
-    if exist:
-        return {"ok": True, "proposal_id": pid, "existed": True,
-                "status": exist["status"], "apply_height": exist["apply_height"]}
+                       "quorum": quorum, "nonce": nonce}))[:16]
     priv, _ = node_key()
     res = submit_tx(conn, "gov_proposal",
                     {"proposal_id": pid, "target": target, "value": value,
-                     "quorum": quorum, "proposer": me["node_id"]},
+                     "quorum": quorum, "proposer": me["node_id"], "ttl": GOV_TTL},
                     actor=me["node_id"], signer_priv=priv, skip_moderation=True)
     if not res.get("ok"):
         return res
     conn.commit()
     sealed = seal(conn)
     return {"ok": True, "proposal_id": pid, "quorum": quorum, "txid": res["txid"],
-            "height": sealed.get("height"),
+            "ttl": GOV_TTL, "height": sealed.get("height"),
             "queued": sealed.get("error") in ("not_your_turn", "not_a_validator")}
 
 
@@ -665,6 +714,13 @@ def gov_vote(conn, proposal_id: str, vote: str) -> dict:
         return {"ok": False, "error": "proposal_not_found",
                 "hint": "先把提案同步过来（等待出块或点同步）"}
     me = ensure_self_node(conn)
+    _gov_close_due(conn, head_height(conn))
+    conn.commit()
+    row = conn.execute("SELECT * FROM chain_gov_proposals WHERE proposal_id = ?",
+                       (proposal_id or "",)).fetchone()
+    if row["status"] != "pending" or row["apply_height"] is not None:
+        return {"ok": False, "error": "proposal_closed", "status": row["status"],
+                "hint": "这份提案已经定论（通过/否决/过期/撤回），不能再投；要改就重新提一份"}
     if me["node_id"] not in json.loads(row["quorum_json"] or "[]"):
         return {"ok": False, "error": "not_in_quorum",
                 "hint": "本机不在这份提案的验证者名单（quorum）里，没有投票权"}
@@ -677,6 +733,35 @@ def gov_vote(conn, proposal_id: str, vote: str) -> dict:
     conn.commit()
     sealed = seal(conn)
     return {"ok": True, "proposal_id": row["proposal_id"], "vote": vote, "txid": res["txid"],
+            "height": sealed.get("height"),
+            "queued": sealed.get("error") in ("not_your_turn", "not_a_validator")}
+
+
+def gov_revoke(conn, proposal_id: str) -> dict:
+    """撤回：只有提案人本人、且只能撤还没定论的提案。"""
+    _gov_close_due(conn, head_height(conn))
+    conn.commit()
+    row = conn.execute("SELECT * FROM chain_gov_proposals WHERE proposal_id = ?",
+                       (proposal_id or "",)).fetchone()
+    if not row:
+        return {"ok": False, "error": "proposal_not_found",
+                "hint": "先把提案同步过来（等待出块或点同步）"}
+    me = ensure_self_node(conn)
+    if row["proposer"] != me["node_id"]:
+        return {"ok": False, "error": "not_proposer",
+                "hint": "只有提案人能撤回；别人不想要可以投反对"}
+    if row["status"] != "pending" or row["apply_height"] is not None:
+        return {"ok": False, "error": "proposal_closed", "status": row["status"],
+                "hint": "已经定论的提案不能撤回"}
+    priv, _ = node_key()
+    res = submit_tx(conn, "gov_revoke",
+                    {"proposal_id": row["proposal_id"], "revoker": me["node_id"]},
+                    actor=me["node_id"], signer_priv=priv, skip_moderation=True)
+    if not res.get("ok"):
+        return res
+    conn.commit()
+    sealed = seal(conn)
+    return {"ok": True, "proposal_id": row["proposal_id"], "txid": res["txid"],
             "height": sealed.get("height"),
             "queued": sealed.get("error") in ("not_your_turn", "not_a_validator")}
 
@@ -779,30 +864,55 @@ def _gov_status_norm(s) -> str:
 
 
 def _replay_gov(conn) -> dict:
-    """只按链上 gov_proposal / gov_vote 交易重放治理状态（一人一票、后投覆盖前投）。"""
+    """只按链上 gov_proposal / gov_vote / gov_revoke 交易重放治理状态。
+
+    一人一票、后投覆盖前投；定论早于过期：一块里既有票也有过期，先算票再判过期
+    （与 `_apply_effect` + `gov_apply_due` 的顺序口径一致）。
+    """
     props: dict[str, dict] = {}
     votes: dict[str, dict] = {}
+    last_h = None
     for t in conn.execute("SELECT * FROM chain_txs WHERE status='sealed' ORDER BY height, idx"):
         p = json.loads(t["payload"] or "{}")
+        hh = int(t["height"])
+        if last_h is not None and hh != last_h:
+            # 块边界：把上一块高度看不到定论的 pending 提案判过期
+            for pr in props.values():
+                if pr["status"] == "pending" and pr["expires_height"] is not None \
+                        and pr["expires_height"] < hh:
+                    pr["status"] = "expired"
+        last_h = hh
         if t["kind"] == "gov_proposal":
-            props.setdefault(p["proposal_id"], {"quorum": p.get("quorum") or [],
-                                                "status": "pending", "apply_height": None})
+            if p["proposal_id"] in props:
+                continue
+            ttl = max(1, int(p.get("ttl") or GOV_TTL))
+            props[p["proposal_id"]] = {"quorum": p.get("quorum") or [],
+                                       "status": "pending", "apply_height": None,
+                                       "expires_height": hh + ttl, "created_height": hh}
             votes.setdefault(p["proposal_id"], {})
         elif t["kind"] == "gov_vote":
             pid = p["proposal_id"]
             if pid not in props:
                 continue
-            votes.setdefault(pid, {})[p.get("voter") or ""] = p.get("vote") or ""
             pr = props[pid]
-            if pr["apply_height"] is not None:
+            if pr["status"] != "pending" or pr["apply_height"] is not None:
                 continue
+            votes.setdefault(pid, {})[p.get("voter") or ""] = p.get("vote") or ""
             q = pr["quorum"]
             yes = sum(1 for v in q if votes[pid].get(v) == "yes")
             no = sum(1 for v in q if votes[pid].get(v) == "no")
             if q and yes * 2 > len(q):
-                pr["status"], pr["apply_height"] = "approved", int(t["height"]) + 1
+                pr["status"], pr["apply_height"] = "approved", hh + 1
             elif q and no * 2 > len(q):
                 pr["status"] = "rejected"
+        elif t["kind"] == "gov_revoke":
+            pr = props.get(p["proposal_id"])
+            if pr and pr["status"] == "pending" and pr["apply_height"] is None:
+                pr["status"] = "revoked"
+    for pr in props.values():
+        if pr["status"] == "pending" and pr["expires_height"] is not None \
+                and last_h is not None and pr["expires_height"] < last_h:
+            pr["status"] = "expired"
     return props
 
 

@@ -1,0 +1,20 @@
+PASS  三端名单一致（n=2，C 是观察者）  ['self-d69b1756a022', 'self-ee7b970f8635']
+PASS  提案上链时写下 ttl 与过期高度（created+ttl）  created=#2 ttl=4 expires=#6
+PASS  三端按同一份链算出同一个过期高度  C 看到 #6
+PASS  过了过期高度还没表决 → 记 expired  A=expired B=expired C=expired
+PASS  过期不改变任何人的角色（C 仍是观察者）
+PASS  给过期提案投票 → 400 proposal_closed  400 expired
+PASS  同参数重新提案拿到新的 proposal_id（nonce=将落入的块高）  99fb1c6e3afd6620 → e5501ee06e0a2c60
+PASS  不是提案人撤不了 → 400 not_proposer  400
+PASS  提案人撤回 → revoked，并记下撤回高度  status=revoked revoked=#10
+PASS  给撤回的提案投票 → 400 proposal_closed  400
+PASS  第三次提案两票过半并按生效高度落地  apply=#16 applied=#16
+PASS  C 升为验证者（它自己与 A 的记录一致）
+PASS  三端名单一致（n=3）  ['self-2bed6366fe7b', 'self-d69b1756a022', 'self-ee7b970f8635']
+PASS  三端整链校验通过，含 gov_state（过期/撤回也能从链上重放出来）  {'A': True, 'B': True, 'C': True} 3 个提案与链上重放一致
+PASS  治理区把过期/撤回/生效三种终态都写清楚  已过期 | 已撤回 | 已生效 · 生效 #16 · 已落地 #16 | 撤回
+PASS  pending 提案显示「还能投到 #h（剩 N 块）」
+PASS  提案人能看到撤回按钮
+PASS  前端 hook 的三种终态齐全  ['expired', 'revoked', 'applied', 'pending']
+PASS  全程无 JS 报错  []
+ALL PASS

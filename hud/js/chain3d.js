@@ -536,13 +536,18 @@
       ${(S.gov || []).length ? (S.gov || []).map(g => `
         <div class="kv"><span>${esc(short(g.target, 16))} → ${g.value === 'validator' ? '验证者' : '观察者'}</span>
           <b>${g.yes}/${g.threshold} 赞成${g.no ? ' · ' + g.no + ' 反对' : ''}</b></div>
-        <div class="kv"><span>状态</span><b>${({ pending: '待投票', approved: '已通过', applied: '已生效', rejected: '已否决' }[g.status]) || g.status}${g.apply_height ? ' · 生效 #' + g.apply_height : ''}${g.applied_height ? ' · 已落地 #' + g.applied_height : ''}</b></div>
+        <div class="kv"><span>状态</span><b>${({ pending: '待投票', approved: '已通过', applied: '已生效', rejected: '已否决', expired: '已过期', revoked: '已撤回' }[g.status]) || g.status}${g.apply_height ? ' · 生效 #' + g.apply_height : ''}${g.applied_height ? ' · 已落地 #' + g.applied_height : ''}</b></div>
+        ${g.status === 'pending' && g.left_blocks !== null && g.left_blocks !== undefined
+          ? `<div class="kv"><span>还能投到</span><b>#${g.expires_height}（剩 ${Math.max(0, g.left_blocks)} 块）</b></div>` : ''}
         <div class="row stretch" style="margin:0 0 6px">
-          ${Object.prototype.hasOwnProperty.call(g.votes || {}, (S.node || {}).node_id || '')
-            ? `<span class="hint" style="flex:1">本机已投：${g.votes[(S.node || {}).node_id] === 'yes' ? '赞成' : '反对'}</span>`
-            : `<button data-gov-vote="${esc(g.proposal_id)}" data-vote="yes" style="flex:1">投赞成</button>
-               <button data-gov-vote="${esc(g.proposal_id)}" data-vote="no" style="flex:1">投反对</button>`}
-        </div>`).join('') : '<div class="hint">还没有治理提案。多节点下改名单要先提案，过半同意后从「通过那块 +1」起生效。</div>'}
+          ${g.status !== 'pending' ? '<span class="hint" style="flex:1">已定论，不再接受投票</span>'
+            : Object.prototype.hasOwnProperty.call(g.votes || {}, (S.node || {}).node_id || '')
+              ? `<span class="hint" style="flex:1">本机已投：${g.votes[(S.node || {}).node_id] === 'yes' ? '赞成' : '反对'}</span>
+                 ${g.proposer === (S.node || {}).node_id ? `<button data-gov-revoke="${esc(g.proposal_id)}" style="flex:1">撤回</button>` : ''}`
+              : `<button data-gov-vote="${esc(g.proposal_id)}" data-vote="yes" style="flex:1">投赞成</button>
+                 <button data-gov-vote="${esc(g.proposal_id)}" data-vote="no" style="flex:1">投反对</button>
+                 ${g.proposer === (S.node || {}).node_id ? `<button data-gov-revoke="${esc(g.proposal_id)}">撤回</button>` : ''}`}
+        </div>`).join('') : '<div class="hint">还没有治理提案。多节点下改名单要先提案，过半同意后从「通过那块 +1」起生效；到第 created+ttl 块还没过半就作废。</div>'}
       <div class="kv"><span>提案：把某节点设为</span></div>
       <input id="govTarget" placeholder="节点 id（上面可直接复制）" style="width:100%">
       <select id="govValue" style="width:100%;margin-top:6px">
@@ -571,11 +576,19 @@
         await loadNodes(); renderPanel();
       });
     });
+    p.querySelectorAll('[data-gov-revoke]').forEach(btn => {
+      btn.onclick = () => act('撤回提案', async () => {
+        await api('/api/chain/gov/revoke', { proposal_id: btn.getAttribute('data-gov-revoke') });
+        toast('已撤回（撤回交易上链后生效，别人不能再投这份）', 'ok');
+        await loadNodes(); renderPanel();
+      });
+    });
     $('btnGovProp').onclick = () => act('提案', async () => {
       const target = ($('govTarget').value || '').trim();
       if (!target) throw new Error('先填目标节点 id');
       const r = await api('/api/chain/gov/propose', { target, value: $('govValue').value });
-      toast(r.existed ? '这个提案已经存在' : `已提案 ${r.proposal_id}（quorum ${(r.quorum || []).length} 人）`, 'ok');
+      toast(r.existed ? '同样内容已有一份提案在投票中，直接投那份就行'
+        : `已提案 ${r.proposal_id}（quorum ${(r.quorum || []).length} 人，${r.ttl} 块内不投票就作废）`, 'ok');
       await loadNodes(); renderPanel();
     });
     $('btnSelfRole').onclick = () => act('切换本机角色', async () => {
@@ -1016,7 +1029,9 @@
                     fork: S.fork, nodeMarkers: gNodes ? gNodes.children.length : 0,
                     gov: (S.gov || []).map(g => ({ id: g.proposal_id, target: g.target,
                       value: g.value, yes: g.yes, no: g.no, quorum: (g.quorum || []).length,
-                      status: g.status, apply: g.apply_height, applied: g.applied_height })),
+                      status: g.status, apply: g.apply_height, applied: g.applied_height,
+                      ttl: g.ttl, expires: g.expires_height, left: g.left_blocks,
+                      proposer: g.proposer, revoked: g.revoked_height })),
                     turn: S.turn ? { n: (S.turn.validators || []).length,
                                      next: S.turn.next_height,
                                      expected: S.turn.expected_proposer,

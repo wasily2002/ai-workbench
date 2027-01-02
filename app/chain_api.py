@@ -565,6 +565,18 @@ def chain_gov_vote(body: dict, request: Request):
     return res
 
 
+@router.post("/api/chain/gov/revoke")
+def chain_gov_revoke(body: dict, request: Request):
+    """撤回自己提的、还没定论的提案（只有提案人本人能撤）。"""
+    _need_uid(request)
+    with get_conn() as c:
+        res = cc.gov_revoke(c, (body.get("proposal_id") or "").strip())
+    if not res.get("ok"):
+        code = 404 if res.get("error") == "proposal_not_found" else 400
+        raise HTTPException(code, res)
+    return res
+
+
 @router.post("/api/chain/sync")
 def chain_sync(body: dict, request: Request):
     """跟对端追块 +（可选）把自己多出来的块推给对端。

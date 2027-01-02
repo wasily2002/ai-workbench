@@ -256,6 +256,22 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       三端 verify 含 gov_state 通过、治理区与投票按钮渲染、无 JS 报错）。`docs/R232_REPORT.md`。仍留：提案没有过期/撤销、
       验证者无权重、坏节点无惩罚；R231 的「自报升验证者 + 对端各自确认」流程已被本规则取代（重跑 `r231_roles.py`
       会在那步拿到 409，属预期）。
+- [x] **治理提案的生命周期：会过期、可撤回、改主意可重提** — R233 落地。
+      提案交易 payload 多写 `ttl`（默认 12 块，`WB_CHAIN_GOV_TTL` 只改默认值），`expires_height = created+ttl`，
+      过期高度只依赖链高、不依赖墙钟，因此各节点算出来的作废高度一致；`expires_height < head` 且仍 pending、
+      未到生效高度 → `expired`（`_gov_close_due()` 幂等，在 `gov_apply_due()` 开头批量做）。
+      **块边界上先计票再判过期**：同一块里既有决定性一票又刚好到期时，票有效。
+      新增第三类治理交易 `gov_revoke`（`proposal_id` / `revoker`），只有提案人、只在 pending 时有效，
+      通过/否决/过期后不可撤回；投已定论提案一律 400 `proposal_closed`。
+      `proposal_id` 加入 `nonce = 提案将落入的块高`：旧的过期/撤回后同参数能重新提，同一高度重复提交仍去重
+      （另外「同内容还有 pending」时 `gov_propose` 直接返回 `existed:true` 指向那一份）。
+      落地时目标本来就是这个角色记 `scope='noop'`。`POST /api/chain/gov/revoke`；节点页状态加「已过期/已撤回」、
+      pending 提案显示「还能投到 #h（剩 N 块）」、提案人看到「撤回」按钮。
+      `scripts/r233_gov_life.py` 19/19（ttl 与过期高度三端一致、超期自动作废且不动机角色、过期后投票 proposal_closed、
+      同参数重提拿到新 id、非提案人撤回 not_proposer、撤回后投票 proposal_closed、第三次提案两票过半到高度落地
+      C 升验证者且三端 n=3 一致、三端 verify 含 gov_state 通过、治理区三种终态与剩余块数渲染、无 JS 报错）。
+      `docs/R233_REPORT.md`。回归 `r232_gov.py` 仍 20/20。仍留：验证者无权重、坏节点无惩罚；
+      对端公钥 TOFU；门牌号自有域名后缀与密钥导出迁移未做。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算
