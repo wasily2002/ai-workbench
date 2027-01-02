@@ -1,0 +1,19 @@
+PASS  home.html「进入 3D 世界」：没开新浏览器页面  1->1
+PASS  home.html「进入 3D 世界」：没走 window.open
+PASS  home.html「进入 3D 世界」：自己这页没被顶掉  http://127.0.0.1:8041/hud/home.html -> /hud/home.html
+PASS  home.html「进入 3D 世界」：工作台里出浮层装的是世界  wins=1 src=http://127.0.0.1:8041/hud/universe3d.html?enter=1
+PASS  home.html「进入 3D 世界」：左侧导航仍在且没被浮层压住  navW=208 gap=8
+PASS  浮层里的世界真的跑起来了（__uni3d 在）
+PASS  Esc/× 关掉世界后回到原页面  {'wins': 0, 'path': '/hud/home.html'}
+PASS  index.html 世界入口：没开新浏览器页面  1->1
+PASS  index.html 世界入口：没走 window.open
+PASS  index.html 世界入口：自己这页没被顶掉  http://127.0.0.1:8041/hud/index.html -> /hud/index.html
+PASS  index.html 世界入口：工作台里出浮层装的是世界  wins=1 src=http://127.0.0.1:8041/hud/universe3d.html?drive=1
+PASS  index.html 世界入口：左侧导航仍在且没被浮层压住  navW=208 gap=8
+PASS  左侧导航「我的世界」：没开新浏览器页面  1->1
+PASS  左侧导航「我的世界」：没走 window.open
+PASS  左侧导航「我的世界」：自己这页没被顶掉  http://127.0.0.1:8041/hud/home.html -> /hud/home.html
+PASS  左侧导航「我的世界」：工作台里出浮层装的是世界  wins=1 src=http://127.0.0.1:8041/hud/universe3d.html?enter=1
+PASS  左侧导航「我的世界」：左侧导航仍在且没被浮层压住  navW=208 gap=8
+PASS  无 JS 报错
+ALL PASS

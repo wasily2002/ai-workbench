@@ -271,7 +271,9 @@ body.hudnav-rail #wbStatus{padding-left:calc(var(--wb-rail-w) + 8px)}
       `<span class="t">AI <em>工作台</em></span></a>` +
       `<div class="sec">导航</div>` +
       MAIN.map(([h, t, d]) =>
-        `<a class="item ${isOn(h) ? 'on' : ''}" href="${HUD}${h}" title="${t}">${svg(d)}<span>${t}</span></a>`
+        `<a class="item ${isOn(h) ? 'on' : ''}" href="${HUD}${h}" title="${t}"` +
+        (h.indexOf('universe3d') === 0 ? ' data-wb3d="1"' : '') +
+        `>${svg(d)}<span>${t}</span></a>`
       ).join('') +
       // R237：分组后整块只有 ~340px 高，不再需要靠 flex 把它顶到底部 ——
       // 顶到底部会在「设置」和「更多入口」之间留出一大段空档，看着像掉了一块。

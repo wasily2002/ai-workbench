@@ -59,6 +59,7 @@
 
   let z = 900;
   let n = 0;
+  let worldEl = null;      // R241：当前装着三维世界的那个浮层（同一时刻只留一个）
   // 打开着的窗口。用户要求「关闭的时候可以统一关闭」——所有窗口都在这个数组里，
   // 一次清空即可，不依赖浏览器标签页，所以也不会留下关不掉的残留。
   const wins = [];
@@ -243,6 +244,41 @@
     });
   }
 
+  // ── R241：3D 世界「在工作台里进」────────────────────────────────────────
+  // 用户原话：「点击进入三维世界不要弹出浏览器窗口」。
+  // 三维世界是主场景，不是小卡片：整页跳走会把工作台顶掉，宿主（桌面客户端）
+  // 有时还会把它当外链甩给系统浏览器。这里改成在**工作台内容区**开一层贴满的浮层 ——
+  // 左侧站导航照旧可见，3D 在浮层里跑，按 Esc 关掉就回到原来的页面。
+  function openWorld(url, title) {
+    const abs = absUrl(url || '/hud/universe3d.html');
+    if (!abs) return null;
+    // 已经开着一个世界就别再叠一层：升到最前并把地址换掉（再点菜单/按钮 = 回到世界）
+    if (worldEl && document.body.contains(worldEl)) {
+      worldEl.style.zIndex = ++z;
+      const f = worldEl.querySelector('iframe');
+      if (f && f.getAttribute('src') !== abs) f.src = abs;
+      worldEl.querySelector('.h b').textContent = title || '三维世界';
+      return worldEl;
+    }
+    const sideW = 208;                        // 与 --wb-side-w 对齐
+    const left = sideW + 8;
+    const top = 8;                            // 贴着内容区顶沿，盖住页面自己的标题行
+    const w = Math.max(520, innerWidth - left - 10);
+    const h = Math.max(320, innerHeight - top - 34);   // 34 = 底栏 26 + 间隙
+    const el = open({
+      title: title || '三维世界', url: abs, x: left, y: top, w, h,
+      tip: '世界在工作台里跑 · 双击标题栏铺满 · Esc 退出世界',
+    });
+    if (el) {
+      el.classList.add('max');
+      // open() 对新窗有 innerHeight-80 的默认夹取，世界要贴满内容区，这里按算好的尺寸再写一次
+      el.style.width = w + 'px';
+      el.style.height = h + 'px';
+    }
+    worldEl = el;
+    return el;
+  }
+
   addEventListener('click', (e) => {
     const a = e.target && e.target.closest ? e.target.closest('a') : null;
     if (!a) return;
@@ -250,6 +286,14 @@
     if (!href || href === '#' || /^(javascript|mailto|tel):/i.test(href)) return;
     const abs = absUrl(href);
     if (!abs) return;
+    // R241：标了 data-wb3d 的入口（「进入 3D 世界」「我的世界」菜单）一律铺在工作台内容区，
+    // 不整页跳走，也不落到宿主浏览器里开新窗口。
+    if (a.hasAttribute('data-wb3d')) {
+      e.preventDefault();
+      e.stopPropagation();
+      openWorld(abs, titleFor(a, abs));
+      return;
+    }
     const blank = (a.getAttribute('target') || '').toLowerCase() === '_blank';
     const cross = abs.indexOf(location.origin + '/') !== 0;
     if (!blank && !cross) return;                 // 站内链接：本来就在工作台里，不接管
@@ -266,5 +310,6 @@
     return nativeOpen.apply(window, arguments);
   };
 
-  window.WBWin = {open, openUrl, closeAll, dock: list, undock, addDock: dock, toast, count: () => wins.length};
+  window.WBWin = {open, openUrl, openWorld, closeAll, dock: list, undock, addDock: dock,
+    toast, count: () => wins.length};
 })();

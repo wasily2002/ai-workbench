@@ -366,6 +366,20 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       88 passed。`docs/R240_REPORT.md`。
       仍留：真机 IMAP 多文件夹树 / IDLE 推送 / 服务器端已读·移动回写 / 垃圾判定未做（现在全为本地视图，不同步回服务器）；
       导入逐文件串行；无按账号多套签名。
+- [x] **「进入 3D 世界」在工作台里开，不再弹浏览器窗口** — R241 落地。
+      ① `hud/win.js` 新增 `openWorld()`（并导出 `WBWin.openWorld`）：按 `--wb-side-w`(208) 算几何，
+      世界铺在内容区（左 216 / 上 8 / 右·下各留 10·26），左侧站导航照旧可见；同一时刻只留一个世界，
+      再点就升到最前并换 `iframe.src`。`open()` 对新窗有 `innerHeight-80` 夹取，算完尺寸要再写一次
+      `style.width/height`，否则底部漏出原页面一截。
+      ② 全局点击委托里 `a[data-wb3d]` 最优先接管（排在 `target=_blank`/跨源判断之前）；
+      `home.html`、`index.html`（三个入口）标上该属性，`nav.js` 的 `MAIN` 渲染时对 `universe3d` 开头项自动加，
+      `composer.js` 的 `/世界` 命令改走 `WBWin.openWorld()`（无 WBWin 才退回整页跳）。
+      浮层内仍走嵌入模式（子页摘掉自己的 `#hudNav`），不会套第二层导航；关窗不触发导航、原页状态保留。
+      `scripts/r241_probe_3d_entry.py` 18/18 ALL PASS（三入口各：pages 1→1、`opens=0`、pathname 未变、
+      `wins=1` 且 src 是 universe3d、`navW=208 gap=8`；首页那次等到 `__uni3d` 在，关窗后 wins=0 回原页）；
+      `scripts/r238_nav_always.py` 仍 5/5；`pytest -k "hud or nav or site or chain or mail"` 87 passed。`docs/R241_REPORT.md`。
+      仍留：浮层与宿主页同时吃 GPU（老机器掉到 ~5 fps，没做「进世界时父页降载」）；
+      无「在整页打开世界」按钮；`site.html` 公开页独立打开时仍是整页跳（不在工作台里，保持不变）。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

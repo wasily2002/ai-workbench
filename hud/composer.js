@@ -150,7 +150,11 @@
             ['/深想', '切换深度思考', () => { setDeep(!deep); }],
             ['/主页', '跳到工作台主页设置', () => { location.href = '/hud/settings.html'; }],
             ['/建模', '打开对话式三维建模', () => { location.href = '/hud/model3d.html'; }],
-            ['/世界', '进入 3D 世界', () => { location.href = '/hud/universe3d.html?enter=1'; }],
+            ['/世界', '进入 3D 世界', () => {
+              // R241：世界在工作台内容区里开，不整页跳走、也不落到浏览器新窗口
+              if (window.WBWin && WBWin.openWorld) WBWin.openWorld('/hud/universe3d.html?enter=1', '三维世界');
+              else location.href = '/hud/universe3d.html?enter=1';
+            }],
           ];
         } else {
           rows = [
