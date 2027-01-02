@@ -12,7 +12,8 @@ NAV = (ROOT / "hud" / "nav.js").read_text(encoding="utf-8")
 
 
 def test_nav_has_group_entry_and_narrow_folding():
-    assert "['group.html', '群聊']" in NAV
+    # R242：入口行加了第三列的悬停说明，断言只钉「群聊还在导航里」
+    assert "'group.html'" in NAV and "群聊" in NAV
     # R237：旧断言盯的是 CORE.slice(0, 3) / dataset.narrow，那套早就被 MAIN+GROUPS 取代了。
     # 这条测试要保住的其实只有一件事：入口放不下时能折叠，而不是溢出屏幕被裁掉。
     assert "wb_more_folded" in NAV and "GROUPS" in NAV

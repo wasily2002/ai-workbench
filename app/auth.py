@@ -83,6 +83,21 @@ def current_user(authorization: str = Header(None), x_user_id: str = Header(None
     raise HTTPException(401, "missing_credentials")
 
 
+def current_user_or_local(authorization: str = Header(None), x_user_id: str = Header(None, alias="X-User-Id")):
+    """R242：本机单机工作台的写接口用这个 —— 本机会话缺失时落到本机操作者。"""
+    if authorization and authorization.lower().startswith("bearer "):
+        uid = resolve_user(authorization.split(" ", 1)[1].strip())
+        if uid: return uid
+        raise HTTPException(401, "invalid_or_expired_token")
+    if os.getenv("ALLOW_X_USER_ID", "false").lower() == "true" and x_user_id:
+        try: return int(x_user_id)
+        except Exception: pass
+    from app.local_trust import local_owner_id, trust_enabled
+    if trust_enabled():
+        return local_owner_id()
+    raise HTTPException(401, "missing_credentials")
+
+
 def audit(conn, user_id, action, ip="", detail=""):
     conn.execute("INSERT INTO audit_auth(user_id, action, ip, detail) VALUES (?,?,?,?)",
                  (user_id, action, ip, detail))

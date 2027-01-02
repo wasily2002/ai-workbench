@@ -124,12 +124,52 @@
     .head p{display:none}
   }
 </style>
+<style>
+/* R242 空态：只盖住画布中间一块，不挡左上标题和右侧面板 */
+#chainEmpty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  pointer-events:none;z-index:6}
+#chainEmpty .ce{pointer-events:auto;max-width:min(560px,calc(100% - 360px));
+  background:rgba(12,17,26,.92);border:1px solid var(--line);border-radius:16px;
+  padding:22px 24px;box-shadow:0 22px 60px rgba(0,0,0,.55)}
+#chainEmpty h2{margin:0 0 8px;font-size:17px;color:#fff;font-weight:600}
+#chainEmpty p{margin:0 0 10px;font-size:12.5px;line-height:1.75;color:var(--ink2)}
+#chainEmpty ol{margin:0 0 14px;padding-left:18px;font-size:12.5px;line-height:1.8;color:var(--ink2)}
+#chainEmpty ol b{color:#cdd9ea;font-weight:600}
+#chainEmpty .ceb{display:flex;gap:8px;flex-wrap:wrap}
+#chainEmpty .ceb .btn{display:inline-flex;align-items:center;justify-content:center;
+  min-width:104px;height:34px;padding:0 14px;border-radius:9px;font-size:12.5px;
+  border:1px solid var(--line);color:var(--ink);text-decoration:none}
+#chainEmpty .ceb button.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600;
+  height:34px;padding:0 16px;border-radius:9px;font-size:12.5px}
+#chainEmpty .ceh{margin-top:10px;font-size:11.5px;color:var(--ink3);min-height:16px}
+#chainEmpty .ceh.err{color:#ffb3b3}
+</style>
 </head>
 <body>
 <nav id="hudNav"></nav>
 <script src="/hud/nav.js" defer></script>
 
-<div id="stage"><canvas id="gl"></canvas></div>
+<div id="stage"><canvas id="gl"></canvas>
+  <!-- R242：空链时的引导。以前链高度 0 就只剩一片黑，用户以为页面坏了 -->
+  <div id="chainEmpty" style="display:none">
+    <div class="ce">
+      <h2>这条链还是空的</h2>
+      <p>门牌号链存的是「已经发生的事」：外发邮件、门牌号（@wb 后缀）登记、证据摘要。
+        现在链高度 0，所以画面里一个方块都没有 —— 不是页面坏了。</p>
+      <ol>
+        <li><b>铸一块</b>：把待打包的交易封成 #1 块，画面里立刻长出第一个方块</li>
+        <li><b>发一封门牌号邮件</b>：邮件页发出后点「上链」，邮件会作为一笔交易进块</li>
+        <li><b>登记门牌号</b>：给这个节点起一个 @wb 名字，也算一笔交易</li>
+      </ol>
+      <div class="ceb">
+        <button class="primary" id="btnFirstSeal">铸第一块</button>
+        <a class="btn ghost" href="/hud/mail.html">去邮件页</a>
+        <a class="btn ghost" href="javascript:;" id="btnAddrTab">登记门牌号</a>
+      </div>
+      <div class="ceh" id="ceHint"></div>
+    </div>
+  </div>
+</div>
 
 <div class="head">
   <h1>门牌号链 · 3D 存证视图</h1>

@@ -22,22 +22,30 @@
     ['mail.html', '邮件', 'M3 5h18v10H3zM3 15l3 4h12l3-4'],
     ['settings.html', '设置', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 12h2m12 0h2M12 4v2m0 12v2'],
   ];
-  // R237：旧入口从「21 条平铺」改成「三组 + 组内两列」。
-  // 平铺的毛病不是页面太多，而是 21 条 × 30px ≈ 630px 一路顶到底栏，既压住主菜单又看不出
-  // 什么都归哪类；分组后总高约 310px，一屏放得下，且同类挨在一起。
+  // R242：入口按「真的会用的」重排 —— 用户点名删掉商机/星图/驾驶舱/微观/加工仿真/意识体，
+  // 并把两项名字改成一眼能懂的（进化→AI 学习、我的游戏→世界游戏）。
+  // 星图不再单列：它就是「我的世界」里切出来的那一个场景（universe3d 的星图 tab）。
+  // 每条后面那句是给鼠标悬停看的说明，解决「点进去不知道这页是干嘛的」。
   const GROUPS = [
     ['世界', [
-      ['universe.html', '星图'], ['planet.html', '我的星球'], ['games.html', '我的游戏'],
-      ['chain3d.html', '门牌号链'], ['world.html', '图书馆'], ['group.html', '群聊'],
-      ['indoor.html', '室内'], ['micro.html', '微观'],
+      ['planet.html', '我的星球', '你名下那颗星球的档案：地形、建筑、文件占用'],
+      ['games.html', '世界游戏', '只在你自己的世界里跑的游戏，别人看不到'],
+      ['chain3d.html', '门牌号链', '把外发邮件算成交易、出块后在 3D 里落方块的存证链'],
+      ['world.html', '世界图书馆', '世界里的文件柜与存在图，按世界隔离'],
+      ['group.html', '群聊', '工作台内的多人对话与任务协作'],
+      ['indoor.html', '室内', '按 seed 建一栋楼，在楼层里走动导航'],
     ]],
     ['创作', [
-      ['model3d.html', '建模'], ['machining.html', '加工仿真'], ['copilot.html', '副驾'],
-      ['entity.html', '意识体'], ['evolve.html', '进化'], ['inbox.html', '网页收藏'],
+      ['model3d.html', '对话建模', '说一句话生成可旋转的三维模型，继续说就能改'],
+      ['copilot.html', 'AI 副驾', '本机模型对话：写东西、建模、把结果放进世界'],
+      ['evolve.html', 'AI 学习', '把你教它的说法收成样本，训练后越用越准'],
+      ['inbox.html', '网页收藏', '把网页/链接存进工作台的抓取暂存区'],
     ]],
-    ['业务与系统', [
-      ['crm.html', '商机'], ['index.html', '驾驶舱'], ['plugins.html', '插件'],
-      ['market.html', '市场'], ['control.html', 'PC 控制'], ['/static/app.html', '工作台概览'],
+    ['系统', [
+      ['market.html', '插件市场', '按 registry 验签安装插件：sha256 + Ed25519'],
+      ['plugins.html', '已装插件', '看已装插件、权限与沙箱实测结果'],
+      ['control.html', 'PC 控制', '浏览本机文件、跑白名单命令（高风险，默认关）'],
+      ['/static/app.html', '工作台概览', '旧版浅色外壳，只留作对照'],
     ]],
   ];
 
@@ -280,9 +288,9 @@ body.hudnav-rail #wbStatus{padding-left:calc(var(--wb-rail-w) + 8px)}
       `<button class="fold" id="wbFold">更多入口</button>` +
       `<div class="morebox">` +
       GROUPS.map(([g, items]) =>
-        `<b>${g}</b><div class="grp">` + items.map(([h, t]) =>
+        `<b>${g}</b><div class="grp">` + items.map(([h, t, d]) =>
           `<a href="${h.charAt(0) === '/' ? h : HUD + h}" class="${isOn(h) ? 'on' : ''}" ` +
-          `title="${t}">${t}</a>`).join('') + `</div>`).join('') +
+          `title="${d ? d : t}">${t}</a>`).join('') + `</div>`).join('') +
       `</div>` +
       `<div class="grow"></div>`;
 
@@ -328,7 +336,7 @@ body.hudnav-rail #wbStatus{padding-left:calc(var(--wb-rail-w) + 8px)}
       `<i class="dot"></i><span>服务</span></span>` +
       `<span class="sp"></span>` +
       `<span class="st" data-p="user" title="点击查看当前登录身份与令牌状态">` +
-      `<i class="dot ok"></i><span>${token() ? '已登录' : '未登录'}</span></span>` +
+      `<i class="dot ok"></i><span>${token() ? '已登录' : '本机操作者'}</span></span>` +
       `<div class="panel" id="wbStPanel"></div>`;
     document.body.appendChild(bar);
     document.body.style.paddingBottom = '28px';

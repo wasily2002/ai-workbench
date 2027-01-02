@@ -1,0 +1,52 @@
+R242 自测记录（2026-01-02）
+==================================================
+
+环境：Windows / PowerShell 7 / 仓库 D:\wasily-work\ai-workbench
+端口：8042（沿用 r242ws 库，含 #1-#3 三块）、8043/8044（全新空库，测空态）
+
+[1] 语法
+  node --check hud\nav.js            -> 无输出（通过）
+  node --check hud\js\chain3d.js     -> 无输出（通过）
+  node --check hud\js\retired.js     -> 无输出（通过）
+  python -c ast.parse               -> chain_api / chain_core / plugins_api / tenant / auth / local_trust 全 ok
+
+[2] 路由挂载（修前：router load failed plugins_api / tenant_api）
+  openapi plugin 路径数 = 13
+  GET  /api/plugins/registry        -> ok:true, name=AI Workbench 官方样例 registry, 1 插件, require_signature=true
+  POST /api/plugins/registry/install {sim.demo 0.1.0}
+                                    -> ok:true, sha256=922c4a56…, signed=true
+  GET  /api/plugins                 -> tenant_id=t_ccd6cdab, items[0]=sim.demo@0.1.0
+
+[3] 门牌号链（修前：seal -> 401 login_required；空库 -> nothing_to_seal）
+  GET  /api/chain/stats（空库）      -> height 0
+  POST /api/chain/seal（空库）       -> ok:true, height 1, tx_count 1, kinds=compliance_filing
+  POST /api/chain/address/register  -> ok:true, addr=wasily@wb, created_height 2
+  POST /api/chain/mail/send         -> ok:true, msgid=<4ca31b27…@wb>, height 3
+  GET  /api/chain/stats             -> height 3, sealed_txs 3, addresses 1, mails 1
+
+[4] 页面探针（playwright，1500x960）
+  scripts/r242_ui.py（8042）
+    NAV_GROUPS：世界 6 项 / 创作 4 项 / 系统 4 项，每项 title 均为白话说明
+    CHAIN_BLOCKS [1]
+    MARKET_ROWS 1，MARKET_TEXT_LEN 377，regMeta 含「强制验签 / pub ae5ba0ae8188… / 1 个插件 / 已装 1」
+  scripts/r242_empty.py（8044，空库）
+    EMPTY_VISIBLE flex → BLOCKS0 []
+    点 #btnFirstSeal → BLOCKS1 [1] → EMPTY_AFTER none
+    HINT「已铸第 1 块 · 封装 1 笔交易 · 摘要 95c247e910f2…」
+    RETIRED_BAR「驾驶舱（地表开车 + 遥测仪表盘）…已从菜单撤下。/ 去那边 →」
+  scripts/r242_chain_flow.py（8042）
+    BLOCKS [1,2,3] ADDRS ['wasily@wb'] MAILS [<4ca31b27…@wb>] EMPTY none
+    邮件页签：「第一封门牌号邮件 · 已入链 #3」
+  scripts/r242_installed.py（8042）
+    「已安装 1 个」「示例仿真插件 v0.1.0」「启用 / 权限 / 卸载」+ 审计 registry_install sim.demo
+
+[5] 回归
+  pytest tests -q -k "chain or mail or addr or site or hud or nav or plugin or tenant or group"
+    -> 149 passed, 2 failed
+  failed: tests/test_r52_group_chat.py::test_at_ai_runs_real_tool
+          tests/test_r94_group_reply.py::test_at_all_with_open_question_speaks_once
+  git stash -u 后单跑这两条 -> 同样 2 failed（本轮改动前即失败，属本机模型输出内容断言）
+
+[6] 截图（docs/screenshots/r242-*.png，8 张）
+  a-nav-groups / c-market / d-chain-empty / e-chain-first-block /
+  f-retired-banner / g-chain-3-blocks / h-chain-mail-tab / j-installed-plugins

@@ -51,19 +51,25 @@
   
 </header>
 <main>
-  <h1>去中心化插件市场</h1>
-  <div class="sub">registry → sha256 → Ed25519 验签 → 解包校验 → 安装。不做中心化审核，已验证列表见 docs/VERIFIED_PLUGINS.md。</div>
+  <h1>插件市场</h1>
+  <div class="sub">装插件 = registry 取包 → 校验 sha256 → Ed25519 验签 → 解包校验 → 装进本机。
+    <b>市场不做中心化审核</b>，但每个包都必须过校验才会落地；装完在「已装插件」里启用/给权限。</div>
 
   <div class="card">
     <div style="display:flex;gap:10px;align-items:center">
       <input id="regSource" placeholder="registry 地址（留空用本地 workbench-registry/registry.json）" />
       <button class="primary" onclick="loadRegistry()">加载</button>
+      <a href="/hud/plugins.html" style="color:#9fd8f5;font-size:12.5px;white-space:nowrap;text-decoration:none">已装插件 →</a>
     </div>
     <div class="meta" id="regMeta" style="margin-top:8px">未加载</div>
   </div>
 
   <div class="card">
-    <h2 style="font-size:14px;margin:0 0 6px;color:#cfe9ff">可安装插件</h2>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px">
+      <h2 style="font-size:14px;margin:0;color:#cfe9ff">可安装插件</h2>
+      <input id="search" placeholder="搜插件名 / ID" style="width:200px;margin-left:auto" oninput="render()" />
+    </div>
+    <div id="types" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 4px"></div>
     <div id="list" class="meta">加载中…</div>
   </div>
 
@@ -106,23 +112,38 @@ function log(line) {
 }
 
 let registry = null;
+let installed = {};     // plugin_id -> {version, enabled}
+let typeFilter = '';
+
+async function loadInstalled() {
+  try {
+    const r = await fetch('/api/plugins', { headers: headers() });
+    const d = await r.json();
+    const items = (d && (d.items || d.plugins)) || [];
+    installed = {};
+    items.forEach(p => { installed[p.plugin_id || p.id] = { version: p.version, enabled: p.enabled }; });
+  } catch (e) { installed = {}; }
+}
 
 async function loadRegistry() {
   const src = $('regSource').value.trim();
   const url = '/api/plugins/registry' + (src ? ('?source=' + encodeURIComponent(src)) : '');
   $('list').textContent = '加载中…';
   try {
+    await loadInstalled();
     const r = await fetch(url, { headers: headers() });
     const d = await r.json();
-    if (!r.ok || !d.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
+    if (!r.ok || !d.ok) throw new Error((d && (d.error || d.detail)) || ('HTTP ' + r.status));
     registry = d;
     $('regMeta').innerHTML = [
       `<b>${esc(d.name || '未命名')}</b>`,
       `<span class="pill ${d.require_signature ? 'ok' : ''}">${d.require_signature ? '强制验签' : '签名可选'}</span>`,
       d.public_key ? `<span class="pill">pub ${esc(d.public_key.slice(0, 12))}…</span>` : '<span class="pill">无公钥</span>',
       `<span class="pill">${d.items.length} 个插件</span>`,
+      `<span class="pill">已装 ${Object.keys(installed).length}</span>`,
     ].join(' ');
-    render(d.items);
+    renderTypes(d.items);
+    render();
     log(`registry loaded: ${d.items.length} plugin(s) from ${d.source}`);
   } catch (e) {
     $('list').textContent = '加载失败：' + e.message;
@@ -130,10 +151,31 @@ async function loadRegistry() {
   }
 }
 
-function render(items) {
-  if (!items.length) { $('list').textContent = 'registry 为空'; return; }
+function renderTypes(items) {
+  const ts = [...new Set(items.map(p => p.type).filter(Boolean))];
+  const box = $('types');
+  box.innerHTML = [''].concat(ts).map(t =>
+    `<button data-t="${esc(t)}" class="${typeFilter === t ? 'primary' : ''}"
+       style="padding:4px 10px;font-size:12px" onclick="setType('${esc(t)}')">${t ? esc(t) : '全部'}</button>`
+  ).join('');
+}
+
+function setType(t) { typeFilter = t; render(); }
+
+function render() {
+  if (!registry) return;
+  const kw = ($('search').value || '').trim().toLowerCase();
+  const items = registry.items.filter(p =>
+    (!typeFilter || p.type === typeFilter) &&
+    (!kw || (p.id + ' ' + (p.name || '')).toLowerCase().includes(kw)));
+  if (!items.length) { $('list').textContent = '没有匹配的插件'; return; }
   $('list').innerHTML = items.map(p => {
     const v = p.versions[0] || {};
+    const ins = installed[p.id];
+    const same = ins && ins.version === p.latest;
+    const act = same
+      ? `<span class="pill ok">已安装 ${esc(ins.version)}</span>`
+      : `<button class="primary" onclick="install('${esc(p.id)}','${esc(p.latest)}')">${ins ? '更新到 v' + esc(p.latest) : '安装'}</button>`;
     return `<div class="row">
       <div>
         <div class="name">${esc(p.name)} <span class="meta">${esc(p.id)} · v${esc(p.latest)}</span></div>
@@ -144,7 +186,7 @@ function render(items) {
           ${esc(p.license || '')} ${esc(p.author || '')}
         </div>
       </div>
-      <button class="primary" onclick="install('${esc(p.id)}','${esc(p.latest)}')">安装</button>
+      ${act}
     </div>`;
   }).join('');
 }
@@ -164,6 +206,9 @@ async function install(pid, version) {
     }
     log(`OK ${d.plugin_id}@${d.version} sha256=${d.sha256.slice(0, 16)}… signed=${d.signed}`);
     toast('安装成功：' + d.plugin_id);
+    await loadInstalled();
+    render();
+    if (window.__wbRefreshPlugins) window.__wbRefreshPlugins();
   } catch (e) {
     log(`FAIL ${pid}: ${e.message}`);
     toast('安装失败：' + e.message, false);

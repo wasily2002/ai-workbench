@@ -3,7 +3,7 @@
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta charset="utf-8">
-<title>AI 工作台 · 进化（样本 → 路由 → 基准）</title>
+<title>AI 工作台 · AI 学习（教它听懂你）</title>
 <style>
   :root{--bg:#060b14;--panel:#0b1524;--line:#1b2b45;--line2:#22374f;--text:#e6eefb;
         --muted:#8ba0bd;--accent:#2f6bff;--ok:#7ee2b8;--bad:#ffb4b4;--warn:#ffd166}
@@ -98,8 +98,8 @@
 <nav id="hudNav"></nav><script src="nav.js" defer></script>
 
 <header>
-  <b>AI 工作台 · 进化</b>
-  <a id="loraJump" href="#loraBlock">真 LoRA ↓</a>
+  <b>AI 工作台 · AI 学习</b>
+  <a id="loraJump" href="#loraBlock">训练自己的模型 ↓</a>
   <span class="badge" id="sampleBadge">样本 —</span>
   <span class="badge" id="routeBadge">路由 —</span>
   <span class="badge" id="vecBadge">向量 —</span>
@@ -109,6 +109,24 @@
 </header>
 
 <main>
+  <!-- R242：这页以前一进来就是 LoRA / 路由 / 阈值 / 基准集，用户的原话是「看不懂」。
+       先给一段白话，说清这页到底在替你做什么，下面才是工程细节。 -->
+  <section id="plainCard" style="border-color:rgba(47,107,255,.35)">
+    <h3 style="margin-top:0">这页在做什么（一句话）</h3>
+    <p class="note" style="font-size:13px;line-height:1.9">
+      <b>你平时怎么跟副驾说话，它就照着学。</b>你说「把那个柜子挪到墙边」，它这次听懂了、
+      下次换个说法也能听懂 —— 这页就是「让它越用越懂你」的那台机器：<br>
+      ① <b>收集说法</b>：把你问过的话和它当时选了哪个技能记下来（不是录音，只记句子和结果）；
+      ② <b>归纳说法</b>：同一件事的不同说法归成一类，并给每个技能单独定一个「多像才算」的门槛；
+      ③ <b>出题考试</b>：用 20 道<b>它没见过的原句</b>考它，学的时候用的句子和考的时候用的句子是两套；
+      ④ <b>想更彻底</b>：再往下可以真训练一个小模型（LoRA），把语气和习惯也学进去。<br>
+      页面里的「路由 / 阈值 / 基准 / test」是这四步的工程叫法，下面每一节都对应其中一步。
+    </p>
+    <div class="row">
+      <span class="badge">数字只看一行就够：<b>「干净索引」那根条越长，说明它越听得懂你</b></span>
+    </div>
+  </section>
+
   <section>
     <h3>固定基准：20 例（dev 10 学阈值 · test 10 只报数），训练用另一种说法，验收用没见过的原句</h3>
     <div class="row">

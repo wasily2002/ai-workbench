@@ -20,7 +20,10 @@
   const api = async (path, body) => {
     const r = await fetch(path, {
       method: body ? 'POST' : 'GET',
-      headers: body ? { 'Content-Type': 'application/json' } : {},
+      headers: body
+      ? {'Content-Type': 'application/json',
+         'Authorization': 'Bearer ' + (localStorage.getItem('wb_token') || '')}
+      : {'Authorization': 'Bearer ' + (localStorage.getItem('wb_token') || '')},
       body: body ? JSON.stringify(body) : undefined,
     });
     let data = null;
@@ -1005,6 +1008,34 @@
     $('foot').innerHTML = `${(s.hash_alg || '').toUpperCase()} 摘要 · 高度 <b>${s.height}</b>
       · 待打包 <b>${s.pending}</b> · 门牌号 <b>${s.addresses}</b> · 邮件 <b>${s.mails}</b>
       · 渲染最近 ${S.blocks.length} 块（真实链数据，无演示假数据）`;
+    toggleEmpty();
+  }
+
+  // R242：链高 0 时给一句人话 + 一个能点的出口，别让用户对着一片黑猜
+  function toggleEmpty() {
+    const ce = $('chainEmpty');
+    if (!ce) return;
+    ce.style.display = S.blocks.length === 0 ? 'flex' : 'none';
+  }
+
+  async function firstSeal() {
+    const b = $('btnFirstSeal'), h = $('ceHint');
+    if (!b) return;
+    b.disabled = true; h.className = 'ceh'; h.textContent = '正在铸块…';
+    try {
+      const r = await api('/api/chain/seal', {});
+      h.textContent = `已铸第 ${r.height} 块 · 封装 ${r.tx_count ?? (r.txs || []).length} 笔交易 · 摘要 ${String(r.hash || '').slice(0, 12)}…`;
+      await refreshAll();
+      setTab('chain');
+      if (S.blocks.length) toast(`第 ${r.height} 块已上链`, 'ok');
+    } catch (e) {
+      h.className = 'ceh err';
+      h.textContent = (/login_required/.test(e.message)
+        ? '需要登录后出块：右下「设置 → 账号」登录一次即可'
+        : '铸块失败：' + e.message);
+    } finally {
+      b.disabled = false;
+    }
   }
 
   async function loadAddresses() {
@@ -1065,6 +1096,12 @@
   document.querySelectorAll('.tabs button').forEach(b => {
     b.onclick = () => setTab(b.dataset.tab);
   });
+
+  // R242：空态里的两个出口
+  const _bf = document.getElementById('btnFirstSeal');
+  if (_bf) _bf.onclick = firstSeal;
+  const _ba = document.getElementById('btnAddrTab');
+  if (_ba) _ba.onclick = () => setTab('addr');
 
   // 给取证脚本用的只读钩子（不改变任何行为）：页面渲染的是哪几条真实数据，
   // 测试直接读这个对象，避免「截图看着像」这种无法证伪的验收。

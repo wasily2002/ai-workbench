@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app import plugins
 from app.db import get_conn
-from app.tenant import current_tenant, require_role
+from app.tenant import tenant_or_local, require_role_or_local
 
 router = APIRouter()
 
@@ -25,7 +25,7 @@ def _ensure(conn):
 
 
 @router.get("/api/plugins")
-def list_plugins(world_id: str = "", ctx: dict = Depends(current_tenant)):
+def list_plugins(world_id: str = "", ctx: dict = Depends(tenant_or_local)):
     with get_conn() as conn:
         _ensure(conn)
         items = plugins.list_installed(conn, ctx["tenant_id"], world_id or None)
@@ -33,14 +33,14 @@ def list_plugins(world_id: str = "", ctx: dict = Depends(current_tenant)):
 
 
 @router.get("/api/plugins/catalog")
-def catalog(ctx: dict = Depends(current_tenant)):
+def catalog(ctx: dict = Depends(tenant_or_local)):
     with get_conn() as conn:
         _ensure(conn)
         return {"plugins": plugins.list_catalog(conn)}
 
 
 @router.post("/api/plugins/install")
-def install(body: dict, ctx: dict = Depends(require_role("owner", "admin", "member"))):
+def install(body: dict, ctx: dict = Depends(require_role_or_local("owner", "admin", "member"))):
     plugin_id = (body.get("plugin_id") or "").strip()
     manifest = body.get("manifest")
     if not plugin_id and not manifest:
@@ -60,7 +60,7 @@ def install(body: dict, ctx: dict = Depends(require_role("owner", "admin", "memb
 
 @router.post("/api/plugins/{plugin_id}/enable")
 def enable(plugin_id: str, body: dict = None,
-           ctx: dict = Depends(require_role("owner", "admin", "member"))):
+           ctx: dict = Depends(require_role_or_local("owner", "admin", "member"))):
     body = body or {}
     with get_conn() as conn:
         _ensure(conn)
@@ -79,7 +79,7 @@ def enable(plugin_id: str, body: dict = None,
 
 
 @router.post("/api/plugins/{plugin_id}/disable")
-def disable(plugin_id: str, ctx: dict = Depends(require_role("owner", "admin", "member"))):
+def disable(plugin_id: str, ctx: dict = Depends(require_role_or_local("owner", "admin", "member"))):
     with get_conn() as conn:
         _ensure(conn)
         res = plugins.disable(conn, ctx["tenant_id"], plugin_id)
@@ -90,7 +90,7 @@ def disable(plugin_id: str, ctx: dict = Depends(require_role("owner", "admin", "
 
 
 @router.delete("/api/plugins/{plugin_id}")
-def uninstall(plugin_id: str, ctx: dict = Depends(require_role("owner", "admin", "member"))):
+def uninstall(plugin_id: str, ctx: dict = Depends(require_role_or_local("owner", "admin", "member"))):
     with get_conn() as conn:
         _ensure(conn)
         res = plugins.uninstall(conn, ctx["tenant_id"], plugin_id)
@@ -101,7 +101,7 @@ def uninstall(plugin_id: str, ctx: dict = Depends(require_role("owner", "admin",
 
 
 @router.post("/api/plugins/permissions/grant")
-def grant_batch(body: dict, ctx: dict = Depends(require_role("owner", "admin"))):
+def grant_batch(body: dict, ctx: dict = Depends(require_role_or_local("owner", "admin"))):
     """v5.0 兼容：一次性授予多个权限 {plugin_id, permissions:[...]}"""
     pid = plugins.resolve_id(body.get("plugin_id"))
     perms = body.get("permissions") or ([body["permission"]] if body.get("permission") else [])
@@ -122,7 +122,7 @@ def grant_batch(body: dict, ctx: dict = Depends(require_role("owner", "admin")))
 
 
 @router.get("/api/plugins/permissions/{plugin_id}")
-def get_permissions(plugin_id: str, ctx: dict = Depends(current_tenant)):
+def get_permissions(plugin_id: str, ctx: dict = Depends(tenant_or_local)):
     with get_conn() as conn:
         _ensure(conn)
         row = plugins._plugin_row(conn, plugin_id)
@@ -139,7 +139,7 @@ def get_permissions(plugin_id: str, ctx: dict = Depends(current_tenant)):
 
 @router.post("/api/plugins/permissions/{plugin_id}")
 def grant_permission(plugin_id: str, body: dict,
-                     ctx: dict = Depends(require_role("owner", "admin"))):
+                     ctx: dict = Depends(require_role_or_local("owner", "admin"))):
     permission = (body.get("permission") or "").strip()
     if not permission:
         raise HTTPException(400, "permission_required_field")
@@ -167,7 +167,7 @@ def grant_permission(plugin_id: str, body: dict,
 
 @router.get("/api/plugins/events")
 def events(plugin_id: str = Query(""), limit: int = Query(50, ge=1, le=500),
-           ctx: dict = Depends(current_tenant)):
+           ctx: dict = Depends(tenant_or_local)):
     sql = ("SELECT id, plugin_id, world_id, tenant_id, event_type, payload_json, ts "
            "FROM plugin_events WHERE tenant_id=?")
     args = [ctx["tenant_id"]]
@@ -191,7 +191,7 @@ def events(plugin_id: str = Query(""), limit: int = Query(50, ge=1, le=500),
 
 
 @router.post("/api/worlds/{world_id}/tick")
-def tick_world(world_id: str, ctx: dict = Depends(require_role("owner", "admin", "member"))):
+def tick_world(world_id: str, ctx: dict = Depends(require_role_or_local("owner", "admin", "member"))):
     with get_conn() as conn:
         _ensure(conn)
         if not plugins._owned_world(conn, ctx["tenant_id"], world_id):
@@ -199,7 +199,7 @@ def tick_world(world_id: str, ctx: dict = Depends(require_role("owner", "admin",
     return plugins.tick_world(world_id, force=True)
 
 @router.get("/api/plugins/clock")
-def clock(world_id: str = "", ctx: dict = Depends(current_tenant)):
+def clock(world_id: str = "", ctx: dict = Depends(tenant_or_local)):
     from app.builtin_plugins import sim_clock
     with get_conn() as conn:
         wid = world_id
@@ -216,13 +216,13 @@ def clock(world_id: str = "", ctx: dict = Depends(current_tenant)):
 # ---------------------------------------------------------------- registry（P4）
 
 @router.get("/api/plugins/registry")
-def registry_list(source: str = "", ctx: dict = Depends(current_tenant)):
+def registry_list(source: str = "", ctx: dict = Depends(tenant_or_local)):
     from app import plugin_registry
     return plugin_registry.list_registry(source or None)
 
 
 @router.post("/api/plugins/registry/install")
-def registry_install(body: dict, ctx: dict = Depends(require_role("owner", "admin"))):
+def registry_install(body: dict, ctx: dict = Depends(require_role_or_local("owner", "admin"))):
     from app import plugin_registry
     pid = body.get("plugin_id")
     if not pid:

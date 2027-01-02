@@ -453,6 +453,22 @@ def seal(conn, max_txs: int = 200, proposer_note: str = "",
         rows = conn.execute(
             "SELECT * FROM chain_txs WHERE status = 'pending' ORDER BY ts, txid LIMIT ?",
             (max(1, int(max_txs)),)).fetchall()
+        if not rows and head_height(conn) == 0:
+            # 创世块（R242）：一条新链如果池子空着，seal 只会回 nothing_to_seal，
+            # 用户看到的就是「点了没反应 + 3D 一片黑」。第一块封的是本节点的合规备案
+            # （服务名/运营者/地域/留存天数），这是真实存在、可核对的一条登记，
+            # 不是演示数据；之后邮件锚定、门牌号登记再逐块长上去。
+            f = ensure_filing(conn)
+            submit_tx(conn, "compliance_filing",
+                      {"service_name": f["service_name"],
+                       "operator": f.get("operator") or "",
+                       "node_role": f.get("node_role") or "全节点",
+                       "region": f.get("region") or "",
+                       "genesis": True},
+                      actor=str(f.get("operator") or "local"), skip_moderation=True)
+            rows = conn.execute(
+                "SELECT * FROM chain_txs WHERE status = 'pending' ORDER BY ts, txid LIMIT ?",
+                (max(1, int(max_txs)),)).fetchall()
         if not rows:
             return {"ok": False, "error": "nothing_to_seal", "pending": 0}
 

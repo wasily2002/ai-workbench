@@ -33,19 +33,39 @@ def test_nav_js_is_served_and_single_source(client):
     r = client.get("/hud/nav.js")
     assert r.status_code == 200
     js = r.text
-    for item in ("index.html", "universe3d.html", "copilot.html", "evolve.html", "/static/app.html"):
+    # R242：目录收成 3 组 14 项后，必须仍在导航里的核心页
+    for item in ("universe3d.html", "copilot.html", "evolve.html",
+                 "chain3d.html", "market.html", "/static/app.html"):
         assert item in js, f"导航里缺 {item}"
     # R237：函数改名后这里一直挂着旧名 shiftTopLayers，属于测试跟不上实现
     assert "hudnav-pad" in js and "shiftEdgeLayers" in js, "满高页/全屏页的自适应逻辑没了"
 
 
+# R242：用户点名从菜单撤下的六页。它们仍能通过老链接打开，但导航里不该再占位置，
+# 并且在页面顶部要有一条「这页是什么、搬去哪了」的说明（hud/js/retired.js）。
+RETIRED = {
+    "index": "驾驶舱", "universe": "星图", "crm": "商机",
+    "micro": "微观", "machining": "加工仿真", "entity": "意识体",
+}
+
+
 def test_nav_links_cover_every_page(client):
-    """导航里必须能走到每一个功能页，否则用户进了某页就出不去。"""
+    """导航里必须能走到每一个**现役**功能页，否则用户进了某页就出不去；撤下的页反过来。"""
     js = client.get("/hud/nav.js").text
-    for page in PAGES:
-        if page in ("world3d",):     # 3D 漫游由图书馆/星球页进入，不占导航位
-            continue
+    live = [p for p in PAGES if p not in ("world3d",) and p not in RETIRED]
+    for page in live:
         assert f"{page}.html" in js, f"导航里进不到 {page}.html"
+    for page in RETIRED:
+        assert f"'{page}.html'" not in js, f"{page}.html 已撤下，不该还挂在菜单里"
+
+
+@pytest.mark.parametrize("page", sorted(RETIRED))
+def test_retired_pages_explain_themselves(client, page):
+    html = read(page + ".html")
+    assert "/hud/js/retired.js" in html, f"{page} 撤下后没有说明条，老链接点进来还是一页莫名其妙"
+    r = client.get("/hud/js/retired.js")
+    assert r.status_code == 200
+    assert f"'{page}.html'" in r.text, f"retired.js 没写 {page} 的去向"
 
 
 def test_favicon_is_not_404(client):

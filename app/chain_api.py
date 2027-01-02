@@ -23,6 +23,12 @@ from app.db import get_conn
 router = APIRouter()
 
 
+def _local_owner_id() -> int:
+    """本机单用户的「节点操作者」，实现见 app/local_trust.py。"""
+    from app.local_trust import local_owner_id
+    return local_owner_id()
+
+
 def _uid(request: Request) -> int:
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
@@ -35,6 +41,10 @@ def _uid(request: Request) -> int:
             return int(xid)
         except Exception:
             pass
+    # 回环地址来的写请求：本机就是这个节点，按本地信任落到本机操作者
+    from app.local_trust import is_loopback, trust_enabled
+    if trust_enabled() and is_loopback(request):
+        return _local_owner_id()
     return 0
 
 

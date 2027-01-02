@@ -380,6 +380,30 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       `scripts/r238_nav_always.py` 仍 5/5；`pytest -k "hud or nav or site or chain or mail"` 87 passed。`docs/R241_REPORT.md`。
       仍留：浮层与宿主页同时吃 GPU（老机器掉到 ~5 fps，没做「进世界时父页降载」）；
       无「在整页打开世界」按钮；`site.html` 公开页独立打开时仍是整页跳（不在工作台里，保持不变）。
+- [x] **左侧菜单收成三组 14 项 + 撤下六页 + 门牌号链看得见 + 插件市场真的能装** — R242 落地。
+      ① `hud/nav.js`：`GROUPS` 换成「世界 6 / 创作 4 / 系统 4」，每项带第三列白话说明（悬停 `title`），
+      商机(crm)、星图(universe)、驾驶舱(index)、微观(micro)、加工仿真(machining)、意识体(entity) 一并撤出菜单；
+      底栏「未登录」改「本机操作者」（本机信任下链/市场本来就能用，写"未登录"是错的）。
+      ② 新增 `hud/js/retired.js`：撤下的六页保留可达（老书签不 404），但页顶压一条「这页是什么、搬去哪了 →」；
+      `hud/` 目录地址（static `html=True` 兜到 index.html）按 index 认。
+      ③ 门牌号链「什么都看不到」的真因是两个：`POST /api/chain/seal` 无登录回 401 `login_required`；
+      且池子空时 `seal` 只回 `nothing_to_seal`，链高永远 0。改法：`app/local_trust.py`（回环地址 + `WB_LOCAL_TRUST!=0`
+      → 固定本地账号 `local`），`chain_api._uid` 走它；`chain_core.seal` 在「链高 0 且池子空」时封**创世块**，
+      内容是本节点合规备案（`ensure_filing`：服务名/运营者/地域/留存天数，真实登记，不是演示数据）。
+      `hud/chain3d.html` + `hud/js/chain3d.js` 新增空态引导卡（铸第一块 / 去邮件页 / 登记门牌号）与 `toggleEmpty()`；
+      `api()` 补 `Authorization: Bearer`，登录态下不再 401。
+      ④ 插件市场空白同样是两个真 bug：`app/plugins_api.py` 与 `app/tenant_api.py` 一起 **import 失败**
+      （`current_user_or_local` 未定义 → `_autoload_routers` 静默跳过 → 13 条插件路由全没挂上）；
+      `tenant.py` 补 `current_tenant_or_local`→`tenant_or_local` / `require_role_or_local`，无会话时自动给本机操作者
+      建个人租户（走既有 `ensure_free_tenant`，`data_residency='cn'`）。`hud/market.html` 加类型筛选、搜索、
+      已装/可更新状态、审计跳转。
+      取证：`scripts/r242_ui.py`（导航三组文本 + 链 1 块 + 市场 1 行可装）、`scripts/r242_empty.py`
+      （空态 flex → 点按钮 → 块 1 → 空态 none；`/hud/` 撤下说明条）、`scripts/r242_chain_flow.py`
+      （#1 备案 / #2 门牌号 wasily@wb / #3 邮件锚定，3D 三个方块）、`scripts/r242_installed.py`
+      （已装页显示 sim.demo + 审计 `registry_install`）；`pytest -k "chain or mail or addr or site or hud or nav or plugin or tenant or group"`
+      149 passed / 2 failed（`test_r52_group_chat`、`test_r94_group_reply` 两条 AI 回复断言，**改动前 stash 复跑同样失败**，
+      属既有环境问题）。`docs/R242_REPORT.md`。
+      仍留：链上「创世块」只在链高 0 且池子空时补；`WB_LOCAL_TRUST=0` 可退回纯 Bearer 鉴权但没做开关 UI。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算
