@@ -13,32 +13,44 @@
   // R174b：菜单链接一律用 /hud/ 绝对前缀。根路径 `/` 现在就是首页（世界统一入口），
   // 用相对 href 时浏览器会把 'home.html' 解析成 /home.html —— 首页点菜单全 404。
   const HUD = '/hud/';
+  // R237：第一项改成「我的世界」——默认落点就是自己的世界（`/` 也直接跳这里），
+  // 首页（卡片版）退到第二项，想找提问区/工作台主页卡再点。
   const MAIN = [
+    ['universe3d.html?enter=1', '我的世界', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'],
     ['home.html', '首页', 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z'],
     ['files.html', '文件', 'M3 6h6l2 2h10v11H3z'],
     ['mail.html', '邮件', 'M3 5h18v10H3zM3 15l3 4h12l3-4'],
     ['settings.html', '设置', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 12h2m12 0h2M12 4v2m0 12v2'],
   ];
-  // 旧入口：不占主菜单，全部折进「更多」，按原分组保留
-  const MORE = [
-    ['crm.html', '商机'],
-    ['index.html', '驾驶舱'], ['universe.html', '星图'], ['universe3d.html', '星图 3D'],
-    ['planet.html', '我的星球'], ['games.html', '我的游戏'], ['chain3d.html', '门牌号链'], ['world.html', '图书馆'], ['copilot.html', '副驾'],
-    ['group.html', '群聊'], ['indoor.html', '室内'], ['micro.html', '微观'],
-    ['model3d.html', '建模'], ['machining.html', '加工仿真'], ['entity.html', '意识体'], ['evolve.html', '进化'],
-    ['inbox.html', '网页收藏'],
-    ['plugins.html', '插件'], ['market.html', '市场'], ['control.html', 'PC 控制'],
-    ['/static/app.html', '工作台概览'],
+  // R237：旧入口从「21 条平铺」改成「三组 + 组内两列」。
+  // 平铺的毛病不是页面太多，而是 21 条 × 30px ≈ 630px 一路顶到底栏，既压住主菜单又看不出
+  // 什么都归哪类；分组后总高约 310px，一屏放得下，且同类挨在一起。
+  const GROUPS = [
+    ['世界', [
+      ['universe.html', '星图'], ['planet.html', '我的星球'], ['games.html', '我的游戏'],
+      ['chain3d.html', '门牌号链'], ['world.html', '图书馆'], ['group.html', '群聊'],
+      ['indoor.html', '室内'], ['micro.html', '微观'],
+    ]],
+    ['创作', [
+      ['model3d.html', '建模'], ['machining.html', '加工仿真'], ['copilot.html', '副驾'],
+      ['entity.html', '意识体'], ['evolve.html', '进化'], ['inbox.html', '网页收藏'],
+    ]],
+    ['业务与系统', [
+      ['crm.html', '商机'], ['index.html', '驾驶舱'], ['plugins.html', '插件'],
+      ['market.html', '市场'], ['control.html', 'PC 控制'], ['/static/app.html', '工作台概览'],
+    ]],
   ];
 
+  // 带 query 的入口（universe3d.html?enter=1）只按文件名判断高亮
   const here = (location.pathname.split('/').pop() || 'home.html').toLowerCase();
-  const isOn = (href) => href.indexOf('/') < 0 && href.toLowerCase() === here;
+  const isOn = (href) => href.indexOf('/') < 0 && href.split('?')[0].toLowerCase() === here;
 
   const CSS = `
 :root{--wb-side-w:208px;--wb-rail-w:56px;--wb-bar-h:44px;--wb-ink:#93a4c4;--wb-ink-hi:#eaf1ff;--wb-blue:#2f6bff;}
 #hudNav{position:fixed;top:0;left:0;bottom:0;width:var(--wb-side-w);z-index:400;
   display:flex;flex-direction:column;background:#070d1b;border-right:1px solid rgba(96,165,250,.20);
   font-family:"Noto Sans SC",system-ui,-apple-system,sans-serif;font-size:13px;
+  padding-bottom:26px;/* R237：底栏也是 fixed，菜单底沿跟它同高时会被压住 20px —— 先给底栏让出高度 */
   transition:width .16s ease}
 #hudNav .brand{display:flex;align-items:center;gap:8px;height:var(--wb-bar-h);padding:0 14px;
   color:var(--wb-ink-hi);font-weight:600;letter-spacing:.3px;text-decoration:none;white-space:nowrap}
@@ -54,14 +66,17 @@
 #hudNav a.item.on{background:rgba(47,107,255,.18);color:#fff}
 #hudNav a.item.on svg{stroke:#8ab4ff}
 #hudNav .grow{flex:1;overflow:auto}
-#hudNav .morebox{margin:2px 8px 6px;border-top:1px solid rgba(96,165,250,.14);padding-top:4px}
-#hudNav .morebox>b{display:block;color:#5b6d8c;font-size:11px;font-weight:400;
-  letter-spacing:.6px;padding:6px 10px 2px}
-#hudNav .morebox a{display:block;height:30px;line-height:30px;padding:0 10px;border-radius:7px;
-  color:#7f92b2;text-decoration:none;white-space:nowrap;overflow:hidden}
+#hudNav .morebox{margin:2px 8px 6px;border-top:1px solid rgba(96,165,250,.14);padding-top:2px;
+  max-height:calc(100vh - 320px);overflow:auto}
+#hudNav .morebox>b{display:block;color:#5b6d8c;font-size:10.5px;font-weight:400;
+  letter-spacing:.8px;padding:7px 8px 3px}
+#hudNav .morebox .grp{display:grid;grid-template-columns:1fr 1fr;gap:1px 2px}
+#hudNav .morebox a{display:block;height:26px;line-height:26px;padding:0 8px;border-radius:6px;
+  color:#7f92b2;text-decoration:none;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;font-size:12px}
 #hudNav .morebox a:hover{background:rgba(96,165,250,.08);color:var(--wb-ink-hi)}
 #hudNav .morebox a.on{color:#cfe0ff}
-#hudNav .fold{margin:0 8px 10px;height:28px;border:1px solid rgba(96,165,250,.22);
+#hudNav .fold{margin:10px 8px 2px;height:28px;border:1px solid rgba(96,165,250,.22);
   border-radius:7px;background:transparent;color:#7f92b2;font-size:12px;cursor:pointer;
   font-family:inherit}
 #hudNav .fold:hover{color:var(--wb-ink-hi);border-color:rgba(96,165,250,.4)}
@@ -222,11 +237,16 @@ body.hudnav-rail #wbStatus{padding-left:calc(var(--wb-rail-w) + 8px)}
       MAIN.map(([h, t, d]) =>
         `<a class="item ${isOn(h) ? 'on' : ''}" href="${HUD}${h}" title="${t}">${svg(d)}<span>${t}</span></a>`
       ).join('') +
-      `<div class="grow"></div>` +
+      // R237：分组后整块只有 ~340px 高，不再需要靠 flex 把它顶到底部 ——
+      // 顶到底部会在「设置」和「更多入口」之间留出一大段空档，看着像掉了一块。
       `<button class="fold" id="wbFold">更多入口</button>` +
-      `<div class="morebox"><b>其他页面</b>` +
-      MORE.map(([h, t]) => `<a href="${h.charAt(0) === '/' ? h : HUD + h}" class="${isOn(h) ? 'on' : ''}">${t}</a>`).join('') +
-      `</div>`;
+      `<div class="morebox">` +
+      GROUPS.map(([g, items]) =>
+        `<b>${g}</b><div class="grp">` + items.map(([h, t]) =>
+          `<a href="${h.charAt(0) === '/' ? h : HUD + h}" class="${isOn(h) ? 'on' : ''}" ` +
+          `title="${t}">${t}</a>`).join('') + `</div>`).join('') +
+      `</div>` +
+      `<div class="grow"></div>`;
 
     // 让位
     if (!shiftEdgeLayers()) {

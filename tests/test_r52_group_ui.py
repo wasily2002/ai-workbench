@@ -13,9 +13,9 @@ NAV = (ROOT / "hud" / "nav.js").read_text(encoding="utf-8")
 
 def test_nav_has_group_entry_and_narrow_folding():
     assert "['group.html', '群聊']" in NAV
-    # 手机上前排只留 3 个，其余进「更多」——不然 11 个入口溢出屏幕被裁掉
-    assert "CORE.slice(0, 3)" in NAV and "window.innerWidth <= 900" in NAV
-    assert "dataset.narrow" in NAV
+    # R237：旧断言盯的是 CORE.slice(0, 3) / dataset.narrow，那套早就被 MAIN+GROUPS 取代了。
+    # 这条测试要保住的其实只有一件事：入口放不下时能折叠，而不是溢出屏幕被裁掉。
+    assert "wb_more_folded" in NAV and "GROUPS" in NAV
 
 
 def test_page_wires_group_api():

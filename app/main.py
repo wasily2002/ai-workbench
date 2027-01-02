@@ -2,7 +2,7 @@ import importlib, logging, os, pkgutil, threading
 import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.auth_middleware import install as install_auth_middleware
@@ -200,19 +200,15 @@ if os.path.isdir(WEB_DIR):
 
     @app.get("/")
     def root():
-        """R174：根路径进「世界统一入口」首页。
+        """R237：根路径直接进「我自己的世界」。
 
-        以前 `/` 直接是工作台概览（app.html），用户从浏览器输地址只能看到一堆卡片，
-        进不去世界。现在先给 home.html（世界入口 + 工作台主页卡片 + 快捷入口），
-        概览挪到 /static/app.html，左侧菜单和底栏在所有页面都在。
+        R174 时 `/` 给的是 home.html（世界入口 + 工作台主页卡 + 快捷入口），本意是
+        「别让输地址的人只看到一堆卡片」。但实际用起来那一页仍然是个目录：进世界还要
+        再点一次按钮，而世界里的第一块屏本来就是工作台主页。所以按用户口径改成
+        默认落点 = 3D 世界（?enter=1 与「我的世界」菜单项同一个地址），home.html
+        退成二级页，左侧菜单第二项「首页」可进。
         """
-        home_html = os.path.join(HUD_DIR, "home.html")
-        if os.path.exists(home_html):
-            return FileResponse(home_html)
-        app_html = os.path.join(WEB_DIR, "app.html")
-        if os.path.exists(app_html):
-            return FileResponse(app_html)
-        return {"detail": "web/app.html not created yet"}
+        return RedirectResponse("/hud/universe3d.html?enter=1", status_code=307)
 
     @app.get("/{page}.html")
     def html_page(page: str):

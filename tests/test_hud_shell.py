@@ -23,7 +23,8 @@ def read(name):
 def test_every_page_uses_the_shared_nav(client, page):
     html = read(page + ".html")
     assert '<nav id="hudNav"></nav>' in html, f"{page} 没挂统一导航占位"
-    assert 'src="nav.js"' in html, f"{page} 没引 nav.js"
+    # R237：universe3d 走的是动态加载（?embed=1 时不加载），只钉「引了 nav.js」这件事
+    assert "nav.js" in html, f"{page} 没引 nav.js"
     # 不能再有手写的导航条目（旧的 active/on 混用就是从这来的）
     assert not re.search(r'<nav(?![^>]*id="hudNav")', html), f"{page} 还有手写 <nav>"
 
@@ -34,7 +35,8 @@ def test_nav_js_is_served_and_single_source(client):
     js = r.text
     for item in ("index.html", "universe3d.html", "copilot.html", "evolve.html", "/static/app.html"):
         assert item in js, f"导航里缺 {item}"
-    assert "hudnav-pad" in js and "shiftTopLayers" in js, "满高页/全屏页的自适应逻辑没了"
+    # R237：函数改名后这里一直挂着旧名 shiftTopLayers，属于测试跟不上实现
+    assert "hudnav-pad" in js and "shiftEdgeLayers" in js, "满高页/全屏页的自适应逻辑没了"
 
 
 def test_nav_links_cover_every_page(client):

@@ -318,6 +318,16 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       不再被「观测模式」（`right:218;width:262`）压住右 258 px，也不再贴住「任务」卡。
       `scripts/r236_site_screen.py` 9/9（默认收起、两面板零重叠、真派发点击展开/收起、点空白不误开、点卡片仍开主页、无 JS 报错）。
       `docs/R236_REPORT.md`。仍留：屏仍是相机相对固定位；屏没有缩略预览；访客是否也该默认收起待定。
+- [x] **左侧「其他页面」改成三组两列；根路径直接落到「我自己的世界」** — R237 落地。
+      用户三句话：「左侧红框里边是不是要调整下，太乱了」「默认情况下是不是应该直接在我自己的世界里」「这个是不是没啥用」。
+      结论：这块 20 条里有 12 条只此一处能进，不是没用，是没归类 ——「世界 / 创作 / 业务与系统」三组、组内两列，
+      行高 30→26 px，整块 630→344 px；`.morebox` 加 `max-height:calc(100vh-320px)` 自滚动；
+      `#hudNav` 加 `padding-bottom:26px`（底栏也 fixed，不加列表末行被压 20 px）；`.grow` 挪到列表之后，删掉「设置」下面的空洞。
+      `app/main.py::root()` 由返回 `home.html` 改为 307 → `/hud/universe3d.html?enter=1`；
+      `universe3d.html` 新增 `wantHome`，落在 `defaultWorldId` 的出生点地表（世界没建好就留星图），并把 `wantHome` 并进 `LAND_FAST`（下潜 0.05 s，秒到地面）；
+      `nav.js` 主菜单首位加「我的世界」、`isOn()` 按 `href.split('?')[0]` 比文件名。首页退成二级页（菜单第二项仍可进）。
+      `scripts/r237_nav_groups.py` 10/10；`pytest -k "chain or mail or addr or site or hud or nav"` 78 passed。
+      `docs/R237_REPORT.md`。仍留：若「这个」指的是某一条（最像「工作台概览」），下一轮摘掉；落点是否改成「我的星球」待定。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

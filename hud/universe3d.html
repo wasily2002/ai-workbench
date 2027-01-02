@@ -12501,13 +12501,17 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   // 之前只有 drive/fly 会触发 autoDriveWhenReady，单独打开 approach 会停在星图（R73 就撞到过，
   // 当时误以为"approach 必须叠加 fly"，其实是缺了这一个入口）。
   const wantEnter = wantDrive || wantFly || !!driveQuery.get('approach') || !!driveQuery.get('takeoff');
+  // R237：?enter=1 = 「我自己的世界」——根路径 `/` 与左侧菜单第一项都指这里，
+  // 落到自己世界的出生点，不再停在星图上等用户自己锁定星球。带经纬时仍以深链为准。
+  const wantHome = driveQuery.get('enter') === '1';
   const STALL_DEMO = !!driveQuery.get('stall'); // ?stall=1：起飞即大迎角低速（失速演示）
   const WIND_OVERRIDE = driveQuery.has('wind') ? Number(driveQuery.get('wind')) : null;  // ?wind=N：覆盖行星风
   const RWY_APPROACH = !!driveQuery.get('approach');  // ?approach=1：直接摆在 3° 下滑道入口
 const TAKEOFF_DEMO = !!driveQuery.get('takeoff');   // ?takeoff=1：跑道头满油门滑跑起飞
 const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机身坐标写进 <title>（无头验收用）
   // R74：进近/起飞演示一律跳过下潜动画 —— 演示的是跑道，不是下潜过程。
-  const LAND_FAST = !!driveQuery.get('land') || RWY_APPROACH || TAKEOFF_DEMO;
+  // R237：`?enter=1` 也跳过 —— 默认落点就是自己的世界，用户不该每次先看十几秒下潜。
+  const LAND_FAST = !!driveQuery.get('land') || RWY_APPROACH || TAKEOFF_DEMO || wantHome;
   let warpLeft = Math.max(0, Math.min(3600, Number(driveQuery.get('warp')) || 0));  // ?warp=N：快进 N 步
   const holdKeys = new Set();
 
@@ -12630,6 +12634,10 @@ const CAMDBG = !!driveQuery.get('camdbg');          // ?camdbg=1：把相机/机
     window.__uni3d.ready = true;
     if (deepGeo && defaultWorldId && byId.get('w:' + defaultWorldId)) {
       // 深链回星图：省掉「锁定 + 着陆」两步，直接落到那栋楼所在的地表
+      setTimeout(() => enterSurface(byId.get('w:' + defaultWorldId)), 400);
+    } else if (wantHome && defaultWorldId && byId.get('w:' + defaultWorldId)) {
+      // R237：默认落点就是自己的世界 —— 打开即落到自己世界的出生点地表。
+      // 世界还没建好（byId 里没有）时什么也不做，老老实实留在星图，不抛错。
       setTimeout(() => enterSurface(byId.get('w:' + defaultWorldId)), 400);
     }
     // ?drive=1 / ?fly=1 / ?approach=1 / ?takeoff=1：直接上车 / 直接起飞 / 直接进近 / 直接滑跑。
