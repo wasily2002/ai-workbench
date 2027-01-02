@@ -68,6 +68,14 @@
           background:var(--panel);line-height:1.72;word-break:break-word}
   .msg.user .bubble{background:rgba(30,64,175,.2);border-color:var(--line);white-space:pre-wrap;
                     width:max-content;max-width:70%}
+  /* R262：跟首页对话（composer.js）统一成豆包式排版 —— 两侧都不带「我/AI」头像，
+     助手侧**没有气泡**：正文直接排在页面上、占满栏宽、按 Markdown 渲染；只有用户侧是气泡、右对齐。 */
+  .msg .ava{display:none}
+  .msg.assistant{gap:0;margin-bottom:22px}
+  .msg.assistant .bubble{flex:1;max-width:none;padding:0;border:0;background:transparent;
+    color:#e6eefc;font:400 13.5px/1.78 "Noto Sans SC",sans-serif}
+  .msg.assistant .bubble > :first-child{margin-top:0}
+  .msg.user .bubble{font:400 13.5px/1.72 "Noto Sans SC",sans-serif}
   .meta{font-size:11px;color:var(--muted);margin-top:8px}
   .tblwrap{overflow:auto;margin:10px 0;border:1px solid var(--line2);border-radius:9px}
   table.md-tbl{border-collapse:collapse;width:100%;font-size:12.5px}
@@ -499,6 +507,8 @@
 })();
 </script>
 
+<!-- R262：对话正文用全站共用渲染器（首页 composer.js 也用它），别再各写一份 -->
+<script src="/hud/md.js"></script>
 <script>
 (() => {
   'use strict';
@@ -522,88 +532,9 @@
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const SID_KEY = 'wb_ai_sid';
 
-  /* ---------- Markdown（自己写，不引 CDN：断网也要能读） ---------- */
-  function inline(t) {
-    let s = esc(t);
-    s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-      '<a href="$2" target="_blank" rel="noreferrer noopener">$1</a>');
-    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?![*\w])/g, '$1<em>$2</em>');
-    // 工作台内路径（/hud/xxx.html…）直接可点，省得复制到地址栏
-    s = s.replace(/(^|[^A-Za-z0-9_\/])(\/hud\/[^\s<)）"']+)/g,
-      '$1<a href="$2">$2</a>');
-    return s;
-  }
-  function codeBlock(code, lang) {
-    return `<div class="code"><div class="ch"><span>${esc(lang || 'text')}</span><span class="sp"></span>
-      <b data-copy="1">复制</b></div><pre><code>${esc(code)}</code></pre></div>`;
-  }
-  const BLOCK = /^(\s*$|```|#{1,6}\s|>\s?|---+\s*$|\s*[-*+]\s+|\s*\d+[.)]\s+|\s*\|)/;
-  // GFM 表格：R51 起 OCR / docx 的表格会以 markdown 表格回到对话里，渲染器不认管道
-  // 就只剩一串「| 料号 | 数量 |」，等于把结构又丢了一次
-  const isTableRow = (ln) => /^\s*\|.*\|\s*$/.test(ln);
-  const isTableSep = (ln) => /^\s*\|(\s*:?-{2,}:?\s*\|)+\s*$/.test(ln);
-  const cellsOf = (ln) => ln.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
-  function tableHtml(rows) {
-    const head = cellsOf(rows[0]);
-    const body = rows.slice(1).map(cellsOf);
-    return '<div class="tblwrap"><table class="md-tbl"><thead><tr>' +
-      head.map(c => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>' +
-      body.map(r => '<tr>' + r.map(c => `<td>${inline(c)}</td>`).join('') + '</tr>').join('') +
-      '</tbody></table></div>';
-  }
-  function md(src) {
-    const lines = String(src ?? '').split('\n');
-    const out = [];
-    let i = 0;
-    while (i < lines.length) {
-      const ln = lines[i];
-      if (/^\s*$/.test(ln)) { i++; continue; }
-      if (/^```/.test(ln)) {
-        const lang = ln.slice(3).trim();
-        const buf = []; i++;
-        while (i < lines.length && !/^```/.test(lines[i])) { buf.push(lines[i]); i++; }
-        i++;
-        out.push(codeBlock(buf.join('\n'), lang));
-        continue;
-      }
-      let m;
-      if (isTableRow(ln) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
-        const rows = [ln]; i += 2;
-        while (i < lines.length && isTableRow(lines[i])) { rows.push(lines[i]); i++; }
-        out.push(tableHtml(rows)); continue;
-      }
-      if ((m = ln.match(/^(#{1,6})\s+(.*)$/))) {
-        const lv = Math.min(6, m[1].length + 2);
-        out.push(`<h${lv}>${inline(m[2])}</h${lv}>`); i++; continue;
-      }
-      if (/^\s*---+\s*$/.test(ln)) { out.push('<hr>'); i++; continue; }
-      if (/^>\s?/.test(ln)) {
-        const buf = [];
-        while (i < lines.length && /^>\s?/.test(lines[i])) { buf.push(lines[i].replace(/^>\s?/, '')); i++; }
-        out.push(`<blockquote>${buf.map(inline).join('<br>')}</blockquote>`); continue;
-      }
-      if (/^\s*[-*+]\s+/.test(ln)) {
-        const buf = [];
-        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-          buf.push(lines[i].replace(/^\s*[-*+]\s+/, '')); i++;
-        }
-        out.push('<ul>' + buf.map(x => `<li>${inline(x)}</li>`).join('') + '</ul>'); continue;
-      }
-      if (/^\s*\d+[.)]\s+/.test(ln)) {
-        const buf = [];
-        while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
-          buf.push(lines[i].replace(/^\s*\d+[.)]\s+/, '')); i++;
-        }
-        out.push('<ol>' + buf.map(x => `<li>${inline(x)}</li>`).join('') + '</ol>'); continue;
-      }
-      const buf = [];
-      while (i < lines.length && !BLOCK.test(lines[i])) { buf.push(lines[i]); i++; }
-      if (buf.length) out.push('<p>' + buf.map(inline).join('<br>') + '</p>');
-    }
-    return out.join('');
-  }
+  /* ---------- Markdown：R262 起用工作台共用渲染器 /hud/md.js（window.WBMD），
+     副驾里那份重复实现已删掉——两份渲染器迟早会跑出不一样的排版。 */
+  const md = (s) => window.WBMD.render(s);
   async function copyText(t) {
     try { await navigator.clipboard.writeText(t); return true; }
     catch (_) {
@@ -826,8 +757,7 @@
       : `<b data-act="copy">复制</b>
          <b data-act="up" class="${fb === 1 ? 'on' : ''}" title="答得好">👍</b>
          <b data-act="down" class="down${fb === -1 ? 'on' : ''}" title="答得不好">👎</b>`;
-    el.innerHTML = `<div class="ava">${role === 'user' ? '我' : 'AI'}</div>
-      <div class="bubble">${body}${metaTxt}
+    el.innerHTML = `<div class="bubble">${body}${metaTxt}
         <div class="acts">${acts}</div></div>`;
     bindTools(el);
     bindRefs(el);
@@ -1229,7 +1159,7 @@
     const wrap = $('wrap') || stream;
     const el = document.createElement('div');
     el.className = 'msg assistant busy';
-    el.innerHTML = `<div class="ava">AI</div><div class="bubble">
+    el.innerHTML = `<div class="bubble">
       <div class="md"><p class="ph" style="color:var(--muted)">正在规划…</p></div>
       <div class="tools"></div>
       <div class="refs"></div>
