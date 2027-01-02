@@ -309,10 +309,20 @@ def _fts_query(q: str) -> str:
     return " AND ".join(parts)
 
 
+SORTS = {
+    "date": "sent_at",
+    "subject": "subject",
+    "from": "from_addr",
+    "size": "size",
+    "unread": "seen",
+}
+
+
 def box(folder: str = "inbox", account_id: int = 0, q: str = "",
         unread: bool | None = None, starred: bool | None = None,
         has_att: bool | None = None, date_from: str = "", date_to: str = "",
-        threads: bool = True, limit: int = 100, offset: int = 0) -> dict:
+        threads: bool = True, limit: int = 100, offset: int = 0,
+        sort: str = "date", asc: bool = False) -> dict:
     folder = folder or "inbox"
     w, args = _where_for_key(folder, account_id)
     if unread is True:
@@ -328,24 +338,36 @@ def box(folder: str = "inbox", account_id: int = 0, q: str = "",
         w.append("sent_at<=?")
         args.append(date_to)
     match = _fts_query(q)
+    # 「未读优先」= 先按读没读排，再按时间倒序；其余按列排，同值仍用时间兜底
+    col = SORTS.get((sort or "date").lower(), "sent_at")
+    direction = "ASC" if asc else "DESC"
+    if sort == "unread":
+        base = f"seen ASC, sent_at {direction}"
+    else:
+        base = f"{col} {direction}, sent_at {direction}"
+    order_m = "m." + base.replace(", ", ", m.") + f", m.id {direction}"
+    order_q = base + f", id {direction}"
     with get_conn() as c:
         if match:
             sql = ("SELECT m.* FROM mail_msgs m JOIN mail_fts f ON f.msg_id=m.id "
                    "WHERE mail_fts MATCH ? AND " + " AND ".join("m." + x for x in w) +
-                   " ORDER BY m.sent_at DESC, m.id DESC LIMIT ? OFFSET ?")
+                   " ORDER BY " + order_m + " LIMIT ? OFFSET ?")
             rows = [dict(r) for r in c.execute(sql, [match] + args + [limit, offset]).fetchall()]
             total = c.execute("SELECT COUNT(*) FROM mail_msgs m JOIN mail_fts f ON f.msg_id=m.id "
                               "WHERE mail_fts MATCH ? AND " + " AND ".join("m." + x for x in w),
                               [match] + args).fetchone()[0]
         else:
             sql = ("SELECT * FROM mail_msgs WHERE " + " AND ".join(w) +
-                   " ORDER BY sent_at DESC, id DESC LIMIT ? OFFSET ?")
+                   " ORDER BY " + order_q + " LIMIT ? OFFSET ?")
             rows = [dict(r) for r in c.execute(sql, args + [limit, offset]).fetchall()]
             total = c.execute("SELECT COUNT(*) FROM mail_msgs WHERE " + " AND ".join(w),
                               args).fetchone()[0]
         if threads:
             rows = _group_threads(c, rows)
-    return {"items": rows, "total": total, "threads": bool(threads), "folder": folder}
+    shown = len(rows)
+    return {"items": rows, "total": total, "threads": bool(threads), "folder": folder,
+            "offset": int(offset or 0), "limit": int(limit or 0),
+            "has_more": bool(offset + shown < total), "sort": sort, "asc": bool(asc)}
 
 
 def _group_threads(c, rows: list[dict]) -> list[dict]:

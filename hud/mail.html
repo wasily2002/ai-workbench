@@ -7,12 +7,28 @@
 <link rel="stylesheet" href="/hud/side.css">
 <style>
   .wrap.wide { max-width: 1560px; }
-  .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
-  .mail3 { display: grid; grid-template-columns: 218px 376px 1fr; gap: 10px;
-    height: calc(100vh - 150px); }
-  @media (max-width: 1150px) { .mail3 { grid-template-columns: 180px 1fr; height: auto; }
-    .mail3 .rd { grid-column: 1 / -1; height: 62vh; } }
-  @media (max-width: 820px) { .mail3 { grid-template-columns: 1fr; } .mail3 .ls { display: none; } }
+  .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .bar .btn { white-space: nowrap; flex: 0 0 auto; }
+  .opts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;
+    font-size: 11.5px; color: var(--ink-3); }
+  .opts select, .opts input { width: auto; padding: 3px 6px; font-size: 11.5px; border-radius: 8px; }
+  .opts .sp { flex: 1; }
+
+  /* 三栏：右阅读 / 下阅读两种窗格布局 */
+  .mail3 { display: grid; grid-template-columns: 218px 380px 1fr; gap: 10px;
+    height: calc(100vh - 190px); }
+  .mail3.bottom { grid-template-columns: 218px 1fr; grid-template-rows: minmax(220px, 46%) 1fr; }
+  .mail3.bottom .rd { grid-column: 2; grid-row: 2; }
+  .mail3.bottom .ls { grid-row: 1 / span 2; }
+  .mail3.bottom .md { grid-row: 1; }
+  @media (max-width: 1180px) { .mail3 { grid-template-columns: 180px 1fr; height: auto; }
+    .mail3 .rd { grid-column: 1 / -1; height: 60vh; }
+    .mail3.bottom { grid-template-columns: 180px 1fr; grid-template-rows: none; }
+    .mail3.bottom .rd { grid-column: 1 / -1; grid-row: auto; }
+    .mail3.bottom .md { grid-row: auto; } }
+  @media (max-width: 860px) { .mail3, .mail3.bottom { grid-template-columns: 1fr; }
+    .mail3 .ls { display: none; } .mail3 .rd { height: 54vh; } }
+
   .pane { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
     overflow: auto; min-height: 0; display: flex; flex-direction: column; }
   .pane .lh { position: sticky; top: 0; z-index: 3; background: var(--card); padding: 8px 10px;
@@ -22,15 +38,20 @@
     display: flex; align-items: center; gap: 7px; border-left: 2px solid transparent; }
   .fold:hover { background: rgba(96,165,250,.06); }
   .fold.on { color: var(--ink); background: rgba(47,107,255,.14); border-left-color: var(--blue); }
-  .fold b { margin-left: auto; font-weight: 500; font-size: 10.5px; color: var(--ink-3);
-    background: rgba(96,165,250,.14); border-radius: 999px; padding: 1px 6px; }
+  .fold b { margin-left: auto; font-weight: 500; font-size: 10.5px; color: var(--ink-3); flex: none;
+    background: rgba(96,165,250,.14); border-radius: 999px; padding: 1px 6px; min-width: 18px;
+    text-align: center; box-sizing: border-box; }
   .fold b.hot { color: #fff; background: var(--blue); }
   .fold .ico { width: 14px; text-align: center; opacity: .85; }
   .fold .more { margin-left: auto; font-size: 11px; color: var(--ink-3); cursor: pointer; }
-  .acc { padding: 7px 11px; border-bottom: 1px solid rgba(96,165,250,.10); font-size: 11.5px; }
+  .acc { padding: 7px 11px; border-bottom: 1px solid rgba(96,165,250,.10); font-size: 11.5px;
+    cursor: pointer; }
+  .acc:hover { background: rgba(96,165,250,.06); }
+  .acc.on { background: rgba(47,107,255,.14); }
   .acc .em { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .acc .ms { color: var(--ink-3); font-size: 10.5px; line-height: 1.5; }
   .acc .bad { color: var(--bad); } .acc .ok { color: var(--ok); }
+
   .row { padding: 8px 10px; border-bottom: 1px solid rgba(96,165,250,.10); cursor: pointer;
     display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 4px 7px; align-items: start;
     overflow: hidden; }
@@ -49,6 +70,8 @@
   .row.unread .frm, .row.unread .sb { font-weight: 600; color: var(--ink); }
   .row .cnt { font-size: 10.5px; color: var(--ink-3); border: 1px solid var(--line);
     border-radius: 999px; padding: 0 5px; flex: none; }
+  .row .racts { display: flex; gap: 6px; margin-top: 5px; }
+  .row .racts .btn { padding: 1px 7px; font-size: 10.5px; }
   .row .star { color: var(--ink-3); flex: none; font-size: 11px; }
   .row .star.on { color: #ffd166; }
   .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--blue); flex: none; }
@@ -61,6 +84,9 @@
   .batchbar.on { display: flex; }
   .batchbar .btn.sm { padding: 2px 6px; font-size: 10.5px; }
   .batchbar select { width: auto; padding: 2px 4px; font-size: 10.5px; border-radius: 7px; }
+  .morebar { padding: 8px 10px; text-align: center; color: var(--ink-3); font-size: 11.5px; }
+  .morebar .btn { font-size: 11px; padding: 3px 10px; }
+
   .rd { padding: 12px 16px; }
   .rd h3 { margin: 0 0 6px; font-size: 15px; }
   .rd .meta { font-size: 11.5px; color: var(--ink-3); line-height: 1.7; }
@@ -78,8 +104,7 @@
   .trow .tf { flex: none; color: var(--ink-3); font-size: 10.5px; max-width: 130px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .empty { padding: 40px 18px; text-align: center; color: var(--ink-3); font-size: 12.5px; line-height: 1.9; }
-  .frm-grid { display: grid; grid-template-columns: 74px 1fr; gap: 8px 10px;
-    align-items: start; }
+  .frm-grid { display: grid; grid-template-columns: 74px 1fr; gap: 8px 10px; align-items: start; }
   .frm-grid label { font-size: 12px; color: var(--ink-3); padding-top: 8px; }
   input[type=checkbox] { width: auto; accent-color: #2f6bff; }
   input, textarea, select {
@@ -98,27 +123,26 @@
     align-items: center; justify-content: center; z-index: 90; padding: 20px; }
   .modal.on { display: flex; }
   .mbox { background: #0a1322; border: 1px solid var(--line); border-radius: 14px; width: 100%;
-    max-width: 680px; max-height: 88vh; overflow: auto; padding: 18px 20px 20px;
+    max-width: 720px; max-height: 88vh; overflow: auto; padding: 18px 20px 20px;
     box-shadow: 0 24px 60px rgba(0,0,0,.5); }
+  .mbox.wide { max-width: 940px; }
   .mbox h2 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; }
   .mbox .x { margin-left: auto; cursor: pointer; color: var(--ink-3); font-size: 18px; }
   .mbox .ft { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
   .tag { display: inline-block; font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
     border: 1px solid var(--line); color: var(--ink-2); }
   .tag.f { border-color: rgba(61,220,151,.5); color: var(--ok); }
-  .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px;
-    background: rgba(47,107,255,.16); border: 1px solid var(--line); border-radius: 999px;
-    padding: 3px 9px; margin: 0 6px 6px 0; }
-  .chip i { cursor: pointer; color: var(--ink-3); font-style: normal; }
   .msg { font-size: 12px; margin-top: 8px; white-space: pre-line; }
   .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
   .acts { margin: 10px 0 6px; display: flex; gap: 6px; flex-wrap: wrap; }
   .atthd { font-size: 11.5px; color: var(--ink-3); margin: 10px 0 6px; }
   .att { display: flex; align-items: center; gap: 10px; padding: 6px 9px; border: 1px solid var(--line);
     border-radius: 8px; margin-bottom: 6px; font-size: 12px; }
-  .att .an { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+  .att .an { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink);
+    cursor: pointer; }
+  .att .an:hover { text-decoration: underline; }
   .att .as { color: var(--ink-3); font-size: 11px; flex: none; }
-  .att a.btn { text-decoration: none; padding: 3px 9px; font-size: 11px; }
+  .att a.btn, .att button.btn { text-decoration: none; padding: 3px 9px; font-size: 11px; }
   .hdoc { width: 100%; border: 0; background: #0a1322; margin-top: 8px; border-radius: 8px;
     min-height: 180px; }
   .guide { text-align: left; background: rgba(96,165,250,.06); border: 1px solid rgba(96,165,250,.22);
@@ -141,6 +165,63 @@
     font-size: 12.5px; color: var(--ink); z-index: 120; opacity: 0; transition: opacity .18s;
     pointer-events: none; box-shadow: 0 12px 30px rgba(0,0,0,.45); }
   .toast.on { opacity: 1; }
+
+  /* 收件人补全 */
+  .sugwrap { position: relative; }
+  .sug { position: absolute; left: 0; right: 0; top: 100%; z-index: 40; background: #0a1322;
+    border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 16px 34px rgba(0,0,0,.5);
+    max-height: 232px; overflow: auto; display: none; }
+  .sug.on { display: block; }
+  .sug .it { padding: 6px 10px; font-size: 12px; color: var(--ink-2); cursor: pointer;
+    display: flex; gap: 8px; align-items: baseline; }
+  .sug .it:hover, .sug .it.on { background: rgba(47,107,255,.18); color: var(--ink); }
+  .sug .it b { color: var(--ink); font-weight: 500; }
+  .sug .it span { color: var(--ink-3); font-size: 10.5px; margin-left: auto; }
+
+  /* 富文本编辑器 */
+  .rt { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .rtbar { display: flex; gap: 2px; flex-wrap: wrap; padding: 4px 6px; border-bottom: 1px solid var(--line);
+    background: rgba(96,165,250,.06); }
+  .rtbar button { border: 1px solid transparent; background: transparent; color: var(--ink-2);
+    border-radius: 6px; padding: 3px 7px; font-size: 12px; cursor: pointer; font-family: inherit; }
+  .rtbar button:hover { background: rgba(47,107,255,.20); color: var(--ink); }
+  .rtbar .sep { width: 1px; background: var(--line); margin: 3px 4px; }
+  .rted { min-height: 190px; max-height: 46vh; overflow: auto; padding: 10px 12px; font-size: 12.5px;
+    line-height: 1.85; color: var(--ink); outline: none; }
+  .rted:empty:before { content: "正文…"; color: var(--ink-3); }
+  .rted blockquote { margin: 8px 0; padding: 4px 10px; border-left: 2px solid var(--line);
+    color: var(--ink-2); }
+  .rted a { color: #7fb0ff; }
+
+  /* 右键菜单 */
+  .ctx { position: fixed; z-index: 130; min-width: 168px; background: #0a1322;
+    border: 1px solid var(--line); border-radius: 10px; padding: 4px; display: none;
+    box-shadow: 0 18px 40px rgba(0,0,0,.55); font-size: 12px; }
+  .ctx.on { display: block; }
+  .ctx .i { padding: 6px 10px; border-radius: 7px; color: var(--ink-2); cursor: pointer;
+    display: flex; gap: 8px; }
+  .ctx .i:hover { background: rgba(47,107,255,.20); color: var(--ink); }
+  .ctx .i.bad:hover { background: rgba(255,99,99,.18); color: #ff9b9b; }
+  .ctx .hr { height: 1px; background: var(--line); margin: 4px 6px; }
+
+  /* 邮件头详情 */
+  .hd table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+  .hd td { padding: 5px 8px; border-bottom: 1px solid rgba(96,165,250,.10); vertical-align: top;
+    text-align: left; word-break: break-all; }
+  .hd td:first-child { color: var(--ink-3); width: 116px; white-space: nowrap; }
+
+  .preview { max-width: min(92vw, 1040px); max-height: 90vh; }
+  .preview .pbody { background: #0a1322; border: 1px solid var(--line); border-radius: 10px;
+    overflow: auto; max-height: 74vh; display: flex; align-items: center; justify-content: center; }
+  .preview .pbody img { max-width: 100%; max-height: 72vh; display: block; }
+  .preview .pbody iframe { width: 100%; height: 72vh; border: 0; }
+  .preview .pbody pre { margin: 0; padding: 12px; font-size: 12px; color: var(--ink-2);
+    white-space: pre-wrap; word-break: break-word; width: 100%; }
+  .signlist .s { border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px;
+    margin-bottom: 8px; }
+  .signlist .s .sn { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink); }
+  .signlist .s .sx { font-size: 11px; color: var(--ink-3); margin-top: 5px; line-height: 1.6;
+    max-height: 60px; overflow: hidden; }
 </style>
 </head>
 <body>
@@ -156,17 +237,39 @@
     <button class="btn" id="sync">收信</button>
     <button class="btn ghost" id="importBtn" title="把本地 .eml 文件导入到邮件库">导入 .eml</button>
     <button class="btn ghost" id="ruleBtn">规则</button>
+    <button class="btn ghost" id="sigBtn">签名</button>
     <a class="btn ghost" href="/hud/chain3d.html" style="display:inline-flex;align-items:center;text-decoration:none">门牌号链</a>
     <button class="btn ghost" id="accBtn">邮箱账号</button>
     <button class="btn ghost" id="frBtn">好友</button>
+    <button class="btn ghost" id="helpBtn" title="快捷键与用法">?</button>
     <input type="file" id="importFile" accept=".eml,message/rfc822" multiple style="display:none">
   </div>
 
-  <div class="mail3">
+  <div class="opts">
+    <span>排序</span>
+    <select id="sortSel">
+      <option value="date">时间（新→旧）</option>
+      <option value="date+asc">时间（旧→新）</option>
+      <option value="unread">未读在前</option>
+      <option value="from">发件人</option>
+      <option value="subject">主题</option>
+      <option value="size">大小</option>
+    </select>
+    <span>阅读窗格</span>
+    <select id="paneSel">
+      <option value="right">在右侧</option>
+      <option value="bottom">在下方</option>
+    </select>
+    <span class="sp"></span>
+    <span id="scopeHint" class="hint">全部账号</span>
+  </div>
+
+  <div class="mail3" id="mail3">
     <div class="pane ls" id="side"></div>
     <div class="pane md">
       <div class="lh">
         <b id="boxTitle" style="color:var(--ink);font-size:12.5px;font-weight:600">收件箱</b>
+        <span id="boxCount" class="hint"></span>
         <span style="flex:1"></span>
         <button class="chipf" id="fUnread" title="只看未读">未读</button>
         <button class="chipf" id="fStar" title="只看星标">星标</button>
@@ -184,9 +287,10 @@
         <button class="btn sm ghost" data-batch="unseen">标未读</button>
         <button class="btn sm ghost" data-batch="star">加星标</button>
         <select id="moveSel" title="移动到文件夹"></select>
-        <button class="btn sm ghost" data-batch="trash">删除</button>
+        <button class="btn sm ghost" id="batchTrash" data-batch="trash">删除</button>
       </div>
       <div id="list"><div class="empty">读取中…</div></div>
+      <div class="morebar" id="moreBar" style="display:none"></div>
     </div>
     <div class="pane rd">
       <div id="read"><div class="empty">
@@ -215,15 +319,46 @@
 </div>
 
 <!-- 写邮件 -->
-<div class="modal" id="mCompose"><div class="mbox">
+<div class="modal" id="mCompose"><div class="mbox wide">
   <h2><span id="cTitle">写邮件</span><span class="x" data-close>×</span></h2>
   <div class="frm-grid">
     <label>发件</label><select id="cAcc"></select>
-    <label>收件人</label><div><input id="cTo" placeholder="a@x.com，回车收成一个地址条"><div id="cChips"></div></div>
-    <label>抄送</label><input id="cCc" placeholder="抄送（可空，多个用逗号）">
+    <label>收件人</label><div class="sugwrap">
+      <input id="cTo" placeholder="a@x.com，多个用逗号；打出名字会有候选" autocomplete="off">
+      <div class="sug" id="cToSug"></div>
+      <div id="cChips" class="hint" style="margin-top:4px"></div>
+    </div>
+    <label>抄送</label><div class="sugwrap">
+      <input id="cCc" placeholder="抄送（可空，多个用逗号）" autocomplete="off">
+      <div class="sug" id="cCcSug"></div>
+    </div>
     <label>密送</label><input id="cBcc" placeholder="密送（可空）">
     <label>主题</label><input id="cSub" placeholder="主题">
-    <label>正文</label><textarea id="cBody" rows="10" placeholder="正文…"></textarea>
+    <label>正文</label><div>
+      <div class="rt">
+        <div class="rtbar">
+          <button type="button" data-cmd="bold" title="粗体 Ctrl+B"><b>B</b></button>
+          <button type="button" data-cmd="italic" title="斜体 Ctrl+I"><i>I</i></button>
+          <button type="button" data-cmd="underline" title="下划线 Ctrl+U"><u>U</u></button>
+          <span class="sep"></span>
+          <button type="button" data-cmd="insertUnorderedList" title="项目符号">• 列表</button>
+          <button type="button" data-cmd="insertOrderedList" title="编号">1. 列表</button>
+          <button type="button" id="rtQuote" title="把选中内容变成引用">引用</button>
+          <span class="sep"></span>
+          <button type="button" id="rtLink" title="插入链接">链接</button>
+          <button type="button" id="rtSize" title="切换字号">字号</button>
+          <span class="sep"></span>
+          <button type="button" data-cmd="removeFormat" title="去掉格式">清格式</button>
+        </div>
+        <div class="rted" id="cBody" contenteditable="true"></div>
+      </div>
+      <div id="cSigRow" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+        <span class="hint">签名</span>
+        <select id="cSig" style="width:auto;padding:4px 8px;font-size:11.5px"></select>
+        <button class="btn ghost sm" id="cSigIns">插入/替换</button>
+        <span class="hint" id="cSigHint"></span>
+      </div>
+    </div>
     <label>附件</label><div>
       <input type="file" id="cAtt" multiple hidden>
       <button class="btn ghost sm" id="cAttBtn">＋ 添加附件</button>
@@ -255,6 +390,37 @@
     <div class="guide" id="aGuide" style="margin-top:10px"></div>
     <div class="ft"><button class="btn main" id="aAdd">添加并测试</button></div>
     <div class="msg" id="aMsg"></div>
+  </div>
+</div></div>
+
+<!-- 签名管理 -->
+<div class="modal" id="mSig"><div class="mbox">
+  <h2>签名<span class="x" data-close>×</span></h2>
+  <div class="hint">写信时可以选一份签名，点「插入/替换」放到正文末尾；标为默认的那份，新开写信框会自动带上。</div>
+  <div class="signlist" id="sigList" style="margin:12px 0"></div>
+  <div style="border-top:1px solid var(--line);padding-top:12px">
+    <div class="frm-grid">
+      <label>名字</label><input id="sName" placeholder="例：正式签名 / 给客户">
+      <label>内容</label><div>
+        <div class="rt">
+          <div class="rtbar">
+            <button type="button" data-cmd="bold"><b>B</b></button>
+            <button type="button" data-cmd="italic"><i>I</i></button>
+            <button type="button" data-cmd="underline"><u>U</u></button>
+            <span class="sep"></span>
+            <button type="button" data-cmd="insertUnorderedList">列表</button>
+            <button type="button" data-cmd="removeFormat">清格式</button>
+          </div>
+          <div class="rted" id="sBody" contenteditable="true" style="min-height:110px"></div>
+        </div>
+      </div>
+      <label>设为默认</label><input type="checkbox" id="sDefault" style="width:auto;justify-self:start">
+    </div>
+    <div class="ft" style="justify-content:flex-start">
+      <button class="btn main" id="sAdd">保存签名</button>
+      <button class="btn ghost" id="sReset">清空重填</button>
+    </div>
+    <div class="msg" id="sMsg"></div>
   </div>
 </div></div>
 
@@ -291,7 +457,8 @@
 <!-- 好友 / 联系人 -->
 <div class="modal" id="mFr"><div class="mbox">
   <h2>好友与联系人<span class="x" data-close>×</span></h2>
-  <div class="hint">好友是工作台内的用户（用他注册时的邮箱加）。加成功后可直接给他发邮件，也能用「转发到邮箱」。</div>
+  <div class="hint">好友是工作台内的用户（用他注册时的邮箱加）。加成功后可直接给他发邮件。
+    联系人不要求对方是工作台用户，写信时的收件人候选就是从这儿 + 历史来往里来的。</div>
   <div style="margin:12px 0"><div id="frPending"></div></div>
   <div class="frm-grid">
     <label>邮箱</label><input id="fEmail" placeholder="对方注册工作台时用的邮箱">
@@ -305,6 +472,60 @@
   </div>
 </div></div>
 
+<!-- 邮件头详情 -->
+<div class="modal" id="mHead"><div class="mbox">
+  <h2>这封信的真实来路<span class="x" data-close>×</span></h2>
+  <div class="hint">右边是本地库记下的原始字段。发件人显示的名字可以随便填，地址不会骗人——对着地址核。</div>
+  <div class="hd" style="margin-top:10px"><table id="headTable"></table></div>
+</div></div>
+
+<!-- 附件预览 -->
+<div class="modal" id="mPrev"><div class="mbox preview wide">
+  <h2><span id="pTitle">附件预览</span><span class="x" data-close>×</span></h2>
+  <div class="pbody" id="pBody"></div>
+  <div class="ft">
+    <span class="hint" id="pMeta" style="margin-right:auto"></span>
+    <a class="btn ghost" id="pDown" href="#" download>下载</a>
+    <button class="btn ghost" id="pSave">存到文件…</button>
+    <button class="btn" data-close>关闭</button>
+  </div>
+</div></div>
+
+<!-- 存到文件：选目录 -->
+<div class="modal" id="mSave"><div class="mbox">
+  <h2>存到哪个目录<span class="x" data-close>×</span></h2>
+  <div class="hint">从文件管理器的授权根目录里选一个。重名会自动加 (2)，不会覆盖你已有的文件；原邮件和附件都不动。</div>
+  <div style="margin-top:10px"><select id="saveRoot"></select></div>
+  <div style="margin-top:8px"><input id="saveSub" placeholder="子目录（可空，例：报价 或 报价/2027）"></div>
+  <div class="ft">
+    <button class="btn ghost" data-close>取消</button>
+    <button class="btn main" id="saveGo">存进去</button>
+  </div>
+  <div class="msg" id="saveMsg"></div>
+</div></div>
+
+<!-- 快捷键 -->
+<div class="modal" id="mHelp"><div class="mbox">
+  <h2>邮件页怎么用<span class="x" data-close>×</span></h2>
+  <div class="hint">照 Foxmail 的习惯来：左栏选文件夹，中间点信，右边读。</div>
+  <div class="hd" style="margin-top:10px"><table>
+    <tr><td>j / k</td><td>下一封 / 上一封</td></tr>
+    <tr><td>Enter</td><td>打开选中的那封</td></tr>
+    <tr><td>r</td><td>回复当前这封</td></tr>
+    <tr><td>a</td><td>全部回复</td></tr>
+    <tr><td>f</td><td>转发</td></tr>
+    <tr><td>s</td><td>加/取消星标</td></tr>
+    <tr><td>u</td><td>标为未读</td></tr>
+    <tr><td>Delete</td><td>删除（进垃圾箱）</td></tr>
+    <tr><td>Ctrl+N</td><td>写邮件</td></tr>
+    <tr><td>Ctrl+Enter</td><td>写信时发送</td></tr>
+    <tr><td>F5</td><td>收信</td></tr>
+  </table></div>
+  <div class="hint" style="margin-top:10px">列表里右键有：回复 / 转发 / 标未读 / 加星 / 复制地址 / 存进通讯录 / 删除。
+    垃圾箱里的信可以「还原」或「彻底删除」，垃圾箱右上角能一次清空。</div>
+</div></div>
+
+<div class="ctx" id="ctx"></div>
 <div class="toast" id="toast"></div>
 <script src="/hud/mail.js"></script>
 </body>

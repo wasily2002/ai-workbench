@@ -340,3 +340,17 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 - `GET  /api/fm/conns/{id}/list?path=` 列远程目录（FTP 走 MLS ）；`POST /api/fm/conns/{id}/pull` `{remote_paths,local_dir,recurse}` **只复制到本地**（远程不删不改不移动；单次 ≤800 文件 / 2 GB）
 - 副驾只读技能：`fm.list` / `fm.search` / `fm.stats` / `fm.plan`（全部 `side_effect=False`）
 - 迁移：`121_fs_conns.sql`（`fs_conns`）
+
+## R250 · 邮件页对齐 Foxmail（hud/mail.html + hud/mail.js）
+
+- `GET  /api/mail/box?...&sort=date|unread|subject|from|size&asc=0|1` → 多 `has_more/offset/limit/sort/asc`
+- `GET  /api/mail/signatures`、`GET /api/mail/signatures/default`
+- `POST /api/mail/signatures` `{id?,name,html,is_default?}`；`DELETE /api/mail/signatures/{sid}`（删默认自动把最新一份顶为默认）
+- `GET  /api/mail/suggest?q=&limit=` 收件人补全：contacts 优先 + 最近 2000 封 from/to 频次，回 `{email,name,kind:contact|history,hits}`
+- `POST /api/mail/contacts/add` `{email,name}` → `{ok,id,existed}`；坏地址 400 `bad_email`
+- `GET  /api/mail/att/{id}/inline` 附件就地预览（不带 attachment disposition，图片/PDF/文本可直接显示）
+- `POST /api/mail/att/{id}/save` `{dir}` → `{ok,path,name,size_text}`；落盘复用 `files_manage._dedupe`（重名加 `(2)`）并 `fs_edit._record(action="mail_att_save")` 留痕；越权目录 400 `bad_dest`
+- `GET  /api/mail/msg/{id}/headers` 邮件头 12 行（发件人/收件人/主题/时间/Message-ID/会话 ID/服务器 UID/所在账号/本地文件夹/大小/入库时间/带入回收站）
+- `POST /api/mail/trash/restore` `{ids}` → `{ok,restored}`；`POST /api/mail/trash/empty` → `{ok,purged}`
+- 发送侧补字段：`POST /api/mail/send_rich` 与 `POST /api/mail/drafts/{did}/send` 现在都落 `body_html`（发出去的是富文本，不是纯文本）
+- 迁移：`122_mail_signatures.sql`（`mail_signatures`）

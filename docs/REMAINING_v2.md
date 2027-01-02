@@ -57,6 +57,13 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       未做：SFTP 递归、WebDAV Digest、SMB、彻底删除入口（刻意不做）。`docs/R249_REPORT.md`。
 
 
+- [x] **邮件页对齐 Foxmail（富文本/签名/补全/排序分页/右键/快捷键/预览）** — R250 落地。`hud/mail.html`+`hud/mail.js` 整页重写：
+      写信正文改 `contenteditable` + 工具栏（粗体/斜体/下划线/列表/引用/链接/字号/清格式），新写信自动插默认签名（回复转发不插，避免污染引用）；
+      收件人补全（联系人 + 历史发件人频次）；列表支持排序（时间/未读优先/主题/发件人/大小）+ 60 封一页「加载更多」；
+      右键 9 项菜单；快捷键 j/k/r/a/f/s/u/Delete/Ctrl+N/Ctrl+Enter/F5；阅读窗格「在右侧 ↔ 在下方」；
+      附件就地预览（图片/PDF/文本）+「存到文件」落 R249 授权根并留痕；邮件头 12 行详情；垃圾箱行内「还原/彻底删除」+「清空」；打印走隐藏 iframe，不弹浏览器窗口。
+      后端新增 `app/mail_client.py` + `app/mail_client_api.py`（10 路由）、迁移 122。自检 `scripts/r250_check.py` 28/28。未做：Foxmail 的「按会话聚合自动归档规则富编辑」「本地全文索引加速」。`docs/R250_REPORT.md`。
+
 - [x] **向量检索（混合召回）** — R201 落地。不走 LanceDB/Qdrant（要额外服务进程，本机 4 GB 内存吃不下），
       改成**进程内 SQLite 存 int8 量化向量 + numpy 矩阵乘**：`app/chunk_index.py`（表 `cvec` + `meta`）、
       FTS 与向量两路 **RRF(k=60)** 融合（`app/search_api.py::hybrid_search`）、每条命中带

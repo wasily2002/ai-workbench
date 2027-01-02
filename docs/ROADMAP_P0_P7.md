@@ -116,3 +116,9 @@ $env:WORKBENCH_WORKSPACE='D:\wbshots\r200uiws'
 - 诉求：页面要像 Windows 文件管理器；操作要现代完整；导入像 FTP 工具连过去拉；**不改变原始文件位置**；AI 能管文件。
 - 结果：`hud/files.html` 整页重写（位置栏/面包屑/列表与图标视图/多选/右键/拖拽上传/属性/预览/回收站）；`app/files_manage.py`（20 个动作，删除只进回收站、目录可整棵还原、重名加 (2)）；`app/fs_conns.py`（FTP/FTPS/WebDAV/SFTP，只复制到本地）；`app/fm_ai.py`（一句中文 → 步骤计划 → 确认才执行）+ 副驾 4 个只读技能。
 - 取证：`tests/test_r249_files.py` 19 passed、`scripts/r249_check.py` 34/34、`scripts/r249_ftp_check.py` 真 FTP 往返 9/9；`docs/R249_REPORT.md`。
+
+### R250 · 邮件页对齐 Foxmail（日常可用级）
+
+- 诉求：邮件页要「和 Foxmail 一样」，收件箱里的功能补齐。
+- 结果：`hud/mail.html`+`hud/mail.js` 整页重写——富文本正文 + 工具栏、多份签名（默认签名自动插入）、收件人补全、排序与分页加载、右键菜单、快捷键、阅读窗格右/下切换、附件就地预览与「存到文件」（落 R249 授权根、留痕可追溯）、邮件头 12 行详情、垃圾箱还原/彻底删除/清空、打印（隐藏 iframe，不弹浏览器）。后端新开 `app/mail_client.py`+`mail_client_api.py`，`box()` 支持 sort/asc 与 has_more，发送落 body_html。
+- 取证：`scripts/r250_check.py` 28/28、`tests/test_mail_workbench.py` 10 passed、八张截图 `docs/screenshots/r250-*.png`；`docs/R250_REPORT.md`。

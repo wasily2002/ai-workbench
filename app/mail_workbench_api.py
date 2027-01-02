@@ -57,12 +57,13 @@ def mail_folder_del(fid: int):
 def mail_box(folder: str = "inbox", account_id: int = 0, q: str = "",
              unread: int = -1, starred: int = -1, has_att: int = -1,
              date_from: str = "", date_to: str = "", threads: int = 1,
-             limit: int = 100, offset: int = 0):
-    """统一列表：文件夹/视图 + 关键词（FTS）+ 过滤 + 会话聚合。"""
+             limit: int = 100, offset: int = 0, sort: str = "date", asc: int = 0):
+    """统一列表：文件夹/视图 + 关键词（FTS）+ 过滤 + 会话聚合 + 排序分页。"""
     tri = lambda v: None if v < 0 else bool(v)      # noqa: E731
     return box(folder=folder or "inbox", account_id=account_id, q=q, unread=tri(unread),
                starred=tri(starred), has_att=tri(has_att), date_from=date_from,
-               date_to=date_to, threads=bool(threads), limit=int(limit), offset=int(offset))
+               date_to=date_to, threads=bool(threads), limit=int(limit), offset=int(offset),
+               sort=sort or "date", asc=bool(asc))
 
 
 @router.get("/api/mail/thread/{thread_id}")
@@ -161,13 +162,14 @@ def mail_send_rich(body: dict = Body(...)):
     with get_conn() as c:
         cur = c.execute(
             """INSERT INTO mail_msgs(account_id,folder,folder_key,uid,msgid,from_addr,from_name,
-                 to_addrs,subject,sent_at,snippet,body_text,seen,has_att)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)""",
+                 to_addrs,subject,sent_at,snippet,body_text,body_html,seen,has_att)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)""",
             (acc["id"], "sent", "sent", f"local-{mid or int(datetime.now().timestamp())}", mid,
              acc["email"], acc["label"] or acc["email"], to,
              body.get("subject") or "(无主题)",
              datetime.now(timezone.utc).isoformat(timespec="seconds"),
-             (body.get("body") or "")[:240], body.get("body") or "", 1 if atts else 0))
+             (body.get("body") or "")[:240], body.get("body") or "",
+             body.get("html") or None, 1 if atts else 0))
         c.commit()
         try:
             from app.mail_workbench import index_msg
@@ -230,13 +232,14 @@ def mail_draft_send(did: int, body: dict = Body(default={})):
     with get_conn() as c:
         c.execute(
             """INSERT INTO mail_msgs(account_id,folder,folder_key,uid,msgid,from_addr,from_name,
-                 to_addrs,subject,sent_at,snippet,body_text,seen)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)""",
+                 to_addrs,subject,sent_at,snippet,body_text,body_html,seen,has_att)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)""",
             (acc["id"], "sent", "sent", f"local-{mid or did}", mid,
              acc["email"], acc["label"] or acc["email"], to,
              dr.get("subject") or "(无主题)",
              datetime.now(timezone.utc).isoformat(timespec="seconds"),
-             (dr.get("body") or "")[:240], dr.get("body") or ""))
+             (dr.get("body") or "")[:240], dr.get("body") or "",
+             dr.get("html") or None, 1 if dr.get("atts") else 0))
         c.commit()
     draft_consume(did)
     return {"ok": True, "smtp_message_id": mid}
