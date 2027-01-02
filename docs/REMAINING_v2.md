@@ -272,6 +272,27 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       C 升验证者且三端 n=3 一致、三端 verify 含 gov_state 通过、治理区三种终态与剩余块数渲染、无 JS 报错）。
       `docs/R233_REPORT.md`。回归 `r232_gov.py` 仍 20/20。仍留：验证者无权重、坏节点无惩罚；
       对端公钥 TOFU；门牌号自有域名后缀与密钥导出迁移未做。
+- [x] **轮次者缺席的接管 + 缺席进链 + 按活跃名单过半惩戒** — R234 落地。
+      R230 的轮转有个硬伤：轮到的那台掉线，链就停了（谁都不能出块）。现在：轮次者确实缺席时，
+      由名单里**紧随其后的下一个**验证者接管（谁算都是同一人，所以同一高度不会两台同时接管而分叉）；
+      证据两种——连不上（`peer_unreachable`）或报回高度落后两块以上（`peer_behind`），落后一块不抢（可能正在封块）。
+      接管块 `proposer`=本机、`expected_proposer`=本该出块者、`override_reason`=原因，
+      **两列不进块头哈希**（`_block_header` 未改），老块 NULL 视为无缺席。
+      只做一步接管：接替者也掉线时宁停不劈（多跳要靠各端不一致的本地判断，正是分叉来源）。
+      `GET /api/chain/liveness?window=24` 从块上算每人应出/实出/缺席（`WB_CHAIN_MISS_WINDOW` / `WB_CHAIN_MISS_LIMIT`）；
+      `POST /api/chain/gov/penalty {node_id}` 提惩戒提案，**门槛的 quorum 用近期真出过块的验证者**
+      （`basis="active"`，否则掉线那台自己的一票会否决「把它请出去」），payload 带
+      `basis/reason/evidence{window,from,to,missed,limit}`；缺席未到阈值直接 400 `not_enough_misses`；
+      落地仍走 R232/R233 的提案→过半→生效高度自动落地。顺手修：`_http_json` 会把「对端死了」升级成整条接口 502，
+      新增 `_http_json_soft`，`_peer_heights` 与接管探测改用它（一台死机不再让别人的页面白）。
+      节点页加「出块活跃度（最近 N 块 · 缺席 k 次建议降级）」+ 逐人应出/实出/缺席 + 「提议降为观察者」按钮 +
+      「最近的接管出块：#h 本该 X 出（连不上）」。
+      `scripts/r234_liveness.py` 20/20（真杀 B 进程：正常阶段 expected==proposer、轮到 B 的块由 A 接管且 C 不能接管、
+      缺席 3≥2 进 suggest、乱惩戒被拒 400、quorum=[A] 活跃名单、只提案不投票 B 仍是验证者、过半后 `apply=#13 applied=#13`
+      落地、A 名单只剩自己且 C 记录里 B 也是观察者、A/C 整链含 gov_state 通过、C 追到 #13、页面与无 JS 报错）。
+      `docs/R234_REPORT.md`。回归 `r232_gov.py` 20/20、`r233_gov_life.py` 19/19。仍留：验证者无权重；
+      接管只有一步（接替者也掉线时链仍停）；hung 但端口在听的节点会一直占轮次；被降级节点恢复后要重新提案升回；
+      对端公钥 TOFU；门牌号自有域名后缀与密钥导出迁移未做。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

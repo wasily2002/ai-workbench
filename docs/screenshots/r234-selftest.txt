@@ -1,0 +1,22 @@
+PASS  三端名单一致（n=2：A、B）  ['self-4222f3159e7e', 'self-4f5a1bed2a6b']
+PASS  正常阶段每块 expected == proposer（缺席 0）  [(4, 'self-4f5a1bed2a6b', 'self-4f5a1bed2a6b'), (3, 'self-4222f3159e7e', 'self-4222f3159e7e'), (2, 'self-4f5a1bed2a6b', 'self-4f5a1bed2a6b'), (1, 'self-4222f3159e7e', 'self-4222f3159e7e')]
+PASS  liveness 缺席全 0  [('self-4222f31', 2, 2, 0), ('self-4f5a1be', 2, 2, 0)]
+PASS  B 的进程已停（探测不到）
+PASS  轮到 B 的块由 A 接管（expected=B、reason=peer_unreachable）  [(6, 'peer_unreachable'), (8, 'peer_unreachable'), (10, 'peer_unreachable')]
+PASS  C 不是名单里的人，算出来不能接管（接管者固定是轮次者的下一位）  {'taker': 'self-4f5a1be', 'expected': 'self-4222f31'}
+PASS  B 的缺席次数到阈值，suggest 里出现 B  missed=3/2 window=6
+PASS  接管块在 liveness 里可查（链上证据）  [(10, 'peer_unreachable'), (8, 'peer_unreachable'), (6, 'peer_unreachable')]
+PASS  对没缺席的节点提惩罚被拒（not_enough_misses）  400
+PASS  惩戒提案用活跃名单算门槛（quorum=[A]，B 的一票不能否决把它请出去）  quorum=['self-4222f31']
+PASS  只提案不投票：状态 pending，B 仍是验证者（惩戒不绕过治理）  status=pending yes=0/1
+PASS  过半后按生效高度落地（applied）  apply=#13 applied=#13
+PASS  A 的名单只剩自己（B 已被降为观察者）  ['self-4222f31']
+PASS  C 的记录里 B 也变成观察者（被动节点同样落地）  [('self-4222f31', 'validator'), ('self-4f5a1be', 'observer')]
+PASS  A 与 C 整链校验通过（B 已停机，无法自校）  {'A': True, 'C': True} 1 个提案与链上重放一致
+PASS  C 的高度追上 A（接管块也照样同步过去）  A=#13 C=#13
+PASS  节点页有「出块活跃度」：应出/实出/缺席  出块活跃度（最近 6 块 · 缺席 2 次建议降级） | 应出 3 · 实出 6
+PASS  页面写清哪一块是接管出块、为什么接管
+PASS  治理区仍正常（惩戒走的是同一条治理链路）
+PASS  前端 hook 能看到活跃度与接管信息  {'items': 1, 'taker': 'self-4222f31'}
+PASS  全程无 JS 报错  []
+ALL PASS

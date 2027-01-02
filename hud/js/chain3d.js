@@ -48,7 +48,7 @@
     stats: null, blocks: [], detail: null, selected: 0, tab: 'chain',
     addresses: [], mails: [], mail: null, comp: null, myAddr: '', folder: 'inbox',
     busy: false, verified: null,
-    node: null, peers: [], fork: null, turn: null, gov: [],
+    node: null, peers: [], fork: null, turn: null, gov: [], live: null,
   };
 
   function toast(text, kind) {
@@ -532,6 +532,14 @@
         </div>
         <div class="hint mono" style="margin:-2px 0 6px">${esc(x.url)}</div>`).join('')
         : '<div class="hint">还没有对端。填一个节点地址（例如 http://127.0.0.1:8040）把另一台拉进来。</div>'}
+      <div class="kv"><span>出块活跃度（最近 ${(S.live || {}).window || 24} 块 · 缺席 ${(S.live || {}).miss_limit || 3} 次建议降级）</span><b>${((S.live || {}).items || []).length} 个验证者</b></div>
+      ${((S.live || {}).items || []).map(i => `
+        <div class="kv"><span>${esc(short(i.node_id, 16))}${(S.turn || {}).expected_proposer === i.node_id ? ' · 本轮该它' : ''}</span>
+          <b>应出 ${i.expected} · 实出 ${i.produced}${i.missed ? ' · 缺席 ' + i.missed : ''}</b></div>
+        ${i.missed >= ((S.live || {}).miss_limit || 3)
+          ? `<div class="row stretch" style="margin:0 0 6px"><button data-gov-penalty="${esc(i.node_id)}" style="flex:1">提议降为观察者（缺席 ${i.missed} 次）</button></div>` : ''}`).join('')}
+      ${((S.live || {}).recent_override || []).length
+        ? `<div class="hint">最近的接管出块：${((S.live || {}).recent_override || []).slice(0, 3).map(o => '#' + o.height + ' 本该 ' + short(o.expected, 10) + ' 出（' + ({ peer_unreachable: '连不上', peer_behind: '落后', peer_unknown: '未登记' }[o.reason] || o.reason) + '）').join('；')}</div>` : ''}
       <div class="kv"><span>治理（改名单要过半同意）</span><b>${(S.gov || []).length} 个提案</b></div>
       ${(S.gov || []).length ? (S.gov || []).map(g => `
         <div class="kv"><span>${esc(short(g.target, 16))} → ${g.value === 'validator' ? '验证者' : '观察者'}</span>
@@ -573,6 +581,15 @@
         await api('/api/chain/gov/vote',
           { proposal_id: btn.getAttribute('data-gov-vote'), vote: btn.getAttribute('data-vote') });
         toast('投票已提交（本机不在出块轮次时会排队，等轮到再上链）', 'ok');
+        await loadNodes(); renderPanel();
+      });
+    });
+    p.querySelectorAll('[data-gov-penalty]').forEach(btn => {
+      btn.onclick = () => act('惩戒提案', async () => {
+        const r = await api('/api/chain/gov/penalty',
+          { node_id: btn.getAttribute('data-gov-penalty') });
+        toast(r.existed ? '已经有一份针对它的提案在投票中'
+          : `已提案：把 ${short(btn.getAttribute('data-gov-penalty'), 12)} 降为观察者（按 ${(r.quorum || []).length} 个活跃验证者过半）`, 'ok');
         await loadNodes(); renderPanel();
       });
     });
@@ -978,6 +995,7 @@
     S.fork = r.fork || null;
     S.turn = await api('/api/chain/validators');
     try { S.gov = (await api('/api/chain/gov')).items || []; } catch (e) { S.gov = []; }
+    try { S.live = await api('/api/chain/liveness'); } catch (e) { S.live = null; }
     rebuildNodes();
   }
 
@@ -1027,6 +1045,8 @@
                     mails: S.mails.map(m => m.id),
                     node: S.node, peers: S.peers.map(x => ({ id: x.peer_id, h: x.height, ahead: x.ahead })),
                     fork: S.fork, nodeMarkers: gNodes ? gNodes.children.length : 0,
+                    liveness: (S.live || {}).items || [],
+                    takeover: (S.live || {}).takeover || null,
                     gov: (S.gov || []).map(g => ({ id: g.proposal_id, target: g.target,
                       value: g.value, yes: g.yes, no: g.no, quorum: (g.quorum || []).length,
                       status: g.status, apply: g.apply_height, applied: g.applied_height,

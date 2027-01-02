@@ -1,20 +1,20 @@
-PASS  三端名单一致（n=2，C 是观察者不参与轮转）  ['self-2a047a53f0d2', 'self-7899bfdc91e6']
+PASS  三端名单一致（n=2，C 是观察者不参与轮转）  ['self-56aba5b63e9d', 'self-c07cef922fc0']
 PASS  多节点下直接改名单被拦：peer/role 与 node/role（升验证者）都是 409 use_governance  409/409
-PASS  提案带上提案时的验证者名单作为 quorum  quorum=['self-2a047a53f0d2', 'self-7899bfdc91e6']
+PASS  提案带上提案时的验证者名单作为 quorum  quorum=['self-56aba5b63e9d', 'self-c07cef922fc0']
 PASS  三端同步后都能看到同一份提案（pending、0 票）  A=1 C=1 threshold=2
 PASS  不在 quorum 里的节点投票被拒（not_in_quorum）  400
 PASS  一票不过半：仍 pending、没有生效高度  yes=1/2
 PASS  此时 A 记录里的 C 仍是观察者（没过半不许改）
 PASS  过半：approved，并记下生效高度（通过那块 +1）  yes=2 apply=#6 (此前高度 #4)
 PASS  到了生效高度自动落地（状态 applied，已落地高度）  apply=#6 applied=#6
-PASS  C 在 A/B 的记录里变成验证者，C 也把自己升成验证者（target==本机）  A/B={'A': [('self-22c811f4eead', 'validator')], 'B': [('self-22c811f4eead', 'validator')]} C=validator
-PASS  三端名单一致（n=3，C 进来了）  ['self-22c811f4eead', 'self-2a047a53f0d2', 'self-7899bfdc91e6']
+PASS  C 在 A/B 的记录里变成验证者，C 也把自己升成验证者（target==本机）  A/B={'A': [('self-8190ddc68884', 'validator')], 'B': [('self-8190ddc68884', 'validator')]} C=validator
+PASS  三端名单一致（n=3，C 进来了）  ['self-56aba5b63e9d', 'self-8190ddc68884', 'self-c07cef922fc0']
 PASS  反向提案（把 A 降为观察者）只有 1 票：保持 pending，A 仍是验证者  yes=1/2 status=pending
 PASS  A 的角色没有被改  validator
 PASS  三端整链校验通过，含 gov_state（治理状态与链上重放一致）  {'A': True, 'B': True, 'C': True} 2 个提案与链上重放一致
 PASS  节点页治理区列出提案、票数、状态与生效高度  3 个提案 | 2/2 赞成 | 已生效 · 生效 #6 · 已落地 #6 | 1/2 赞成 | 本机已投：赞成 | 0/2 赞成 | 投赞成 | 提案：把某节点设为 | 提交提案
 PASS  没投过的提案给出投票按钮
-PASS  前端 hook 能看到治理提案  [('2e11c93c9d56924c', 'applied'), ('2b708eb74853add2', 'pending'), ('4d88fac064d4831f', 'pending')]
+PASS  前端 hook 能看到治理提案  [('e42c74b786bf187b', 'applied'), ('b466cdd4c8792a1b', 'pending'), ('215c827098c80223', 'pending')]
 PASS  全程无 JS 报错  []
 PASS  C 的节点页：本机已是验证者，名单 3 人、按 node_id 轮转  ['3 个验证者 · 从 #16 起按 node_id 轮转']
 PASS  C 页面也无 JS 报错  []

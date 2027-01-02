@@ -79,6 +79,10 @@ MIN_RETENTION_DAYS = 180   # 网络安全法第 21 条：不少于六个月
 # 治理提案的有效期（块数）：到第 created+ttl 块还没过半就作废。
 # 只是新提案的默认值，真实值随提案交易上链，因此各节点对「第几块作废」的答案始终一致。
 GOV_TTL = max(1, int(os.getenv("WB_CHAIN_GOV_TTL") or 12))
+# 出块活跃度：看最近多少块、缺席几次就该被建议降级。
+# 缺席证据来自块上的 expected_proposer（本该谁出）≠ proposer（实际谁出）——可重放、可复核。
+MISS_WINDOW = max(2, int(os.getenv("WB_CHAIN_MISS_WINDOW") or 24))
+MISS_LIMIT = max(1, int(os.getenv("WB_CHAIN_MISS_LIMIT") or 3))
 
 
 # ------------------------------------------------------------------ 路径/密钥
@@ -409,8 +413,14 @@ def head_height(conn) -> int:
     return int(row["h"] or 0) if row else 0
 
 
-def seal(conn, max_txs: int = 200, proposer_note: str = "") -> dict:
-    """把内存池里已通过校验的交易打成一块。"""
+def seal(conn, max_txs: int = 200, proposer_note: str = "",
+         override: dict | None = None) -> dict:
+    """把内存池里已通过校验的交易打成一块。
+
+    `override` 只在「轮次者缺席、本机是名单里紧随其后的接替者」时由 API 层传入
+    （`{"expected": node_id, "reason": ...}`）。接管块上 `proposer` 记本机、
+    `expected_proposer` 记本该出块的那台——这就是链上的缺席证据。
+    """
     got = SEAL_LOCK.acquire(timeout=8)
     if not got:
         return {"ok": False, "error": "seal_busy"}
@@ -429,11 +439,17 @@ def seal(conn, max_txs: int = 200, proposer_note: str = "") -> dict:
         vs = validators(conn)
         next_h = head_height(conn) + 1
         expect = vs[(next_h - 1) % len(vs)] if vs else node
+        takeover = None
         if len(vs) > 1 and expect["node_id"] != node["node_id"]:
-            return {"ok": False, "error": "not_your_turn",
-                    "detail": {"height": next_h, "expected": expect["node_id"],
-                               "expected_name": expect.get("name"),
-                               "validators": [v["node_id"] for v in vs]}}
+            # 只有「轮次者确实缺席」时才允许接管：证据由调用方探测（连不上 / 落后两块以上）。
+            if not override or override.get("expected") != expect["node_id"]:
+                return {"ok": False, "error": "not_your_turn",
+                        "detail": {"height": next_h, "expected": expect["node_id"],
+                                   "expected_name": expect.get("name"),
+                                   "taker": takeover_info(conn).get("taker"),
+                                   "validators": [v["node_id"] for v in vs]}}
+            takeover = {"expected": expect["node_id"], "expected_name": expect.get("name"),
+                        "reason": override.get("reason") or "peer_absent"}
         rows = conn.execute(
             "SELECT * FROM chain_txs WHERE status = 'pending' ORDER BY ts, txid LIMIT ?",
             (max(1, int(max_txs)),)).fetchall()
@@ -467,9 +483,11 @@ def seal(conn, max_txs: int = 200, proposer_note: str = "") -> dict:
         sig = sign(priv, bhash)
         conn.execute(
             """INSERT INTO chain_blocks(height,hash,prev_hash,merkle,ts,tx_count,
-                 proposer,alg,nonce,sig) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                 proposer,alg,nonce,sig,expected_proposer,override_reason)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
             (height, bhash, prev, root, ts, len(accepted), node["node_id"],
-             "ed25519", nonce, sig))
+             "ed25519", nonce, sig, expect["node_id"],
+             takeover["reason"] if takeover else None))
         for i, r in enumerate(accepted):
             conn.execute("UPDATE chain_txs SET status='sealed', height=?, idx=?, "
                          "block_hash=? WHERE txid = ?",
@@ -482,7 +500,8 @@ def seal(conn, max_txs: int = 200, proposer_note: str = "") -> dict:
         applied = gov_apply_due(conn)
         return {"ok": True, "height": height, "hash": bhash, "merkle": root,
                 "tx_count": len(accepted), "txs": [r["txid"] for r in accepted],
-                "rejected": rejected, "ts": ts, "gov_applied": applied}
+                "rejected": rejected, "ts": ts, "gov_applied": applied,
+                "override": takeover}
     finally:
         SEAL_LOCK.release()
 
@@ -553,6 +572,18 @@ def _apply_effect(conn, kind: str, payload: dict, height: int, txid: str) -> Non
 def _gov_quorum(conn) -> list[str]:
     """提案里要写下的验证者名单：按 node_id 排序的当前验证者。"""
     return [v["node_id"] for v in validators(conn)]
+
+
+def _gov_active_quorum(conn, window: int | None = None) -> list[str]:
+    """「近期真出过块的验证者」名单——用来给缺席节点算门槛。
+
+    意义：一台长期掉线的机器既不出块、也投不了票，如果还算它一票，等于它一票否决了
+    「把它自己请出去」这件事（2 人 quorum 要 2 票过半，掉一个就永远过不了）。
+    名单仍写进提案 payload，所以各节点算出的门槛与生效高度依然一致。
+    """
+    live = liveness(conn, window)
+    ids = [i["node_id"] for i in live["items"] if i["produced"] > 0]
+    return sorted(ids) if ids else [v["node_id"] for v in validators(conn)]
 
 
 def _gov_recount(conn, proposal_id: str, at_height: int) -> None:
@@ -672,18 +703,26 @@ def gov_list(conn) -> list[dict]:
     return out
 
 
-def gov_propose(conn, target: str, value: str) -> dict:
+def gov_propose(conn, target: str, value: str, basis: str = "all") -> dict:
+    """提一份「把 target 设为 value」的提案。
+
+    `basis="all"`：quorum = 当前全部验证者（常规改名单）。
+    `basis="active"`：quorum = 最近窗口内真出过块的验证者（惩戒掉线节点用；否则掉线那台
+    自己的一票会让「把它请出去」永远过不了半数）。
+    """
     target = (target or "").strip()
     if not target:
         return {"ok": False, "error": "target_required"}
     if value not in ("validator", "observer"):
         return {"ok": False, "error": "bad_role", "hint": "value 只能是 validator 或 observer"}
+    basis = "active" if str(basis or "").strip() == "active" else "all"
     me = ensure_self_node(conn)
-    quorum = _gov_quorum(conn)
+    quorum = _gov_active_quorum(conn) if basis == "active" else _gov_quorum(conn)
     opened = _gov_open_like(conn, target, value, quorum)
     if opened:
         return {"ok": True, "proposal_id": opened["proposal_id"], "existed": True,
                 "status": opened["status"], "apply_height": opened["apply_height"],
+                "quorum": quorum, "basis": basis,
                 "hint": "同样内容已有一份提案在投票中，直接投那份就行"}
     # nonce = 提案将落入的那一块高度：高度往前走，旧的过期/撤回后同参数还能重新提案，
     # 而同一高度重复提交同一份内容仍会被去重（同一块里不会有两条一样的提案）。
@@ -691,16 +730,24 @@ def gov_propose(conn, target: str, value: str) -> dict:
     pid = h(canonical({"kind": "role", "target": target, "value": value,
                        "quorum": quorum, "nonce": nonce}))[:16]
     priv, _ = node_key()
-    res = submit_tx(conn, "gov_proposal",
-                    {"proposal_id": pid, "target": target, "value": value,
-                     "quorum": quorum, "proposer": me["node_id"], "ttl": GOV_TTL},
+    payload = {"proposal_id": pid, "target": target, "value": value,
+               "quorum": quorum, "proposer": me["node_id"], "ttl": GOV_TTL}
+    if basis == "active":
+        live = liveness(conn)
+        missed = next((i["missed"] for i in live["items"] if i["node_id"] == target), 0)
+        payload["basis"] = "active"
+        payload["reason"] = "missed_blocks"
+        payload["evidence"] = {"window": live["window"], "from": live["from_height"],
+                               "to": live["to_height"], "missed": missed,
+                               "limit": live["miss_limit"]}
+    res = submit_tx(conn, "gov_proposal", payload,
                     actor=me["node_id"], signer_priv=priv, skip_moderation=True)
     if not res.get("ok"):
         return res
     conn.commit()
     sealed = seal(conn)
-    return {"ok": True, "proposal_id": pid, "quorum": quorum, "txid": res["txid"],
-            "ttl": GOV_TTL, "height": sealed.get("height"),
+    return {"ok": True, "proposal_id": pid, "quorum": quorum, "basis": basis,
+            "txid": res["txid"], "ttl": GOV_TTL, "height": sealed.get("height"),
             "queued": sealed.get("error") in ("not_your_turn", "not_a_validator")}
 
 
@@ -1289,10 +1336,12 @@ def import_blocks(conn, payload: dict) -> dict:
             continue
         conn.execute(
             """INSERT INTO chain_blocks(height,hash,prev_hash,merkle,ts,tx_count,
-                 proposer,alg,nonce,sig) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                 proposer,alg,nonce,sig,expected_proposer,override_reason)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
             (height, b["hash"], b["prev_hash"], b["merkle"], b["ts"],
              int(b.get("tx_count") or 0), node_id, b.get("alg") or "ed25519",
-             b.get("nonce"), b.get("sig")))
+             b.get("nonce"), b.get("sig"),
+             b.get("expected_proposer") or node_id, b.get("override_reason")))
         for i, t in enumerate(txs):
             conn.execute(
                 """INSERT OR IGNORE INTO chain_txs(txid,kind,ts,actor,payload,digest,sig,
@@ -1491,6 +1540,70 @@ def proposer_schedule(conn, count: int = 8) -> list[dict]:
         out.append({"height": h, "proposer": p["node_id"], "name": p["name"],
                     "kind": p["kind"], "mine": p["node_id"] == me})
     return out
+
+
+def takeover_info(conn) -> dict:
+    """这一块该谁出、如果他不来谁接。**纯本地计算，不探测网络**。
+
+    接管者固定为名单里紧随轮次者的下一个验证者（`vs[(i+1) % n]`）——
+    谁算都是同一个人，所以同一个高度不会有两台机器同时接管（那才会分叉）。
+    要不要真的接管，由 API 层拿到「轮次者缺席」的证据再决定。
+    """
+    vs = validators(conn)
+    me = ensure_self_node(conn)["node_id"]
+    h = head_height(conn) + 1
+    if len(vs) < 2:
+        return {"next_height": h, "single_node": True, "can_takeover": False,
+                "i_am_expected": True, "i_am_taker": False,
+                "expected": me, "taker": me}
+    idx = (h - 1) % len(vs)
+    expect, taker = vs[idx], vs[(idx + 1) % len(vs)]
+    return {"next_height": h,
+            "expected": expect["node_id"], "expected_name": expect.get("name"),
+            "taker": taker["node_id"], "taker_name": taker.get("name"),
+            "i_am_expected": expect["node_id"] == me,
+            "i_am_taker": taker["node_id"] == me,
+            "single_node": False,
+            "can_takeover": (expect["node_id"] != me) and (taker["node_id"] == me)}
+
+
+def liveness(conn, window: int | None = None) -> dict:
+    """最近 window 块里每个人的应出 / 实出 / 缺席。
+
+    缺席 = 块上的 `expected_proposer` 不是 `proposer`。老块这两列为 NULL，一律不计，避免升级即误判。
+    """
+    w = max(2, int(window or MISS_WINDOW))
+    h = head_height(conn)
+    lo = max(1, h - w + 1)
+    vs = validators(conn)
+    ids = [v["node_id"] for v in vs]
+    exp = {i: 0 for i in ids}
+    prod = {i: 0 for i in ids}
+    miss = {i: 0 for i in ids}
+    rows = conn.execute(
+        "SELECT height, proposer, expected_proposer, override_reason FROM chain_blocks "
+        "WHERE height BETWEEN ? AND ? ORDER BY height", (lo, h)).fetchall()
+    for r in rows:
+        p, e = r["proposer"], r["expected_proposer"]
+        if p in prod:
+            prod[p] += 1
+        if e:
+            if e in exp:
+                exp[e] += 1
+            if e != p and e in miss:
+                miss[e] += 1
+    items = [{"node_id": i, "expected": exp[i], "produced": prod[i], "missed": miss[i],
+              "role": "validator"} for i in ids]
+    items.sort(key=lambda x: (-x["missed"], x["node_id"]))
+    suggest = [i["node_id"] for i in items if i["missed"] >= MISS_LIMIT]
+    return {"window": w, "from_height": lo, "to_height": h, "head": h,
+            "miss_limit": MISS_LIMIT, "items": items, "suggest": suggest,
+            "recent_override": [{"height": r["height"], "proposer": r["proposer"],
+                                 "expected": r["expected_proposer"],
+                                 "reason": r["override_reason"]}
+                                for r in conn.execute(
+                "SELECT * FROM chain_blocks WHERE override_reason IS NOT NULL "
+                "ORDER BY height DESC LIMIT 8").fetchall()]}
 
 
 def turn_info(conn) -> dict:

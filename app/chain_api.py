@@ -133,10 +133,10 @@ def chain_submit(body: dict, request: Request):
 
 
 def _peer_heights(rows) -> tuple[int, int]:
-    """(本机高度, 对端报的最高高度)。对端高度只在算「本机落后几块」时用，不参与轮次计算。"""
+    """(对端报的最高高度, 探测成功的台数)。对端高度只在算「本机落后几块」时用，不参与轮次计算。"""
     hs = []
     for p in rows:
-        ji = _http_json(f"{p['url']}/api/chain/node/info")
+        ji = _http_json_soft(f"{p['url']}/api/chain/node/info")
         if isinstance(ji.get("height"), int):
             hs.append(int(ji["height"]))
     return (max(hs) if hs else 0), (len(hs))
@@ -148,19 +148,47 @@ def chain_seal(request: Request, body: dict | None = None):
     with get_conn() as c:
         local_h = cc.head_height(c)
         peers = cc.peer_list(c)
+        tk = cc.takeover_info(c)
     top_h, probed = _peer_heights(peers)
     # 落后于对端时先同步再出块：拿旧链头出的块必然 prev 对不上，等于自己给自己造分叉。
     if probed and top_h > local_h:
         raise HTTPException(409, {"error": "out_of_sync", "local_height": local_h,
                                   "peer_height": top_h, "behind": top_h - local_h,
                                   "hint": "先同步对端，再出块"})
+    # 轮到的那台不在了怎么办：只在有「确实缺席」的证据时才由名单里紧随其后的人接管。
+    #   - 探测不到（连不上 / 没响应）：明确缺席
+    #   - 报回来的高度落后两块以上：明显卡住（落后一块可能正在封块，不能抢，否则分叉）
+    override = None
+    if tk.get("can_takeover"):
+        exp = tk.get("expected")
+        url = next((p.get("url") for p in peers if p.get("peer_id") == exp), "")
+        if not url:
+            override = {"expected": exp, "reason": "peer_unknown"}
+        else:
+            ji = _http_json_soft(f"{url}/api/chain/node/info")
+            ph = ji.get("height")
+            if not isinstance(ph, int):
+                override = {"expected": exp, "reason": "peer_unreachable"}
+            elif int(ph) <= int(tk["next_height"]) - 2:
+                override = {"expected": exp, "reason": "peer_behind", "peer_height": int(ph)}
     with get_conn() as c:
-        out = cc.seal(c, max_txs=int((body or {}).get("max_txs") or 200))
+        out = cc.seal(c, max_txs=int((body or {}).get("max_txs") or 200), override=override)
         if out.get("error") == "not_your_turn":
             raise HTTPException(403, out.get("detail") or "not_your_turn")
         if out.get("error") == "not_a_validator":
             raise HTTPException(403, out.get("detail") or "not_a_validator")
         return out
+
+
+@router.get("/api/chain/liveness")
+def chain_liveness(window: int | None = None):
+    """最近 N 块里每个人的应出 / 实出 / 缺席，以及「缺席够了该建议降级」的名单。"""
+    with get_conn() as c:
+        out = cc.liveness(c, window)
+        out["takeover"] = cc.takeover_info(c)
+    out["ok"] = True
+    out["ts"] = cc.now_iso()
+    return out
 
 
 @router.get("/api/chain/validators")
@@ -395,6 +423,18 @@ def _http_json(url: str, body: dict | None = None, token: str = "",
         raise HTTPException(502, "peer_unreachable: " + str(e)[:120])
 
 
+def _http_json_soft(url: str, timeout: float = 4.0) -> dict:
+    """探对端用：连不上 / 超时 / 回的不是 JSON 都只当「这台没吭声」，不把接口打挂。
+
+    轮次接管与出块活跃度都靠它：一台机器死了，不能让别人整页报 502。
+    返回 {} 就代表「探测失败」，调用方自己判断这算不算缺席证据。
+    """
+    try:
+        return _http_json(url, timeout=timeout)
+    except HTTPException:
+        return {}
+
+
 def _bearer(request: Request) -> str:
     auth = request.headers.get("authorization", "")
     return auth.split(" ", 1)[1].strip() if auth.lower().startswith("bearer ") else ""
@@ -562,6 +602,35 @@ def chain_gov_vote(body: dict, request: Request):
     if not res.get("ok"):
         code = 404 if res.get("error") == "proposal_not_found" else 400
         raise HTTPException(code, res)
+    return res
+
+
+@router.post("/api/chain/gov/penalty")
+def chain_gov_penalty(body: dict, request: Request):
+    """惩戒提案：把长期不出块的验证者降为观察者。
+
+    门槛用「近期真出过块的验证者」算 —— 掉线那台的一票不能用来否决「把它请出去」这件事。
+    仍然是提案 + 投票 + 到高度落地，不绕过治理；提案里写明证据（窗口、缺席次数、阈值）。
+    """
+    _need_uid(request)
+    node_id = (body.get("node_id") or "").strip()
+    if not node_id:
+        raise HTTPException(400, "node_id_required")
+    with get_conn() as c:
+        live = cc.liveness(c)
+        if node_id not in [i["node_id"] for i in live["items"]]:
+            raise HTTPException(400, {"error": "not_a_validator",
+                                      "hint": "只有当前验证者才能被惩戒降级"})
+        if node_id not in live["suggest"]:
+            raise HTTPException(400, {"error": "not_enough_misses",
+                                      "missed": next((i["missed"] for i in live["items"]
+                                                      if i["node_id"] == node_id), 0),
+                                      "limit": live["miss_limit"],
+                                      "hint": "缺席次数还没到阈值，先别动它"})
+        res = cc.gov_propose(c, node_id, "observer", basis="active")
+        if not res.get("ok"):
+            raise HTTPException(400, res)
+        res["liveness"] = live
     return res
 
 
