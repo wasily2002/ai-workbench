@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI Workbench · 财务</title>
+<style>
+  :root{
+    --bg:#050b18; --line:rgba(125,211,252,.16); --fg:#e6f1ff; --dim:#8aa4bf;
+    --card:rgba(12,26,46,.92); --blue:#38bdf8; --ok:#34d399; --warn:#fbbf24; --bad:#f87171;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 700px at 50% -20%,#0b2544 0%,var(--bg) 60%,#02060f 100%);
+       color:var(--fg);font-family:"Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
+  header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;
+         border-bottom:1px solid var(--line);background:rgba(5,11,24,.86);position:sticky;top:0;z-index:5;backdrop-filter:blur(6px)}
+  .brand{font-size:15px;letter-spacing:.3px}
+  .brand b{color:#9fd8f5;font-weight:600}
+  main{max-width:1080px;margin:0 auto;padding:22px 20px 60px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--dim);font-size:13px;line-height:1.7;margin-bottom:16px}
+  .card{background:linear-gradient(180deg,var(--card),rgba(8,16,30,.92));border:1px solid var(--line);
+        border-radius:14px;padding:14px 16px;margin-bottom:14px}
+  .card h2{font-size:14px;margin:0 0 4px;color:#cfe9ff;font-weight:600;letter-spacing:.3px}
+  .card .why{color:var(--dim);font-size:12px;line-height:1.7;margin:0 0 10px}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  @media(max-width:820px){.kpis{grid-template-columns:repeat(2,1fr)}}
+  .kpi{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .kpi .num{font-size:20px;font-weight:700;color:#9fd8f5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .kpi .lbl{font-size:12px;color:var(--dim);margin-top:3px}
+  .row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px dashed rgba(125,211,252,.12)}
+  .row:first-of-type{border-top:0}
+  .row .nm{font-weight:500;min-width:150px;font-size:13px}
+  .row .tg{color:var(--dim);font-size:12px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pill{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:#9fd8f5;white-space:nowrap}
+  .pill.ok{color:#6ee7b7;border-color:rgba(52,211,153,.35)}
+  .pill.warn{color:#fcd34d;border-color:rgba(251,191,36,.35)}
+  .pill.bad{color:#fca5a5;border-color:rgba(248,113,113,.35)}
+  .hint{color:var(--dim);font-size:12px;line-height:1.7}
+  button{font:inherit;font-size:12.5px;padding:6px 12px;border-radius:9px;cursor:pointer;
+         border:1px solid rgba(125,211,252,.35);background:rgba(56,189,248,.12);color:#dff3ff}
+  button:hover{background:rgba(56,189,248,.22)}
+  button.ghost{background:transparent;color:var(--dim)}
+  button.sm{font-size:11.5px;padding:3px 9px;border-radius:7px}
+  input,select{font:inherit;font-size:12.5px;padding:6px 8px;border-radius:8px;
+    border:1px solid rgba(125,211,252,.28);background:rgba(3,10,20,.9);color:#dff3ff;min-width:0}
+  input[type=number]{width:120px}
+  .form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px dashed rgba(125,211,252,.12);white-space:nowrap}
+  th{color:#8aa4bf;font-weight:500;font-size:11.5px}
+  .scroll{max-height:280px;overflow:auto}
+  .toast{position:fixed;right:18px;bottom:18px;background:#0b2237;border:1px solid var(--line);
+         padding:10px 14px;border-radius:10px;font-size:13px;display:none;z-index:60}
+  .mask{position:fixed;inset:0;background:rgba(2,6,15,.72);display:none;align-items:center;
+        justify-content:center;z-index:70}
+  .mask.on{display:flex}
+  .dlg{background:#0b1526;border:1px solid rgba(96,165,250,.3);border-radius:14px;padding:16px 18px;
+       width:min(440px,92vw)}
+  .dlg h3{margin:0 0 8px;font-size:14px;color:#eaf1ff}
+  .dlg .ln{display:flex;gap:8px;margin-top:12px;justify-content:flex-end}
+  details summary{cursor:pointer;color:#9fd8f5;font-size:12.5px;margin-top:6px}
+  pre{background:#02060f;border:1px solid var(--line);color:#9db6cd;padding:12px;border-radius:10px;
+      font-size:11.5px;overflow:auto;margin:8px 0 0;font-family:ui-monospace,Consolas,monospace;line-height:1.6}
+</style>
+</head>
+<body>
+<nav id="hudNav"></nav><script src="nav.js" defer></script>
+
+<header>
+  <div class="brand">AI Workbench · <b>财务</b></div>
+  <div style="display:flex;gap:8px;align-items:center">
+    <span class="hint" id="stamp">读取中…</span>
+    <button class="ghost" id="btnReload">刷新</button>
+  </div>
+</header>
+
+<main>
+  <h1>财务</h1>
+  <div class="sub">
+    这一页把「钱」摊开成四件事：手里有多少、还有多少没开票、税该怎么算、账对不对。<br>
+    国内按增值税价内税与价税分离、专票要买方税号、红冲要红字确认单；国外按欧盟跨境 B2B 反向征收
+    （Reverse charge，税率归零）、英国 MTD、美国 sales tax 价外计征与 nexus、日本適格請求書、沙特 ZATCA、
+    阿联酋 TRN、新加坡/澳洲 GST。所有金额都按「币种最小单位整数」存，日元不带小数、科威特第纳尔三位。
+  </div>
+
+  <div class="card">
+    <h2>手里有多少 <span id="basePill" class="pill">本位币 —</span></h2>
+    <div class="why">四格分别是：群钱包里还剩多少、已收订单金额、已退款金额、还没开票的已收款。
+      <b>没开票的已收款要单独盯</b>：中国口径下收了钱就产生纳税义务，这笔每月都要清掉。</div>
+    <div class="kpis">
+      <div class="kpi"><div class="num" id="k-wallet">-</div><div class="lbl">群钱包余额</div></div>
+      <div class="kpi"><div class="num" id="k-in">-</div><div class="lbl">已收（含退款前）</div></div>
+      <div class="kpi"><div class="num" id="k-refund">-</div><div class="lbl">已退款</div></div>
+      <div class="kpi"><div class="num" id="k-uninv">-</div><div class="lbl">未开票已收款</div></div>
+    </div>
+    <div class="hint" id="uninvNote" style="margin-top:8px"></div>
+  </div>
+
+  <div class="card">
+    <h2>发票与红冲</h2>
+    <div class="why">上面按辖区+币种汇总（蓝票与红字票分开算）。下面可以给一张已付款订单开票：
+      开票前先按辖区规则算净额/税额/合计，票号按用途连续分配（中国是「代码-号码」，国际是连续序，红字票加 R 前缀）。</div>
+    <div class="scroll"><table id="invAgg"><thead><tr>
+      <th>辖区</th><th>币种</th><th>类型</th><th>状态</th><th>张数</th><th>净额</th><th>税额</th><th>价税合计</th>
+    </tr></thead><tbody></tbody></table></div>
+
+    <div class="form">
+      <select id="fJ"></select>
+      <input id="fOrder" type="number" placeholder="订单号" style="width:110px" />
+      <input id="fAmt" type="number" step="0.01" placeholder="金额（原币）" />
+      <select id="fRateSel"></select>
+      <input id="fBuyerTax" placeholder="买方税号（专票/B2B 必填）" style="min-width:220px" />
+      <button id="btnQuote">先试算</button>
+      <button id="btnIssue">开票</button>
+    </div>
+    <div class="hint" id="quoteOut" style="margin-top:8px"></div>
+
+    <div class="scroll" style="margin-top:10px"><table id="invList"><thead><tr>
+      <th>票号</th><th>订单</th><th>辖区</th><th>净额</th><th>税额</th><th>合计</th><th>币种</th><th>状态</th><th></th>
+    </tr></thead><tbody></tbody></table></div>
+  </div>
+
+  <div class="card" id="cardTax">
+    <h2>税率试算器</h2>
+    <div class="why">不确定该怎么算时先在这里试算：换辖区会自动带出该市场的默认税率与是否含税，
+      也可以手改税率（美国各州、欧盟各国税率不同，必须能填）。跨境 B2B 勾上后按反向征收算，税率直接归零。</div>
+    <div class="form">
+      <select id="qJ"></select>
+      <input id="qAmt" type="number" step="0.01" placeholder="金额" value="1000" />
+      <input id="qRate" type="number" step="0.001" placeholder="税率（留空用默认）" style="width:170px" />
+      <label class="hint"><input type="checkbox" id="qCross" /> 跨境</label>
+      <label class="hint"><input type="checkbox" id="qB2B" /> 买方是企业</label>
+      <input id="qBuyerTax" placeholder="买方税号" style="min-width:180px" />
+      <button id="btnTax">试算</button>
+    </div>
+    <div class="hint" id="taxOut" style="margin-top:8px">还没试算。</div>
+  </div>
+
+  <div class="card">
+    <h2>汇率</h2>
+    <div class="why">外币开票要折成本位币入账，汇率必须按业务日记一条，否则报表口径会漂。
+      改汇率需要「分账/结算」权限，点保存会校验权限与二次验证。</div>
+    <div class="scroll"><table id="fxList"><thead><tr>
+      <th>基准</th><th>报价</th><th>汇率</th><th>生效日</th><th>来源</th>
+    </tr></thead><tbody></tbody></table></div>
+    <div class="form">
+      <input id="fxBase" placeholder="基准（如 CNY）" value="CNY" style="width:130px" />
+      <input id="fxQuote" placeholder="报价（如 USD）" style="width:130px" />
+      <input id="fxRate" type="number" step="0.0001" placeholder="汇率" style="width:130px" />
+      <input id="fxDay" type="date" />
+      <button id="btnFx">保存汇率</button>
+    </div>
+    <div class="hint" id="fxNote" style="margin-top:8px"></div>
+  </div>
+
+  <div class="card" id="cardComp">
+    <h2>账对不对 · 合规清单 <span id="compPill" class="pill">读取中</span></h2>
+    <div class="why">左边是两条对账：分账批次差异、支付日终（已付订单总额 vs 充值流水总额）。
+      右边是合规清单，每条都是「该做且做了没有」，红了就说明当期有缺口要补。</div>
+    <div id="recon" class="rows"></div>
+    <div id="comp" class="rows" style="margin-top:6px"></div>
+    <details><summary>展开 /api/finance/overview 原始 JSON</summary><pre id="raw">读取中…</pre></details>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+<div class="mask" id="mask">
+  <div class="dlg">
+    <h3 id="dlgTitle">开红字发票</h3>
+    <div class="hint" id="dlgWhy">中国红冲必须写原因（红字确认单摘要），欧盟/英国红字票也要注明原票号与原因。</div>
+    <input id="dlgReason" placeholder="红冲原因，例如：客户退款 / 金额录错" style="width:100%;margin-top:10px" />
+    <div class="ln"><button class="ghost" id="dlgCancel">取消</button><button id="dlgOk">确认红冲</button></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const token = () => localStorage.getItem('wb_token') || '';
+  const H = () => ({ Authorization: 'Bearer ' + token() });
+  const $ = (id) => document.getElementById(id);
+  const toast = (msg) => {
+    const t = $('toast'); t.textContent = msg; t.style.display = 'block';
+    clearTimeout(toast._t); toast._t = setTimeout(() => (t.style.display = 'none'), 2600);
+  };
+  const japi = async (m, url, body) => {
+    const r = await fetch(url, { method: m, headers: { ...H(), 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined });
+    let j = null; try { j = await r.json(); } catch (e) {}
+    if (!r.ok) throw new Error((j && (j.detail || j.message)) || ('HTTP ' + r.status));
+    return j;
+  };
+  const money = (n, cur) => (n == null ? '—' : Number(n).toLocaleString('zh-CN',
+    { minimumFractionDigits: UNIT[cur] === 0 ? 0 : (UNIT[cur] === 3 ? 3 : 2),
+      maximumFractionDigits: UNIT[cur] === 0 ? 0 : (UNIT[cur] === 3 ? 3 : 2) }));
+  // 最小单位整数 → 人类金额：除以 10^该币种小数位（日元 10^0，科威特第纳尔 10^3）
+  const fmtMin = (v, cur) => money(Number(v || 0) / Math.pow(10, UNIT[cur] || 0), cur);
+
+  // 状态一律翻成人话：issed/red_flushed 这种词用户看不懂，界面里只出现「已开票 / 已红冲」
+  const flagName = (f) => ({ reverse_charge: '反向征收（Reverse charge）', export_zero_rated: '出口零税率',
+    us_marketplace_or_nexus: '按买家州税率与 nexus/平台代收' }[f] || f);
+  const stName = (s) => ({ issued: '已开票', red_flushed: '已红冲', void: '已作废',
+                           draft: '草稿' }[s] || s);
+
+  let RULES = [], CUR = {}, UNIT = { CNY: 2, USD: 2, EUR: 2, JPY: 0 }, OV = null;
+
+  function fillSelects() {
+    const opts = RULES.map((r) => `<option value="${r.code}">${r.code} · ${r.name}（${r.tax_name}）</option>`).join('');
+    $('fJ').innerHTML = opts; $('qJ').innerHTML = opts;
+    $('fJ').value = 'CN'; $('qJ').value = 'CN';
+    renderRateSelect('CN');
+  }
+  function renderRateSelect(code) {
+    const r = RULES.find((x) => x.code === code);
+    if (!r) return;
+    $('fRateSel').innerHTML = r.rates.map(([v, d]) =>
+      `<option value="${v}">${(v * 100).toFixed(v === 0 ? 0 : 2)}% · ${d}</option>`).join('');
+  }
+
+  async function loadOverview() {
+    const o = await japi('GET', '/api/finance/overview');
+    OV = o;
+    $('stamp').textContent = '更新于 ' + o.generated_at + '（UTC 日界）';
+    $('basePill').textContent = '本位币 ' + o.base_currency;
+    const base = o.base_currency;
+    $('k-wallet').textContent = money(o.cash.wallet.cents / 100, base);
+    $('k-in').textContent = money(o.cash.pay_in.cents / 100, base);
+    $('k-refund').textContent = money(o.cash.pay_refund.cents / 100, base);
+    const un = o.uninvoiced;
+    const one = Object.entries(un.human_by_currency || {});
+    $('k-uninv').textContent = one.length ? one.map(([c, v]) => money(v, c) + ' ' + c).join(' / ')
+      : money(0, base);
+    $('uninvNote').textContent = un.count
+      ? `有 ${un.count} 张已付款订单还没开票，合计 ${one.map(([c, v]) => money(v, c) + ' ' + c).join('、')}。`
+      : '已付款订单都已开票。';
+
+    const tb = $('invAgg').querySelector('tbody');
+    tb.innerHTML = (o.invoices || []).map((r) => `<tr>
+      <td>${r.jurisdiction}</td><td>${r.currency}</td>
+      <td>${r.doc_type === 'red' ? '红字票' : '蓝票'}</td><td>${stName(r.status)}</td><td>${r.count}</td>
+      <td>${fmtMin(r.net_minor, r.currency)}</td><td>${fmtMin(r.tax_minor, r.currency)}</td>
+      <td>${fmtMin(r.gross_minor, r.currency)}</td></tr>`).join('') ||
+      '<tr><td colspan="8" class="hint">还没有发票。</td></tr>';
+
+    // 对账
+    const st = o.settlement || {}, rec = st.pay_recon || {}, se = st.settlement || {};
+    const od = rec.orders || {}, cr = rec.credited || {}, rf = rec.refunded || {};
+    $('recon').innerHTML = [
+      ['支付日终对账',
+        (rec.balanced ? '平' : '有差额 ' + money(Math.abs(rec.diff_cents || 0) / 100, base)) +
+        `（已付 ${money((od.cents || 0) / 100, base)} / 已入账 ${money((cr.cents || 0) / 100, base)}` +
+        `，退款 ${money((rf.cents || 0) / 100, base)}）`,
+        rec.balanced ? 'ok' : 'warn'],
+      ['分账差异待处理', (se.open_diff_recons != null ? se.open_diff_recons + ' 笔' : '—'),
+        (se.open_diff_recons ? 'warn' : 'ok')],
+      ['汇率缺项', (o.fx.missing_for_invoiced || []).length ? o.fx.missing_for_invoiced.join('、') : '无', (o.fx.missing_for_invoiced || []).length ? 'bad' : 'ok'],
+      ['汇率过期（>30 天）', (o.fx.stale || []).length ? o.fx.stale.join('、') : '无', (o.fx.stale || []).length ? 'warn' : 'ok'],
+    ].map(([n, v, k]) => `<div class="row"><div class="nm">${n}</div><div class="tg">${v}</div>
+      <span class="pill ${k}">${k === 'ok' ? '正常' : '需处理'}</span></div>`).join('');
+
+    $('comp').innerHTML = (o.compliance || []).map((c) => `<div class="row">
+      <div class="nm">${c.title}</div><div class="tg" title="${c.detail}">${c.detail}</div>
+      <span class="pill ${c.ok ? 'ok' : 'bad'}">${c.ok ? '已满足' : '缺口'}</span></div>`).join('');
+    $('compPill').textContent = o.compliance_ok ? '全部满足' : '有缺口';
+    $('compPill').className = 'pill ' + (o.compliance_ok ? 'ok' : 'bad');
+    $('raw').textContent = JSON.stringify(o, null, 2);
+  }
+
+  async function loadInvoices() {
+    const rows = await japi('GET', '/api/invoices?limit=20');
+    const tb = $('invList').querySelector('tbody');
+    tb.innerHTML = rows.map((r) => `<tr>
+      <td>${r.invoice_no}${r.doc_type === 'red' ? ' <span class="pill">红字</span>' : ''}</td>
+      <td>${r.order_id}</td><td>${r.jurisdiction || 'CN'}</td>
+      <td>${fmtMin(r.net_minor, r.currency || 'CNY')}</td><td>${fmtMin(r.tax_minor, r.currency || 'CNY')}</td>
+      <td>${fmtMin(r.gross_minor != null ? r.gross_minor : r.amount * 100, r.currency || 'CNY')}</td>
+      <td>${r.currency || 'CNY'}</td>
+      <td>${stName(r.status)}</td>
+      <td>${(r.status === 'issued' && r.doc_type !== 'red')
+        ? `<button class="sm ghost" data-red="${r.id}" data-no="${r.invoice_no}">开红字票</button>` : ''}</td>
+    </tr>`).join('') || '<tr><td colspan="9" class="hint">还没有发票。</td></tr>';
+  }
+
+  async function loadFx() {
+    const j = await japi('GET', '/api/finance/fx');
+    const tb = $('fxList').querySelector('tbody');
+    tb.innerHTML = (j.rates || []).map((r) => `<tr><td>${r.base}</td><td>${r.quote}</td>
+      <td>${r.rate}</td><td>${r.as_of}</td><td>${r.source || ''}</td></tr>`).join('') ||
+      '<tr><td colspan="5" class="hint">还没有汇率记录。</td></tr>';
+    $('fxNote').textContent = '本位币：' + j.base_currency +
+      '。外币金额按「不晚于开票日」的最近一条折算；缺的就是要补的。';
+  }
+
+  async function boot() {
+    try {
+      const j = await japi('GET', '/api/finance/tax/rules');
+      RULES = j.jurisdictions || [];
+      (j.currencies || []).forEach((c) => { CUR[c.code] = c; UNIT[c.code] = c.unit; });
+      fillSelects();
+    } catch (e) { toast('规则读取失败：' + e.message); }
+    await Promise.all([loadOverview().catch((e) => toast('总览失败：' + e.message)),
+                       loadInvoices().catch(() => {}), loadFx().catch(() => {})]);
+  }
+
+  // —— 试算（开票前的那一步，同一套规则）——
+  async function quote() {
+    const body = { jurisdiction: $('fJ').value, amount: Number($('fAmt').value || 0),
+      rate: $('fRateSel').value === '' ? null : Number($('fRateSel').value),
+      buyer_tax_id: $('fBuyerTax').value.trim() };
+    try {
+      const q = await japi('POST', '/api/finance/tax/quote', body);
+      $('quoteOut').innerHTML =
+        `按 <b>${q.jurisdiction_name}</b> 的 ${q.tax_name}（价${q.price_inclusive ? '内' : '外'}）：` +
+        `净额 <b>${money(q.net, q.currency)}</b> + 税额 <b>${money(q.tax, q.currency)}</b>` +
+        ` = 合计 <b>${money(q.gross, q.currency)}</b> ${q.currency}` +
+         +
+        (q.hints && q.hints.length ? `<br>提示：${q.hints.join('；')}` : '');
+    } catch (e) { $('quoteOut').textContent = '试算失败：' + e.message; }
+  }
+
+  async function issue() {
+    const orderId = Number($('fOrder').value || 0);
+    if (!orderId) return toast('先填订单号');
+    const body = { order_id: orderId, jurisdiction: $('fJ').value, amount: Number($('fAmt').value || 0) || null,
+      rate: $('fRateSel').value === '' ? null : Number($('fRateSel').value),
+      buyer_tax_id: $('fBuyerTax').value.trim() };
+    try {
+      const r = await japi('POST', '/api/invoices/issue', body);
+      toast(r.idempotent ? '这单已经开过票：' + r.invoice_no : '已开票 ' + r.invoice_no);
+      await loadOverview(); await loadInvoices();
+    } catch (e) { toast('开票失败：' + e.message); }
+  }
+
+  // —— 红冲弹窗（不用浏览器 prompt，一律在工作台内弹）——
+  let redTarget = null;
+  function openRed(id, no) {
+    redTarget = id; $('dlgTitle').textContent = '开红字发票 · ' + no;
+    $('dlgReason').value = ''; $('mask').classList.add('on'); $('dlgReason').focus();
+  }
+  $('dlgCancel').onclick = () => $('mask').classList.remove('on');
+  $('dlgOk').onclick = async () => {
+    const reason = $('dlgReason').value.trim();
+    if (reason.length < 2) return toast('原因至少写两个字');
+    try {
+      const r = await japi('POST', `/api/invoices/${redTarget}/red-flush`, { reason });
+      toast(r.idempotent ? '这张票早前已红冲：' + r.red_invoice_no : '已开红字票 ' + r.red_invoice_no);
+      $('mask').classList.remove('on');
+      await loadOverview(); await loadInvoices();
+    } catch (e) { toast('红冲失败：' + e.message); }
+  };
+
+  async function taxQuote() {
+    const body = { jurisdiction: $('qJ').value, amount: Number($('qAmt').value || 0),
+      rate: $('qRate').value === '' ? null : Number($('qRate').value),
+      cross_border: $('qCross').checked, buyer_is_business: $('qB2B').checked,
+      buyer_tax_id: $('qBuyerTax').value.trim() };
+    try {
+      const q = await japi('POST', '/api/finance/tax/quote', body);
+      $('taxOut').innerHTML = `${q.jurisdiction_name} · ${q.tax_name} · 税率 ${(q.rate * 100).toFixed(2)}%` +
+        `（价${q.price_inclusive ? '内' : '外'}）→ 净额 <b>${money(q.net, q.currency)}</b>，` +
+        `税额 <b>${money(q.tax, q.currency)}</b>，合计 <b>${money(q.gross, q.currency)}</b> ${q.currency}` +
+        (q.flags && q.flags.length ? `<br>标记：${q.flags.map(flagName).join('、')}` : '') +
+        (q.hints && q.hints.length ? `<br>提示：${q.hints.join('；')}` : '') +
+        (q.notes && q.notes.length ? `<br><span class="hint">该国口径：${q.notes.join('；')}</span>` : '');
+    } catch (e) { $('taxOut').textContent = '试算失败：' + e.message; }
+  }
+
+  async function saveFx() {
+    try {
+      await japi('POST', '/api/finance/fx', { base: $('fxBase').value.trim(), quote: $('fxQuote').value.trim(),
+        rate: Number($('fxRate').value), as_of: $('fxDay').value || '' });
+      toast('汇率已保存'); await loadFx(); await loadOverview();
+    } catch (e) { toast('保存失败：' + e.message + '（需要「分账/结算」权限与二次验证）'); }
+  }
+
+  $('btnReload').onclick = () => boot();
+  $('btnQuote').onclick = quote;
+  $('btnIssue').onclick = issue;
+  $('btnTax').onclick = taxQuote;
+  $('btnFx').onclick = saveFx;
+  $('fJ').onchange = () => renderRateSelect($('fJ').value);
+  $('qJ').onchange = () => {
+    const r = RULES.find((x) => x.code === $('qJ').value);
+    if (r) $('qRate').value = r.default_rate;
+  };
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest ? e.target.closest('[data-red]') : null;
+    if (b) openRed(b.dataset.red, b.dataset.no);
+  });
+  $('fxDay').value = new Date().toISOString().slice(0, 10);
+  boot();
+})();
+</script>
+</body>
+</html>

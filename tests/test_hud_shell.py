@@ -13,7 +13,7 @@ HUD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
 PAGES = ["index", "copilot", "evolve", "files", "indoor", "micro", "universe",
          "universe3d", "planet", "plugins", "market", "control", "world", "world3d",
          "status", "mail", "chain3d", "settings", "pay", "site", "home", "group",
-         "model3d", "games", "inbox"]
+         "model3d", "games", "inbox", "finance"]
 
 
 def read(name):
@@ -37,7 +37,7 @@ def test_nav_js_is_served_and_single_source(client):
     js = r.text
     # R242：目录收成 3 组 14 项后，必须仍在导航里的核心页
     for item in ("universe3d.html", "copilot.html", "evolve.html",
-                 "chain3d.html", "market.html", "/static/app.html"):
+                 "chain3d.html", "market.html", "/static/app.html", "finance.html"):
         assert item in js, f"导航里缺 {item}"
     # R237：函数改名后这里一直挂着旧名 shiftTopLayers，属于测试跟不上实现
     assert "hudnav-pad" in js and "shiftEdgeLayers" in js, "满高页/全屏页的自适应逻辑没了"

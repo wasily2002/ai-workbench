@@ -444,6 +444,21 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       全量 `pytest tests -q` 886 passed / 38 failed，`git stash -u` 复跑同样 38 failed（均为环境依赖的既有失败，与本轮无关）。
       `docs/R246_REPORT.md`。库表 tickets/ticket_replies/ticket_events/oncall_roster 与历史迁移保留（死表，未 DROP，待用户点头）。
 
+- [x] **财务国内/国外口径对齐** — R247 落地。新增 `app/tax_rules.py`（11 辖区税率表/是否价内/发票必备字段/单张限额、
+      `split_tax()` 用 assert 钉死 `net+tax==gross`，跨境 B2B 反向征收须填买方税号、中国跨境零税率、超百万拒开）、
+      `app/fx.py`（`fx_rates` 取「不晚于业务日」最近一条、反向报价取倒数）、`app/invoice_doc.py`（票号走 `invoice_seq`：
+      中国 8+8、国际 `INV-YYYY-000001`、红字加 R；红冲开**负数红字票**并兼容历史票）。
+      `app/invoices_api.py` 重写（价税分离/币种/红冲/验真 8 字段 digest），`app/refund.py` 与 `redflush_retry_task`
+      改调同一内核（退款真出红字票，不再只改状态）。新增 `app/finance_center.py` + `finance_center_api.py`
+      （overview / tax rules / tax quote / fx 读写与换算，写汇率走 `finance:settle`+step-up）与
+      `hud/finance.html`（现金头寸 / 发票与红冲 / 税率试算器 / 汇率 / 对账与合规清单），导航新增「经营 › 财务、收银台」。
+      迁移 `119_fin_tax_fx.sql`（invoices +18 列、`invoice_seq`、`fx_rates` + 9 条种子汇率）。
+      新增 `tests/test_r247_finance.py`（18 例），`tests/test_refund_idempotent.py` 按新口径改写，
+      `tests/test_hud_shell.py` PAGES + `finance`。取证 8059：`docs/screenshots/r247-a-finance.png`、
+      `r247-b-tax-eu.png`（0% + Reverse charge）、`r247-c-tax-cn.png`（938.05+121.95=1,060.00）、
+      `r247-d-compliance.png`（对账平 + 七项全满足）。`docs/R247_REPORT.md`。
+      未接：税号正则校验、真实税局/Peppol/Fatoora 上报、真实汇率源、出口免抵退计算。
+
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

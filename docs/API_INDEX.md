@@ -40,8 +40,13 @@
 | POST | /api/commerce/orders | 创建订单（返回 out_trade_no） |
 | GET | /api/orders · /api/orders/{id} | 订单查询 |
 | POST | /api/payments/callback/alipay · /wechat | 支付回调（幂等） |
-| POST | /api/invoices/issue · /api/invoices/{id}/red-flush | 开票/红冲 |
-| GET | /api/invoices · /api/invoices/{id}/verify | 发票查询/校验 |
+| POST | /api/invoices/issue · /api/invoices/{id}/red-flush | 开票/红冲（R247：按辖区规则价税分离、连续票号、红冲开负数红字票；中国红冲必须带 reason） |
+| GET | /api/invoices · /api/invoices/{id}/verify | 发票查询/校验（verify 的 digest 覆盖 8 字段，只证库内未改动） |
+| GET | /api/finance/overview | 财务总览（现金头寸/未开票已收款/发票汇总/对账/汇率缺口/合规清单） |
+| GET | /api/finance/tax/rules · /api/finance/tax/rule?jurisdiction= | 辖区税率规则（11 辖区 + 14 币种） |
+| POST | /api/finance/tax/quote | 税额试算（价内/价外、跨境 B2B 反向征收） |
+| GET | /api/finance/fx · POST /api/finance/fx | 汇率查询 / 写入（RBAC `finance:settle` + step-up） |
+| POST | /api/finance/fx/convert | 币种换算（不晚于 as_of 的最近一条汇率） |
 | POST | /api/finance/refund · /api/finance/settle | 退款 / 分账（RBAC：`finance:refund` / `finance:settle`，无权限 403；开启 2FA 后需 body 带 `totp` 或 `backup_code`） |
 
 ## 合规
