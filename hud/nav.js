@@ -151,7 +151,43 @@ body.hudnav-rail #wbStatus{padding-left:calc(var(--wb-rail-w) + 8px)}
   // 以前只有 home.html / universe3d.html 引了它，别的页面点外链就直接弹新浏览器标签，
   // 用户看到的是浏览器自己的窗口和地址栏。现在全站都带上 WBWin，外链与新窗口一律进工作台浮窗。
   (function loadWin() {
-    if (EMBEDDED || window.WBWin) return;      // 浮窗里不再套浮窗
+    if (window.WBWin) return;
+    // R238：浮窗里的页面（iframe）不能自己再开一层窗（R221 的「别套两层导航」），
+    // 但也不能把站外链接甩给浏览器 —— 那段以前是空白：iframe 里 nav.js 直接 return，
+    // 于是浮窗里点邮件里的链接照样弹一个新浏览器标签。现在转交父页面的 WBWin。
+    if (EMBEDDED) {
+      const topWin = (() => { try { return window.top; } catch (e) { return null; } })();
+      if (!topWin) return;
+      // 父页的 win.js 是 defer 加载的，这里不能一上来就判空 —— 到点击那一刻再取。
+      const boss = () => { try { return topWin.WBWin || null; } catch (e) { return null; } };
+      const label = (a) => ((a.getAttribute('title') || a.textContent || '页面')
+        .replace(/\s+/g, ' ').trim().slice(0, 28) || '页面');
+      document.addEventListener('click', (e) => {
+        const a = e.target && e.target.closest ? e.target.closest('a') : null;
+        if (!a) return;
+        const href = a.getAttribute('href') || '';
+        if (!href || href === '#' || /^(javascript|mailto|tel):/i.test(href)) return;
+        let abs;
+        try { abs = new URL(href, location.href).href; } catch (err) { return; }
+        if (!/^https?:/i.test(abs)) return;
+        const blank = (a.getAttribute('target') || '').toLowerCase() === '_blank';
+        const cross = abs.indexOf(location.origin + '/') !== 0;
+        if (!blank && !cross) return;          // 站内链接就在浮窗里走，不惊动父页面
+        const W = boss();
+        if (!W) return;                        // 父页面没有 WBWin：交给浏览器默认行为，不会更糟
+        e.preventDefault();
+        e.stopPropagation();
+        try { W.openUrl(abs, label(a)); } catch (err) { location.href = abs; }
+      }, true);
+      const nativeOpenInFrame = window.open;
+      window.open = function (url) {
+        const W = boss();
+        if (!url || !W) return nativeOpenInFrame.apply(window, arguments);
+        try { W.openUrl(url, '页面'); return null; }
+        catch (err) { return nativeOpenInFrame.apply(window, arguments); }
+      };
+      return;
+    }
     const s = document.createElement('script');
     s.src = HUD + 'win.js';
     s.defer = true;

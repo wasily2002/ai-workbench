@@ -328,6 +328,17 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       `nav.js` 主菜单首位加「我的世界」、`isOn()` 按 `href.split('?')[0]` 比文件名。首页退成二级页（菜单第二项仍可进）。
       `scripts/r237_nav_groups.py` 10/10；`pytest -k "chain or mail or addr or site or hud or nav"` 78 passed。
       `docs/R237_REPORT.md`。仍留：若「这个」指的是某一条（最像「工作台概览」），下一轮摘掉；落点是否改成「我的星球」待定。
+- [x] **左侧菜单常驻（连 3D 世界页也不隐藏）+ 浮窗内点外链不再弹浏览器** — R238 落地。
+      用户原话：「工作台页面左侧菜单要保持存在，现在好多页面都是不显示左侧菜单栏」「都要在这个工作台中展示内容不要弹出浏览器」。
+      ① 24 个一级页里只有世界页把导航干掉了（R112 的 `body.scene-shell #hudNav{display:none!important}`），
+      R237 之后默认落地正是这页，所以每次打开都点不到菜单 —— 删掉该规则，顶栏由 `shiftEdgeLayers()` 让位，
+      页面自己的左侧面板起于 left:224 不与 208 px 导航打架。
+      ② R221 的外链接管只在非嵌入页加载，浮窗内（iframe）点 `target=_blank`/站外链接仍会弹真浏览器标签 ——
+      `nav.js::loadWin` 在嵌入模式改为装一层转发：点击/`window.open` 统一转交父页面 `WBWin.openUrl()`，
+      父页 win.js 是 defer 所以到点击时才取 `window.top.WBWin`；浮窗内仍不造第二份侧栏。
+      `scripts/r238_nav_always.py` 5/5（24 页导航在、无遮挡、世界页落地仍有菜单、普通页与浮窗内点外链均不出浏览器）；
+      `pytest -k "chain or mail or addr or site or hud or nav"` 78 passed。`docs/R238_REPORT.md`。
+      仍留：`/static/app.html` 是另一套浅色外壳（是否退出菜单待定）；世界页窄屏让位未验。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

@@ -1,0 +1,7 @@
+PASS  24 个页面左侧菜单都在（display/宽度/条目）
+PASS  没有页面把导航压在内容下面
+PASS  宇宙页落地后左侧菜单仍在  {'nav': {'exists': True, 'display': 'flex', 'visibility': 'visible', 'opacity': '1', 'z': '400', 'w': 208, 'h': 1000, 'items': 5, 'hits': [True, True, True]}, 'surface': 'ground'}
+PASS  点站外邮箱链接 → 工作台浮窗里开，浏览器没弹新窗口  {'wbw': 1, 'pages_before': 1, 'pages_after': 1}
+PASS  浮窗内点站外链接 → 仍然在工作台里开（父页出浮窗，浏览器不弹）  {'wbw': [0, 1], 'pages': [1, 1]}
+PASS  全程无 JS 报错  []
+ALL PASS
