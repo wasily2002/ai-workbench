@@ -1,82 +1,187 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta charset="utf-8">
-<title>AI 工作台 · 文件（本机编辑）</title>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI Workbench · 文件</title>
 <style>
-  :root{--bg:#060b14;--panel:#0b1524;--line:#1b2b45;--line2:#22374f;--text:#e6eefb;
-        --muted:#8ba0bd;--accent:#2f6bff}
+  :root{
+    --bg:#050b18; --line:rgba(125,211,252,.16); --line2:rgba(125,211,252,.28); --fg:#e6f1ff; --dim:#8aa4bf;
+    --card:rgba(12,26,46,.92); --blue:#38bdf8; --accent:#2f6bff;
+    --ok:#34d399; --warn:#fbbf24; --bad:#f87171;
+  }
   *{box-sizing:border-box}
-  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
-    font-family:"Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;font-size:13px}
-  header{height:48px;display:flex;align-items:center;gap:10px;padding:0 16px;
-    border-bottom:1px solid var(--line);background:#070e19}
-  header b{font-size:14px;letter-spacing:.5px}
-  .badge{font-size:11px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:3px 9px}
-  nav{margin-left:auto;display:flex;gap:13px;font-size:12px}
-  nav a{color:var(--muted);text-decoration:none}
-  nav a.on{color:#fff;border-bottom:2px solid var(--accent);padding-bottom:2px}
-  main{display:flex;height:calc(100% - 48px)}
-  aside{width:300px;border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column}
-  .pathbar{display:flex;gap:6px;padding:10px;border-bottom:1px solid var(--line)}
-  .pathbar input{flex:1;min-width:0;padding:5px 7px;border-radius:7px;border:1px solid var(--line2);
-    background:#081020;color:var(--text);font-size:12px}
-  button{background:#0f1d31;color:var(--text);border:1px solid var(--line2);border-radius:8px;
-    padding:5px 9px;font-size:12px;cursor:pointer;font-family:inherit}
+  html,body{height:100%}
+  body{margin:0;background:radial-gradient(1200px 700px at 50% -20%,#0b2544 0%,var(--bg) 60%,#02060f 100%);
+       color:var(--fg);font-family:"Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif;
+       display:flex;flex-direction:column;overflow:hidden;font-size:13px}
+  header{display:flex;justify-content:space-between;align-items:center;padding:10px 18px;
+         border-bottom:1px solid var(--line);background:rgba(5,11,24,.86);backdrop-filter:blur(6px);flex:0 0 auto}
+  .brand{font-size:15px;letter-spacing:.3px}
+  .brand b{color:#9fd8f5;font-weight:600}
+  .hright{display:flex;gap:8px;align-items:center}
+  main{flex:1;display:flex;min-height:0}
+
+  /* ------- 左侧：位置（本机 / 网络 / 回收站） ------- */
+  aside.tree{width:214px;flex:0 0 214px;border-right:1px solid var(--line);background:rgba(8,18,34,.7);
+             overflow:auto;padding:10px 8px}
+  .grp{font-size:11px;color:#6f86a3;letter-spacing:.4px;margin:12px 6px 6px;text-transform:none}
+  .grp:first-child{margin-top:2px}
+  .ti{display:flex;gap:7px;align-items:center;padding:6px 8px;border-radius:8px;cursor:pointer;
+      color:#c7d7ee;font-size:12.5px;line-height:1.3}
+  .ti:hover{background:rgba(56,189,248,.10)}
+  .ti.on{background:rgba(47,107,255,.22);color:#fff}
+  .ti .ic{width:15px;text-align:center;color:#8ab4e8;flex:0 0 15px}
+  .ti .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ti .sub{margin-left:auto;font-size:10.5px;color:#7f92b2;white-space:nowrap}
+  .treebtn{margin:8px 4px 0;width:calc(100% - 8px);justify-content:center}
+
+  /* ------- 中间：地址栏 + AI + 工具栏 + 列表 ------- */
+  section.pane{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+  .addr{display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);
+        background:rgba(6,14,26,.8);flex:0 0 auto}
+  .crumbs{display:flex;align-items:center;gap:2px;flex:1;min-width:0;overflow:hidden;
+          border:1px solid var(--line2);border-radius:9px;padding:3px 6px;background:rgba(3,10,20,.75);height:30px}
+  .crumb{font-size:12.5px;color:#b9cbe2;padding:3px 7px;border-radius:6px;cursor:pointer;white-space:nowrap}
+  .crumb:hover{background:rgba(56,189,248,.16);color:#fff}
+  .crumb.last{color:#9fd8f5;font-weight:600}
+  .sep{color:#48627f;font-size:11px}
+  .searchwrap{position:relative;width:210px;flex:0 0 auto}
+  .searchwrap input{width:100%}
+
+  .airow{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);
+         background:rgba(9,20,38,.72);flex:0 0 auto}
+  .airow .lab{font-size:12px;color:#9fd8f5;white-space:nowrap}
+  .airow input{flex:1}
+  .planbox{border-bottom:1px solid var(--line);background:rgba(10,22,42,.92);padding:10px 14px;
+           max-height:34vh;overflow:auto;flex:0 0 auto}
+  .planbox .ph{display:flex;align-items:center;gap:9px;font-size:12.5px;color:#9fd8f5;margin-bottom:7px}
+  .step{display:flex;gap:8px;align-items:flex-start;padding:5px 0;font-size:12.5px;color:#dbe9f8;
+        border-bottom:1px dashed rgba(125,211,252,.10)}
+  .step .no{color:#7f92b2;flex:0 0 18px}
+  .step .ar{color:#7f92b2;font-size:11px;margin-left:auto;white-space:nowrap}
+  .step .res{color:var(--ok);font-size:11.5px;margin-left:8px}
+  .step .res.bad{color:var(--bad)}
+  .ask{color:#fcd34d;font-size:12.5px;line-height:1.8;white-space:pre-wrap}
+
+  .tools{display:flex;gap:6px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--line);
+         background:rgba(6,14,26,.8);flex:0 0 auto;overflow-x:auto}
+  .tools .sp{flex:1}
+  .tools button{white-space:nowrap;flex:0 0 auto}
+  .tools .vsep{width:1px;height:18px;background:var(--line);margin:0 3px;flex:0 0 1px}
+
+  .view{flex:1;min-height:0;overflow:auto;position:relative}
+  .view.drop{outline:2px dashed rgba(56,189,248,.6);outline-offset:-8px}
+  table.lst{width:100%;border-collapse:collapse;table-layout:fixed}
+  table.lst thead th{position:sticky;top:0;z-index:2;background:#0a1628;color:#8aa4bf;font-weight:500;
+    font-size:11.5px;text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer;
+    white-space:nowrap;user-select:none}
+  table.lst thead th .arw{color:#5d7ba1;font-size:10px;margin-left:3px}
+  table.lst td{padding:0 10px;height:34px;font-size:12.5px;color:#d5e5f7;border-bottom:1px solid rgba(125,211,252,.06);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  tr.row{cursor:default;user-select:none}
+  tr.row:hover td{background:rgba(56,189,248,.07)}
+  tr.row.sel td{background:rgba(47,107,255,.24)}
+  tr.row .nmcell{display:flex;gap:8px;align-items:center;overflow:hidden}
+  tr.row .nmcell .nm{overflow:hidden;text-overflow:ellipsis}
+  .ico{width:18px;flex:0 0 18px;text-align:center;font-size:13px}
+  .dim{color:#7f92b2}
+
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px;padding:12px}
+  .cell{border:1px solid transparent;border-radius:10px;padding:9px 6px;text-align:center;cursor:default;user-select:none}
+  .cell:hover{background:rgba(56,189,248,.09)}
+  .cell.sel{background:rgba(47,107,255,.24);border-color:rgba(96,165,250,.4)}
+  .cell .big{font-size:26px;line-height:1.1}
+  .cell .cn{font-size:11.5px;margin-top:5px;color:#d5e5f7;word-break:break-all;
+             display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .cell .cs{font-size:10.5px;color:#7f92b2;margin-top:2px}
+
+  .statusbar{flex:0 0 auto;display:flex;gap:14px;align-items:center;padding:6px 14px;border-top:1px solid var(--line);
+             background:rgba(6,14,26,.86);font-size:11.5px;color:#8aa4bf;overflow:hidden}
+  .statusbar .sp{flex:1}
+
+  /* ------- 右侧：远程位置浏览 ------- */
+  aside.remote{width:392px;flex:0 0 392px;border-left:1px solid var(--line);background:rgba(8,18,34,.82);
+               display:flex;flex-direction:column;min-height:0}
+  aside.remote[hidden]{display:none}
+  .rhd{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+  .rhd .t{font-size:13px;color:#9fd8f5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+  .rpath{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line)}
+  .rpath input{flex:1;min-width:0;font-size:12px}
+  .rlist{flex:1;overflow:auto;padding:4px 8px}
+  .ritem{display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:8px;font-size:12.5px;color:#cfe0f3;cursor:pointer}
+  .ritem:hover{background:rgba(56,189,248,.1)}
+  .ritem.sel{background:rgba(47,107,255,.24)}
+  .ritem .sz{margin-left:auto;font-size:11px;color:#7f92b2;white-space:nowrap}
+  .rfoot{padding:9px 12px;border-top:1px solid var(--line);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+  /* ------- 通用控件 ------- */
+  button{font:inherit;font-size:12.5px;padding:5px 11px;border-radius:9px;cursor:pointer;
+         border:1px solid var(--line2);background:rgba(56,189,248,.10);color:#dff3ff}
+  button:hover{background:rgba(56,189,248,.22)}
   button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-  button:disabled{opacity:.45;cursor:default}
-  .list{flex:1;overflow:auto;padding:6px 8px}
-  .ent{display:flex;gap:7px;align-items:center;padding:5px 7px;border-radius:7px;cursor:pointer;
-    color:#c7d7ee;font-size:12.5px}
-  .ent:hover{background:#0f1d31}
-  .ent.on{background:rgba(47,107,255,.18)}
-  .ent i{color:var(--muted);font-style:normal;font-size:11px;margin-left:auto}
-  .ent.d .ic{color:#ffd166}
-  .ent .ic{color:#8ba0bd}
-  .ent.hit{display:block}
-  .ent.hit .hit-main{display:flex;gap:7px;align-items:center}
-  .ent.hit .hit-sub{color:var(--muted);font-size:11px;padding-left:18px;white-space:nowrap;
-    overflow:hidden;text-overflow:ellipsis;margin-top:1px}
-  section.editor{flex:1;display:flex;flex-direction:column;min-width:0}
-  .toolbar{display:flex;align-items:center;gap:9px;padding:9px 14px;border-bottom:1px solid var(--line);
-    background:#08101d;font-size:12px;color:var(--muted)}
-  .toolbar .file{color:#e6eefb;font-weight:600;max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .toolbar .sp{flex:1}
-  .dirty{color:#ffd166}
-  textarea{flex:1;width:100%;border:0;outline:none;resize:none;padding:14px 16px;
-    background:#050a12;color:#dbe7f7;font:12.5px/1.72 "Cascadia Mono","Consolas",monospace;
-    tab-size:2}
-  .foot{display:flex;gap:14px;padding:8px 14px;border-top:1px solid var(--line);
-    background:#08101d;font-size:11.5px;color:var(--muted)}
-  .foot .ok{color:#7ee2b8}.foot .bad{color:#ffb4b4}
-  .diff{display:none;border-bottom:1px solid var(--line);background:#0a1421;max-height:230px;overflow:auto}
-  .diff .bar{display:flex;align-items:center;gap:8px;padding:7px 14px;border-bottom:1px solid var(--line);
-    font-size:12px;color:var(--muted);position:sticky;top:0;background:#0a1421}
-  .diff pre{margin:0;padding:8px 14px;font:12px/1.6 "Cascadia Mono","Consolas",monospace;white-space:pre-wrap}
-  .diff .add{color:#7ee2b8}.diff .del{color:#ffb4b4}.diff .keep{color:#5f7396}
-  .findbar{display:flex;gap:6px;padding:0 10px 8px;border-bottom:1px solid var(--line)}
-  .findbar input{flex:1;min-width:0;padding:5px 7px;border-radius:7px;border:1px solid var(--line2);
-    background:#081020;color:var(--text);font-size:12px}
-  .hist{padding:8px 14px;border-top:1px solid var(--line);max-height:132px;overflow:auto;background:#070e19}
-  .hist div{font-size:11.5px;color:var(--muted);padding:2px 0}
-  .hist b{color:#c7d7ee;font-weight:500}
-  /* R45 手机：目录收成上方抽屉，编辑器吃掉剩余高度，工具栏可横滑 */
-  @media (max-width:860px){
-    header{padding:0 12px;gap:8px;overflow-x:auto}
-    header b{white-space:nowrap}
-    main{flex-direction:column;height:calc(100% - 48px)}
-    aside{width:100%;max-height:34vh;border-right:none;border-bottom:1px solid var(--line)}
-    .pathbar{padding:8px}
-    .list{padding:4px 6px}
-    section.editor{min-height:0}
-    .toolbar{padding:8px 10px;gap:6px;overflow-x:auto}
-    .toolbar button{white-space:nowrap;flex:0 0 auto}
-    .toolbar .sp{flex:0 0 4px}
-    textarea{padding:10px 12px;font-size:13px}
-    .foot{padding:6px 10px;gap:9px;font-size:11px;overflow-x:auto;white-space:nowrap}
-    .findbar{padding:0 8px 6px}
-    .hist{max-height:88px;padding:6px 10px}
+  button.primary:hover{background:#3d78ff}
+  button.ghost{background:transparent;color:var(--dim)}
+  button.sm{font-size:11.5px;padding:3px 9px;border-radius:7px}
+  button[disabled]{opacity:.42;cursor:default}
+  input,select{font:inherit;font-size:12.5px;padding:5px 9px;border-radius:8px;
+    border:1px solid var(--line2);background:rgba(3,10,20,.9);color:#dff3ff;min-width:0}
+  input:focus,select:focus{outline:none;border-color:rgba(125,211,252,.55)}
+  .pill{font-size:11px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);color:#9fd8f5;white-space:nowrap}
+  .pill.ok{color:#6ee7b7;border-color:rgba(52,211,153,.35)}
+  .pill.warn{color:#fcd34d;border-color:rgba(251,191,36,.35)}
+  .pill.bad{color:#fca5a5;border-color:rgba(248,113,113,.35)}
+
+  .ctx{position:fixed;z-index:80;min-width:186px;background:#0b1c31;border:1px solid var(--line2);
+       border-radius:11px;padding:5px;box-shadow:0 16px 40px rgba(0,0,0,.55);display:none}
+  .ctx.on{display:block}
+  .ctx .it{display:flex;gap:8px;align-items:center;padding:6px 9px;border-radius:7px;font-size:12.5px;
+           color:#dbe9f8;cursor:pointer;white-space:nowrap}
+  .ctx .it:hover{background:rgba(56,189,248,.18)}
+  .ctx .it.dis{opacity:.4;pointer-events:none}
+  .ctx .it.danger{color:#fca5a5}
+  .ctx .hr{height:1px;background:var(--line);margin:4px 2px}
+
+  .modal{position:fixed;inset:0;background:rgba(2,6,14,.72);display:none;align-items:center;
+         justify-content:center;z-index:90;backdrop-filter:blur(3px);padding:24px}
+  .modal.on{display:flex}
+  .mbox{width:min(560px,96vw);max-height:86vh;display:flex;flex-direction:column;
+        background:linear-gradient(180deg,var(--card),rgba(8,16,30,.96));border:1px solid var(--line2);
+        border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.6);overflow:hidden}
+  .mbox.wide{width:min(880px,96vw)}
+  .mhd{display:flex;gap:10px;align-items:center;padding:13px 16px;border-bottom:1px solid var(--line)}
+  .mhd .t{font-size:14px;color:#e6f1ff;font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mbody{padding:14px 16px;overflow:auto;font-size:13px;line-height:1.75;min-height:0}
+  .mfoot{display:flex;gap:8px;justify-content:flex-end;padding:11px 16px;border-top:1px solid var(--line);flex-wrap:wrap}
+  .frm{display:grid;grid-template-columns:96px 1fr;gap:9px 10px;align-items:center}
+  .frm label{color:#9fb3cc;font-size:12.5px}
+  .kv{display:grid;grid-template-columns:96px 1fr;gap:7px 10px;font-size:12.5px}
+  .kv .k{color:#8aa4bf}
+  .kv .v{color:#dbe9f8;word-break:break-all}
+  .prev{text-align:center}
+  .prev img{max-width:100%;max-height:64vh;border-radius:10px}
+  .prev pre{text-align:left;white-space:pre-wrap;font:12.5px/1.72 "Cascadia Mono","Consolas",monospace;
+            background:rgba(3,10,20,.7);border:1px solid var(--line);border-radius:10px;padding:12px;max-height:64vh;overflow:auto}
+  .prev iframe{width:100%;height:64vh;border:0;border-radius:10px;background:#fff}
+
+  .toast{position:fixed;right:18px;bottom:18px;background:#0b2237;border:1px solid var(--line2);
+         padding:10px 14px;border-radius:10px;font-size:13px;display:none;z-index:100;max-width:460px;
+         line-height:1.6;box-shadow:0 12px 30px rgba(0,0,0,.5)}
+  .toast.on{display:block}
+  .toast.bad{border-color:rgba(248,113,113,.5)}
+  .empty{color:var(--dim);font-size:12.5px;line-height:1.9;padding:20px 16px}
+  a{color:#7fb0ff;text-decoration:none}
+
+  /* R249 窄屏：左侧位置收窄、远程面板改为覆盖，工具栏可横滑 */
+  @media (max-width:1080px){
+    aside.remote{position:fixed;right:0;top:0;bottom:0;width:min(420px,94vw);z-index:70;box-shadow:-18px 0 40px rgba(0,0,0,.5)}
+  }
+  @media (max-width:820px){
+    aside.tree{width:158px;flex:0 0 158px}
+    .searchwrap{display:none}
+    .airow .lab{display:none}
+    .tools{padding:6px 8px}
+    table.lst th:nth-child(3),table.lst td:nth-child(3){display:none}
   }
 </style>
 </head>
@@ -84,293 +189,92 @@
 <nav id="hudNav"></nav><script src="nav.js" defer></script>
 
 <header>
-  <b>AI 工作台 · 文件</b>
-  <span class="badge" id="rootBadge">根目录 —</span>
-  <span class="badge" id="statBadge">编辑 0 次</span>
-  
+  <div class="brand">AI Workbench · <b>文件</b></div>
+  <div class="hright">
+    <span class="pill" id="rootPill">根目录 —</span>
+    <span class="pill ok" id="freePill">—</span>
+    <button class="ghost sm" id="btnRefresh" title="重新读取当前目录">刷新</button>
+  </div>
 </header>
 
 <main>
-  <aside>
-    <div class="pathbar">
-      <input id="path" placeholder="D:\wasily-work\ai-workbench">
-      <button id="go">打开</button>
-      <button id="up" title="上一级">↑</button>
-    </div>
-    <div class="findbar">
-      <input id="find" placeholder="按文件名找（如 README.md）">
-      <button id="btn-find">找</button>
-    </div>
-    <div class="list" id="list"></div>
+  <aside class="tree">
+    <div class="grp">这台电脑</div>
+    <div id="rootsBox"></div>
+    <div class="grp">网络位置（导入用）</div>
+    <div id="connBox"></div>
+    <button class="treebtn sm" id="btnAddConn">＋ 添加服务器</button>
+    <div class="grp">其他</div>
+    <div class="ti" id="navTrash"><span class="ic">🗑</span><span class="nm">回收站</span></div>
   </aside>
 
-  <section class="editor">
-    <div class="toolbar">
-      <span class="file" id="fname">（没打开文件）</span>
-      <span class="dirty" id="dirty"></span>
+  <section class="pane">
+    <div class="addr">
+      <button class="sm" id="btnBack" title="后退">←</button>
+      <button class="sm" id="btnFwd" title="前进">→</button>
+      <button class="sm" id="btnUp" title="上一级">↑</button>
+      <div class="crumbs" id="crumbs"></div>
+      <div class="searchwrap"><input id="qName" placeholder="在当前目录里找…" /></div>
+    </div>
+
+    <div class="airow">
+      <span class="lab">🧭 说一句</span>
+      <input id="aiInput" placeholder="新建文件夹 图纸 ／ 把 报价.xlsx 复制到 归档 ／ 把 下载 按类型整理 ／ 找 报价 ／ 统计占用" />
+      <button class="primary sm" id="btnAiPlan">出计划</button>
+    </div>
+    <div class="planbox" id="planBox" hidden></div>
+
+    <div class="tools">
+      <button class="sm" id="btnMkdir">新建文件夹</button>
+      <button class="sm" id="btnUpload">上传文件</button>
+      <button class="sm" id="btnDownload">下载</button>
+      <button class="sm" id="btnZip">打包下载</button>
+      <span class="vsep"></span>
+      <button class="sm" id="btnRename">重命名</button>
+      <button class="sm" id="btnCopy">复制</button>
+      <button class="sm" id="btnCut">剪切</button>
+      <button class="sm" id="btnPaste">粘贴</button>
+      <button class="sm" id="btnDel">删除</button>
       <span class="sp"></span>
-      <span id="digestBadge"></span>
-      <button id="new">新建文件</button>
-      <button id="rename" disabled>重命名</button>
-      <button id="del" disabled>删除</button>
-      <button id="reload">重新读取</button>
-      <button class="primary" id="save" disabled>保存（Ctrl+S）</button>
+      <button class="sm ghost" id="btnViewList" title="列表视图">☰ 列表</button>
+      <button class="sm ghost" id="btnViewGrid" title="图标视图">▦ 图标</button>
+      <input type="file" id="fileInput" multiple hidden />
     </div>
-    <div class="diff" id="diff"></div>
-    <textarea id="code" spellcheck="false" placeholder="左边点一个文件开始编辑。保存前会先备份原文件，并记一条审计。"></textarea>
-    <div class="foot">
-      <span id="status">就绪</span>
-      <span id="pos" style="margin-left:auto"></span>
+
+    <div class="view" id="view"></div>
+
+    <div class="statusbar">
+      <span id="stSel">未选中</span>
+      <span id="stCount" class="dim"></span>
+      <span class="sp"></span>
+      <span id="stMsg" class="dim">就绪</span>
     </div>
-    <div class="hist" id="hist"></div>
   </section>
+
+  <aside class="remote" id="remotePane" hidden>
+    <div class="rhd">
+      <span class="t" id="rTitle">远程</span>
+      <button class="sm" id="rTest">测连</button>
+      <button class="sm ghost" id="rClose">关闭</button>
+    </div>
+    <div class="rpath">
+      <input id="rPath" placeholder="远程路径，例如 /pub 或 uploads/2026" />
+      <button class="sm" id="rGo">打开</button>
+    </div>
+    <div class="rlist" id="rList"></div>
+    <div class="rfoot">
+      <span class="dim" id="rHint" style="font-size:11.5px">只复制过来，远程那份不动</span>
+      <span style="flex:1"></span>
+      <label class="dim" style="font-size:11.5px"><input type="checkbox" id="rRecurse" checked style="vertical-align:-2px" /> 含子目录</label>
+      <button class="primary sm" id="rImport">导入到当前目录</button>
+    </div>
+  </aside>
 </main>
 
-<script>
-(() => {
-  'use strict';
-  const $ = (id) => document.getElementById(id);
-  const q = new URLSearchParams(location.search);
-  if (q.get('token')) localStorage.setItem('wb_token', q.get('token'));
-  const token = () => localStorage.getItem('wb_token') || '';
-  const api = async (path, body) => {
-    const h = {};
-    if (body) h['Content-Type'] = 'application/json';
-    if (token()) h['Authorization'] = 'Bearer ' + token();
-    const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: h,
-                                  body: body ? JSON.stringify(body) : undefined });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.detail || (path + ' ' + r.status));
-    return d;
-  };
-  const esc = (s) => String(s ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+<div class="ctx" id="ctx"></div>
+<div class="modal" id="modal"><div class="mbox" id="mbox"></div></div>
+<div class="toast" id="toast"></div>
 
-  let cur = null, digest = null, savedText = '';
-
-  function setStatus(msg, cls) {
-    $('status').innerHTML = cls ? `<span class="${cls}">${esc(msg)}</span>` : esc(msg);
-  }
-
-  function markDirty() {
-    const dirty = $('code').value !== savedText;
-    $('dirty').textContent = dirty ? '● 未保存' : '';
-    $('save').disabled = !cur || !digest;
-  }
-
-  async function ls(path) {
-    try {
-      const d = await api('/api/fs/list?path=' + encodeURIComponent(path));
-      $('path').value = d.path;
-      $('list').innerHTML = d.entries.map(e => `
-        <div class="ent ${e.dir ? 'd' : ''} ${cur === e.path ? 'on' : ''}" data-path="${esc(e.path)}" data-dir="${e.dir}">
-          <span class="ic">${e.dir ? '▸' : '·'}</span>${esc(e.name)}
-          <i>${e.dir ? '' : (e.size > 1024 ? (e.size / 1024).toFixed(1) + ' KB' : e.size + ' B')}</i>
-        </div>`).join('') || '<div class="ent">（空目录）</div>';
-      $('list').querySelectorAll('.ent[data-path]').forEach(el => el.addEventListener('click', async () => {
-        const p = el.dataset.path;
-        if (el.dataset.dir === 'true') await ls(p);
-        else await openFile(p);
-      }));
-      if (d.parent) $('up').onclick = () => ls(d.parent);
-    } catch (e) { setStatus('打不开目录：' + e.message, 'bad'); }
-  }
-
-  async function openFile(path) {
-    try {
-      const d = await api('/api/fs/read?path=' + encodeURIComponent(path));
-      cur = d.path; digest = d.digest; savedText = d.text;
-      $('fname').textContent = d.path.split(/[\\/]/).pop();
-      $('digestBadge').textContent = '摘要 ' + d.digest + ' · ' + d.bytes + ' B · ' + d.encoding;
-      $('code').value = d.text;
-      $('code').disabled = false;
-      $('rename').disabled = false; $('del').disabled = false;
-      markDirty();
-      setStatus(d.truncated ? '文件过大，只读前 512 KB（不可保存）' : '已读取', d.truncated ? 'bad' : 'ok');
-      if (d.truncated) { digest = null; $('save').disabled = true; }
-      await loadHistory(d.path);
-      const s = document.querySelector(`.ent[data-path="${CSS.escape(d.path)}"]`);
-      document.querySelectorAll('.ent').forEach(e => e.classList.remove('on'));
-      if (s) s.classList.add('on');
-    } catch (e) { setStatus('读不了：' + e.message, 'bad'); }
-  }
-
-  // ---- R36：改了多少行，先给人看一眼再落盘 ----
-  function diffLines(a, b) {
-    const A = a.split('\n'), B = b.split('\n');
-    let head = 0;
-    while (head < A.length && head < B.length && A[head] === B[head]) head++;
-    let tail = 0;
-    while (tail < A.length - head && tail < B.length - head &&
-           A[A.length - 1 - tail] === B[B.length - 1 - tail]) tail++;
-    const keep = (t) => ({ t: ' ', s: t });
-    const out = [];
-    A.slice(0, head).slice(-1).forEach(t => out.push(keep(t)));
-    A.slice(head, A.length - tail).forEach(t => out.push({ t: '-', s: t }));
-    B.slice(head, B.length - tail).forEach(t => out.push({ t: '+', s: t }));
-    B.slice(B.length - tail).slice(0, 1).forEach(t => out.push(keep(t)));
-    return out;
-  }
-
-  function showDiff() {
-    if (!cur) return;
-    const rows = diffLines(savedText, $('code').value);
-    const plus = rows.filter(r => r.t === '+').length;
-    const minus = rows.filter(r => r.t === '-').length;
-    if (!plus && !minus) { setStatus('没有改动', 'ok'); return; }
-    $('diff').style.display = 'block';
-    $('diff').innerHTML = `<div class="bar"><b>写入前确认</b>
-      <span>+${plus} 行 / −${minus} 行</span><span class="sp" style="flex:1"></span>
-      <button class="primary" id="diff-ok">确认写入</button>
-      <button id="diff-cancel">取消</button></div>
-      <pre>${rows.map(r => `<span class="${r.t === '+' ? 'add' : r.t === '-' ? 'del' : 'keep'}">${
-        esc(r.t + ' ' + r.s)}</span>`).join('\n')}</pre>`;
-    $('diff-ok').onclick = async () => { $('diff').style.display = 'none'; await doSave(); };
-    $('diff-cancel').onclick = () => { $('diff').style.display = 'none'; };
-  }
-
-  async function save() {
-    if (!cur || !digest) return;
-    showDiff();
-  }
-
-  async function doSave() {
-    if (!cur || !digest) return;
-    try {
-      const d = await api('/api/fs/write', { path: cur, content: $('code').value, expect_digest: digest });
-      digest = d.digest; savedText = $('code').value;
-      $('digestBadge').textContent = '摘要 ' + d.digest + ' · ' + d.bytes + ' B · utf-8';
-      markDirty();
-      setStatus((d.created ? '已创建' : '已保存') + ' · 备份 ' + (d.backup ? '有' : '无（新文件）'), 'ok');
-      await loadHistory(cur);
-      await refreshStats();
-    } catch (e) {
-      setStatus(e.message.includes('digest_mismatch')
-        ? '文件已被别人改过，请「重新读取」后再改' : '保存失败：' + e.message, 'bad');
-    }
-  }
-
-  async function loadHistory(path) {
-    try {
-      const d = await api('/api/fs/history?path=' + encodeURIComponent(path) + '&limit=8');
-      $('hist').innerHTML = d.edits.length
-        ? d.edits.map(e => `<div><b>${esc(e.action)}</b> ${esc(e.created_at)} · ${e.bytes_before}→${e.bytes_after} B ·
-            ${esc((e.digest_before || '—') + ' → ' + (e.digest_after || '—'))}${e.backup_path ? ' · 有备份' : ''}</div>`).join('')
-        : '<div>这个文件还没有编辑记录。</div>';
-    } catch (_) {}
-  }
-
-  async function refreshStats() {
-    try {
-      const d = await api('/api/fs/roots');
-      const s = d.stats;
-      $('rootBadge').textContent = '根 ' + d.roots.length + ' 个';
-      $('statBadge').textContent = `编辑 ${s.edits} 次 · 涉及 ${s.files_touched} 个文件`;
-    } catch (_) {}
-  }
-
-  async function doRename() {
-    if (!cur) return setStatus('先打开一个文件', 'bad');
-    const name = prompt('新文件名（同目录内）', cur.split(/[\\/]/).pop());
-    if (!name) return;
-    try {
-      const d = await api('/api/fs/rename', { path: cur, name });
-      setStatus('已重命名为 ' + d.name, 'ok');
-      await ls(d.path.replace(/[\\/][^\\/]+$/, ''));
-      await openFile(d.path);
-    } catch (e) { setStatus('重命名失败：' + e.message, 'bad'); }
-  }
-
-  async function doDelete() {
-    if (!cur) return setStatus('先打开一个文件', 'bad');
-    if (!confirm(`把 ${cur.split(/[\\/]/).pop()} 移入回收站？（可用「撤销」恢复）`)) return;
-    try {
-      const d = await api('/api/fs/delete', { path: cur });
-      const dir = cur.replace(/[\\/][^\\/]+$/, '');
-      cur = null; digest = null; savedText = ''; $('code').value = '';
-      $('fname').textContent = '（没打开文件）';
-      $('save').disabled = true; $('dirty').textContent = '';
-      $('rename').disabled = true; $('del').disabled = true;
-      await ls(dir);
-      setStatus('已移入回收站：' + d.trash.split(/[\\/]/).pop() + `（撤销：点这条）`, 'ok');
-      $('status').style.cursor = 'pointer';
-      $('status').onclick = async () => {
-        try { await api('/api/fs/restore', { edit_id: d.edit_id }); setStatus('已恢复', 'ok');
-              $('status').style.cursor = 'default'; $('status').onclick = null; await ls(dir); }
-        catch (e) { setStatus('恢复失败：' + e.message, 'bad'); }
-      };
-    } catch (e) { setStatus('删除失败：' + e.message, 'bad'); }
-  }
-
-  async function newFile() {
-    const dir = $('path').value.trim();
-    if (!dir) return setStatus('先在左边打开一个目录', 'bad');
-    const name = prompt('新文件名（建在 ' + dir + '）', 'notes.md');
-    if (!name) return;
-    const full = dir.replace(/[\\/]$/, '') + '/' + name;
-    try {
-      await api('/api/fs/write', { path: full, content: '' });
-      await ls(dir);
-      await openFile(full);
-      setStatus('已创建并打开 ' + name, 'ok');
-    } catch (e) { setStatus('新建失败：' + e.message, 'bad'); }
-  }
-
-  async function findFile() {
-    const q = $('find').value.trim();
-    if (!q) return;
-    try {
-      const d = await api('/api/fs/find?name=' + encodeURIComponent(q));
-      if (!d.hits.length) return setStatus('没找到匹配的文件', 'bad');
-      $('list').innerHTML = d.hits.map(h => `
-        <div class="ent hit" data-path="${esc(h.path)}" data-dir="false" title="${esc(h.path)}">
-          <div class="hit-main"><span class="ic">⌕</span>${esc(h.name)}
-            <i>${h.size > 1024 ? (h.size / 1024).toFixed(1) + ' KB' : h.size + ' B'}</i></div>
-          <div class="hit-sub">${esc(h.rel || '')}</div>
-        </div>`).join('');
-      $('list').querySelectorAll('.ent[data-path]').forEach(el =>
-        el.addEventListener('click', () => openFile(el.dataset.path)));
-      setStatus(`找到 ${d.hits.length} 个（点一个打开；改路径框再「打开」回到目录浏览）`, 'ok');
-    } catch (e) { setStatus('查找失败：' + e.message, 'bad'); }
-  }
-
-  $('new').addEventListener('click', newFile);
-  $('rename').addEventListener('click', doRename);
-  $('del').addEventListener('click', doDelete);
-  $('btn-find').addEventListener('click', findFile);
-  $('find').addEventListener('keydown', (e) => { if (e.key === 'Enter') findFile(); });
-  $('go').addEventListener('click', () => ls($('path').value.trim()));
-  $('up').addEventListener('click', () => {});
-  $('save').addEventListener('click', save);
-  $('reload').addEventListener('click', () => { if (cur) openFile(cur); });
-  $('code').addEventListener('input', markDirty);
-  $('code').addEventListener('keyup', () => {
-    const v = $('code').value.slice(0, $('code').selectionStart);
-    const lines = v.split('\n');
-    $('pos').textContent = `行 ${lines.length}，列 ${lines[lines.length - 1].length + 1}`;
-  });
-  document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
-  });
-
-  // 自检钩子：无头截图与手测都靠它，不用去猜 DOM 选择器
-  window.__files = { ls, openFile, save, doSave, showDiff, newFile, doRename, doDelete, findFile,
-                     diffLines,
-                     state: () => ({ cur, digest, dirty: $('code').value !== savedText }) };
-
-  (async () => {
-    await refreshStats();
-    try {
-      const d = await api('/api/fs/roots');
-      await ls(d.roots[0]);
-      // R63：副驾的回答里带「来源」芯片，点过来就是 ?path=<绝对路径>，直接打开那个文件
-      const want = q.get('path');
-      if (want) {
-        try { await openFile(want); setStatus('来自对话引用：' + want.split(/[\\/]/).pop(), 'ok'); }
-        catch (e) { setStatus('引用打不开：' + e.message, 'bad'); }
-      }
-    } catch (e) { setStatus('引擎离线：' + e.message, 'bad'); }
-  })();
-})();
-</script>
+<script src="files.js"></script>
 </body>
 </html>

@@ -317,3 +317,26 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 - `GET  /api/entity/{did}/observations?limit=` 谁看过我 / 谁在未授权试探（被拒也留痕）
 - `POST /api/entity/{did}/state` 改它自己的状态（仅 owner；观察方拿到的描述随之变化）
 - 迁移：`096_physics.sql`（`physics_scenes`）、`097_entity.sql`（`entities`/`entity_links`/`entity_observations`）、`098_system_world.sql`（把 `w_default` 补成真实公开世界，否则建链的账本无法按世界校验）
+
+
+### R249 文件管理器（Windows 资源管理器式 + AI 管文件 + 服务器导入）
+> 前缀 `/api/fm`：这是「管一批条目」；`/api/fs` 仍是「改一个文件」（摘要校验/备份/审计），`/api/files` 仍是「传到图书馆」。
+
+- `GET  /api/fm/roots` 授权根列表（含 `free/total` 与 `home`）
+- `GET  /api/fm/list?path=&sort=&asc=&hidden=` 目录内容；返回 `entries[]`（name/path/dir/size/size_text/mtime/mtime_text/ext/kind/readonly）+ `breadcrumbs` + `counts{dirs,files,bytes}`
+- `GET  /api/fm/stat?path=&deep=` 属性；目录给 `deep{bytes,files,dirs,partial}`（超 4000 文件标 `partial`，不假装数完）
+- `GET  /api/fm/search?path=&q=&kind=&days=&min_size=&limit=` 名字（支持 `*?` 通配）/类型/时间/大小过滤，带 `scanned/truncated/ms`
+- `GET  /api/fm/stats?path=` 各类型占用（`items[].text/pct` + `total_text/files/seconds`）
+- `POST /api/fm/mkdir` `{path,name}`；`POST /api/fm/rename` `{path,name}`（**目录也支持**，`fs_edit.rename` 只收文件）
+- `POST /api/fm/copy` / `POST /api/fm/move` `{sources,dest_dir,on_conflict=rename|skip}`；重名自动加 `(2)`，拒「搬进自己里面」
+- `POST /api/fm/delete` `{paths}` → 移入回收站 `~/.ai-workbench/filedelete/`，回 `deleted[].edit_id`；目录整棵搬
+- `GET  /api/fm/trash?limit=`；`POST /api/fm/restore` `{edit_id}`（目录也能还原）
+- `GET  /api/fm/download?path=` 单文件；`POST /api/fm/zip` `{paths}` 内存打包（目录自动递归）
+- `POST /api/fm/upload?dest=` 多文件（512 MB/个上限，同名加 `(2)`）
+- `POST /api/fm/ai` `{text,scope}` → `{ok,steps[{action,label,args}],ask}`：**只出计划不执行**；听不懂回 `ask`
+- `POST /api/fm/ai/run` `{steps}` → 逐步执行，每步回 `ok/error`
+- `GET  /api/fm/conns` 远程位置列表（`proto=ftp|sftp|webdav`、`secret_set`、`sftp_ready`）；`POST /api/fm/conns`、`DELETE /api/fm/conns/{id}`
+- `POST /api/fm/conns/{id}/test` 连一次并回 `ms/entries` 或真实错误
+- `GET  /api/fm/conns/{id}/list?path=` 列远程目录（FTP 走 MLS ）；`POST /api/fm/conns/{id}/pull` `{remote_paths,local_dir,recurse}` **只复制到本地**（远程不删不改不移动；单次 ≤800 文件 / 2 GB）
+- 副驾只读技能：`fm.list` / `fm.search` / `fm.stats` / `fm.plan`（全部 `side_effect=False`）
+- 迁移：`121_fs_conns.sql`（`fs_conns`）

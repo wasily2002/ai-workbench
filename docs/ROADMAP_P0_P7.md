@@ -110,3 +110,9 @@ $env:PYTHONIOENCODING='utf-8'; $env:TEMP='D:\wbshots'; $env:TMP='D:\wbshots'
 $env:WORKBENCH_WORKSPACE='D:\wbshots\r200uiws'
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8013
 ```
+
+### R249 · 文件管理器（资源管理器式 + AI 管文件 + 服务器导入）
+
+- 诉求：页面要像 Windows 文件管理器；操作要现代完整；导入像 FTP 工具连过去拉；**不改变原始文件位置**；AI 能管文件。
+- 结果：`hud/files.html` 整页重写（位置栏/面包屑/列表与图标视图/多选/右键/拖拽上传/属性/预览/回收站）；`app/files_manage.py`（20 个动作，删除只进回收站、目录可整棵还原、重名加 (2)）；`app/fs_conns.py`（FTP/FTPS/WebDAV/SFTP，只复制到本地）；`app/fm_ai.py`（一句中文 → 步骤计划 → 确认才执行）+ 副驾 4 个只读技能。
+- 取证：`tests/test_r249_files.py` 19 passed、`scripts/r249_check.py` 34/34、`scripts/r249_ftp_check.py` 真 FTP 往返 9/9；`docs/R249_REPORT.md`。

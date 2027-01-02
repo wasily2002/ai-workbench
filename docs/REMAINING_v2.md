@@ -47,6 +47,15 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
 - [x] 串流会话 mock 生命周期与计费幂等（用例补齐）
 
 ## P2
+## P2
+
+- [x] **文件管理器（资源管理器式 + AI 管文件 + 服务器导入）** — R249 落地。`hud/files.html` 整页重写：
+      位置栏/地址栏面包屑/后退前进/列表与图标视图/多选/右键菜单/拖拽上传/属性/预览/回收站；
+      后端 `app/files_manage.py`（列表·改名·复制移动·回收站·搜索·类型统计·上传）+ `app/fs_conns.py`
+      （FTP/FTPS/WebDAV/SFTP，**只复制到本地，远程不删不改不移动**）+ `app/fm_ai.py`（中文一句 → 步骤计划 → 确认才执行）
+      + 四个副驾只读技能 `fm.list/search/stats/plan`。真 FTP 往返 9/9、单测 19 passed、脚本自检 34/34。
+      未做：SFTP 递归、WebDAV Digest、SMB、彻底删除入口（刻意不做）。`docs/R249_REPORT.md`。
+
 
 - [x] **向量检索（混合召回）** — R201 落地。不走 LanceDB/Qdrant（要额外服务进程，本机 4 GB 内存吃不下），
       改成**进程内 SQLite 存 int8 量化向量 + numpy 矩阵乘**：`app/chunk_index.py`（表 `cvec` + `meta`）、
