@@ -414,7 +414,16 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       取证：`tests/test_r243_chain_fairness.py`（6 例）、`scripts/r243_chain_demo.py`、`scripts/r243_shots.py`、
       `docs/screenshots/r243-a-chain-12.png`、`r243-b-node-liveness.png`；回归 155 passed / 2 failed（同上两条既有 AI 断言）。
       `docs/R243_REPORT.md`。
+
+- [x] **CNC 加工仿真从工作台整体删除** — R244 落地。删 `hud/machining.html`、`hud/machining.js`、`app/machining.py`、
+      `app/machining_api.py`（`/api/machining/catalog|plan|check|path` 四条接口）与三个只服务它的旧取证脚本；
+      `/hud/machining.html` 保留一条 307 → 首页的路由，老书签不撞 404；`hud/js/retired.js` 去掉「加工仿真」条目
+      （六页撤下口径改五页）。`tests/test_hud_shell.py` 新增 `test_machining_is_gone_not_just_retired`
+      （文件不存在 + 307 + 两接口 404）。取证：`scripts/r244_audit.py`、`docs/screenshots/r244-a-home-nav.png`；
+      回归 159 passed / 2 failed（既有 AI 断言）。`docs/R244_REPORT.md`。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算
 - [ ] 多节点 DHT 真实路由与 NAT 穿透
+
+

@@ -223,6 +223,17 @@ if os.path.isdir(WEB_DIR):
 HUD_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "hud")
 if os.path.isdir(HUD_DIR):
     # 阶段 D6：太空游戏化 HUD（驾驶舱 / 星图 / PC 控制）
+    @app.get("/hud/machining.html")
+    def hud_machining_gone():
+        """R244：加工仿真（CNC 材料/工艺/机床/刀路）已从工作台整体删除。
+
+        这块能力属于致远时代官网的报价系统（/quote 的加工仿真页签），工作台里再摆一份
+        就是两套设备库、两套费率，早晚互相打脸。文件已删，这里只留一条**跳转**，
+        让老书签/收藏点进来不会撞 404，而是直接落到首页。
+        路由必须声明在 `/hud` 静态挂载之前，才抢得到这条路径。
+        """
+        return RedirectResponse("/hud/home.html", status_code=307)
+
     app.mount("/hud", StaticFiles(directory=HUD_DIR, html=True), name="hud")
 SITE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "site")
 if os.path.isdir(SITE_DIR):

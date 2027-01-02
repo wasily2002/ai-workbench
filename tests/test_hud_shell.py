@@ -45,8 +45,21 @@ def test_nav_js_is_served_and_single_source(client):
 # 并且在页面顶部要有一条「这页是什么、搬去哪了」的说明（hud/js/retired.js）。
 RETIRED = {
     "index": "驾驶舱", "universe": "星图", "crm": "商机",
-    "micro": "微观", "machining": "加工仿真", "entity": "意识体",
+    "micro": "微观", "entity": "意识体",
 }
+
+
+def test_machining_is_gone_not_just_retired(client):
+    """R244：加工仿真（CNC 材料/工艺/机床/刀路）不是「撤下」而是**从工作台删除**。
+
+    文件已不存在；老链接必须 307 到首页，不能撞 404；后端路由也不能再挂出来。
+    """
+    assert not os.path.exists(os.path.join(HUD, "machining.html")), "页面文件还在"
+    r = client.get("/hud/machining.html", follow_redirects=False)
+    assert r.status_code in (307, 302), "老链接应当跳走，而不是 404"
+    assert "/hud/home.html" in r.headers.get("location", "")
+    for path in ("/api/machining/catalog", "/api/machining/plan"):
+        assert client.get(path).status_code == 404, f"{path} 还挂着 CNC 接口"
 
 
 def test_nav_links_cover_every_page(client):
