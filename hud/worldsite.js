@@ -15,7 +15,9 @@
   let t0 = Date.now();
   let cfg = {url: '', title: '工作台主页', mode: 'github'};
   let grp = null, mesh = null, tex = null, cv = null;
-  let shown = true, hover = false, lastUrl = null;
+  // R236：默认不显示。这块屏是「我自己的飞船上的屏」，要我点一下自己的船才展开 ——
+  // 之前一进宇宙页它就挂在相机右下 3.6 m 处，挡住航线，别人的视图也盖着。
+  let shown = false, hover = false, hullHover = false, lastUrl = null;
 
   const $ = (s) => document.querySelector(s);
 
@@ -137,6 +139,7 @@
     // 早先 cam.add(grp) 时屏其实一次都没被画出来 —— 位置对、可见性对、就是不渲染。
     // 现在每帧把屏摆到相机前方 3.6 m 并跟住朝向，等效于跟随，但能被渲染。
     scene.add(grp);
+    grp.visible = shown;      // 默认关：点自己的船才展开
     follow(U);
     return true;
   }
@@ -186,25 +189,90 @@
     return x >= r.minX && x <= r.maxX && y >= r.minY && y <= r.maxY;
   }
 
+  /* ---------- 点自己的船 ---------- */
+  // 船不在 targets 里，主场景的 pick() 打不到它；这里直接把射线打到 shipGroup 上。
+  // 用户口径：「这个应该是点击我自己的飞船才显示，默认不显示」。
+  const _ray = {r: null, m: null};
+
+  // __uni3d.shipGroup 是 getter（`shipGroup: () => shipGroup`），不是网格本身
+  function shipOf(U) {
+    const g = U.shipGroup;
+    return (typeof g === 'function') ? g() : g;
+  }
+
+  function overShip(ev, U) {
+    const g = shipOf(U);
+    if (!g || !U.THREE) return false;
+    const THREE = U.THREE;
+    if (!_ray.r) { _ray.r = new THREE.Raycaster(); _ray.m = new THREE.Vector2(); }
+    _ray.m.set((ev.clientX / innerWidth) * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1);
+    _ray.r.setFromCamera(_ray.m, U.camera);
+    // 火焰/光晕是 Sprite，不该算「点到船」；只打实体网格
+    const hits = _ray.r.intersectObject(g, true);
+    if (hits.some(h => h.object && h.object.isMesh)) return true;
+    // 船在远处只有二十几个像素，逐网格射线太苛刻：再给船的外接框留一圈余量。
+    if (!_ray.box) _ray.box = new THREE.Box3();
+    _ray.box.setFromObject(g);
+    if (_ray.box.isEmpty()) return false;
+    // 船在相机后面 / 贴到眼前（包围框会铺满半个屏）时，别用包围框猜，免得吞掉别人的点击
+    const cc = _ray.box.getCenter(new THREE.Vector3()).applyMatrix4(U.camera.matrixWorldInverse);
+    if (cc.z > -0.2) return false;
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < 8; i++) {
+      v.set(i & 1 ? _ray.box.max.x : _ray.box.min.x,
+            i & 2 ? _ray.box.max.y : _ray.box.min.y,
+            i & 4 ? _ray.box.max.z : _ray.box.min.z).project(U.camera);
+      minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x);
+      minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y);
+    }
+    if ((maxX - minX) > 1.3 || (maxY - minY) > 1.3) return false;
+    const padX = Math.max((maxX - minX) * 0.35, 18 / innerWidth);
+    const padY = Math.max((maxY - minY) * 0.35, 18 / innerHeight);
+    return _ray.m.x >= minX - padX && _ray.m.x <= maxX + padX &&
+           _ray.m.y >= minY - padY && _ray.m.y <= maxY + padY;
+  }
+
+  function toggle(on) {
+    shown = (on === undefined) ? !shown : !!on;
+    if (grp) grp.visible = shown;
+    if (!shown) { hover = false; document.body.style.cursor = ''; }
+    syncHint();
+    return shown;
+  }
+
+  // 收起时在「我」的旁边留一句怎么再打开 —— 不然没人知道这块屏存在；展开过一次就撤掉。
+  function syncHint() {
+    const el = document.getElementById('siteScreenHint');
+    if (!el) return;
+    if (shown) { try { sessionStorage.setItem('wbSiteSeen', '1'); } catch (e) {} }
+    let seen = false;
+    try { seen = sessionStorage.getItem('wbSiteSeen') === '1'; } catch (e) {}
+    el.style.display = (shown || seen) ? 'none' : '';
+  }
+
   function bindInput(U) {
     addEventListener('mousemove', (ev) => {
-      if (!mesh || !shown) return;
-      const h = hit(ev, U);
-      if (h !== hover) {
-        hover = h;
-        document.body.style.cursor = h ? 'pointer' : '';
-        draw();
-      }
+      if (!mesh) return;
+      const onHull = overShip(ev, U);
+      hullHover = onHull;
+      const onCard = shown && hit(ev, U);
+      if (onCard !== hover) { hover = onCard; draw(); }
+      // 船与屏都给指针；其余交还给主场景（它自己设 grab）
+      if (onHull || onCard) document.body.style.cursor = 'pointer';
+      else if (document.body.style.cursor === 'pointer') document.body.style.cursor = '';
     });
     addEventListener('mouseup', (ev) => {
-      if (!mesh || !shown || ev.button !== 0) return;
-      if (document.pointerLockElement) return; // 锁指针时交给键
-      if (!hit(ev, U)) return;
-      openHome();
+      if (!mesh || ev.button !== 0) return;
+      if (document.pointerLockElement) return;   // 锁指针时交给键
+      if (document.body.classList.contains('surface-mode')) return;  // 落到地面时宇宙页 HUD 不在
+      if (overShip(ev, U)) { toggle(); return; }  // 点自己的船：展开 / 收起
+      if (!shown) return;
+      if (hit(ev, U)) openHome();
     });
     addEventListener('keydown', (e) => {
       if (!e.altKey || !e.shiftKey) return;
-      if (e.code === 'KeyH') { shown = !shown; grp.visible = shown; e.preventDefault(); }
+      if (e.code === 'KeyH') { toggle(); e.preventDefault(); }
       else if (e.code === 'KeyG') { openHome(); e.preventDefault(); }
     });
   }
@@ -249,6 +317,9 @@
     }
     bindInput(U);
     pull();
+    syncHint();
+    // 验收/调试出口：判「默认收起」「点船展开」不用去猜像素
+    window.WBSite = {toggle, isShown: () => shown, openHome, overShip: (x, y) => overShip({clientX: x, clientY: y}, U)};
     // 配置每 20 s 对一次：别人在设置页改了，这里的屏自己跟上
     setInterval(pull, 20000);
   }

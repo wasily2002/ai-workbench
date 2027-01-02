@@ -1,0 +1,10 @@
+PASS  进页面默认收起：屏不可见  {'isShown': False, 'planeVis': False}
+PASS  底部提示条不再压住「任务」/「观测模式」面板  {'overlap_missions': 0, 'overlap_lodtip': 0, 'hint': {'x': 548, 'y': 895, 'w': 452, 'h': 47}, 'missions': {'x': 224, 'y': 861, 'w': 300, 'h': 123}, 'lodtip': {'x': 1020, 'y': 884, 'w': 262, 'h': 100}}
+PASS  提示条整句读得全（没有被面板截断）  WASD 推进 · Shift 加力 · 空格 刹车 · 拖拽转视角 · 滚轮缩放 · P 宇航器 · R 扫描 · G
+PASS  点自己的飞船 → 屏展开  {'shipPx': [750, 503.1], 'isShown': True}
+PASS  展开后那句「点自己的飞船」提示自动撤掉
+PASS  再点一次自己的船 → 收起
+PASS  点空白处不会误展开
+PASS  展开后点卡片按钮仍能打开工作台主页（旧行为没回退）  {'opened': True}
+PASS  全程无 JS 报错  []
+ALL PASS

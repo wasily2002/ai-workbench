@@ -139,8 +139,12 @@
   body.surface-mode .scalebar{display:none}
   #radar{width:170px;height:170px;display:block}
   .radar-label{font-size:10px;color:var(--muted);text-align:center;letter-spacing:1px}
-  .hint{position:absolute;bottom:58px;left:330px;right:220px;padding:6px 12px;font-size:11px;color:var(--muted);pointer-events:none;text-align:center}
+  .hint{position:absolute;bottom:58px;left:340px;right:500px;padding:6px 12px;font-size:11px;color:var(--muted);pointer-events:none;text-align:center}
   .hint b{color:#bfdbfe}
+  /* R236：工作台主页屏默认收起，留一句「怎么再打开」，开过一次就不再提示 */
+  .sitehint{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);font-size:11px;
+    color:rgba(147,164,196,.78);pointer-events:none;letter-spacing:.6px;white-space:nowrap}
+  body.surface-mode .sitehint{display:none}
   .lockbar{position:absolute;bottom:64px;left:50%;transform:translateX(-50%);display:none;align-items:center;gap:10px;padding:6px 14px;border-radius:999px;
     background:rgba(6,12,26,.86);border:1px solid rgba(96,165,250,.35);font-size:12px;pointer-events:auto}
   .lockbar.show{display:flex}
@@ -817,6 +821,7 @@ body.spirit-open #sceneDrawer{transform:translateX(100%)}
   </div>
 
   <div class="hint panel"><b>WASD</b> 推进 · <b>Shift</b> 加力 · <b>空格</b> 刹车 · 拖拽转视角 · 滚轮缩放 · <b>P</b> 宇航器 · <b>R</b> 扫描 · <b>G</b> 我的游戏</div>
+  <div class="sitehint" id="siteScreenHint">点自己的飞船 · 展开工作台主页屏</div>
 
   <div class="radar-wrap panel">
     <canvas id="radar"></canvas>
