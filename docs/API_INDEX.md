@@ -48,6 +48,13 @@
 | GET | /api/finance/fx · POST /api/finance/fx | 汇率查询 / 写入（RBAC `finance:settle` + step-up） |
 | POST | /api/finance/fx/convert | 币种换算（不晚于 as_of 的最近一条汇率） |
 | POST | /api/finance/refund · /api/finance/settle | 退款 / 分账（RBAC：`finance:refund` / `finance:settle`，无权限 403；开启 2FA 后需 body 带 `totp` 或 `backup_code`） |
+| GET | /api/mail/driver · POST /api/mail/driver | 邮箱驱动对话配置（启用/触发方式/主题标记/白名单/间隔/轮数/签名） |
+| GET | /api/mail/conv/list | 邮箱对话列表（含每条的「该不该自动回」判定与原因） |
+| GET | /api/mail/conv/{id} | 一条对话的全部邮件（in/out + 是否 AI 写）+ 旁挂的 AI 会话 |
+| POST | /api/mail/conv/{id}/reply · /ai | 人工回信 / 让 AI 回信（都走真 SMTP 并从「已发送」留痕） |
+| POST | /api/mail/conv/{id}/toggle | 单条对话的 AI 开关 |
+| POST | /api/mail/conv/ingest · /run | 归集新信（幂等）/ 立即跑一轮驱动（最后一封是来信才回） |
+| GET | /api/ui/prefs · POST /api/ui/prefs | 界面偏好：打开工作台先到哪一页（world/home/mailchat），/ 的 307 按它走 |
 
 ## 合规
 | 方法 | 路径 | 说明 |

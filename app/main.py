@@ -215,15 +215,22 @@ if os.path.isdir(WEB_DIR):
 
     @app.get("/")
     def root():
-        """R237：根路径直接进「我自己的世界」。
+        """R237：根路径默认进「我自己的世界」；R248 起落点可在设置 › 外观里改。
 
         R174 时 `/` 给的是 home.html（世界入口 + 工作台主页卡 + 快捷入口），本意是
         「别让输地址的人只看到一堆卡片」。但实际用起来那一页仍然是个目录：进世界还要
         再点一次按钮，而世界里的第一块屏本来就是工作台主页。所以按用户口径改成
         默认落点 = 3D 世界（?enter=1 与「我的世界」菜单项同一个地址），home.html
         退成二级页，左侧菜单第二项「首页」可进。
+        R248：这项从写死改成读 settings 里的 ui.prefs.landing（设置 › 外观 › 打开工作台先到），
+        默认值仍是 3D 世界，所以不配也是原行为。
         """
-        return RedirectResponse("/hud/universe3d.html?enter=1", status_code=307)
+        try:
+            from app.ui_prefs_api import landing_href
+            href = landing_href()
+        except Exception:
+            href = "/hud/universe3d.html?enter=1"
+        return RedirectResponse(href, status_code=307)
 
     @app.get("/{page}.html")
     def html_page(page: str):

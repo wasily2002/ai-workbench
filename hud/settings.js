@@ -381,3 +381,167 @@ $('vApply').onclick = async () => {
   $('vMsg').textContent = r.detail || '代码已更新，重启服务后生效。';
   vLoad();
 };
+
+/* ================= R248：设置页补齐（邮件账号管理 / 邮箱驱动 / 落点） ================= */
+let PROVIDERS = {};
+
+function mailStatusText(a) {
+  if (a.last_error) {
+    return a.last_error.indexOf('POP3') >= 0 && a.recv_via === 'pop3'
+      ? '<span class="pill" title="IMAP 被拒，改用 POP3 收信">走 POP3</span>'
+      : '<span class="pill bad" title="' + esc(a.last_error || '') + '">连接异常</span>';
+  }
+  return '<span class="pill on">正常</span>';
+}
+
+async function mailLoad() {
+  const mc = await j('/api/mail/config');
+  if (!mc) { $('mailList').innerHTML = '<div class="hint">接口无响应</div>'; return; }
+  PROVIDERS = mc.providers || {};
+  const sel = $('maProv');
+  if (sel && !sel.options.length) {
+    sel.innerHTML = Object.entries(PROVIDERS).map(([k, v]) =>
+      '<option value="' + k + '">' + esc(v.name || k) + '</option>').join('');
+    sel.onchange = () => {
+      const p = PROVIDERS[sel.value] || {};
+      $('maHint').textContent = p.hint || '';
+    };
+  }
+  if (sel && PROVIDERS[sel.value]) $('maHint').textContent = PROVIDERS[sel.value].hint || '';
+
+  const accs = mc.accounts || [];
+  $('mailPill').textContent = accs.length ? (accs.length + ' 个账号') : '还没配';
+  $('mailPill').className = 'pill' + (accs.length ? ' on' : ' warn');
+  if (!accs.length) {
+    $('mailList').innerHTML = '<div class="hint">还没有邮箱账号。下面展开「添加一个邮箱账号」'
+      + '填邮箱 + 授权码即可；配好后「邮件」「邮箱对话」两个页就都能用。</div>';
+    return;
+  }
+  $('mailList').innerHTML = accs.map(a => `
+    <div class="kv" data-acct="${a.id}" style="align-items:flex-start">
+      <b style="min-width:0;overflow:hidden;text-overflow:ellipsis">
+        ${esc(a.label || a.email)}<br>
+        <span style="font-weight:400;color:var(--ink-3);font-size:11px">${esc(a.email)}</span></b>
+      <span style="text-align:right;line-height:1.9">
+        ${a.secret_set ? mailStatusText(a) : '<span class="pill warn">缺授权码</span>'}
+        <span style="display:block;color:var(--ink-3);font-size:11px">
+          ${a.last_sync_at ? '上次收信 ' + a.last_sync_at.replace('T', ' ').slice(0, 16) : '还没收过信'}</span>
+        <span style="display:inline-flex;gap:5px;margin-top:3px">
+          <button class="btn sm" data-a="test">检测</button>
+          <button class="btn sm" data-a="sync">立即收信</button>
+          <button class="btn sm" data-a="del">删除</button>
+        </span>
+      </span>
+    </div>`).join('');
+
+  $('mailList').querySelectorAll('[data-acct]').forEach(row => {
+    const id = Number(row.dataset.acct);
+    const hit = (k) => row.querySelector('[data-a="' + k + '"]');
+    hit('test').onclick = async () => {
+      toast('正在连 IMAP / POP3 / SMTP…');
+      const r = await post('/api/mail/accounts/' + id + '/test', {});
+      if (!r) { toast('接口无响应'); return; }
+      toast((r.ok ? '通了：' : '没通：') + 'IMAP ' + (r.imap || '—'));
+      mailLoad();
+    };
+    hit('sync').onclick = async () => {
+      toast('正在收信…');
+      const r = await post('/api/mail/' + id + '/sync', {});
+      if (!r) { toast('接口无响应'); return; }
+      toast(r.ok ? ('收到 ' + (r.added || 0) + ' 封新信（共 ' + (r.total || 0) + ' 封）') : ('收信失败：' + (r.error || '')));
+      mailLoad();
+    };
+    hit('del').onclick = async () => {
+      if (!confirm('删除这个邮箱账号？已收的邮件会一起删掉，重新添加后从服务器再收一遍。')) return;
+      const r = await fetch('/api/mail/accounts/' + id, {method: 'DELETE',
+        headers: {Authorization: 'Bearer ' + token()}}).then(x => x.json()).catch(() => null);
+      toast(r && r.ok ? '已删除' : '删除失败');
+      mailLoad();
+    };
+  });
+}
+
+$('maAdd').onclick = async () => {
+  const email = ($('maEmail').value || '').trim();
+  const secret = ($('maSecret').value || '').trim();
+  if (!email || !secret) { $('maOut').textContent = '邮箱地址和授权码都要填'; return; }
+  $('maAdd').disabled = true;
+  $('maOut').textContent = '正在添加并测试（会连一次服务器，等 5–20 s）…';
+  const r = await post('/api/mail/accounts', {provider: $('maProv').value, email,
+    label: ($('maLabel').value || '').trim(), username: email, secret});
+  $('maAdd').disabled = false;
+  if (!r) { $('maOut').textContent = '接口无响应'; return; }
+  if (r.ok === false) { $('maOut').textContent = '没加成：' + (r.error || ''); return; }
+  const t = r.test || {};
+  $('maOut').textContent = t.ok ? '已添加，连接正常' : ('已添加，但连接没通：IMAP ' + (t.imap || '—'));
+  $('maSecret').value = '';
+  mailLoad();
+};
+
+/* ---------------- 邮箱驱动对话 ---------------- */
+let DVG = {};
+const DV_MODE = {tag: '只看主题标记', whitelist: '只回白名单', all: '全部来信'};
+
+function dvPaint(c) {
+  DVG = c;
+  $('dvPill').textContent = c.enabled ? ('已开启 · ' + (DV_MODE[c.allow_mode] || c.allow_mode)) : '未开启';
+  $('dvPill').className = 'pill' + (c.enabled ? ' on' : ' warn');
+  $('dvOn').textContent = c.enabled ? '关闭自动回信' : '开启自动回信';
+  document.querySelectorAll('#dvMode button').forEach(b => b.classList.toggle('on', b.dataset.m === c.allow_mode));
+  $('dvTag').value = c.subject_tag || '';
+  $('dvAllow').value = (c.allow_list || []).join(', ');
+  $('dvIv').value = c.interval_sec || 120;
+  $('dvMax').value = c.max_turns || 6;
+  $('dvSig').value = c.signature || '';
+}
+
+async function dvLoad() {
+  const r = await j('/api/mail/driver');
+  if (!r || r.ok === false) { $('dvPill').textContent = '无响应'; return; }
+  dvPaint(r.cfg || {});
+}
+document.querySelectorAll('#dvMode button').forEach(b => {
+  b.onclick = () => { DVG.allow_mode = b.dataset.m; dvPaint(DVG); };
+});
+$('dvOn').onclick = async () => {
+  const r = await post('/api/mail/driver', {enabled: !DVG.enabled});
+  if (!r || r.ok === false) { toast('接口无响应'); return; }
+  dvPaint(r.cfg || {});
+  toast((r.cfg && r.cfg.enabled) ? '自动回信已开启' : '自动回信已关闭');
+};
+$('dvSave').onclick = async () => {
+  const body = {allow_mode: DVG.allow_mode, subject_tag: ($('dvTag').value || '').trim() || '[WB]',
+    allow_list: $('dvAllow').value || [], interval_sec: Number($('dvIv').value) || 120,
+    max_turns: Number($('dvMax').value) || 6, signature: $('dvSig').value || ''};
+  const r = await post('/api/mail/driver', body);
+  if (!r || r.ok === false) { $('dvOut').textContent = '保存失败'; return; }
+  dvPaint(r.cfg || {});
+  $('dvOut').textContent = '已保存（后台每 ' + ((r.cfg || {}).interval_sec || 120) + ' 秒检查一次新信）';
+};
+$('dvRun').onclick = async () => {
+  $('dvRun').disabled = true;
+  $('dvOut').textContent = '正在跑一轮：归集 → 判断 → AI 回信…';
+  const r = await post('/api/mail/conv/run?limit=5', {});
+  $('dvRun').disabled = false;
+  if (!r) { $('dvOut').textContent = '接口无响应'; return; }
+  if (!r.cfg_enabled) { $('dvOut').textContent = r.note || '自动回信未开启'; return; }
+  const ok = (r.replied || []).filter(x => x.ok).length;
+  const bad = (r.replied || []).filter(x => !x.ok);
+  $('dvOut').textContent = '本轮 AI 回信 ' + ok + ' 封'
+    + (bad.length ? ('，失败 ' + bad.length + ' 封：' + (bad[0].error || '')) : '')
+    + (r.skipped && r.skipped.length ? ('；跳过 ' + r.skipped.length + ' 条（' + (r.skipped[0].why || '') + '）') : '');
+};
+
+/* ---------------- 落点偏好 ---------------- */
+async function landingLoad() {
+  const p = await j('/api/ui/prefs');
+  if (p && p.landing) $('landing').value = p.landing;
+}
+$('landing').onchange = async () => {
+  const r = await post('/api/ui/prefs', {landing: $('landing').value});
+  toast(r && r.ok ? '已保存，下次进工作台就落这一页' : '保存失败');
+};
+
+mailLoad();
+dvLoad();
+landingLoad();

@@ -73,19 +73,90 @@
         <div class="hint">图标栏在鼠标移上去时自动展开，小屏或多看内容时用。</div>
         <div class="kv" style="margin-top:10px"><b>「更多入口」面板</b><span>
           <button class="btn" id="fold">收起 / 展开</button></span></div>
+        <div class="kv" style="margin-top:10px"><b>打开工作台先到</b><span>
+          <select id="landing" style="font:inherit;font-size:12.5px;background:#071322;color:var(--fg);
+                  border:1px solid var(--line);border-radius:8px;padding:5px 8px">
+            <option value="world">我的世界（3D）</option>
+            <option value="home">首页卡片</option>
+            <option value="mailchat">邮箱对话</option>
+          </select></span></div>
+        <div class="hint">直接输地址进工作台时落在哪一页。菜单里的「我的世界」「首页」随时可去，这项只影响第一眼。</div>
       </div>
 
       <div class="card" style="margin-top:14px">
-        <div class="hd"><h2>邮件账号</h2><span class="sp"></span>
+        <div class="hd"><h2>邮件账号</h2><span class="sp"></span><span class="pill" id="mailPill">—</span>
           <a class="btn" href="/hud/mail.html">打开邮件</a></div>
-        <div class="hint" id="mailStat">读取中…</div>
-        <div class="hint">真实收发走你自己的 IMAP/SMTP。QQ/163 要填<b>授权码</b>（设置 → 账户 → 开启 IMAP/SMTP 后生成），不是登录密码。
+        <div class="muted" style="font-size:12px;margin-bottom:8px;line-height:1.7">
+          工作台的收信、回信、「邮箱对话」里的每一封，都是从<b>这里这一个真实邮箱</b>收发的。
           账号只存在这台机器上，授权码加密保存，接口不回传明文。</div>
+        <div id="mailList"><div class="hint">读取中…</div></div>
+
+        <details style="margin-top:10px">
+          <summary style="cursor:pointer;color:#9fd8f5;font-size:12.5px">＋ 添加一个邮箱账号</summary>
+          <div style="display:grid;gap:7px;margin-top:9px">
+            <select id="maProv"></select>
+            <input type="text" id="maEmail" placeholder="邮箱地址，例如 me@qq.com" />
+            <input type="text" id="maLabel" placeholder="显示名（可留空，回信时就签这个名）" />
+            <input id="maSecret" type="password" placeholder="授权码 / 应用专用密码（不是登录密码）" />
+            <div class="row" style="gap:8px;justify-content:flex-start">
+              <button class="btn primary" id="maAdd">添加并测试</button>
+              <span class="hint" id="maOut"></span>
+            </div>
+            <div class="hint" id="maHint" style="line-height:1.7"></div>
+          </div>
+        </details>
         <div class="hint" style="margin-top:8px;line-height:1.8">
-          <b>怎么加？</b>①登邮箱网页版打开 IMAP/SMTP 服务 ②生成授权密码（16 位，只显示一次）
-          ③回工作台「邮件」→ 右上「邮箱账号」→ 选服务商 → 填邮箱 + 授权码 → 添加并测试。
-          <a href="/hud/mail.html" style="color:#7fb0ff">去邮件页看每步的直达入口</a>
+          <b>为什么是授权码？</b>QQ/163/Gmail 都不允许第三方直接用登录密码登录，必须先在网页版
+          「设置 → 账户」里开启 IMAP/SMTP 并生成一串授权码（只显示一次）。填错的表现是「IMAP 登录被拒」，
+          这时到「邮件」页把授权码重填一次即可。</div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <div class="hd"><h2>邮箱驱动对话</h2><span class="sp"></span><span class="pill" id="dvPill">—</span>
+          <a class="btn" href="/hud/mailchat.html">打开邮箱对话</a></div>
+        <div class="muted" style="font-size:12px;margin-bottom:8px;line-height:1.75">
+          开了以后，工作台里的「对话」就是<b>往来邮件</b>：新信自动归成一条对话；
+          该回的信由 AI 写好正文并<b>从你的邮箱真发出去</b>，对方收到的是一封普通邮件。
+          默认只回主题带标记的信 —— 私人邮件被自动回复写错一句话，代价比漏回一封大得多。</div>
+
+        <div class="kv"><b>总开关</b><span>
+          <button class="btn" id="dvOn">开启 / 关闭</button></span></div>
+
+        <label class="f">哪些信让 AI 回</label>
+        <div class="seg" id="dvMode">
+          <button data-m="tag">只看主题标记</button>
+          <button data-m="whitelist">只回白名单</button>
+          <button data-m="all">全部来信</button>
         </div>
+
+        <label class="f">主题标记（写进邮件主题，例如「报价 [WB]」）</label>
+        <input type="text" id="dvTag" placeholder="[WB]" />
+
+        <label class="f">白名单（逗号或空格分隔，「只回白名单」时生效）</label>
+        <input type="text" id="dvAllow" placeholder="client@example.com, boss@example.com" />
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
+          <div>
+            <label class="f">检查新信间隔（秒）</label>
+            <input id="dvIv" type="number" min="15" max="86400" style="width:100%" />
+          </div>
+          <div>
+            <label class="f">同一对话最多自动回几轮</label>
+            <input id="dvMax" type="number" min="1" max="50" style="width:100%" />
+          </div>
+        </div>
+
+        <label class="f">回信末尾那句说明</label>
+        <input type="text" id="dvSig" placeholder="（此回复由 AI 工作台自动发出，直接回这封邮件即可继续对话）" />
+
+        <div class="row" style="margin-top:12px;gap:8px;justify-content:flex-start">
+          <button class="btn primary" id="dvSave">保存</button>
+          <button class="btn" id="dvRun">立即处理一次</button>
+        </div>
+        <div class="hint" id="dvOut" style="margin-top:6px;line-height:1.7"></div>
+        <div class="hint" style="margin-top:6px;line-height:1.75">
+          <b>两个防呆：</b>①最后一封是你发的，就不回（等对方先开口，免得自说自话）；
+          ②同一对话到了轮数上限就停，免得两个机器人互相回信停不下来。</div>
       </div>
       <div class="card" style="margin-top:14px">
         <div class="hd"><h2>自我升级</h2><span class="sp"></span><span class="pill" id="suPill">—</span></div>
@@ -125,8 +196,8 @@
         <div class="kv"><b>拆解层</b><span id="mtPlanner">—</span></div>
         <div class="kv"><b>执行层</b><span id="mtExec">—</span></div>
         <div style="margin-top:10px;display:grid;gap:6px">
-          <input id="mtUrl" placeholder="拆解层地址，例如 https://api.deepseek.com/v1（OpenAI 兼容）" />
-          <input id="mtModel" placeholder="模型名，例如 deepseek-chat / qwen-max" />
+          <input type="text" id="mtUrl" placeholder="拆解层地址，例如 https://api.deepseek.com/v1（OpenAI 兼容）" />
+          <input type="text" id="mtModel" placeholder="模型名，例如 deepseek-chat / qwen-max" />
           <input id="mtKey" type="password" placeholder="API key（只存本机，回显只给尾号）" />
           <select id="mtExecModel" style="font:inherit;font-size:12.5px;background:#071322;color:var(--fg);
                   border:1px solid var(--line);border-radius:8px;padding:6px 9px">
@@ -159,7 +230,7 @@
         <div class="kv"><b>库位置</b><span id="lmDb">—</span></div>
         <div class="kv"><b>条数</b><span id="lmRows">—</span></div>
         <div style="margin-top:10px;display:grid;gap:6px">
-          <input id="lmQ" placeholder="试一句检索，例如「我车床卡盘多大」" />
+          <input type="text" id="lmQ" placeholder="试一句检索，例如「我车床卡盘多大」" />
           <div class="row" style="gap:6px;justify-content:flex-start">
             <button class="btn" id="lmSearch">检索</button>
             <button class="btn" id="lmBackfill">回填历史对话</button>

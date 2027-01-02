@@ -11,6 +11,8 @@ TASKS = [
     ("outbox_dispatch", "app.outbox:outbox_worker", 10),
     ("anchor_retry", "app.anchor:anchor_pending", 900),
     ("wal_checkpoint", "app.maintenance:checkpoint_task", 3600),
+    # R248：邮箱驱动对话（按 settings 里的 interval_sec 自行节流，任务本身每轮都醒）
+    ("mail_driver_sweep", "app.mail_driver:sweep", 90),
     # v5.0 L3：世界 tick（sim 插件，按 world_tick_state 节流）
     ("world_tick", "app.tasks_boot:world_tick_task", 10),
 ]

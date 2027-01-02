@@ -13,7 +13,7 @@ HUD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
 PAGES = ["index", "copilot", "evolve", "files", "indoor", "micro", "universe",
          "universe3d", "planet", "plugins", "market", "control", "world", "world3d",
          "status", "mail", "chain3d", "settings", "pay", "site", "home", "group",
-         "model3d", "games", "inbox", "finance"]
+         "model3d", "games", "inbox", "finance", "mailchat"]
 
 
 def read(name):

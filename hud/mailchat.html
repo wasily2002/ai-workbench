@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI Workbench · 邮箱对话</title>
+<style>
+  :root{
+    --bg:#050b18; --line:rgba(125,211,252,.16); --fg:#e6f1ff; --dim:#8aa4bf;
+    --card:rgba(12,26,46,.92); --blue:#38bdf8; --ok:#34d399; --warn:#fbbf24; --bad:#f87171;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 700px at 50% -20%,#0b2544 0%,var(--bg) 60%,#02060f 100%);
+       color:var(--fg);font-family:"Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
+  header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;
+         border-bottom:1px solid var(--line);background:rgba(5,11,24,.86);position:sticky;top:0;z-index:5;backdrop-filter:blur(6px)}
+  .brand{font-size:15px;letter-spacing:.3px}
+  .brand b{color:#9fd8f5;font-weight:600}
+  main{max-width:1180px;margin:0 auto;padding:18px 20px 40px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--dim);font-size:13px;line-height:1.75;margin-bottom:14px;max-width:900px}
+  .sub b{color:#9fd8f5;font-weight:500}
+  .grid{display:grid;grid-template-columns:308px 1fr;gap:14px;align-items:start}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:linear-gradient(180deg,var(--card),rgba(8,16,30,.92));border:1px solid var(--line);
+        border-radius:14px;padding:12px 14px}
+  .list{max-height:calc(100vh - 260px);overflow:auto}
+  .conv{padding:9px 10px;border-radius:10px;cursor:pointer;border:1px solid transparent}
+  .conv:hover{background:rgba(56,189,248,.08)}
+  .conv.on{background:rgba(47,107,255,.18);border-color:rgba(96,165,250,.4)}
+  .conv .t{font-size:13px;color:#e6f1ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .conv .p{font-size:11.5px;color:var(--dim);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .conv .s{font-size:11px;color:#7f92b2;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pill{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:#9fd8f5;white-space:nowrap}
+  .pill.ok{color:#6ee7b7;border-color:rgba(52,211,153,.35)}
+  .pill.warn{color:#fcd34d;border-color:rgba(251,191,36,.35)}
+  .pill.bad{color:#fca5a5;border-color:rgba(248,113,113,.35)}
+  .thread{max-height:calc(100vh - 400px);overflow:auto;padding-right:4px}
+  .msg{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px;max-width:92%}
+  .msg.in{background:rgba(8,18,34,.9)}
+  .msg.out{margin-left:auto;background:rgba(47,107,255,.14);border-color:rgba(96,165,250,.32)}
+  .msg .mh{font-size:11.5px;color:#7f92b2;margin-bottom:6px;display:flex;gap:8px;flex-wrap:wrap}
+  .msg .mb{font-size:13px;line-height:1.75;white-space:pre-wrap;word-break:break-word}
+  .msg .mb blockquote{margin:6px 0 0;padding-left:8px;border-left:2px solid rgba(125,211,252,.25);color:#8aa4bf}
+  .who{color:#9fd8f5}
+  textarea{width:100%;min-height:96px;resize:vertical;font:inherit;font-size:13px;line-height:1.7;
+    padding:9px 11px;border-radius:10px;border:1px solid rgba(125,211,252,.28);background:rgba(3,10,20,.9);color:#dff3ff}
+  button{font:inherit;font-size:12.5px;padding:6px 12px;border-radius:9px;cursor:pointer;
+         border:1px solid rgba(125,211,252,.35);background:rgba(56,189,248,.12);color:#dff3ff}
+  button:hover{background:rgba(56,189,248,.22)}
+  button.ghost{background:transparent;color:var(--dim)}
+  button.sm{font-size:11.5px;padding:3px 9px;border-radius:7px}
+  button[disabled]{opacity:.5;cursor:default}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+  .hint{color:var(--dim);font-size:11.5px;line-height:1.7}
+  input,select{font:inherit;font-size:12.5px;padding:6px 8px;border-radius:8px;
+    border:1px solid rgba(125,211,252,.28);background:rgba(3,10,20,.9);color:#dff3ff;min-width:0}
+  .toast{position:fixed;right:18px;bottom:18px;background:#0b2237;border:1px solid var(--line);
+         padding:10px 14px;border-radius:10px;font-size:13px;display:none;z-index:60;max-width:420px}
+  .toast.on{display:block}
+  .empty{color:var(--dim);font-size:12.5px;line-height:1.8;padding:14px 6px}
+</style>
+</head>
+<body>
+<nav id="hudNav"></nav><script src="nav.js" defer></script>
+
+<header>
+  <div class="brand">AI Workbench · <b>邮箱对话</b></div>
+  <div style="display:flex;gap:8px;align-items:center">
+    <span class="pill" id="drvPill">—</span>
+    <button class="ghost" id="btnRun">立即处理一次</button>
+    <button class="ghost" id="btnReload">刷新</button>
+  </div>
+</header>
+
+<main>
+  <h1>邮箱对话</h1>
+  <div class="sub">
+    这里的每一条对话<b>就是一封真邮件</b>。别人给你发信 → 自动归成一条对话 →
+    需要 AI 接手的，AI 写好正文并<b>从你的邮箱真发出去</b>；你也可以自己打字回，同样走邮件。
+    所以你收信、回信、让 AI 回信，全在同一个邮箱里，能转发、能导出、能查证。
+    <br>想让 AI 自动回信：到 <a href="/hud/settings.html" style="color:#7fb0ff">设置 › 邮箱驱动对话</a> 打开开关。
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="row" style="margin:0 0 8px">
+        <input id="q" placeholder="搜索对话 / 对方地址" style="flex:1" />
+        <button class="sm" id="btnIngest" title="把收件箱里还没归入对话的信归一次">归集新信</button>
+      </div>
+      <div class="list" id="convList"><div class="empty">读取中…</div></div>
+    </div>
+
+    <div class="card">
+      <div id="threadHead" class="hint">左边选一条对话。</div>
+      <div class="thread" id="thread"></div>
+      <div id="composer" style="display:none">
+        <textarea id="text" placeholder="写一封回信（会以你的邮箱发出，落进「已发送」）…"></textarea>
+        <div class="row">
+          <button id="btnSend">发出这封回信</button>
+          <button id="btnAI" title="读最新的来信，用 AI 写好并直接发出">让 AI 回一封</button>
+          <button class="ghost sm" id="btnToggle">对话的 AI 开关</button>
+          <span class="hint" id="out"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+<script>
+const token = () => localStorage.getItem('wb_token') || '';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const j = (u, o) => fetch(u, Object.assign({headers: {Authorization: 'Bearer ' + token()}}, o || {}))
+  .then(r => r.ok ? r.json() : null).catch(() => null);
+const post = (u, body) => j(u, {method: 'POST',
+  headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + token()},
+  body: JSON.stringify(body || {})});
+const toast = (t) => { const e = $('toast'); e.textContent = t; e.classList.add('on');
+  clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove('on'), 2600); };
+
+let CONVS = [], CUR = null, FILTER = '';
+
+function fmt(s) { return (s || '').replace('T', ' ').slice(0, 16); }
+// 会话标题去掉「Re: / 回复:」这些回信前缀，不然列表里一长串 Re:
+function cleanSubj(s) {
+  return String(s || '(无主题)').replace(/^\s*((re|fw|fwd|回复|转发)\s*[:：]\s*)+/i, '').trim() || '(无主题)';
+}
+
+function renderList() {
+  const kw = FILTER.toLowerCase();
+  const items = CONVS.filter(c => !kw || (c.subject + ' ' + c.peer_addr + ' ' + (c.last_snippet || ''))
+    .toLowerCase().includes(kw));
+  if (!items.length) {
+    $('convList').innerHTML = '<div class="empty">还没有对话。<br>先到「设置 › 邮件账号」添一个真实邮箱，'
+      + '再到「邮件」页收一次信，然后回来点右上「归集新信」。</div>';
+    return;
+  }
+  $('convList').innerHTML = items.map(c => {
+    const st = c.turns ? '<span class="pill ok">AI 已回</span>'
+      : (c.drive ? '<span class="pill warn">等回</span>' : '<span class="pill">不自动回</span>');
+    const dr = c.drive ? '<span class="pill ok" title="' + esc(c.drive_reason) + '">AI 会接</span>'
+      : '<span class="pill" title="' + esc(c.drive_reason) + '">仅收不发</span>';
+    return '<div class="conv' + (CUR && CUR.id === c.id ? ' on' : '') + '" data-id="' + c.id + '">'
+      + '<div class="t">' + esc(cleanSubj(c.subject)) + '</div>'
+      + '<div class="p">' + esc(c.peer_addr) + ' · ' + (c.msgs || 0) + ' 封'
+      + (c.ai_turns ? ' · AI 回 ' + c.ai_turns : '') + '</div>'
+      + '<div class="s">' + st + ' ' + dr + ' · ' + fmt(c.last_in_at || c.created_at) + '</div>'
+      + '<div class="s">' + esc(c.last_snippet || '') + '</div></div>';
+  }).join('');
+  document.querySelectorAll('.conv').forEach(el => {
+    el.onclick = () => openConv(Number(el.dataset.id));
+  });
+}
+
+async function loadList() {
+  const r = await j('/api/mail/conv/list?limit=80');
+  if (!r || r.ok === false) { $('convList').innerHTML = '<div class="empty">接口无响应</div>'; return; }
+  CONVS = r.items || [];
+  const c = r.cfg || {};
+  $('drvPill').textContent = c.enabled ? ('自动回信 · ' + ({tag: '主题标记', whitelist: '白名单', all: '全部来信'}[c.allow_mode] || c.allow_mode))
+    : '自动回信未开启';
+  $('drvPill').className = 'pill' + (c.enabled ? ' ok' : ' warn');
+  renderList();
+}
+
+async function openConv(id) {
+  const d = await j('/api/mail/conv/' + id);
+  if (!d || d.ok === false) { toast('打不开这条对话'); return; }
+  CUR = d;
+  renderList();
+  const msgs = d.messages || [];
+  $('threadHead').innerHTML = '<b style="color:#e6f1ff;font-size:14px">' + esc(cleanSubj(d.subject))
+    + '</b><br>对方 ' + esc(d.peer_addr) + ' · ' + msgs.length + ' 封 · '
+    + (d.ai_session ? 'AI 上下文 #' + d.ai_session.id + ' · ' : '')
+    + '<span class="pill">' + (d.ai_enabled ? 'AI 可回' : 'AI 已关') + '</span> '
+    + '<span class="pill" title="' + esc(d.drive_reason) + '">' + (d.drive ? '符合自动回信条件' : esc(d.drive_reason)) + '</span>';
+  $('thread').innerHTML = msgs.map(m => {
+    const cls = m.direction === 'out' ? 'out' : 'in';
+    const who = m.direction === 'out' ? ('我 · ' + esc(m.from_addr || '')) : (esc(m.from_name || '') + ' ' + esc(m.from_addr || ''));
+    const body = esc(m.body_text || '');
+    return '<div class="msg ' + cls + '"><div class="mh"><span class="who">' + who + '</span><span>'
+      + fmt(m.sent_at) + '</span>' + (m.by_ai ? '<span class="pill">AI 写的</span>' : '')
+      + (m.has_att ? '<span class="pill">有附件</span>' : '') + '</div>'
+      + '<div class="mb">' + body + '</div></div>';
+  }).join('') || '<div class="empty">这条对话里还没有邮件。</div>';
+  $('composer').style.display = '';
+  $('thread').scrollTop = 0;
+}
+
+async function ingest() {
+  const r = await post('/api/mail/conv/ingest?limit=300', {});
+  if (!r) { toast('接口无响应'); return; }
+  toast('归集完成：新归入 ' + (r.ingested || 0) + ' 封，新建对话 ' + (r.new_convs || 0) + ' 条');
+  loadList();
+}
+
+$('btnIngest').onclick = ingest;
+$('btnReload').onclick = () => { loadList(); if (CUR) openConv(CUR.id); };
+$('q').oninput = () => { FILTER = $('q').value.trim(); renderList(); };
+
+$('btnRun').onclick = async () => {
+  $('btnRun').disabled = true; toast('正在跑一轮：归集 → 判断 → AI 回信…');
+  const r = await post('/api/mail/conv/run?limit=5', {});
+  $('btnRun').disabled = false;
+  if (!r) { toast('接口无响应'); return; }
+  if (!r.cfg_enabled) { toast(r.note || '自动回信未开启'); loadList(); return; }
+  const ok = (r.replied || []).filter(x => x.ok).length;
+  const bad = (r.replied || []).filter(x => !x.ok);
+  toast('本轮：AI 回信 ' + ok + ' 封' + (bad.length ? ('，失败 ' + bad.length + ' 封：' + (bad[0].error || '')) : '')
+    + (r.skipped && r.skipped.length ? ('，跳过 ' + r.skipped.length + ' 条（' + (r.skipped[0].why || '') + '）') : ''));
+  loadList();
+};
+
+$('btnSend').onclick = async () => {
+  if (!CUR) return;
+  const text = ($('text').value || '').trim();
+  if (!text) { $('out').textContent = '先写点内容'; return; }
+  $('btnSend').disabled = true; $('out').textContent = '发送中…';
+  const r = await post('/api/mail/conv/' + CUR.id + '/reply', {text});
+  $('btnSend').disabled = false;
+  if (r && r.ok) {
+    $('out').textContent = '已发出 → ' + r.to;
+    $('text').value = '';
+    openConv(CUR.id); loadList();
+  } else {
+    $('out').textContent = '没发成：' + ((r && r.error) || '接口无响应');
+  }
+};
+
+$('btnAI').onclick = async () => {
+  if (!CUR) return;
+  $('btnAI').disabled = true; $('out').textContent = 'AI 正在读信、写信…';
+  const r = await post('/api/mail/conv/' + CUR.id + '/ai', {});
+  $('btnAI').disabled = false;
+  if (r && r.ok) { $('out').textContent = 'AI 已发出回信 → ' + r.to; openConv(CUR.id); loadList(); }
+  else { $('out').textContent = 'AI 没回成：' + ((r && r.error) || '接口无响应'); }
+};
+
+$('btnToggle').onclick = async () => {
+  if (!CUR) return;
+  const r = await post('/api/mail/conv/' + CUR.id + '/toggle', {ai_enabled: !CUR.ai_enabled});
+  if (r && r.ok) { toast(r.ai_enabled ? '这条对话允许 AI 回' : '这条对话 AI 不再回'); openConv(CUR.id); }
+};
+
+loadList();
+</script>
+</body>
+</html>

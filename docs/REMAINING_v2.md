@@ -459,6 +459,9 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       `r247-d-compliance.png`（对账平 + 七项全满足）。`docs/R247_REPORT.md`。
       未接：税号正则校验、真实税局/Peppol/Fatoora 上报、真实汇率源、出口免抵退计算。
 
+- [x] R248 邮箱驱动对话：往来邮件即对话（`mail_convs`/`mail_conv_msgs` 只存索引，正文永远指向 `mail_msgs`）；AI 回信走真 SMTP 并落「已发送」，发失败也留痕；默认只回主题带 `[WB]` 的信，白名单为空则谁都不回，同一对话到 `max_turns` 停（防机器人互回）；后台 `mail_driver_sweep` 按 `interval_sec` 节流。设置页「邮件账号」升级为可增删检测收信，「外观」加「打开工作台先到」，新增「邮箱驱动对话」卡；新页 `hud/mailchat.html`（导航新分组「沟通」）。
+  未接：真公网 SMTP（需用户授权码）、多账号分流、附件不进 AI 上下文、设置页「服务」卡仍只读。
+
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算
