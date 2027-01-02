@@ -105,6 +105,10 @@
 
 ## 四、v4 新增用例（P1 工单 SLA，9 个）
 
+> **R246（2027-01-02）已整体删除工单与值班表功能**：`app/tickets_sla.py`、`app/oncall.py`、`app/oncall_api.py`、
+> 六个 `/api/admin/tickets*` 接口、`tests/test_ticket_sla.py`、`tests/test_notify.py`、`tests/test_oncall.py`
+> 以及前端「工单」页全部移除，替身用例见 `tests/test_r246_no_ticket_feature.py`。以下四/五/六三节仅作历史记录。
+
 | 用例 | 覆盖 |
 |---|---|
 | `test_create_ticket_sets_policy` | 各优先级建单落对应 SLA 窗口、字段回显 |

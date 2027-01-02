@@ -21,7 +21,7 @@ import asyncio
 import json
 from datetime import datetime, timezone
 
-from app import notify, tickets_sla
+from app import notify
 from app.db import get_conn
 
 TOLERANCE = 0.01
@@ -72,7 +72,7 @@ def _batch(conn, batch_id):
 
 
 def priority_for(diff):
-    """差异幅度 → 工单优先级。按绝对值，不分正负（多给少给都严重）。"""
+    """差异幅度 → 严重度（urgent / high / normal）。按绝对值，不分正负：多给少给都同样严重。"""
     mag = abs(float(diff))
     for threshold, prio in DIFF_LEVELS:
         if mag >= threshold:
@@ -80,19 +80,16 @@ def priority_for(diff):
     return "normal"
 
 
-def _open_diff_ticket(conn, recon_id, batch_id, order_id, internal_total, provider_total, diff):
-    """为该差异开一张工单；已有未关闭的就复用（幂等）。
+def _record_diff(conn, recon_id, batch_id, order_id, internal_total, provider_total, diff):
+    """记一条对账差异并通知 ops；同一批次已有未处置的差异就只记新记录、不重复打扰（幂等）。
 
     幂等键取 **批次**，不是对账记录 id：每次对账都会插入一条新 recorded 记录
-    （保留历史），按 recon_id 查会每次都"没找到"从而刷单。
+    （保留历史），按 recon_id 查会每次都"没找到"从而反复通知。
     """
     exist = conn.execute(
-        """SELECT t.id FROM tickets t
-           JOIN settlement_reconciliations r ON r.id = t.ref_id
-           WHERE t.ref_type='settlement_recon' AND r.batch_id=?
-             AND t.status IN ('open','pending','escalated')
-           ORDER BY t.id DESC LIMIT 1""",
-        (batch_id,)).fetchone()
+        """SELECT id FROM settlement_reconciliations
+           WHERE batch_id=? AND status='diff' AND id<>? ORDER BY id DESC LIMIT 1""",
+        (batch_id, recon_id)).fetchone()
     if exist:
         return int(exist["id"]), False
 
@@ -104,31 +101,21 @@ def _open_diff_ticket(conn, recon_id, batch_id, order_id, internal_total, provid
         f"我方合计 {internal_total:.2f}，通道合计 {provider_total:.2f}，差额 {diff:+.2f}（{sign}）。\n"
         f"处置入口：工作台「财务」页的对账处理台（对账记录 #{recon_id}）。"
     )
-    cur = conn.execute(
-        """INSERT INTO tickets(user_id, subject, body, status, priority, source, ref_type, ref_id)
-           VALUES (NULL, ?, ?, 'open', ?, 'reconcile', 'settlement_recon', ?)""",
-        (subject, body, prio, recon_id))
-    ticket_id = cur.lastrowid
-    tickets_sla.apply_policy(conn, ticket_id, priority=prio)
-    conn.execute(
-        "INSERT INTO ticket_events(ticket_id, event, detail) VALUES (?,?,?)",
-        (ticket_id, "reconcile_diff",
-         f"批次 {batch_id} diff={diff:+.2f} internal={internal_total:.2f} provider={provider_total:.2f}"))
     notify.notify(
         "settlement.diff",
         subject,
-        f"{body}\n优先级 {prio}，已按 SLA 排进工单队列。",
+        f"{body}\n严重度 {prio}，等你在对账处理台处置（补记 / 打回重提 / 忽略）。",
         link="/static/app.html#finance",
-        ref_type="ticket", ref_id=ticket_id,
-        dedupe_key=f"settle:{batch_id}:diff:{recon_id}", conn=conn)
-    return int(ticket_id), True
+        ref_type="settlement_recon", ref_id=recon_id,
+        dedupe_key=f"settle:{batch_id}:diff", conn=conn)
+    return int(recon_id), True
 
 
 def reconcile_batch(batch_id, provider_total=None, source="manual", detail=None):
     """对一批分账做对账。
 
     `provider_total` 给了就按它算（人工录入 / 通道回调）；没给就取该批次最近一次
-    录入过的通道总额；仍然没有 → 记 `pending`（等通道数据，不算差异也不建单）。
+    录入过的通道总额；仍然没有 → 记 `pending`（等通道数据，不算差异也不通知）。
     """
     with get_conn() as conn:
         batch = _batch(conn, batch_id)
@@ -158,7 +145,7 @@ def reconcile_batch(batch_id, provider_total=None, source="manual", detail=None)
                "provider_total": None if provider_total is None else round(float(provider_total), 2)}
         if provider_total is None:
             out["status"] = "pending"
-            out["ticket_id"] = None
+            out["recon_id"] = recon_id
             conn.commit()
             return out
 
@@ -166,17 +153,15 @@ def reconcile_batch(batch_id, provider_total=None, source="manual", detail=None)
         out["diff"] = diff
         if abs(diff) <= TOLERANCE:
             out["status"] = "matched"
-            out["ticket_id"] = None
             conn.execute("UPDATE settlement_reconciliations SET updated_at=datetime('now') WHERE id=?", (recon_id,))
             conn.commit()
             return out
 
-        ticket_id, created = _open_diff_ticket(
+        _, created = _record_diff(
             conn, recon_id, batch_id, batch["order_id"], internal_total, float(provider_total), diff)
-        conn.execute("UPDATE settlement_reconciliations SET status='diff', ticket_id=? WHERE id=?",
-                     (ticket_id, recon_id))
+        conn.execute("UPDATE settlement_reconciliations SET status='diff' WHERE id=?", (recon_id,))
         conn.commit()
-        out.update({"status": "diff", "ticket_id": ticket_id, "ticket_created": created,
+        out.update({"status": "diff", "recon_id": recon_id, "notified": created,
                     "priority": priority_for(diff)})
     return out
 
@@ -205,11 +190,8 @@ async def settlement_reconcile_task():
 
 # ---------------------------------------------------------------- 人工处理台
 def list_recons(status=None, limit=100):
-    sql = """SELECT r.*, t.status AS ticket_status, t.priority AS ticket_priority,
-                    t.sla_due_at, t.resolution_due_at, t.escalate_level, t.assignee_id,
-                    b.order_id
+    sql = """SELECT r.*, b.order_id
              FROM settlement_reconciliations r
-             LEFT JOIN tickets t ON t.id = r.ticket_id
              LEFT JOIN settlement_batches b ON b.batch_id = r.batch_id"""
     args = []
     if status:
@@ -219,7 +201,10 @@ def list_recons(status=None, limit=100):
     sql += " ORDER BY r.id DESC LIMIT ?"
     args.append(int(limit))
     with get_conn() as conn:
-        return [dict(r) for r in conn.execute(sql, tuple(args)).fetchall()]
+        rows = [dict(r) for r in conn.execute(sql, tuple(args)).fetchall()]
+    for r in rows:  # 差异严重度由差异幅度现算，不再挂在工单上
+        r["priority"] = priority_for(r["diff"]) if (r["status"] == "diff" and r["diff"] is not None) else None
+    return rows
 
 
 def stats():
@@ -227,9 +212,6 @@ def stats():
         rows = conn.execute(
             """SELECT status, COUNT(*) n, COALESCE(SUM(ABS(diff)),0) amt
                FROM settlement_reconciliations GROUP BY status""").fetchall()
-        open_t = conn.execute(
-            """SELECT COUNT(*) c FROM tickets WHERE source='reconcile'
-               AND status IN ('open','pending','escalated')""").fetchone()["c"]
         batches = conn.execute(
             "SELECT COUNT(DISTINCT batch_id) c FROM settlement_batches WHERE status='submitted'").fetchone()["c"]
     by = {r["status"] or "unknown": {"count": r["n"], "amount": round(float(r["amt"]), 2)} for r in rows}
@@ -242,14 +224,14 @@ def stats():
         "matched_count": by.get("matched", {"count": 0})["count"],
         "resolved_count": by.get("resolved", {"count": 0})["count"]
                          + by.get("ignored", {"count": 0})["count"],
-        "open_reconcile_tickets": open_t,
+        "open_diff_recons": by.get("diff", {"count": 0})["count"],
         "batches_submitted": batches,
         "tolerance": TOLERANCE,
     }
 
 
 def resolve_recon(recon_id, resolution, note="", operator_id=None):
-    """处置一条对账记录。返回 {ok, recon_id, resolution, ticket_id, ticket_closed}。"""
+    """处置一条对账记录。返回 {ok, recon_id, resolution, status, resplits_reset}。"""
     resolution = (resolution or "").strip()
     if resolution not in RESOLUTIONS:
         raise ValueError("bad_resolution")
@@ -281,23 +263,13 @@ def resolve_recon(recon_id, resolution, note="", operator_id=None):
                WHERE id=?""",
             (new_status, resolution, note, operator_id, now, recon_id))
 
-        ticket_closed = False
-        if row["ticket_id"]:
-            t = conn.execute("SELECT id, status, subject FROM tickets WHERE id=?", (row["ticket_id"],)).fetchone()
-            if t and t["status"] != "closed":
-                conn.execute("UPDATE tickets SET status='closed', closed_at=?, updated_at=datetime('now') WHERE id=?",
-                             (now, t["id"]))
-                conn.execute(
-                    "INSERT INTO ticket_events(ticket_id, event, detail) VALUES (?,?,?)",
-                    (t["id"], "recon_resolved", f"处置={resolution} 备注={note} 操作人={operator_id}"))
-                ticket_closed = True
-            notify.notify(
-                "settlement.resolved",
-                f"对账差异已处置 #{recon_id}（{resolution}）",
-                f"批次 {row['batch_id']}：{note or '无备注'}。操作人 #{operator_id}。",
-                link="/static/app.html#finance",
-                ref_type="ticket", ref_id=row["ticket_id"],
-                dedupe_key=f"settle:{row['batch_id']}:resolved:{recon_id}", conn=conn)
+        notify.notify(
+            "settlement.resolved",
+            f"对账差异已处置 #{recon_id}（{resolution}）",
+            f"批次 {row['batch_id']}：{note or '无备注'}。操作人 #{operator_id}。",
+            link="/static/app.html#finance",
+            ref_type="settlement_recon", ref_id=recon_id,
+            dedupe_key=f"settle:{row['batch_id']}:resolved:{recon_id}", conn=conn)
         conn.commit()
     return {"ok": True, "recon_id": recon_id, "resolution": resolution, "status": new_status,
-            "ticket_id": row["ticket_id"], "ticket_closed": ticket_closed, "resplits_reset": reposted}
+            "resplits_reset": reposted}

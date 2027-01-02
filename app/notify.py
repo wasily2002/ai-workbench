@@ -1,10 +1,9 @@
 """站内通知（in-app notifications）。
 
-用途：SLA 临近提醒 / 超时 / 升级时，给 **ops 值班人**（拥有 admin 角色的用户）各发一条站内信，
+用途：对账差异 / 退款重试 / 算力纠纷等业务事件发生时，给 **运维人**（拥有 admin 角色的用户）各发一条站内信，
 落在 `notifications` 表里，由 `/api/notifications/*` 读取与已读。不依赖 SMTP，属可上线的闭环最小实现。
 
-幂等：`dedupe_key` + `(user_id, dedupe_key)` 唯一索引，重复扫单不会重复发信
-（与 `ticket_events` 的双保险，事件是业务审计，通知是给人看的）。
+幂等：`dedupe_key` + `(user_id, dedupe_key)` 唯一索引，重复扫单不会重复发信。
 """
 from app.db import get_conn
 
@@ -101,7 +100,7 @@ def mark_all_read(user_id):
         return cur.rowcount
 
 
-def stats(ref_type="ticket"):
+def stats(ref_type="settlement_recon"):
     """状态页/管理台用：某业务域的累计与未读，不区分具体收件人。"""
     where = "WHERE ref_type=?" if ref_type else ""
     args = (ref_type,) if ref_type else ()

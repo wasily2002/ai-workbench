@@ -13,7 +13,6 @@
 | `finance:refund` | 退款 | admin |
 | `finance:settle` | 分账 | admin |
 | `admin:report` | 处理举报 | admin |
-| `admin:ticket` | 处理工单 | admin |
 
 ## 使用方式
 

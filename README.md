@@ -42,7 +42,6 @@
 | 星图 3D | Three.js 本地渲染的 3D 星域：WASD 惯性飞行/加力/刹车、拖拽视角、扫描、曲速、锁定交互；任务+成就+资源、敌方无人机与船体、星门式星体/空间站/碎片 | 已实现 |
 | 飞行存档与多人 | ship_state 表按 (world,user) 存档位置/能量/船体/任务，6s 自动保存 + 离开保存；/ws/worlds/{id} 转发同房间 ship 帧，实时看到其它飞船 | 已实现 |
 | 联邦 | 节点注册、DHT 式发现、世界清单哈希校验、跨节点拉取 | 已实现 |
-| 工单与 SLA | 四级优先级、响应/解决时限、计时与超时升级、SLA 汇总看板 | 已实现 |
 | 多租户 | 租户隔离、成员角色、租户上下文切换、`X-User-Id` 受控透传 | 已实现 |
 | 计费配额 | 提问量/存储/算力/token 四项配额、套餐、绑卡（mock）、周期续订 | 已实现 |
 | 合规 | 订单→快照→证据包，双哈希（内容 + 包）校验，合规看板 | 已实现 |
@@ -58,7 +57,7 @@
                     │ HTTP / JSON（X-LAN-Token 或 Bearer）
 ┌───────────────────┴────────────────────┐
 │ FastAPI 应用层：auth · files · search · ask · inbox · worlds · federation │
-│                 tickets(SLA) · billing · compliance · admin            │
+│                 billing · compliance · admin                          │
 ├────────────────────────────────────────┤
 │ 服务层：分块器 · 检索器 · 答案合成 · 世界引擎 · 许可/交易 · 证据包 · 调度 │
 ├────────────────────────────────────────┤
@@ -130,9 +129,9 @@ deploy/     部署脚本与反代示例   scripts/ 启动器、迁移、体检�
 | --- | --- |
 | ![搜索](docs/screenshots/app-search.png) | ![收件箱](docs/screenshots/app-inbox.png) |
 
-| 世界 | 工单与 SLA |
+| 世界 | 对账处理台 |
 | --- | --- |
-| ![世界](docs/screenshots/app-worlds.png) | ![工单](docs/screenshots/app-tickets.png) |
+| ![世界](docs/screenshots/app-worlds.png) | ![对账](docs/screenshots/app-settlement.png) |
 
 | 合规 | 用量与计费 |
 | --- | --- |

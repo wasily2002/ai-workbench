@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 接入 | `web/`、`extension/`、`cli/`、`hud/` | 页面、PWA、浏览器扩展、CLI、可视化面板 |
 | 接口 | `app/*_api.py`、`app/ws_*.py`、`app/mcp_server.py` | REST / WebSocket / MCP |
-| 领域 | `app/ingest.py`、`search.py`、`ask.py`、`inbox*`、`tickets*`、`compliance*`、`contracts*` | 业务动作 |
+| 领域 | `app/ingest.py`、`search.py`、`ask.py`、`inbox*`、`compliance*`、`contracts*` | 业务动作 |
 | 联邦 | `app/worlds_api.py`、`ws_world.py`、`relay.py`、`dht_p2p.py`、`hlc_sync.py`、`sync_lww.py` | 世界、事件、DHT、同步 |
 | 租户 | `app/tenant.py`、`quota.py`、`tenant_api.py` | 租户解析、配额计量、套餐 |
 | 存储 | `app/db.py`、`app/migrations/*.sql` | 连接、迁移、幂等执行 |

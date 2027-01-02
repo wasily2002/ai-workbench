@@ -72,7 +72,7 @@
 <main>
   <section class="hero">
     <h1>一个能自己长知识的本地优先工作台</h1>
-    <p>AI Workbench 把「文件 / 抓取 / 搜索 / 问答 / 工单 / 计费 / 联邦世界」收进一台机器：
+    <p>AI Workbench 把「文件 / 抓取 / 搜索 / 问答 / 对账 / 计费 / 联邦世界」收进一台机器：
       FastAPI 单进程 + SQLite 单文件，多租户计量，世界（World）可 Fork、可联邦、可离线同步；
       Web PWA、浏览器扩展、CLI、MCP、桌面 HUD 五端同源。</p>
     <div class="tagrow">
@@ -89,7 +89,7 @@
   <div class="layers">
     <div class="layer"><b>接入层</b><span>Web（app.html / status / admin / inbox / invoices）· PWA（sw.js 离线壳）· 扩展（MV3）· CLI（wb）· MCP（stdio）· HUD（/hud）</span></div>
     <div class="layer"><b>接口层</b><span>126+ REST 路由，统一 <code>_autoload_routers()</code> 挂载；鉴权中间件在最外层，WebSocket 走 <code>/ws/world(s)/…</code></span></div>
-    <div class="layer"><b>领域层</b><span>ingest / search（jieba + FTS5）/ ask（RAG）/ inbox / tickets / compliance / contracts / payments / worlds / dht / relay</span></div>
+    <div class="layer"><b>领域层</b><span>ingest / search（jieba + FTS5）/ ask（RAG）/ inbox / compliance / contracts / payments / worlds / dht / relay</span></div>
     <div class="layer"><b>租户与计量</b><span><code>tenant.py</code> 解析 X-Tenant-Id 或用户默认租户；<code>quota.py</code> 记 ask/storage/compute/tokens 四项用量与告警</span></div>
     <div class="layer"><b>同步与联邦</b><span>HLC（混合逻辑时钟）+ LWW 合并；世界事件链式哈希；DHT 候选节点与中继失败记录</span></div>
     <div class="layer"><b>存储层</b><span>SQLite + 迁移脚本（幂等，重复列自动跳过），文件分块与版本同库管理</span></div>
@@ -105,7 +105,7 @@ Start-Process .\.venv\Scripts\python.exe -ArgumentList '-m','app.main' -WindowSt
 #   http://127.0.0.1:8000/static/app.html 主工作台（需登录会话）</code></pre>
   <h3>命令行五件套</h3>
 <pre><code>python cli\wb.py status
-python cli\wb.py ask "上周的工单 SLA 超时情况"
+python cli\wb.py ask "上个月的对账差异处置结果"
 python cli\wb.py capture "https://example.com/post" --title "示例"
 python cli\wb.py search "报价单"
 python cli\wb.py worlds</code></pre>

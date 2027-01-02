@@ -431,6 +431,19 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       「写了 target=_blank 必须引 nav.js」三条；40 passed。取证：`scripts/r245_status.py`（0 个 hud 页缺菜单、
       307 全通过、菜单宽 208 px、任务 9/9、通道 9 行）、`docs/screenshots/r245-a-status.png`；回归 184 passed / 2 failed（既有 AI 断言）。
       `docs/R245_REPORT.md`。仍留：`web/` 下 app.html/admin.html/inbox.html/invoices.html 等浅色独立页尚未收壳。
+
+- [x] **工单整套删除（真删，非撤下）** — R246 落地。用户口径「工单没意义」。删 `app/tickets_sla.py`、
+      `app/oncall.py`、`app/oncall_api.py` 与三份测试（`test_ticket_sla/test_notify/test_oncall`）+ `scripts/r203_be.py`；
+      `admin_api` 六条 ticket 路由与 `tasks_boot` 的 `ticket_sla_sweep` 一并移除（后台任务 9→8）；
+      前端删 `web/app.html` 工单入口与整页、`web/admin.html` 工单面板、`hud/status.html` 「工单 SLA」卡与 `loadSla()`。
+      对账差异改记在 `settlement_reconciliations` 本身（状态 `diff` + `ref_type=settlement_recon` 站内信，
+      批次级去重），处置不再关闭工单；统计键 `open_reconcile_tickets` → `open_diff_recons`，列表 `priority` 由差异幅度现算。
+      新增 `tests/test_r246_no_ticket_feature.py`：模块不存在 / 七个老接口 404 / 无 ticket 后台任务 /
+      hud 与 web 无「工单」字样 / 差异仍记录不建单（5 例全绿）。取证 `scripts/r246_audit.py`（8057：五接口全 404、
+      任务 8/8、状态页六卡无「工单」、导航 208 px）、`docs/screenshots/r246-a-status.png`。
+      全量 `pytest tests -q` 886 passed / 38 failed，`git stash -u` 复跑同样 38 failed（均为环境依赖的既有失败，与本轮无关）。
+      `docs/R246_REPORT.md`。库表 tickets/ticket_replies/ticket_events/oncall_roster 与历史迁移保留（死表，未 DROP，待用户点头）。
+
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

@@ -87,28 +87,12 @@
 | POST | /api/auth/2fa/backup-codes | 签发 8 枚一次性备份码（已开启 2FA 时需同时给 totp；轮换作废旧码） |
 | POST | /api/auth/password | 改密（校验旧密码 + 二次验证，成功吊销全部会话） |
 | GET/POST | /api/admin/approvals · /{id}/decide | 审批 |
-| GET/POST | /api/admin/tickets | 工单列表 / 建单（建单即按优先级落 SLA 窗口） |
-| GET | /api/admin/tickets/{id} | 工单详情：ticket + `sla` 状态（剩余秒/进度/级别）+ replies + events |
-| POST | /api/admin/tickets/{id}/reply | 回复；非内部回复推进首响并返回 `first_response` |
-| POST | /api/admin/tickets/{id}/assign | 指派处理人 |
-| POST | /api/admin/tickets/{id}/close | 关闭（记 `closed` 事件，停止升级） |
-| GET | /api/admin/tickets/sla/summary | SLA 汇总（只读，受 token/局域网中间件保护） |
-| POST | /api/admin/tickets/sla/sweep | 手动补扫（需 `admin:ops`），返回 scanned/due_soon/breached/escalated/operator |
 
 ## 站内通知
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | /api/notifications · /api/notifications/count | 我的通知列表（`limit` / `unread_only`）/ 未读数 |
 | POST | /api/notifications/{id}/read · /api/notifications/read_all | 单条已读（重复读 `changed:false`）/ 全部已读 |
-| — | `/api/admin/tickets/sla/summary` 的 `notify` / `oncall` 字段 | 工单域通知累计/未读/最后时间 + 三级当前值班，供状态页展示 |
-
-## 值班表（SLA 升级自动派单）
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | /api/admin/oncall | 班次列表 + 三级当前值班快照 |
-| POST | /api/admin/oncall | 新建班次（需 `admin:ops`）：level / user_id / start_at / end_at / note |
-| DELETE | /api/admin/oncall/{id} | 删除班次（需 `admin:ops`） |
-| GET | /api/oncall/current | 当前三级值班（登录即可读） |
 | GET/POST | /api/admin/reports · /{id}/resolve | 举报 |
 
 ## 文件查看与 AI 整理（P7）

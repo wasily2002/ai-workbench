@@ -68,7 +68,7 @@
   <h1>运行状态</h1>
   <div class="sub">
     这一页只读，专门回答「现在到底正常不正常」：服务在不在、后台任务有没有在跑、发信/支付这些外部通道
-    是真配了还是模拟、有没有人在线、工单有没有超时。所有数字都来自本机接口，不缓存、不猜。
+    是真配了还是模拟、有没有人在线、敏感操作的二次验证开没开。所有数字都来自本机接口，不缓存、不猜。
   </div>
 
   <div class="card">
@@ -86,7 +86,7 @@
   <div class="card">
     <h2>后台任务 <span id="task-sum" class="pill"></span></h2>
     <div class="why">这些是常驻的后台线程：对账、退款重试、留存清理、算力争议、发件箱投递、链上锚定重试、
-      检查点、工单巡检、世界心跳。绿点＝线程活着；灰点＝注册了但没跑起来（通常是被环境变量关掉了）。</div>
+      检查点、世界心跳。绿点＝线程活着；灰点＝注册了但没跑起来（通常是被环境变量关掉了）。</div>
     <div id="tasks" class="rows"></div>
     <div class="hint" id="tasksPending" style="margin-top:8px"></div>
   </div>
@@ -110,12 +110,6 @@
     <div class="why">改密、退款、分账这类敏感操作，开启 TOTP 后必须带一次性验证码；没开就只校验密码。
       这里的判断来自服务端真实开关，不是这一页自己编的。</div>
     <div id="stepup" class="rows"></div>
-  </div>
-
-  <div class="card">
-    <h2>工单 SLA <span id="sla-sum" class="pill"></span></h2>
-    <div class="why">未关闭工单按优先级算剩余时间，剩不到 25% 算临近超时，过了算超时。超时的单会被后台巡检升级。</div>
-    <div id="sla" class="rows"></div>
   </div>
 
   <div class="card">
@@ -223,34 +217,6 @@
     }
   }
 
-  async function loadSla() {
-    try {
-      const s = await api('/api/admin/tickets/sla/summary');
-      $('sla-sum').textContent = `未关闭 ${s.total_open ?? 0} 单`;
-      $('sla-sum').className = 'pill ' + (s.breached ? 'bad' : s.warning ? 'warn' : 'ok');
-      const pr = Object.entries(s.by_priority || {}).map(([k, v]) => k + ' ' + v).join(' / ');
-      const mins = s.next_due ? Math.round((s.next_due.remaining_seconds || 0) / 60) : null;
-      $('sla').innerHTML =
-        row(s.breached ? 'bad' : 'ok', '已超时', (s.breached || 0) + ' 单',
-            s.breached ? 'breach' : 'ok', s.breached ? 'bad' : 'ok') +
-        row(s.warning ? 'warn' : 'ok', '临近超时', (s.warning || 0) + ' 单（剩余不足 25%）',
-            'warn', s.warning ? 'warn' : '') +
-        row('', '已升级', (s.escalated || 0) + ' 单', '', '') +
-        row('', '按优先级', pr || '—', '', '') +
-        row('', '站内通知', ((s.notify && s.notify.total) || 0) + ' 条 · 未读 ' +
-            ((s.notify && s.notify.unread) || 0) + ' 条', 'inbox', '') +
-        row('', '当前值班',
-            ['L1', 'L2', 'L3'].map((n, i) => {
-              const v = s.oncall && s.oncall[String(i + 1)];
-              return n + ' ' + (v ? '#' + v.user_id : '—');
-            }).join(' / '), s.oncall && (s.oncall['1'] || s.oncall['2'] || s.oncall['3']) ? 'oncall' : 'off', '') +
-        (s.next_due
-          ? `<div class="hint" style="margin-top:6px">最近到期：#${esc(s.next_due.ticket_id)} · ${esc(s.next_due.priority)} · ` +
-            `剩余 ${mins < 0 ? '已超 ' + Math.abs(mins) : mins} 分钟</div>`
-          : '<div class="hint" style="margin-top:6px">暂无未关闭工单</div>');
-    } catch (e) { $('sla').innerHTML = '<div class="hint">读取失败：' + esc(e.message) + '</div>'; }
-  }
-
   let auto = localStorage.getItem('wb_status_auto') !== '0';
   let timer = null;
   function paintAuto() { $('btnAuto').textContent = '自动刷新：' + (auto ? '开' : '关'); }
@@ -259,7 +225,7 @@
     if (auto) timer = setInterval(refresh, 15000);
   }
   async function refresh() {
-    await Promise.all([loadHealth(), loadTasks(), loadProviders(), loadWs(), loadStepup(), loadSla()]);
+    await Promise.all([loadHealth(), loadTasks(), loadProviders(), loadWs(), loadStepup()]);
     $('stamp').textContent = '上次刷新 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
   }
   $('btnReload').onclick = () => { refresh().then(() => toast('已刷新')); };

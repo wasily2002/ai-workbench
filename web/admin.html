@@ -35,11 +35,6 @@ button.no{border-color:#ef4444;color:#ef4444}
     <tbody id="approvals"></tbody></table>
   </div>
   <div class="card">
-    <h2>工单</h2>
-    <table><thead><tr><th>#</th><th>用户</th><th>主题</th><th>状态</th><th>优先级</th></tr></thead>
-    <tbody id="tickets"></tbody></table>
-  </div>
-  <div class="card">
     <h2>举报（48 小时响应）</h2>
     <table><thead><tr><th>#</th><th>对象</th><th>原因</th><th>状态</th></tr></thead>
     <tbody id="reports"></tbody></table>
@@ -59,17 +54,12 @@ async function loadApprovals(){
 async function decide(id,approve){
   try{await api('/api/admin/approvals/'+id+'/decide',{method:'POST',body:JSON.stringify({approve})});toast('已'+(approve?'通过':'驳回'));loadApprovals();}catch(e){toast('失败：'+e.message);}
 }
-async function loadTickets(){
-  try{const rows=await api('/api/admin/tickets');
-    document.getElementById('tickets').innerHTML=rows.length?rows.map(t=>`<tr><td>${t.id}</td><td>${t.user_id||'-'}</td><td>${t.subject||''}</td><td>${t.status}</td><td>${t.priority||'normal'}</td></tr>`).join(''):'<tr><td colspan="5">暂无工单</td></tr>';
-  }catch(e){document.getElementById('tickets').innerHTML=`<tr><td colspan="5">${e.message}</td></tr>`;}
-}
 async function loadReports(){
   try{const rows=await api('/api/admin/reports');
     document.getElementById('reports').innerHTML=rows.length?rows.map(r=>`<tr><td>${r.id}</td><td>${r.target_type}:${r.target_id}</td><td>${r.reason||''}</td><td>${r.status}</td></tr>`).join(''):'<tr><td colspan="4">暂无举报</td></tr>';
   }catch(e){document.getElementById('reports').innerHTML=`<tr><td colspan="4">${e.message}</td></tr>`;}
 }
-loadApprovals();loadTickets();loadReports();
+loadApprovals();loadReports();
 </script>
 </body>
 </html>

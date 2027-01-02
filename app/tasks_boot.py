@@ -11,8 +11,6 @@ TASKS = [
     ("outbox_dispatch", "app.outbox:outbox_worker", 10),
     ("anchor_retry", "app.anchor:anchor_pending", 900),
     ("wal_checkpoint", "app.maintenance:checkpoint_task", 3600),
-    # 切片 7（P1）：工单 SLA 计时与超时升级
-    ("ticket_sla_sweep", "app.tickets_sla:sweep_task", 30),
     # v5.0 L3：世界 tick（sim 插件，按 world_tick_state 节流）
     ("world_tick", "app.tasks_boot:world_tick_task", 10),
 ]

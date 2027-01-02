@@ -165,7 +165,7 @@ footer{position:fixed;bottom:0;left:0;right:0;background:#0b1324;color:#8b9bb8;b
     <a data-view="search"><svg class="ico" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.6"/><path d="M15.8 15.8 21 21"/></svg><span class="lbl">搜索 / AI</span></a>
     <a data-view="inbox"><svg class="ico" viewBox="0 0 24 24"><path d="M3 12.5h5l1.6 3h4.8l1.6-3h5"/><path d="M5.4 5.5h13.2L21 12.5v6.5H3v-6.5z"/></svg><span class="lbl">收件箱</span> <span class="cnt" id="cnt-inbox"></span></a>
     <a data-view="worlds"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M3.6 12h16.8"/><path d="M12 3.6c2.4 2.3 3.7 5.3 3.7 8.4s-1.3 6.1-3.7 8.4c-2.4-2.3-3.7-5.3-3.7-8.4S9.6 5.9 12 3.6z"/></svg><span class="lbl">世界</span> <span class="cnt" id="cnt-worlds"></span></a>
-    <a data-view="tickets"><svg class="ico" viewBox="0 0 24 24"><path d="M6.5 3.5v17"/><path d="M6.5 4.5h11l-1.6 4 1.6 4h-11z"/></svg><span class="lbl">工单</span> <span class="cnt" id="cnt-tickets"></span></a>
+    
     <a data-view="compliance"><svg class="ico" viewBox="0 0 24 24"><path d="M4.5 12.5 9.5 17.5 19.5 6.5"/></svg><span class="lbl">合规</span></a>
     <a data-view="finance"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M8.5 9.5h7M8.5 12.5h7M12 9.5v8"/></svg><span class="lbl">财务</span> <span class="cnt" id="cnt-recons"></span></a>
     <a data-view="billing"><svg class="ico" viewBox="0 0 24 24"><rect x="3.2" y="5.5" width="17.6" height="13" rx="2"/><path d="M3.2 10h17.6"/><path d="M7 14.5h4"/></svg><span class="lbl">用量 / 计费</span></a>
@@ -542,7 +542,7 @@ VIEWS.search = async (main) => {
     </div>
     <div class="card">
       <h2>AI 回答</h2>
-      <div class="row"><input id="a-q" class="grow" placeholder="例如：上个月的工单 SLA 超时情况"></div>
+      <div class="row"><input id="a-q" class="grow" placeholder="例如：上个月的对账差异和处置结果"></div>
       <div class="row" style="margin-top:8px"><button id="a-btn">提问</button><span class="muted" id="a-hint"></span></div>
       <div id="a-out" style="margin-top:12px"></div>
     </div>`;
@@ -699,63 +699,6 @@ VIEWS.worlds = async (main) => {
   await render();
 };
 
-/* ---------------- 工单 ---------------- */
-VIEWS.tickets = async (main) => {
-  async function render(openId){
-    let tickets = [], sla = null;
-    try { tickets = await api('/api/admin/tickets?limit=100'); } catch(e) { tickets = null; }
-    try { sla = await api('/api/admin/tickets/sla/summary'); } catch(e) {}
-    const detail = openId ? await api('/api/admin/tickets/'+openId).catch(()=>null) : null;
-    main.innerHTML = `
-      <div class="card">
-        <div class="row between"><h2 style="margin:0">工单</h2>
-          <div class="row"><input id="t-subject" placeholder="主题" style="width:220px">
-            <select id="t-priority" style="width:110px"><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option></select>
-            <button id="t-create">新建</button></div>
-        </div>
-        ${sla?`<div class="kpis" style="margin:12px 0">
-          ${Object.entries(sla).filter(([k,v])=>typeof v!=='object').map(([k,v])=>`<div class="kpi"><div class="num">${esc(v)}</div><div class="lbl">${esc(k)}</div></div>`).join('')}
-        </div>
-        ${sla.by_priority && typeof sla.by_priority==='object' ? `<div class="row" style="margin-bottom:10px">${Object.entries(sla.by_priority).map(([k,v])=>`<span class="badge">${esc(k)}: ${esc(typeof v==='object'?JSON.stringify(v):v)}</span>`).join('')}</div>`:''}`:''}
-        ${tickets===null ? '<p class="muted">无权限或接口不可用。</p>' : (tickets.length ? `<table><thead><tr><th>#</th><th>主题</th><th>优先级</th><th>状态</th><th>创建</th><th>操作</th></tr></thead><tbody>
-          ${tickets.map(t=>`<tr><td>${t.id}</td><td><a href="#" data-open="${t.id}">${esc(t.subject)}</a></td>
-            <td><span class="badge ${t.priority==='urgent'?'hi':''}">${esc(t.priority)}</span></td>
-            <td>${esc(t.status)}</td><td class="muted">${dt(t.created_at)}</td>
-            <td><button class="ghost" data-open="${t.id}">查看</button></td></tr>`).join('')}
-        </tbody></table>` : '<p class="muted">还没有工单。</p>')}
-      </div>
-      ${detail?`<div class="card">
-        <h2>#${detail.id} ${esc(detail.subject)}</h2>
-        <p style="white-space:pre-wrap">${esc(detail.body||'')}</p>
-        <p class="muted">状态：${esc(detail.status)} · 优先级：${esc(detail.priority)} ${detail.sla_due_at?'· SLA 截止 '+dt(detail.sla_due_at):''}</p>
-        <textarea id="t-reply" placeholder="回复内容"></textarea>
-        <div class="row" style="margin-top:8px"><button id="t-send">回复</button><button class="ghost" id="t-close">关闭工单</button></div>
-        ${(detail.replies||[]).length?'<h3>回复</h3>'+detail.replies.map(r=>`<div class="list-item"><div style="flex:1;white-space:pre-wrap">${esc(r.body)}</div><span class="muted">${dt(r.created_at)}</span></div>`).join(''):''}
-      </div>`:''}`;
-
-    document.getElementById('t-create').onclick = async ()=>{
-      const subject = document.getElementById('t-subject').value.trim();
-      if (!subject) return toast('填主题', true);
-      try { await api('/api/admin/tickets', {method:'POST', body:{subject, body:'', priority:document.getElementById('t-priority').value}});
-        toast('已创建'); render(); } catch(e){ toast(e.message,true); }
-    };
-    main.querySelectorAll('[data-open]').forEach(a=>a.onclick = (e)=>{ e.preventDefault(); render(a.dataset.open); });
-    if (detail){
-      document.getElementById('t-send').onclick = async ()=>{
-        const body = document.getElementById('t-reply').value.trim(); if (!body) return;
-        try { await api('/api/admin/tickets/'+detail.id+'/reply', {method:'POST', body:{body}}); toast('已回复'); render(detail.id); }
-        catch(e){ toast(e.message,true); }
-      };
-      document.getElementById('t-close').onclick = async ()=>{
-        if (!confirm('关闭这个工单？')) return;
-        try { await api('/api/admin/tickets/'+detail.id+'/close', {method:'POST', body:{}}); toast('已关闭'); render(); }
-        catch(e){ toast(e.message,true); }
-      };
-    }
-  }
-  await render();
-};
-
 /* ---------------- 合规 ---------------- */
 VIEWS.compliance = async (main) => {
   const [dash, packs] = await Promise.all([
@@ -866,8 +809,8 @@ VIEWS.finance = async (main) => {
           <div class="kpi"><div class="num">¥${money(st.diff_amount)}</div><div class="lbl">差异金额</div></div>
           <div class="kpi"><div class="num">${num(st.resolved_count)}</div><div class="lbl">已核销</div></div>
         </div>
-        <p class="muted" style="margin-top:8px">容差 <b>±¥${money(st.tolerance)}</b>（分币级）；差异按幅度定优先级：urgent ≥ 1000 / high ≥ 100 / 其余 normal。
-          未关闭的差异工单 <b>${num(st.open_reconcile_tickets)}</b> 张，等通道数据的批次 <b>${num(st.batches_submitted)}</b> 个。</p>`
+        <p class="muted" style="margin-top:8px">容差 <b>±¥${money(st.tolerance)}</b>（分币级）；差异按幅度标严重度：urgent ≥ 1000 / high ≥ 100 / 其余 normal。
+          还没处置的差异记录 <b>${num(st.open_diff_recons)}</b> 条，等通道数据的批次 <b>${num(st.batches_submitted)}</b> 个。</p>`
         :'<p class="muted">拿不到对账数据（需要 finance:settle 权限，或用管理员账号登录）。</p>'}
       </div>
       <div class="card">
@@ -878,7 +821,7 @@ VIEWS.finance = async (main) => {
           <button id="fn-run">对账</button>
         </div>
         <p class="muted" style="margin-top:8px">真实通道回调走同一口径：<span class="mono">POST /api/finance/settlement/statement</span>。
-          没录通道总额的批次只记 <span class="mono">pending</span>，不判差异、不建单。</p>
+          没录通道总额的批次只记 <span class="mono">pending</span>，不判差异、不发通知。</p>
       </div>
       <div class="card">
         <h2>对账记录（${items.length}${cnt?` · 其中差异 ${cnt}`:''}）</h2>
@@ -887,7 +830,7 @@ VIEWS.finance = async (main) => {
             `<button class="ghost" data-f="${k}" ${k===state.filter?'style="font-weight:700;border-color:#1e3a8a;color:#1e3a8a"':''}>${l}</button>`).join('')}
         </div>
         ${items.length?`<table><thead><tr><th>#</th><th>批次</th><th>订单</th><th>我方合计</th><th>通道合计</th>
-          <th>差异</th><th>状态</th><th>工单</th><th>处置</th></tr></thead><tbody>
+          <th>差异</th><th>状态</th><th>严重度</th><th>处置</th></tr></thead><tbody>
           ${items.map(r=>{
             const actionable = (r.status==='diff' || r.status==='pending');
             const diffHtml = r.diff==null?'<span class="muted">—</span>'
@@ -897,20 +840,20 @@ VIEWS.finance = async (main) => {
               <td>${r.provider_total==null?'<span class="muted">未录</span>':'¥'+money(r.provider_total)}</td>
               <td>${diffHtml}</td>
               <td><span class="badge">${esc(ST_LABEL[r.status]||r.status)}</span></td>
-              <td>${r.ticket_id?`#${r.ticket_id} <span class="badge">${esc(r.ticket_status||'')}</span>`:'<span class="muted">无</span>'}</td>
+              <td>${r.status==='diff'?`<span class="badge">${esc(r.priority||'normal')}</span>`:'<span class="muted">—</span>'}</td>
               <td>${actionable?`<button class="ghost" data-rs="${r.id}">处置</button>`
                 :`<span class="muted">${esc(RES_LABEL[r.resolution]||'—')}</span>`}</td></tr>`;
           }).join('')}
         </tbody></table>`:'<p class="muted">这个筛选下没有记录。</p>'}
         <div class="row" id="rs-row" style="display:none;margin-top:12px">
           <span class="muted">处置记录 <b id="rs-id-txt">-</b></span>
-          <input id="rs-note" placeholder="备注：差异原因 / 凭证号（写进工单关闭记录）" style="width:300px">
+          <input id="rs-note" placeholder="备注：差异原因 / 凭证号（随处置一起留痕）" style="width:300px">
           <button class="ghost" data-res="accept_internal">以我方账为准</button>
           <button class="ghost" data-res="accept_provider">以通道账为准</button>
           <button class="ghost" data-res="repost">打回重推</button>
           <button class="ghost" data-res="ignore">挂账不处理</button>
         </div>
-        <p class="muted" style="margin-top:10px">四个动作都会留痕并关闭关联工单；只有「打回重推」会改写已提交的分账（打回 pending 重新提交），
+        <p class="muted" style="margin-top:10px">四个动作都会在记录上留痕；只有「打回重推」会改写已提交的分账（打回 pending 重新提交），
           所以该动作在开启 2FA 的账号上需要二次验证码。</p>
       </div>`;
 
@@ -922,7 +865,7 @@ VIEWS.finance = async (main) => {
         const r = await api('/api/finance/settlement/statement', {method:'POST', body:{batch_id:batch, provider_total:Number(total)}});
         if (r.status === 'matched') toast(`已平：我方 ${money(r.internal_total)} / 通道 ${money(r.provider_total)}`);
         else if (r.status === 'pending') toast('已记 pending：这个批次还没有通道总额');
-        else toast(`差异 ${signed(r.diff)} → ${r.ticket_created ? '已建单' : '复用已有差异单'} #${r.ticket_id}（${r.priority||''}）`, true);
+        else toast(`差异 ${signed(r.diff)} → 已记差异（${r.priority||''}），去表格里处置`, true);
         setTimeout(paint, 700);
       } catch(e){ toast(e.message, true); }
     };
@@ -941,7 +884,7 @@ VIEWS.finance = async (main) => {
         const r = await api('/api/finance/settlement/recons/'+state.reconId+'/resolve',
                             {method:'POST', body:{resolution:action, note}});
         const extra = r.resplits_reset ? `（打回 ${r.resplits_reset} 条分账）` : '';
-        toast(`已处置：${RES_LABEL[action]}${r.ticket_closed?'，工单已关闭':''}${extra}`);
+        toast(`已处置：${RES_LABEL[action]}${extra}`);
         state.reconId = null;
         setTimeout(paint, 700);
       } catch(e){
@@ -1189,12 +1132,11 @@ async function bootStatus(){
     api('/api/files/list?limit=500').catch(()=>[]),
     api('/api/inbox/list?limit=200').catch(()=>[]),
     api('/api/worlds?limit=200').catch(()=>[]),
-    api('/api/admin/tickets?limit=200').catch(()=>[]),
     api('/api/finance/settlement/stats').catch(()=>null),
-  ]).then(([f,i,w,t,fs])=>{
+  ]).then(([f,i,w,fs])=>{
     const set = (id,v)=>{ const el=document.getElementById(id); if(el) el.textContent = v; };
     set('cnt-files', f.length||''); set('cnt-files2', f.length||'');
-    set('cnt-inbox', i.length||''); set('cnt-worlds', w.length||''); set('cnt-tickets', t.length||'');
+    set('cnt-inbox', i.length||''); set('cnt-worlds', w.length||'');
     set('cnt-recons', (fs && fs.open_count) || '');
   });
 }
