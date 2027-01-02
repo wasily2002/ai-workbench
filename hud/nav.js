@@ -94,12 +94,15 @@
 #hudNav .grow{flex:1;overflow:auto}
 #hudNav .morebox{margin:2px 8px 6px;border-top:1px solid rgba(96,165,250,.14);padding-top:2px;
   max-height:calc(100vh - 320px);overflow:auto}
-#hudNav .morebox>b{display:block;color:#5b6d8c;font-size:10.5px;font-weight:400;
-  letter-spacing:.8px;padding:7px 8px 3px}
+/* 分组标题是「路的标签」，不是菜单项：比项小一号、比项暗一档、字距拉开一点。
+   之前它 10.5px + 字距 .8px，中文字形在亚像素尺寸被取整后反而比 12px 的项看起来更大，
+   于是「世界 / 沟通 / 创作 / 经营 / 系统」读起来像一级菜单，和「我的星球 / 室内」抢视线。 */
+#hudNav .morebox>b{display:block;color:#46597a;font-size:10px;font-weight:500;
+  letter-spacing:1.4px;padding:10px 8px 2px}
 #hudNav .morebox .grp{display:grid;grid-template-columns:1fr 1fr;gap:1px 2px}
-#hudNav .morebox a{display:block;height:26px;line-height:26px;padding:0 8px;border-radius:6px;
-  color:#7f92b2;text-decoration:none;white-space:nowrap;overflow:hidden;
-  text-overflow:ellipsis;font-size:12px}
+#hudNav .morebox a{display:block;height:27px;line-height:27px;padding:0 8px;border-radius:6px;
+  color:#9ab0d0;text-decoration:none;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;font-size:12.5px}
 #hudNav .morebox a:hover{background:rgba(96,165,250,.08);color:var(--wb-ink-hi)}
 #hudNav .morebox a.on{color:#cfe0ff}
 #hudNav .fold{margin:10px 8px 2px;height:28px;border:1px solid rgba(96,165,250,.22);
