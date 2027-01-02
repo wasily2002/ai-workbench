@@ -149,28 +149,49 @@ def chain_seal(request: Request, body: dict | None = None):
         local_h = cc.head_height(c)
         peers = cc.peer_list(c)
         tk = cc.takeover_info(c)
+        local_id = cc.ensure_self_node(c)["node_id"]
     top_h, probed = _peer_heights(peers)
     # 落后于对端时先同步再出块：拿旧链头出的块必然 prev 对不上，等于自己给自己造分叉。
     if probed and top_h > local_h:
         raise HTTPException(409, {"error": "out_of_sync", "local_height": local_h,
                                   "peer_height": top_h, "behind": top_h - local_h,
                                   "hint": "先同步对端，再出块"})
-    # 轮到的那台不在了怎么办：只在有「确实缺席」的证据时才由名单里紧随其后的人接管。
-    #   - 探测不到（连不上 / 没响应）：明确缺席
-    #   - 报回来的高度落后两块以上：明显卡住（落后一块可能正在封块，不能抢，否则分叉）
+    # 轮到的那台不在了怎么办：只在有「确实缺席」的证据时才接管，接管者按环序往后找。
+    #   - 链上证据：`takeover_info` 已经把「窗口里一直被排到、一次没出」的节点从接替序列里跳过；
+    #   - 现场证据（本函数）：本该出块那台探测不到 / 落后两块以上才算缺席；
+    #     接替序列里排在前面的候选若也探测不到（掉线但还不够格进链上缺席集合），同样跳过。
+    #   为什么两套证据都要：只看链会在「第二台刚死」时卡住——没有新块，缺席次数就永远攒不出来。
     override = None
-    if tk.get("can_takeover"):
-        exp = tk.get("expected")
-        url = next((p.get("url") for p in peers if p.get("peer_id") == exp), "")
-        if not url:
-            override = {"expected": exp, "reason": "peer_unknown"}
-        else:
+    exp = tk.get("expected")
+    cands = tk.get("candidates") or []
+    if exp and exp != local_id and cands:
+
+        def _probe(pid):
+            url = next((p.get("url") for p in peers if p.get("peer_id") == pid), "")
+            if not url:
+                return "unknown", None
             ji = _http_json_soft(f"{url}/api/chain/node/info")
             ph = ji.get("height")
             if not isinstance(ph, int):
-                override = {"expected": exp, "reason": "peer_unreachable"}
-            elif int(ph) <= int(tk["next_height"]) - 2:
-                override = {"expected": exp, "reason": "peer_behind", "peer_height": int(ph)}
+                return "unreachable", None
+            if int(ph) <= int(tk["next_height"]) - 2:
+                return "behind", int(ph)
+            return "alive", int(ph)
+
+        why, ph = _probe(exp)
+        if why != "alive":
+            taker, skipped = None, []
+            for cand in cands:
+                # 候选是本机：本机当然活着（不需要探测自己），到此为止
+                if cand == local_id or _probe(cand)[0] == "alive":
+                    taker = cand
+                    break
+                skipped.append(cand)
+            if taker == local_id:
+                override = {"expected": exp, "reason": "peer_" + why, "skipped": skipped,
+                            "taker": taker}
+                if ph is not None:
+                    override["peer_height"] = ph
     with get_conn() as c:
         out = cc.seal(c, max_txs=int((body or {}).get("max_txs") or 200), override=override)
         if out.get("error") == "not_your_turn":

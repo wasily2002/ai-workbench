@@ -538,6 +538,11 @@
           <b>应出 ${i.expected} · 实出 ${i.produced}${i.missed ? ' · 缺席 ' + i.missed : ''}</b></div>
         ${i.missed >= ((S.live || {}).miss_limit || 3)
           ? `<div class="row stretch" style="margin:0 0 6px"><button data-gov-penalty="${esc(i.node_id)}" style="flex:1">提议降为观察者（缺席 ${i.missed} 次）</button></div>` : ''}`).join('')}
+      ${(S.live || {}).takeover ? `
+        <div class="kv"><span>下一块 #${(S.live.takeover).next_height} 他不来时接替顺序</span>
+          <b>${((S.live.takeover).candidates || []).slice(0, 4).map(x => short(x, 10)).join(' → ') || '名单里没有别的验证者能接'}</b></div>
+        ${((S.live.takeover).skipped || []).length
+          ? `<div class="hint">跳过 ${(S.live.takeover).skipped.map(x => short(x, 10)).join('、')}：最近窗口里它们一直没出块（链上证据）</div>` : ''}` : ''}
       ${((S.live || {}).recent_override || []).length
         ? `<div class="hint">最近的接管出块：${((S.live || {}).recent_override || []).slice(0, 3).map(o => '#' + o.height + ' 本该 ' + short(o.expected, 10) + ' 出（' + ({ peer_unreachable: '连不上', peer_behind: '落后', peer_unknown: '未登记' }[o.reason] || o.reason) + '）').join('；')}</div>` : ''}
       <div class="kv"><span>治理（改名单要过半同意）</span><b>${(S.gov || []).length} 个提案</b></div>

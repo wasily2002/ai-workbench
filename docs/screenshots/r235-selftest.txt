@@ -1,0 +1,20 @@
+PASS  三端都是验证者（n=3）  ['self-0f2d5b336', 'self-1e8adc78b', 'self-a2d7fad08']
+PASS  正常轮转：expected == proposer，缺席 0  [(6, 'self-a2d7fad08d83', 'self-a2d7fad08d83'), (5, 'self-1e8adc78b94f', 'self-1e8adc78b94f'), (4, 'self-0f2d5b336669', 'self-0f2d5b336669')]
+PASS  liveness 缺席全 0
+PASS  轮次者活着时抢块被拒（403，附本块应出者与接替者）  403
+PASS  C 的进程已停
+PASS  轮到 C 的块由紧随其后的人接管  [(7, 'B'), (10, 'B')]
+PASS  C 已进入「链上缺席集合」（窗口内被排到几次就缺席几次）  expected=4 missed=2
+PASS  节点页写清「他不来时的接替顺序」  下一块 #11 他不来时接替顺序 | 跳过 self-0f2d5…：最近窗口里它们一直没出块（链上证据）
+PASS  页面写清跳过了谁、为什么跳（链上证据）
+PASS  前端 hook 里接替顺序与跳过集合都在  {'taker': 'self-a2d7fad', 'skipped': ['self-0f2d5b3']}
+PASS  节点页无 JS 报错  []
+PASS  B 的进程也停了（n=3 里只剩 A）
+PASS  轮到 B 的块由 A 接管（不是 C —— C 已被跳过）  [(11, 'self-1e8ad', 'peer_unreachable'), (13, 'self-0f2d5', 'peer_unreachable'), (14, 'self-1e8ad', 'peer_unreachable'), (16, 'self-0f2d5', 'peer_unreachable')]
+PASS  接管列表里能看见「跳过 C」这一步  [{'expect': 'self-1e8ad', 'taker': 'self-a2d7f', 'skipped': ['self-0f2d5']}, {'expect': 'self-a2d7f', 'taker': '', 'skipped': ['self-0f2d5', 'self-1e8ad']}, {'expect': 'self-0f2d5', 'taker': 'self-a2d7f', 'skipped': ['self-1e8ad']}]
+PASS  链没有停：B 停了之后每块都是 A 出，expected 仍是原名单里的人  #1–#16 连续=True B 之后 6 块
+PASS  A 整链校验通过（B/C 已停机，无法自校）
+PASS  两台都掉：链上把这俩都判为缺席，本机是唯一还能出块的人、并列出被跳过的两台  {'expect': 'self-1e8adc7', 'mine': False, 'absent': 2, 'skipped': 1}
+PASS  只剩本机时页面照样写清接替顺序与跳过理由
+PASS  全程无 JS 报错  []
+ALL PASS

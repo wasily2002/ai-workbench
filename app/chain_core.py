@@ -1542,12 +1542,42 @@ def proposer_schedule(conn, count: int = 8) -> list[dict]:
     return out
 
 
-def takeover_info(conn) -> dict:
-    """这一块该谁出、如果他不来谁接。**纯本地计算，不探测网络**。
+def _absent_by_chain(conn) -> set:
+    """「链上证据显示一直在缺席」的节点集合。
 
-    接管者固定为名单里紧随轮次者的下一个验证者（`vs[(i+1) % n]`）——
-    谁算都是同一个人，所以同一个高度不会有两台机器同时接管（那才会分叉）。
-    要不要真的接管，由 API 层拿到「轮次者缺席」的证据再决定。
+    判据不看好坏、只看这一段链：从**它上次出块之后**起算，被排到几次就缺席几次，
+    且至少被排到过 2 次。为什么从「上次出块」起算而不是窗口起点：窗口里可能还留着它
+    掉线前的块，那会让一个已经掉线的节点一直算「活跃」。
+    为什么不用心跳：每台机器看到的「谁在线」不一样，拿心跳当依据就是拿分叉当结果；
+    链上的 expected_proposer/proposer 是全网同一份，各端算出来的接管者才会是同一个人。
+    """
+    vs = validators(conn)
+    if len(vs) < 3:
+        return set()
+    h = head_height(conn)
+    lo = max(1, h - MISS_WINDOW + 1)
+    out = set()
+    for v in vs:
+        row = conn.execute("SELECT MAX(height) AS h FROM chain_blocks WHERE proposer=?",
+                           (v["node_id"],)).fetchone()
+        last = (row["h"] if row else None) or 0
+        start = max(lo, last)
+        r = conn.execute(
+            "SELECT COUNT(*) AS e, SUM(CASE WHEN proposer<>expected_proposer THEN 1 ELSE 0 END) "
+            "AS m FROM chain_blocks WHERE height > ? AND height <= ? AND expected_proposer=?",
+            (start, h, v["node_id"])).fetchone()
+        e, m = (r["e"] or 0), (r["m"] or 0)
+        if e >= 2 and m >= e:
+            out.add(v["node_id"])
+    return out
+
+
+def takeover_info(conn) -> dict:
+    """这一块该谁出、他不来时按什么顺序接。**纯本地计算，不探测网络**。
+
+    接替顺序 = 名单里从轮次者往后数，**跳过链上证据显示一直缺席的节点**，取第一个。
+    跳过也按链算，所以同一份链上所有节点得到同一个接替者，同一个高度不会两台同时接管。
+    要不要真的接管，由 API 层拿到「轮次者确实不在」的探测结果再决定。
     """
     vs = validators(conn)
     me = ensure_self_node(conn)["node_id"]
@@ -1555,16 +1585,27 @@ def takeover_info(conn) -> dict:
     if len(vs) < 2:
         return {"next_height": h, "single_node": True, "can_takeover": False,
                 "i_am_expected": True, "i_am_taker": False,
-                "expected": me, "taker": me}
-    idx = (h - 1) % len(vs)
-    expect, taker = vs[idx], vs[(idx + 1) % len(vs)]
+                "expected": me, "taker": me, "candidates": [], "skipped": [], "absent": []}
+    ids = [v["node_id"] for v in vs]
+    names = {v["node_id"]: v.get("name") or v["node_id"] for v in vs}
+    absent = _absent_by_chain(conn)
+    idx = (h - 1) % len(ids)
+    expect = ids[idx]
+    candidates, skipped = [], []
+    for j in range(1, len(ids)):
+        cand = ids[(idx + j) % len(ids)]
+        if cand == expect:
+            continue
+        (skipped if cand in absent else candidates).append(cand)
+    taker = candidates[0] if candidates else None
     return {"next_height": h,
-            "expected": expect["node_id"], "expected_name": expect.get("name"),
-            "taker": taker["node_id"], "taker_name": taker.get("name"),
-            "i_am_expected": expect["node_id"] == me,
-            "i_am_taker": taker["node_id"] == me,
+            "expected": expect, "expected_name": names.get(expect),
+            "taker": taker, "taker_name": names.get(taker) if taker else None,
+            "candidates": candidates, "skipped": skipped, "absent": sorted(absent),
+            "i_am_expected": expect == me,
+            "i_am_taker": taker == me,
             "single_node": False,
-            "can_takeover": (expect["node_id"] != me) and (taker["node_id"] == me)}
+            "can_takeover": (expect != me) and (taker == me)}
 
 
 def liveness(conn, window: int | None = None) -> dict:
