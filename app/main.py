@@ -100,6 +100,10 @@ async def lifespan(app):
 
 app = FastAPI(title="AI Workbench", version="0.2", lifespan=lifespan)
 
+# R252：启动时没挂上的 `*_api` 模块名。健康检查与 /hud/status.html 会直接列出来 ——
+# 以前这类失败只写日志，页面上表现为「链数据读取失败：Not Found」，看不出根因。
+ROUTER_FAILURES: list[str] = []
+
 # 中间件注册顺序：Starlette 后注册者位于外层先执行。
 # 先 install_metrics 再 install_auth，使 auth 位于最外层：
 # 未认证请求在进入业务与指标统计前即被 401 拦截。
@@ -121,7 +125,9 @@ def _autoload_routers():
     try:
         import app as app_pkg
     except Exception as e:
-        logger.warning("app package import failed: %s", e); return
+        logger.warning("app package import failed: %s", e)
+        ROUTER_FAILURES.append("app:" + str(e))
+        return
     for _, name, _ in pkgutil.iter_modules(app_pkg.__path__):
         if name.endswith("_api"):
             try:
@@ -132,6 +138,7 @@ def _autoload_routers():
                     logger.info("router included: app.%s", name)
             except Exception as e:
                 logger.warning("router load failed %s: %s", name, e)
+                ROUTER_FAILURES.append(name)
 
 
 _autoload_routers()
@@ -188,9 +195,16 @@ def health():
             reasons.append("schema_pending:" + ",".join(sch["schema_pending"]))
         else:
             reasons.append("schema_error:" + str(sch.get("schema_error") or "unknown"))
+    # R252：整片接口没挂上（启动时 `*_api` 路由加载失败）以前完全看不见 ——
+    # 表现就是页面弹「链数据读取失败：Not Found」，用户以为链坏了，其实是进程没挂路由。
+    # 这里把失败模块名列出来，前端一看就知道该重启进程。
+    failed = list(ROUTER_FAILURES)
+    if failed:
+        reasons.append("routers_failed:" + ",".join(failed))
     return {"ok": True, "files": files, "chunks": chunks,
             "schema_versions": schema, "db": DB_PATH,
             "degraded": bool(reasons), "degraded_reasons": reasons,
+            "routers_failed": failed,
             "tasks_running": tasks_running, "quota_alerts_24h": alerts_24h, **sch}
 
 

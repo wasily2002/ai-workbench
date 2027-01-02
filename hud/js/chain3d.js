@@ -29,6 +29,13 @@
     let data = null;
     try { data = await r.json(); } catch (e) { data = null; }
     if (!r.ok) {
+      // R252：404 的「Not Found」是 FastAPI 的默认体，只说明**这条路由没挂上**（进程是旧版、
+      // 或者启动时 `app/*_api` 整片加载失败），不是链本身坏了。翻成人话，并给动作。
+      if (r.status === 404 && path.indexOf('/api/chain/') === 0) {
+        throw new Error('链接口没挂上（服务进程是旧版或启动时路由没加载成功）'
+          + ' — 到 http://127.0.0.1:' + (location.port || '80') + '/api/health 看 routers_failed，'
+          + '把工作台进程重启一次即可');
+      }
       const d = data && (data.detail || data.message);
       throw new Error(typeof d === 'string' ? d : (d ? JSON.stringify(d) : 'HTTP ' + r.status));
     }
