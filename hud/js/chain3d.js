@@ -533,11 +533,14 @@
           <button data-role-toggle="${esc(x.peer_id)}" data-role="${x.role === 'validator' ? 'observer' : 'validator'}"
                   style="flex:1">${x.role === 'validator' ? '改设观察者' : '升为验证者'}</button>
         </div>
-        <div class="hint mono" style="margin:-2px 0 6px">${esc(x.url)}</div>`).join('')
+        <div class="hint mono" style="margin:-2px 0 6px">${esc(x.url)}${x.rtt_ms
+          ? ` · 来回 ${x.rtt_ms} ms · 探它最多等 ${x.probe_timeout_ms} ms` : ' · 还没测到来回耗时'}</div>`).join('')
         : '<div class="hint">还没有对端。填一个节点地址（例如 http://127.0.0.1:8040）把另一台拉进来。</div>'}
       <div class="kv"><span>出块活跃度（最近 ${(S.live || {}).window || 24} 块 · 缺席 ${(S.live || {}).miss_limit || 3} 次建议降级）</span><b>${((S.live || {}).items || []).length} 个验证者</b></div>
+      ${((S.live || {}).items || []).some(i => i.since_reset)
+        ? '<div class="hint">改过角色的节点从改角色那块之后重新算，之前的缺席不算它头上。</div>' : ''}
       ${((S.live || {}).items || []).map(i => `
-        <div class="kv"><span>${esc(short(i.node_id, 16))}${(S.turn || {}).expected_proposer === i.node_id ? ' · 本轮该它' : ''}</span>
+        <div class="kv"><span>${esc(short(i.node_id, 16))}${(S.turn || {}).expected_proposer === i.node_id ? ' · 本轮该它' : ''}${i.since_reset ? ` · 自 #${i.from_height} 起统计` : ''}</span>
           <b>应出 ${i.expected} · 实出 ${i.produced}${i.missed ? ' · 缺席 ' + i.missed : ''}</b></div>
         ${i.missed >= ((S.live || {}).miss_limit || 3)
           ? `<div class="row stretch" style="margin:0 0 6px"><button data-gov-penalty="${esc(i.node_id)}" style="flex:1">提议降为观察者（缺席 ${i.missed} 次）</button></div>` : ''}`).join('')}

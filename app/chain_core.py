@@ -1574,6 +1574,22 @@ def proposer_schedule(conn, count: int = 8) -> list[dict]:
     return out
 
 
+def _role_since(conn) -> dict:
+    """每个节点「最近一次角色生效」（升/降）的高度。
+
+    R243：缺席统计的分界线。只从链上治理记录推导（`chain_gov_proposals.applied_height`
+    里 target=node_id、value 是 validator/observer 的那些），所以同一份链上算出来一致。
+    """
+    out: dict[str, int] = {}
+    for r in conn.execute(
+            "SELECT target, MAX(applied_height) AS ah FROM chain_gov_proposals "
+            "WHERE value IN ('validator','observer') AND applied_height IS NOT NULL "
+            "GROUP BY target").fetchall():
+        if r["target"] and r["ah"] is not None:
+            out[r["target"]] = int(r["ah"])
+    return out
+
+
 def _absent_by_chain(conn) -> set:
     """「链上证据显示一直在缺席」的节点集合。
 
@@ -1582,18 +1598,22 @@ def _absent_by_chain(conn) -> set:
     掉线前的块，那会让一个已经掉线的节点一直算「活跃」。
     为什么不用心跳：每台机器看到的「谁在线」不一样，拿心跳当依据就是拿分叉当结果；
     链上的 expected_proposer/proposer 是全网同一份，各端算出来的接管者才会是同一个人。
+
+    R243：起点再取一次 `max(..., 它上次角色生效的高度)` —— 刚复权的节点不该因为
+    复权前的旧账被跳过接替序列。
     """
     vs = validators(conn)
     if len(vs) < 3:
         return set()
     h = head_height(conn)
     lo = max(1, h - MISS_WINDOW + 1)
+    since = _role_since(conn)
     out = set()
     for v in vs:
         row = conn.execute("SELECT MAX(height) AS h FROM chain_blocks WHERE proposer=?",
                            (v["node_id"],)).fetchone()
         last = (row["h"] if row else None) or 0
-        start = max(lo, last)
+        start = max(lo, last, since.get(v["node_id"], 0))
         r = conn.execute(
             "SELECT COUNT(*) AS e, SUM(CASE WHEN proposer<>expected_proposer THEN 1 ELSE 0 END) "
             "AS m FROM chain_blocks WHERE height > ? AND height <= ? AND expected_proposer=?",
@@ -1644,6 +1664,12 @@ def liveness(conn, window: int | None = None) -> dict:
     """最近 window 块里每个人的应出 / 实出 / 缺席。
 
     缺席 = 块上的 `expected_proposer` 不是 `proposer`。老块这两列为 NULL，一律不计，避免升级即误判。
+
+    R243：**按角色变更高度截窗口**。以前只截「最近 N 块」，于是一台机器被降为观察者、
+    修好之后又被升回验证者，它之前的缺席还留在窗口里 —— 页面上刚复权就跳「提议降为观察者
+    （缺席 3 次）」，等于让人再降一次。现在每个人的统计起点取
+    `max(窗口下界, 它最近一次角色生效高度)`，复权即从零开始算。
+    这个起点纯从链上治理记录推导（`chain_gov_proposals.applied_height`），换台机器重算也一样。
     """
     w = max(2, int(window or MISS_WINDOW))
     h = head_height(conn)
@@ -1653,6 +1679,7 @@ def liveness(conn, window: int | None = None) -> dict:
     exp = {i: 0 for i in ids}
     prod = {i: 0 for i in ids}
     miss = {i: 0 for i in ids}
+    since: dict[str, int] = _role_since(conn)
     rows = conn.execute(
         "SELECT height, proposer, expected_proposer, override_reason FROM chain_blocks "
         "WHERE height BETWEEN ? AND ? ORDER BY height", (lo, h)).fetchall()
@@ -1661,12 +1688,18 @@ def liveness(conn, window: int | None = None) -> dict:
         if p in prod:
             prod[p] += 1
         if e:
-            if e in exp:
+            # 角色刚落地的那一块不算它的 —— 名单是从下一块起才换的
+            if e in exp and r["height"] > since.get(e, 0):
                 exp[e] += 1
-            if e != p and e in miss:
+            if e != p and e in miss and r["height"] > since.get(e, 0):
                 miss[e] += 1
     items = [{"node_id": i, "expected": exp[i], "produced": prod[i], "missed": miss[i],
-              "role": "validator"} for i in ids]
+              "role": "validator",
+              # 统计起点，方便页面写「自 #N 起」（没动过角色就是窗口下界）
+              "from_height": max(lo, since.get(i, 0) + 1) if since.get(i) else lo,
+              "role_since": since.get(i),
+              "since_reset": bool(since.get(i) and since.get(i) >= lo)}
+             for i in ids]
     items.sort(key=lambda x: (-x["missed"], x["node_id"]))
     suggest = [i["node_id"] for i in items if i["missed"] >= MISS_LIMIT]
     return {"window": w, "from_height": lo, "to_height": h, "head": h,

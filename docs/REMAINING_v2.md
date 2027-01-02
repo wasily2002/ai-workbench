@@ -404,6 +404,16 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       149 passed / 2 failed（`test_r52_group_chat`、`test_r94_group_reply` 两条 AI 回复断言，**改动前 stash 复跑同样失败**，
       属既有环境问题）。`docs/R242_REPORT.md`。
       仍留：链上「创世块」只在链高 0 且池子空时补；`WB_LOCAL_TRUST=0` 可退回纯 Bearer 鉴权但没做开关 UI。
+
+- [x] **复权后不清零缺席 + 探测超时按 RTT 自适应** — R243 落地。① `chain_core._role_since()` 取每个节点最近一次
+      角色生效高度（`chain_gov_proposals.applied_height`），`liveness()` 与 `_absent_by_chain()` 的统计起点改为
+      `max(窗口下界, 该高度+1)`，复权前的缺席不再算到它头上，节点页显示「自 #N 起统计」；② `chain_api` 按
+      `scheme://host` 记 RTT 指数滑动平均，单次探测超时 = clamp(1.2 s, 2.5×RTT+0.6 s, 8 s)，失败升档（无样本封顶 2.5 s，
+      保住 R239 的 hung 保护），「判缺席」那一探带 `confirm=True` → 首次失败再用 3 倍超时确认，两次都空才判不在；
+      peers 接口回传 `rtt_ms`/`probe_timeout_ms`，节点页显示「来回 N ms · 探它最多等 N ms」。
+      取证：`tests/test_r243_chain_fairness.py`（6 例）、`scripts/r243_chain_demo.py`、`scripts/r243_shots.py`、
+      `docs/screenshots/r243-a-chain-12.png`、`r243-b-node-liveness.png`；回归 155 passed / 2 failed（同上两条既有 AI 断言）。
+      `docs/R243_REPORT.md`。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

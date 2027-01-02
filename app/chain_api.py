@@ -147,10 +147,11 @@ def chain_submit(body: dict, request: Request):
 def _peer_heights(rows) -> tuple[int, int]:
     """(对端报的最高高度, 探测成功的台数)。对端高度只在算「本机落后几块」时用，不参与轮次计算。
 
-    R239：并发探、单次 1.2 s —— 有 hung 的对端时不再「几台就等几个 4 秒」。
+    R239：并发探、单次按 RTT 自适应（局域网仍是 1.2 s）—— 有 hung 的对端时不再「几台就等几个 4 秒」。
+    R243：这里只用来算「本机落后几块」，探不到不当缺席证据，所以不做二次确认，省一半等待。
     """
     def one(p):
-        ji = _http_json_soft(f"{p['url']}/api/chain/node/info", timeout=PROBE_TIMEOUT)
+        ji = _http_json_soft(f"{p['url']}/api/chain/node/info")
         return int(ji["height"]) if isinstance(ji.get("height"), int) else None
     hs = [x for x in _probe_many(list(rows or []), one) if x is not None]
     return (max(hs) if hs else 0), len(hs)
@@ -184,7 +185,9 @@ def chain_seal(request: Request, body: dict | None = None):
             url = next((p.get("url") for p in peers if p.get("peer_id") == pid), "")
             if not url:
                 return "unknown", None
-            ji = _http_json_soft(f"{url}/api/chain/node/info", timeout=PROBE_TIMEOUT)
+            # R243：这一探可能直接导致「跳过它、由我接管出块」，所以带二次确认 ——
+            # 首次按 RTT 自适应超时，没吭声再宽 3 倍问一遍，两次都空才判不在。
+            ji = _http_json_soft(f"{url}/api/chain/node/info", confirm=True)
             ph = ji.get("height")
             if not isinstance(ph, int):
                 return "unreachable", None
@@ -443,6 +446,7 @@ def _http_json(url: str, body: dict | None = None, token: str = "",
     刻意不用第三方向标库：两节点互调只用到 GET/POST JSON，urllib 足够，
     也少一个依赖面。
     """
+    import time as _t
     import urllib.error
     import urllib.request
 
@@ -452,9 +456,11 @@ def _http_json(url: str, body: dict | None = None, token: str = "",
         headers["Authorization"] = "Bearer " + token
     req = urllib.request.Request(url, data=data, headers=headers,
                                  method="POST" if data is not None else "GET")
+    t0 = _t.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             t = r.read().decode()
+            _note_probe_ok(url, _t.monotonic() - t0)
             return json.loads(t) if t else {}
     except urllib.error.HTTPError as e:
         t = e.read().decode()
@@ -467,7 +473,59 @@ def _http_json(url: str, body: dict | None = None, token: str = "",
         raise HTTPException(502, "peer_unreachable: " + str(e)[:120])
 
 
-def _http_json_soft(url: str, timeout: float = 4.0) -> dict:
+# ---------------------------------------------------------------- R243：自适应探测超时
+# 1.2 s 只在 loopback 验过。真跨公网时 RTT 可能是 300 ms～1 s，固定 1.2 s 会把「慢但活着」
+# 的对端判成缺席 —— 而缺席是接管的依据，误判一次就等于自己偷偷另起一条链（分叉）。
+# 现在按实测 RTT 定超时，并且「判缺席」这一个动作必须二次确认：
+#   ① 每个对端记一条 RTT 的指数滑动平均（成功探测时采样，只取 scheme+host 维度）；
+#   ② 单个请求超时 = clamp(1.2 s, 2.5 × RTT + 0.6 s, 8 s)；没采样过就先按 1.2 s（局域网）；
+#   ③ 失败一次就把这一路的超时翻倍（上限：有 RTT 采样 8 s / 没有采样 2.5 s —— 后者是为了
+#      不把 R239 修掉的「hung 对端拖住出块」再放回来）；
+#   ④ 决定「他缺席、我来接管」的那次探测带 confirm=True：首次失败后再用 3 倍超时问一遍，
+#      两次都没吭声才算不在。
+PROBE_RTT_ALPHA = 0.35
+PROBE_TIMEOUT_MAX = 8.0
+PROBE_TIMEOUT_ESCALATE_CAP = 2.5
+_PROBE_RTT: dict[str, float] = {}
+_PROBE_BACKOFF: dict[str, float] = {}
+
+
+def _probe_host(url: str) -> str:
+    try:
+        from urllib.parse import urlsplit
+        u = urlsplit(url)
+        return f"{u.scheme}://{u.netloc}"
+    except Exception:
+        return url
+
+
+def _probe_rtt(url: str) -> float | None:
+    return _PROBE_RTT.get(_probe_host(url))
+
+
+def _note_probe_ok(url: str, dt: float) -> None:
+    host = _probe_host(url)
+    prev = _PROBE_RTT.get(host)
+    _PROBE_RTT[host] = dt if prev is None else prev * (1 - PROBE_RTT_ALPHA) + dt * PROBE_RTT_ALPHA
+    _PROBE_BACKOFF.pop(host, None)
+
+
+def _note_probe_fail(url: str, used: float) -> None:
+    host = _probe_host(url)
+    cap = PROBE_TIMEOUT_MAX if host in _PROBE_RTT else PROBE_TIMEOUT_ESCALATE_CAP
+    _PROBE_BACKOFF[host] = min(cap, max(used * 2, PROBE_TIMEOUT))
+
+
+def _probe_timeout(url: str) -> float:
+    """这一路现在该等多久。有 RTT 采样就按 RTT 放大，没有就先按局域网口径。"""
+    rtt = _probe_rtt(url)
+    base = PROBE_TIMEOUT if rtt is None else min(
+        PROBE_TIMEOUT_MAX, max(PROBE_TIMEOUT, 2.5 * rtt + 0.6))
+    backoff = _PROBE_BACKOFF.get(_probe_host(url))
+    return max(base, backoff) if backoff else base
+
+
+def _http_json_soft(url: str, timeout: float | None = None, confirm: bool = False) -> dict:
     """探对端用：连不上 / 超时 / 回的不是 JSON 都只当「这台没吭声」，不把接口打挂。
 
     轮次接管与出块活跃度都靠它：一台机器死了，不能让别人整页报 502。
@@ -475,15 +533,28 @@ def _http_json_soft(url: str, timeout: float = 4.0) -> dict:
 
     R239：加 1.5 s 的短缓存 —— 一次出块里 `_peer_heights` 与接管探测会问同一个对端两遍，
     有 hung 对端时那就是两倍的 1.2 s 白等。缓存只放 1.5 s，对端刚复活也不会被记错太久。
+
+    R243：`timeout` 不给就按 RTT 自适应；`confirm=True` 时首次失败再宽一次再下结论
+    （只给「要不要判它缺席」的那次探测用，普通探高度不必付这个代价）。
     """
     now = time.monotonic()
     hit = _PROBE_CACHE.get(url)
     if hit and now - hit[0] < _PROBE_CACHE_TTL:
         return hit[1]
+    used = float(timeout or _probe_timeout(url))
     try:
-        j = _http_json(url, timeout=timeout)
+        j = _http_json(url, timeout=used)
     except HTTPException:
         j = {}
+        if confirm:
+            wide = min(PROBE_TIMEOUT_MAX * 1.5, used * 3)
+            try:
+                j = _http_json(url, timeout=wide)
+            except HTTPException:
+                j = {}
+                _note_probe_fail(url, wide)
+        else:
+            _note_probe_fail(url, used)
     _PROBE_CACHE[url] = (now, j)
     return j
 
@@ -532,7 +603,7 @@ def chain_peers():
     seen = {}
     for r in rows:
         try:
-            info = _http_json(r["url"] + "/api/chain/node/info", timeout=3.0)
+            info = _http_json(r["url"] + "/api/chain/node/info", timeout=_probe_timeout(r["url"]))
             seen[r["peer_id"]] = info
             with get_conn() as c:
                 cc.peer_touch(c, r["peer_id"], info.get("height", 0), info.get("head_hash", ""))
@@ -543,6 +614,11 @@ def chain_peers():
         for it in items:
             info = seen.get(it["peer_id"]) or {}
             it["peer_role"] = info.get("role") or ""
+            # R243：把「这一路现在等多久」摊到界面上 —— 自适应超时如果不显示，
+            # 用户既看不出它生效了，也没法判断某次「缺席」是不是网络慢造成的。
+            rtt = _probe_rtt(it.get("url") or "")
+            it["rtt_ms"] = round(rtt * 1000) if rtt else None
+            it["probe_timeout_ms"] = round(_probe_timeout(it.get("url") or "") * 1000)
             # 对端自报的角色与本机记的角色不一致：先照实显示，别偷偷改——角色是治理决定，不是自述。
             it["role_mismatch"] = bool(it["peer_role"]) and it["peer_role"] != it["role"]
         return {"ok": True, "items": items, "fork": cc.peer_fork_report(c, items),

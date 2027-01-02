@@ -1,0 +1,54 @@
+......                                                                   [100%]
+6 passed in 10.73s
+----
+........................................................................ [ 45%]
+.....................F.................................................. [ 91%]
+.F...........                                                            [100%]
+================================== FAILURES ===================================
+__________________________ test_at_ai_runs_real_tool __________________________
+
+client = <starlette.testclient.TestClient object at 0x0000020396C8B530>
+
+    def test_at_ai_runs_real_tool(client):
+        g = client.post("/api/group/groups", json={"name": "干活群"}).json()
+        gid, ai_name = g["group"]["id"], next(m["name"] for m in g["members"] if m["kind"] == "ai")
+        r = client.post(f"/api/group/groups/{gid}/messages",
+                        json={"text": f"@{ai_name} 现在几点"}).json()
+        assert len(r["replies"]) == 1
+        rep = r["replies"][0]
+        assert rep["name"] == ai_name
+        tools = rep["meta"].get("tools") or []
+>       assert [t["tool"] for t in tools] == ["time.now"], "群里的 AI 要真的调技能，不是陪聊"
+E       AssertionError: 群里的 AI 要真的调技能，不是陪聊
+E       assert [] == ['time.now']
+E         
+E         Right contains one more item: 'time.now'
+E         Use -v to get more diff
+
+tests\test_r52_group_chat.py:49: AssertionError
+_________________ test_at_all_with_open_question_speaks_once __________________
+
+client = <starlette.testclient.TestClient object at 0x000002044A193DD0>
+
+    def test_at_all_with_open_question_speaks_once(client):
+        """用户截图里的场景：@所有人 问一个开放问题，不许刷出四条一样的话。"""
+        g = client.post("/api/group/groups", json={"name": "R94 讨论群"}).json()
+        gid = g["group"]["id"]
+        client.post(f"/api/group/groups/{gid}/members", json={"name": "算法专家", "kind": "ai"})
+        client.post(f"/api/group/groups/{gid}/members", json={"name": "图纸核对", "kind": "ai"})
+        q = ("@所有人 现在用向量数据库+CNN 太占用内存、效率也低，"
+             "有没有更好的方式实现和人类一样的思考和执行能力")
+        r = client.post(f"/api/group/groups/{gid}/messages", json={"text": q}).json()
+        assert len(group_chat.mentions(q, group_chat._ai_members(gid))) == 3, "三个 AI 都被叫到"
+        assert len(r["replies"]) == 1, "同一段内容只说一次"
+        text = r["replies"][0]["content"]
+        assert "找 报价" not in text
+>       assert ("你问的是" in text) or ("文档" in text), "回答要针对问题，不能是自我介绍"
+E       AssertionError: 回答要针对问题，不能是自我介绍
+E       assert ('你问的是' in '我拟了一条对自己的改动，**还没生效**。\n\n· 改什么：调整说话方式\n· 为什么：这条会拼进我的系统提示，之后每轮回复都按它来；不满意可以一键回滚\n\n点「确认生效」我就改，点「不要」就当没提过。' or '文档' in '我拟了一条对自己的改动，**还没生效**。\n\n· 改什么：调整说话方式\n· 为什么：这条会拼进我的系统提示，之后每轮回复都按它来；不满意可以一键回滚\n\n点「确认生效」我就改，点「不要」就当没提过。')
+
+tests\test_r94_group_reply.py:100: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_r52_group_chat.py::test_at_ai_runs_real_tool - AssertionErr...
+FAILED tests/test_r94_group_reply.py::test_at_all_with_open_question_speaks_once
+2 failed, 155 passed, 765 deselected in 89.08s (0:01:29)
