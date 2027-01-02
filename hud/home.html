@@ -26,11 +26,24 @@
 
   /* 豆包式提问区：头像位 + 大输入框 + 对话流 */
   .ask { margin: 0 0 16px; }
-  .ask .thread { max-height: 300px; overflow: auto; margin-bottom: 10px; padding-right: 4px; }
+  /* 对话流按豆包给高度：300px 只够两轮就顶到边，改成随视口给到 58vh（上限 560px） */
+  .ask .thread { max-height: min(58vh, 560px); overflow-y: auto; overflow-x: hidden;
+    margin-bottom: 10px; padding-right: 6px; scroll-behavior: smooth; }
+  /* 细滚动条，别在对话右侧摆一根粗条抢视线 */
+  .ask .thread::-webkit-scrollbar { width: 6px; }
+  .ask .thread::-webkit-scrollbar-thumb { background: rgba(96,165,250,.28); border-radius: 3px; }
+  .ask .thread::-webkit-scrollbar-track { background: transparent; }
   .ask .thread:empty { display: none; }
   .ask .lead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
   .ask .lead b { font-size: 13px; font-weight: 500; }
   .ask .lead span { color: var(--ink-3); font-size: 11.5px; }
+  /* 空对话时的推荐问法（豆包首屏那几个胶囊）：点一下直接发，不用自己组织语言 */
+  .qchips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .qchips button { font: inherit; font-size: 12px; color: #a9bdd9; cursor: pointer;
+    padding: 7px 12px; border-radius: 999px; background: rgba(96,165,250,.07);
+    border: 1px solid rgba(96,165,250,.22); font-family: "Noto Sans SC", system-ui, sans-serif; }
+  .qchips button:hover { color: #e6eefc; border-color: rgba(96,165,250,.5);
+    background: rgba(96,165,250,.14); }
 </style>
 </head>
 <body>
@@ -114,6 +127,7 @@
 
 <div class="toast" id="toast"></div>
 <script src="/hud/win.js"></script>
+<script src="/hud/md.js"></script>
 <script src="/hud/composer.js"></script>
 <script src="/hud/home.js"></script>
 </body>

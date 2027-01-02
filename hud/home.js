@@ -9,13 +9,39 @@ const toast = (t) => { const e = $('toast'); e.textContent = t; e.classList.add(
 const MODE_TXT = {github: 'GitHub Pages', local: '本机工作台', custom: '自定义站点', off: '未启用'};
 
 /* 豆包式输入框：挂在 #ask，回答落到 #thread */
+let askApi = null;
 if (window.WBComposer) {
-  WBComposer.mount($('ask'), {
+  askApi = WBComposer.mount($('ask'), {
     thread: $('thread'),
     placeholder: '给 AI 说点什么…  例：把这周的记录整理成周报；/建模 一句话建个接待台',
     onToast: toast,
   });
 }
+
+/* 空对话时的推荐问法，豆包首屏那几个胶囊的做法：点一下直接发。
+   有了一句对话就收起来，别一直挂着占地方。 */
+(function () {
+  const ask = $('ask');
+  const thread = $('thread');
+  if (!ask || !thread || !askApi) return;
+  const PROMPTS = [
+    '工作台里现在有哪些功能，各是干什么的？',
+    '这周我都干了什么？整理成周报',
+    '把这个月的发票和对账情况说清楚',
+  ];
+  const box = document.createElement('div');
+  box.className = 'qchips';
+  box.innerHTML = PROMPTS.map((p, i) =>
+    '<button data-i="' + i + '">' + p.replace(/[<>]/g, '') + '</button>').join('');
+  ask.parentNode.insertBefore(box, ask.nextSibling);
+  box.querySelectorAll('button').forEach((b) => {
+    b.onclick = () => { askApi.set(PROMPTS[+b.dataset.i]); askApi.focus(); askApi.send(); };
+  });
+  const sync = () => { box.style.display = thread.children.length ? 'none' : 'flex'; };
+  const mo = new MutationObserver(sync);
+  mo.observe(thread, {childList: true});
+  sync();
+})();
 
 /* 「放进来的窗口」：世界里开浮窗 → 点「放进工作台」→ 这里出卡片 */
 function paintDocked() {

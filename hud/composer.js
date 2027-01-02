@@ -63,15 +63,60 @@
   .wbc .pop .it span{color:var(--ink2);font-size:11px}
   .wbc .hint{font-size:10.5px;color:#6d7d99;margin-top:4px}
 
-  .wbt{display:flex;flex-direction:column;gap:8px}
-  .wbt .m{max-width:88%;padding:9px 12px;border-radius:12px;font:400 13px/1.6 "Noto Sans SC",sans-serif;
-    white-space:pre-wrap;word-break:break-word}
-  .wbt .m.u{align-self:flex-end;background:rgba(47,107,255,.20);color:#eaf1ff;
-    border:1px solid rgba(47,107,255,.34)}
-  .wbt .m.a{align-self:flex-start;background:rgba(20,28,46,.92);color:#dce6f8;
-    border:1px solid rgba(96,165,250,.18)}
-  .wbt .m.a .st{display:block;color:#7b8aa6;font-size:10.5px;margin-top:6px}
-  .wbt .m.err{border-color:rgba(229,72,77,.5);color:#ffc9cb}
+  /* 对话流按豆包的样子排：
+     助手侧**没有气泡**——正文直接排在页面上、占满栏宽、按 Markdown 渲染（标题/列表/表格/代码）；
+     只有用户侧是气泡，右对齐。之前两侧都套气泡，样式也把 ** 星号原样露出来。 */
+  .wbt{display:flex;flex-direction:column;gap:0}
+  .wbt .m{position:relative;word-break:break-word;
+    font-family:"Noto Sans SC",system-ui,sans-serif}
+  .wbt .m.u{align-self:flex-end;max-width:76%;margin:14px 0 10px;padding:9px 13px;
+    border-radius:14px 14px 4px 14px;background:#1b2a44;color:#eef4ff;
+    font:400 13.5px/1.72 "Noto Sans SC",sans-serif;white-space:pre-wrap}
+  .wbt .m.a{align-self:stretch;max-width:none;margin:6px 0 4px;padding:0;
+    background:transparent;border:0;color:#e6eefc;font:400 13.5px/1.78 "Noto Sans SC",sans-serif}
+  .wbt .m.a .md > :first-child{margin-top:0}
+  .wbt .m.a .md p{margin:0 0 10px}
+  .wbt .m.a .md p:last-child{margin-bottom:0}
+  .wbt .m.a .md h3,.wbt .m.a .md h4,.wbt .m.a .md h5,.wbt .m.a .md h6{
+    margin:14px 0 8px;font-weight:600;line-height:1.45}
+  .wbt .m.a .md h3{font-size:16px}.wbt .m.a .md h4{font-size:14.5px}
+  .wbt .m.a .md h5,.wbt .m.a .md h6{font-size:13.5px}
+  .wbt .m.a .md ul,.wbt .m.a .md ol{margin:0 0 10px;padding-left:22px}
+  .wbt .m.a .md li{margin:3px 0}
+  .wbt .m.a .md strong{color:#f3f8ff;font-weight:600}
+  .wbt .m.a .md em{color:#cfe0f7}
+  .wbt .m.a .md a{color:#8ab4ff}
+  .wbt .m.a .md code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;
+    background:rgba(96,165,250,.14);padding:1px 5px;border-radius:5px}
+  .wbt .m.a .md hr{border:0;border-top:1px solid rgba(96,165,250,.18);margin:14px 0}
+  .wbt .m.a .md blockquote{margin:0 0 10px;padding:4px 12px;
+    border-left:2px solid rgba(96,165,250,.42);color:#b6cbe6}
+  .wbt .m.a .md .code{margin:10px 0;border:1px solid rgba(96,165,250,.2);border-radius:10px;
+    overflow:hidden;background:#070d18}
+  .wbt .m.a .md .code .ch{display:flex;align-items:center;gap:8px;padding:6px 10px;
+    border-bottom:1px solid rgba(96,165,250,.2);font-size:11.5px;color:#7b8aa6}
+  .wbt .m.a .md .code .ch .sp{flex:1}
+  .wbt .m.a .md .code .ch b{font-weight:400;cursor:pointer}
+  .wbt .m.a .md .code .ch b:hover{color:#bfd8ff}
+  .wbt .m.a .md .code pre{margin:0;padding:10px 12px;overflow:auto;
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;
+    line-height:1.62;color:#cfe0f7}
+  .wbt .m.a .md .tblwrap{overflow:auto;margin:0 0 10px}
+  .wbt .m.a .md table{border-collapse:collapse;font-size:12.5px}
+  .wbt .m.a .md th,.wbt .m.a .md td{border:1px solid rgba(96,165,250,.2);
+    padding:5px 9px;text-align:left}
+  .wbt .m.a .md th{background:rgba(96,165,250,.10);font-weight:600}
+  /* 还在生成：空正文时给一根闪的光标，别让人以为卡住 */
+  .wbt .m.a .md:empty::after{content:'';display:inline-block;width:7px;height:14px;
+    vertical-align:-2px;background:#8ab4ff;animation:wbcBlink 1s steps(2) infinite}
+  @keyframes wbcBlink{50%{opacity:0}}
+  /* 悬停才出现的小工具：复制。豆包也是悬停才显 */
+  .wbt .ops{display:flex;gap:12px;margin-top:8px;min-height:16px;opacity:0;transition:opacity .15s}
+  .wbt .m.a:hover .ops,.wbt .m.a.busy .ops{opacity:1}
+  .wbt .ops b{font-weight:400;color:#6b7a94;font-size:11.5px;cursor:pointer}
+  .wbt .ops b:hover{color:#bfd8ff}
+  .wbt .m .st{display:block;color:#6b7a94;font-size:11px;margin-top:4px}
+  .wbt .m.err .md{color:#ffc9cb}
   `;
 
   let seq = 0;
@@ -262,14 +307,83 @@
     })();
 
     /* ---------- 发送 ---------- */
+    // Markdown 渲染走共用渲染器（hud/md.js）；没加载时退回纯文本，至少别把 ** 露出来
+    const RD = (s) => (window.WBMD ? window.WBMD.render(s) : String(s ?? '')
+      .replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]))
+      .replace(/\n/g, '<br>'));
+    const nearBottom = () => !thread ||
+      (thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90);
+    function scrollDown(force) {
+      if (thread && (force || nearBottom())) thread.scrollTop = thread.scrollHeight;
+    }
+    // 流式阶段每个 token 都重排一次 Markdown 会把主线程压死（表格/代码块代价更高），
+    // 所以按 ~70ms 合帧；结束时要 flush，否则最后一段会丢。
+    function setMd(el, text) {
+      if (!el) return;
+      el._raw = text;
+      if (el._t) return;
+      el._t = setTimeout(() => {
+        el._t = 0;
+        if (el._md) el._md.innerHTML = RD(el._raw || '');
+        scrollDown(false);
+      }, 70);
+    }
+    function flushMd(el) {
+      if (!el) return;
+      if (el._t) { clearTimeout(el._t); el._t = 0; }
+      if (el._md) el._md.innerHTML = RD(el._raw || '');
+    }
+
     function bubble(role, text) {
       if (!thread) return null;
       const d = document.createElement('div');
       d.className = 'm ' + role;
-      d.textContent = text;
+      if (role === 'u') {
+        d.textContent = text;
+      } else {
+        const md = document.createElement('div');
+        md.className = 'md';
+        d.appendChild(md);
+        d._md = md;
+        d._raw = text || '';
+        if (text) md.innerHTML = RD(text);
+        const ops = document.createElement('div');
+        ops.className = 'ops';
+        d.appendChild(ops);
+        d._ops = ops;
+      }
       thread.appendChild(d);
-      thread.scrollTop = thread.scrollHeight;
+      scrollDown(true);
       return d;
+    }
+
+    // 助手消息下方的悬停工具：复制原文（不是复制渲染后的 HTML）
+    function addOps(el, ms) {
+      if (!el || !el._ops || el._ops.dataset.done) return;
+      const ops = el._ops;
+      ops.dataset.done = '1';
+      const b = document.createElement('b');
+      b.textContent = '复制';
+      b.onclick = () => {
+        const t = el._raw || '';
+        const done = () => { b.textContent = '已复制'; setTimeout(() => { b.textContent = '复制'; }, 1200); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(t).then(done, done);
+        } else {
+          const x = document.createElement('textarea');
+          x.value = t; document.body.appendChild(x); x.select();
+          try { document.execCommand('copy'); } catch (e) {}
+          x.remove(); done();
+        }
+      };
+      ops.appendChild(b);
+      if (ms) {
+        const st = document.createElement('span');
+        st.className = 'st';
+        st.style.margin = '0';
+        st.textContent = '用时 ' + (ms / 1000).toFixed(1) + ' s';
+        ops.appendChild(st);
+      }
     }
 
     async function ensureSession() {
@@ -299,6 +413,7 @@
       bubble('u', text);
 
       const ans = bubble('a', '');
+      if (ans) ans.classList.add('busy');
       const body = {text: text, deep: deep};
       if (model) body.model = model;
 
@@ -336,50 +451,51 @@
             // 事件类型：plan / tool / delta / pending / blocked / done / error
             // 注意 done 里带的是完整 reply —— 非流式回答（路由没命中工具、直接作答）
             // 全程没有 delta，只在这一条给出正文。早先只认 delta，导致「没有返回内容」。
-            if (ev.type === 'delta' && ev.text) { acc += ev.text; ans.textContent = acc; }
+            if (ev.type === 'delta' && ev.text) { acc += ev.text; setMd(ans, acc); }
             else if (ev.type === 'plan') {
               const names = (ev.calls || []).map((c) => c.tool || c.name).filter(Boolean);
-              if (names.length) ans.textContent = '› 计划：' + names.join(' → ');
-              else if (ev.text && !acc) ans.textContent = '› ' + ev.text;
+              if (names.length) setMd(ans, '› 计划：' + names.join(' → '));
+              else if (ev.text && !acc) setMd(ans, '› ' + ev.text);
             } else if (ev.type === 'tool') {
               const nm = ev.name || ev.tool || '工具';
-              ans.textContent = acc + '\n· 调用 ' + nm;
+              setMd(ans, acc + '\n· 调用 ' + nm);
             } else if (ev.type === 'pending') {
               const nm = (ev.calls || []).map((c) => c.tool).join('、');
               acc += '\n（' + (nm || '写操作') + ' 要确认后才执行，去副驾确认）';
-              ans.textContent = acc;
+              setMd(ans, acc);
             } else if (ev.type === 'blocked') {
               acc += '\n（这一步不在职责内：' + (ev.blocked || []).join('、') + '）';
-              ans.textContent = acc;
+              setMd(ans, acc);
             } else if (ev.type === 'done') {
               const rp = ev.reply || {};
               const txt = rp.content || rp.text || rp.answer || '';
-              if (!acc && txt) { acc = txt; ans.textContent = acc; }
+              if (!acc && txt) { acc = txt; setMd(ans, acc); }
             } else if (ev.type === 'error') {
-              ans.classList.add('err'); ans.textContent = '出错：' + (ev.error || '未知');
+              ans.classList.add('err'); setMd(ans, '出错：' + (ev.error || '未知'));
             }
           }
-          if (thread) thread.scrollTop = thread.scrollHeight;
+          scrollDown(false);
         }
-        if (!acc && ans && !ans.textContent) ans.textContent = '（没有返回内容）';
+        if (ans && !acc) { acc = '（没有返回内容）'; ans._raw = acc; }
         if (ans) {
-          const st = document.createElement('span');
-          st.className = 'st';
-          st.textContent = '用时 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s';
-          ans.appendChild(st);
+          flushMd(ans);
+          ans.classList.remove('busy');
+          addOps(ans, Date.now() - t0);
         }
         if (opt.onReply) opt.onReply(acc, {session: sid, files: keepFiles});
       } catch (e) {
         if (e && e.name === 'AbortError') {
-          if (ans) ans.textContent = acc + (acc ? '\n（已停止）' : '（已停止）');
+          if (ans) { acc += (acc ? '\n（已停止）' : '（已停止）'); flushMd(ans); }
         } else if (ans) {
           ans.classList.add('err');
-          ans.textContent = '请求失败：' + ((e && e.message) || e);
+          acc = '请求失败：' + ((e && e.message) || e);
+          flushMd(ans);
         }
       } finally {
         ctrl = null;
         send.classList.remove('stop'); send.textContent = '↑'; send.disabled = false;
-        if (thread) thread.scrollTop = thread.scrollHeight;
+        if (ans) ans.classList.remove('busy');
+        scrollDown(true);
       }
     }
 
