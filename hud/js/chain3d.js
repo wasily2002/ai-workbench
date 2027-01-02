@@ -506,7 +506,14 @@
         ? '<span style="color:#ffb3b3">有分叉</span>'
         : ((fork.agree || []).length ? '<span style="color:#9ff0cd">同高同链头</span>' : '—')}</b></div>
       <div class="kv"><span>加入方式</span><b>显式加入（不自动发现、不公网广播）</b></div>
-      <div class="kv"><span>出块权</span><b>${((S.turn || {}).validators || []).length} 个验证者按 node_id 轮转</b></div>
+      <div class="kv"><span>本机角色</span><b>${(S.turn || {}).self_role === 'observer'
+        ? '<span style="color:#ffd79a">观察者（只同步、不出块）</span>'
+        : '<span style="color:#9ff0cd">验证者（参与轮转出块）</span>'}</b></div>
+      <div class="row stretch" style="margin:6px 0 10px">
+        <button id="btnSelfRole" style="flex:1">${(S.turn || {}).self_role === 'observer'
+          ? '升为验证者' : '降为观察者'}</button>
+      </div>
+      <div class="kv"><span>出块权</span><b>${((S.turn || {}).validators || []).length} 个验证者 · 从 #${(S.turn || {}).effective_from ?? '—'} 起按 node_id 轮转</b></div>
       ${((S.turn || {}).validators || []).map(vv => `
         <div class="kv"><span>${esc(vv.name)}${vv.kind === 'self' ? '（本机）' : ''}</span>
           <b class="mono">${esc(short(vv.node_id, 18))}</b></div>`).join('')}
@@ -514,10 +521,16 @@
         <b>${(S.turn || {}).my_turn !== false
           ? '<span style="color:#9ff0cd">轮到本机</span>'
           : esc(((S.turn || {}).expected_name) || '')}</b></div>
-      ${(S.peers || []).length ? (S.peers || []).map(x => `
+      ${(S.peers || []).length ? (S.peers || []).map((x, i) => `
         <div class="kv"><span>${esc(x.name || x.peer_id)}</span>
           <b class="mono">#${x.height} ${x.ahead > 0 ? `（领先 ${x.ahead}）` : (x.ahead < 0 ? `（落后 ${-x.ahead}）` : '（同高）')}</b></div>
-        <div class="hint mono" style="margin:-4px 0 6px">${esc(x.url)}</div>`).join('')
+        <div class="kv"><span>它的角色</span><b>${x.role === 'validator' ? '验证者' : '观察者'}${x.role_mismatch
+          ? `<span style="color:#ffd79a"> · 对端自报 ${x.peer_role === 'validator' ? '验证者' : '观察者'}，不一致</span>` : ''}</b></div>
+        <div class="row stretch" style="margin:0 0 4px">
+          <button data-role-toggle="${esc(x.peer_id)}" data-role="${x.role === 'validator' ? 'observer' : 'validator'}"
+                  style="flex:1">${x.role === 'validator' ? '改设观察者' : '升为验证者'}</button>
+        </div>
+        <div class="hint mono" style="margin:-2px 0 6px">${esc(x.url)}</div>`).join('')
         : '<div class="hint">还没有对端。填一个节点地址（例如 http://127.0.0.1:8040）把另一台拉进来。</div>'}
       <div class="kv"><span>加入对端 URL</span></div>
       <input id="peerUrl" placeholder="http://127.0.0.1:8040" style="width:100%">
@@ -530,6 +543,22 @@
       ${(S.peers || []).length ? '<div class="row stretch" style="margin-top:8px"><button id="btnSyncPush">同步并推送</button><button id="btnPeerDrop">移除最后一个对端</button></div>' : ''}
       <div class="hint">同步规则：只接「接得上」的块（prev / 块哈希 / Merkle / 签名四道全过）；同高不同块视为分叉，保留本地块并记审计，<b>不做最长链重组</b>——登记类链重组会让已经发出的回执失效。</div>
     `;
+    $('btnSelfRole').onclick = () => act('切换本机角色', async () => {
+      const want = (S.turn || {}).self_role === 'observer' ? 'validator' : 'observer';
+      await api('/api/chain/node/role', { role: want });
+      toast(want === 'validator' ? '本机已升为验证者，下一块起参与轮转'
+        : '本机已降为观察者，只同步不出块', 'ok');
+      await loadNodes(); renderPanel();
+    });
+    p.querySelectorAll('[data-role-toggle]').forEach(btn => {
+      btn.onclick = () => act('改对端角色', async () => {
+        const pid = btn.getAttribute('data-role-toggle');
+        const role = btn.getAttribute('data-role');
+        await api('/api/chain/peer/role', { peer_id: pid, role });
+        toast(`已把 ${short(pid, 16)} 设为${role === 'validator' ? '验证者' : '观察者'}`, 'ok');
+        await loadNodes(); renderPanel();
+      });
+    });
     $('btnPeerAdd').onclick = () => act('加入对端', async () => {
       const url = ($('peerUrl').value || '').trim();
       if (!url) throw new Error('先填节点地址');
@@ -581,6 +610,7 @@
       <div class="kv"><span>出块轮次</span><b>${myTurn
         ? '轮到本机'
         : '轮到 ' + esc(t.expected_name || t.expected_proposer || '—')}</b></div>
+      ${t.self_role === 'observer' ? `<div class="kv"><span>本机角色</span><b style="color:#ffd79a">观察者 · 只同步不出块</b></div>` : ''}
       ${(t.behind || 0) > 0 ? `<div class="kv"><span>本机落后</span><b style="color:#ffd79a">${t.behind} 块 · 先点同步再出块</b></div>` : ''}
       <div class="kv"><span>链头</span><b class="mono">${esc(short(s.head_hash, 22))}</b></div>
       <div class="kv"><span>链头时间</span><b>${esc(fmtTs(s.head_ts))}</b></div>
@@ -606,6 +636,7 @@
         let d = null;
         try { d = JSON.parse(e.message); } catch (_) { d = null; }
         if (d && d.error === 'out_of_sync') throw new Error(`本机落后 ${d.behind} 块，先同步对端再出块`);
+        if (d && d.self_role === 'observer') throw new Error('本机是观察者，只同步不出块（在节点页可升为验证者）');
         if (d && d.expected) throw new Error(`#${d.height} 该 ${d.expected_name || d.expected} 出，不是本机轮次`);
         throw e;
       }

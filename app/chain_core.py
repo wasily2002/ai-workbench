@@ -264,6 +264,30 @@ def ensure_self_node(conn) -> dict:
                              (node_id,)).fetchone())
 
 
+def self_role(conn) -> str:
+    """本机在联盟里的角色：validator（出块+同步）或 observer（只同步、不出块）。
+
+    老库的 chain_nodes.role 是 'full'，按 validator 对待，别让升级把老节点降级成观察者。
+    """
+    me = ensure_self_node(conn)
+    role = (me.get("role") or "").strip()
+    return "observer" if role in ("observer", "light", "readonly") else "validator"
+
+
+def set_self_role(conn, role: str) -> dict:
+    role = (role or "").strip()
+    if role not in ("validator", "observer"):
+        return {"ok": False, "error": "bad_role", "hint": "role 只能是 validator 或 observer"}
+    me = ensure_self_node(conn)
+    before = self_role(conn)
+    conn.execute("UPDATE chain_nodes SET role = ? WHERE node_id = ?", (role, me["node_id"]))
+    audit(conn, "node_role", subject=me["node_id"],
+          detail={"from": before, "to": role})
+    conn.commit()
+    return {"ok": True, "node_id": me["node_id"], "from": before, "to": role,
+            "turn": turn_info(conn)}
+
+
 def norm_addr(addr: str) -> str:
     """把 `Alice`、`alice@wb`、`alice@WB` 统一成 `alice@wb`。"""
     s = (addr or "").strip().lower()
@@ -384,6 +408,12 @@ def seal(conn, max_txs: int = 200, proposer_note: str = "") -> dict:
     try:
         node = ensure_self_node(conn)
         priv, _ = node_key()
+        # 观察者节点只同步、不出块（R231）：连了联盟时明确拒绝，比让它算出 not_your_turn 更好懂。
+        if self_role(conn) == "observer" and conn.execute(
+                "SELECT COUNT(*) FROM chain_peers").fetchone()[0] > 0:
+            return {"ok": False, "error": "not_a_validator",
+                    "detail": {"self_role": "observer",
+                               "validators": [v["node_id"] for v in validators(conn)]}}
         # 出块权：验证者名单按 node_id 排序后轮转，第 h 块由 vs[(h-1) % n] 出。
         # 排序在两端算出来一定一致（纯字符串序），所以两个节点对「谁该出下一块」不会吵架；
         # 不是自己的轮次就拒绝，避免两边各自出块把链劈开。
@@ -1014,6 +1044,7 @@ def node_info(conn) -> dict:
         "head_hash": dict(head)["hash"] if head else GENESIS,
         "pending": pending_count(conn),
         "peers": int(conn.execute("SELECT COUNT(*) FROM chain_peers").fetchone()[0]),
+        "role": self_role(conn),
         "hash_alg": HASH_ALG,
         "ts": now_iso(),
     }
@@ -1069,6 +1100,22 @@ def peer_remove(conn, peer_id: str) -> bool:
     return bool(cur.rowcount)
 
 
+def peer_set_role(conn, peer_id: str, role: str) -> dict:
+    """改一个对端在本机记录里的角色：validator（算进出块轮转）或 observer（只同步）。"""
+    role = (role or "").strip()
+    if role not in ("validator", "observer"):
+        return {"ok": False, "error": "bad_role", "hint": "role 只能是 validator 或 observer"}
+    row = conn.execute("SELECT * FROM chain_peers WHERE peer_id = ?", (peer_id or "",)).fetchone()
+    if not row:
+        return {"ok": False, "error": "not_found"}
+    before = row["role"]
+    conn.execute("UPDATE chain_peers SET role = ? WHERE peer_id = ?", (role, peer_id))
+    audit(conn, "peer_role", subject=peer_id, detail={"from": before, "to": role})
+    conn.commit()
+    return {"ok": True, "peer_id": peer_id, "from": before, "to": role,
+            "turn": turn_info(conn)}
+
+
 def peer_fork_report(conn, peer_rows: list[dict]) -> dict:
     """给页面/取证用的「分叉体检」：本机与每个对端在同高度上的链头是否一致。"""
     head = conn.execute("SELECT * FROM chain_blocks ORDER BY height DESC LIMIT 1").fetchone()
@@ -1083,15 +1130,21 @@ def peer_fork_report(conn, peer_rows: list[dict]) -> dict:
 
 # ------------------------------------------------------------ 出块权（R230）
 def validators(conn) -> list[dict]:
-    """验证者名单 = 本机节点 ∪ 已加入的联盟节点（role=validator），按 node_id 排序。
+    """验证者名单 = 本机节点（当自己是 validator）∪ 已加入的联盟节点（role=validator），按 node_id 排序。
 
     排序必须两端算出来一致，所以只用 node_id 字符串序（纯单色字典序，没有任何本地时间/插入序），
     否则两个节点会对「谁该出下一块」得出不同答案，直接分叉。
+
+    观察者节点自己不出块，所以它不把自己算进名单；但如果一个观察者谁都没连（单机），
+    仍然把自己算进去，否则本机连一块都出不了，等于把单机用法锁死。
     """
     me = ensure_self_node(conn)
-    vs = [{"node_id": me["node_id"], "pubkey": me["pubkey"], "name": "本机节点",
-           "kind": "self", "url": ""}]
-    for r in conn.execute("SELECT * FROM chain_peers WHERE role = 'validator'").fetchall():
+    peers = conn.execute("SELECT * FROM chain_peers WHERE role = 'validator' ORDER BY peer_id").fetchall()
+    vs = []
+    if self_role(conn) == "validator" or not peers:
+        vs.append({"node_id": me["node_id"], "pubkey": me["pubkey"], "name": "本机节点",
+                   "kind": "self", "url": ""})
+    for r in peers:
         vs.append({"node_id": r["peer_id"], "pubkey": r["pubkey"],
                    "name": r["name"] or r["peer_id"], "kind": "peer", "url": r["url"]})
     out, seen = [], set()
@@ -1125,4 +1178,7 @@ def turn_info(conn) -> dict:
             "expected_proposer": expect["node_id"], "expected_name": expect["name"],
             "my_turn": expect["node_id"] == me or len(vs) == 1,
             "single_node": len(vs) == 1,
+            "self_role": self_role(conn),
+            # 名单一变，排期就从下一块起换人；已经在链上的块 proposer 记在块自己身上，历史不受影响。
+            "effective_from": h,
             "schedule": proposer_schedule(conn, 6)}

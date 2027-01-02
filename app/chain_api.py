@@ -158,6 +158,8 @@ def chain_seal(request: Request, body: dict | None = None):
         out = cc.seal(c, max_txs=int((body or {}).get("max_txs") or 200))
         if out.get("error") == "not_your_turn":
             raise HTTPException(403, out.get("detail") or "not_your_turn")
+        if out.get("error") == "not_a_validator":
+            raise HTTPException(403, out.get("detail") or "not_a_validator")
         return out
 
 
@@ -211,9 +213,12 @@ def chain_address(addr: str):
         row = cc.address_row(c, addr)
         if not row:
             raise HTTPException(404, "addr_not_found")
+        # payload 是 canonical JSON（紧凑无空格），老式带空格写法也一并匹配，别让门牌号详情页看不到交易。
+        p1 = f'%"addr":"{row["addr"]}"%'
+        p2 = f'%"addr": "{row["addr"]}"%'
         txs = [dict(r) for r in c.execute(
             "SELECT txid,kind,ts,height FROM chain_txs WHERE status='sealed' "
-            "AND payload LIKE ? ORDER BY height", (f'%"addr": "{row["addr"]}"%',)).fetchall()]
+            "AND (payload LIKE ? OR payload LIKE ?) ORDER BY height", (p1, p2)).fetchall()]
         mails = int(c.execute("SELECT COUNT(*) FROM mail_addr_msgs WHERE from_addr = ? "
                               "OR to_addr = ?", (row["addr"], row["addr"])).fetchone()[0])
         return {**row, "txs": txs, "mail_count": mails,
@@ -412,17 +417,24 @@ def chain_peers():
     """
     with get_conn() as c:
         rows = [dict(r) for r in c.execute("SELECT peer_id, url FROM chain_peers").fetchall()]
+    seen = {}
     for r in rows:
         try:
             info = _http_json(r["url"] + "/api/chain/node/info", timeout=3.0)
+            seen[r["peer_id"]] = info
             with get_conn() as c:
                 cc.peer_touch(c, r["peer_id"], info.get("height", 0), info.get("head_hash", ""))
         except HTTPException:
             pass
     with get_conn() as c:
-        rows = cc.peer_list(c)
-        return {"ok": True, "items": rows, "fork": cc.peer_fork_report(c, rows),
-                "me": cc.node_info(c)}
+        items = cc.peer_list(c)
+        for it in items:
+            info = seen.get(it["peer_id"]) or {}
+            it["peer_role"] = info.get("role") or ""
+            # 对端自报的角色与本机记的角色不一致：先照实显示，别偷偷改——角色是治理决定，不是自述。
+            it["role_mismatch"] = bool(it["peer_role"]) and it["peer_role"] != it["role"]
+        return {"ok": True, "items": items, "fork": cc.peer_fork_report(c, items),
+                "me": cc.node_info(c), "self_role": cc.self_role(c)}
 
 
 @router.post("/api/chain/peer/add")
@@ -437,9 +449,12 @@ def chain_peer_add(body: dict, request: Request):
         raise HTTPException(502, "peer_bad_info")
     with get_conn() as c:
         me = cc.node_info(c)
+        role = (body.get("role") or "").strip()
+        # 默认按对端自报的角色登记：对端是观察者，那它在我们的名单里也只该是观察者。
+        role = role or (info.get("role") or "validator")
         row = cc.peer_register(c, info["node_id"], url, info.get("pubkey", ""),
                                body.get("name") or info.get("node_id"),
-                               note=body.get("note") or "")
+                               role=role, note=body.get("note") or "")
         cc.peer_touch(c, info["node_id"], info.get("height", 0), info.get("head_hash", ""))
         row = dict(c.execute("SELECT * FROM chain_peers WHERE peer_id = ?",
                              (info["node_id"],)).fetchone())
@@ -471,6 +486,31 @@ def chain_peer_remove(body: dict, request: Request):
     if not ok:
         raise HTTPException(404, "not_found")
     return {"ok": True, "peer_id": peer_id}
+
+
+@router.post("/api/chain/peer/role")
+def chain_peer_role(body: dict, request: Request):
+    """改对端在本机名单里的角色（validator / observer）。角色要两端各自确认，不自动跟随自报。"""
+    _need_uid(request)
+    peer_id = (body.get("peer_id") or "").strip()
+    if not peer_id:
+        raise HTTPException(400, "peer_id_required")
+    with get_conn() as c:
+        res = cc.peer_set_role(c, peer_id, body.get("role") or "")
+    if not res.get("ok"):
+        raise HTTPException(400 if res.get("error") == "bad_role" else 404, res)
+    return res
+
+
+@router.post("/api/chain/node/role")
+def chain_node_role(body: dict, request: Request):
+    """本机角色：observer 只同步不出块（新节点先跟着别人跑一段，确认一致再升成验证者）。"""
+    _need_uid(request)
+    with get_conn() as c:
+        res = cc.set_self_role(c, body.get("role") or "")
+    if not res.get("ok"):
+        raise HTTPException(400, res)
+    return res
 
 
 @router.post("/api/chain/sync")

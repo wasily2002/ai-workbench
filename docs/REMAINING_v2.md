@@ -225,6 +225,20 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       排队交易随轮次上链、五块 proposer 严格交替并与 schedule 对齐、两端 verify 通过、按钮禁用态与三项截图、无 JS 报错）。
       `docs/R230_REPORT.md`。仍留：轮转不加白名单/权重（等权一人一块）；对端公钥只做 TOFU，无证书链；
       跨机部署需 HTTPS + 已备案域名；门牌号自有域名后缀与密钥导出迁移仍未做。
+- [x] **联盟链角色分工（验证者 / 观察者）与名单变更生效点** — R231 落地。
+      本机角色记 `chain_nodes.role`（`validator` / `observer`，老库 `full` 一律按 validator 对待），对端角色记
+      `chain_peers.role`；验证者名单 =（本机是 validator 时算上本机）∪ `role='validator'` 的对端，按 `node_id` 字典序。
+      **观察者不把自己算进名单**，于是它算出的 n 与验证者一致（否则两端对「谁该出块」立刻吵架）；谁都没连的单机例外，
+      仍把自己算进去。观察者 `seal()` 返回 `not_a_validator`（403），登记类交易排队等自己升为验证者并轮到再上链。
+      名单一变，排期从 **#head+1** 起整体平移，`turn_info` 多返回 `self_role` 与 `effective_from`，页面写「从 #h 起」；
+      历史块 proposer 记在块自己身上，不受影响。角色是治理决定：`peer_add` 按对端 `node/info.role` 一并登记，
+      但**不自动跟随自报**——`GET /api/chain/peers` 多返 `peer_role` / `role_mismatch`，页面照实显示差异并给显式按钮
+      （`POST /api/chain/node/role`、`POST /api/chain/peer/role`）。顺手修：门牌号详情页交易 LIKE 兼容 canonical 紧凑 JSON
+      （原先 `"addr": "x"` 带空格永远匹配不上，任何门牌号详情都看不到自己的交易）。
+      `scripts/r231_roles.py` 23/23（三节点全互联：角色随自报登记、观察者不入名单/不出块/登记排队且状态表不脏、
+      `role_mismatch` 可见、升级后 n=3 与生效点一致、`#1→#2→#3→#4` 三节点轮转 C 也出块、排队交易在 C 的块上链、
+      三端 verify 通过、三项截图、无 JS 报错）。`docs/R231_REPORT.md`。仍留：角色变更没有投票门槛（本机决定 + 对端各自确认）；
+      无验证者权重、无坏节点惩罚；对端公钥仍 TOFU；门牌号自有域名后缀与密钥导出迁移仍未做。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算
