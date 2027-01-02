@@ -239,6 +239,23 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       `role_mismatch` 可见、升级后 n=3 与生效点一致、`#1→#2→#3→#4` 三节点轮转 C 也出块、排队交易在 C 的块上链、
       三端 verify 通过、三项截图、无 JS 报错）。`docs/R231_REPORT.md`。仍留：角色变更没有投票门槛（本机决定 + 对端各自确认）；
       无验证者权重、无坏节点惩罚；对端公钥仍 TOFU；门牌号自有域名后缀与密钥导出迁移仍未做。
+- [x] **联盟链治理：改名单要链上提案 + 过半投票 + 到生效高度自动落地** — R232 落地。
+      改名单不再「本机点一下就生效」，而是走两笔链上交易：`gov_proposal`（payload 写死 `proposal_id`、
+      `target`、`value`、`quorum`＝提案时刻按 `node_id` 排序的验证者名单）与 `gov_vote`（`proposal_id`、`vote`、`voter`）。
+      **门槛按提案里写死的 quorum 严格过半**（`yes*2 > n`），生效高度＝投出决定性一票那一块 +1；反对过半记 `rejected`。
+      把名单写进链上 payload 的好处：任何节点只用链就能算出同一个通过高度，不看本地对端配置——否则两端阈值不同会分叉。
+      `gov_apply_due()` 在 `seal()` 封块后与 `import_blocks()` 有新块后各跑一次（幂等）：target 是本机改
+      `chain_nodes.role`、是本地对端改 `chain_peers.role`、不认识记 `scope='not_local'`，然后 `status='applied'` 并写审计。
+      护栏：多节点下 `POST /api/chain/peer/role`、以及把本机升 validator 的 `POST /api/chain/node/role` 一律 409
+      `use_governance`（降为观察者仍可自主）。`GET /api/chain/gov`、`POST /api/chain/gov/propose`、`POST /api/chain/gov/vote`；
+      节点页加「治理（改名单要过半同意）」段：提案行＋票数/门槛＋状态中文＋生效高度＋投票按钮＋提案表单。
+      verify 新增 `gov_state`：只按链上 `gov_proposal`/`gov_vote` 交易重算命票（一人一票、后投覆盖前投），与表里
+      `status`/`apply_height` 比对（`applied` 归一为 `approved` 再比）。
+      `scripts/r232_gov.py` 20/20（三节点全互联、直接改名单 409、提案带 quorum 且三端可见、观察者投票被拒 not_in_quorum、
+      一票不过半不生效、过半 approved 且生效高度＝通过块+1、到高度自动落地 C 升验证者且三端 n=3 一致、反向提案 1 票仍 pending、
+      三端 verify 含 gov_state 通过、治理区与投票按钮渲染、无 JS 报错）。`docs/R232_REPORT.md`。仍留：提案没有过期/撤销、
+      验证者无权重、坏节点无惩罚；R231 的「自报升验证者 + 对端各自确认」流程已被本规则取代（重跑 `r231_roles.py`
+      会在那步拿到 409，属预期）。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

@@ -48,7 +48,7 @@
     stats: null, blocks: [], detail: null, selected: 0, tab: 'chain',
     addresses: [], mails: [], mail: null, comp: null, myAddr: '', folder: 'inbox',
     busy: false, verified: null,
-    node: null, peers: [], fork: null, turn: null,
+    node: null, peers: [], fork: null, turn: null, gov: [],
   };
 
   function toast(text, kind) {
@@ -532,6 +532,26 @@
         </div>
         <div class="hint mono" style="margin:-2px 0 6px">${esc(x.url)}</div>`).join('')
         : '<div class="hint">还没有对端。填一个节点地址（例如 http://127.0.0.1:8040）把另一台拉进来。</div>'}
+      <div class="kv"><span>治理（改名单要过半同意）</span><b>${(S.gov || []).length} 个提案</b></div>
+      ${(S.gov || []).length ? (S.gov || []).map(g => `
+        <div class="kv"><span>${esc(short(g.target, 16))} → ${g.value === 'validator' ? '验证者' : '观察者'}</span>
+          <b>${g.yes}/${g.threshold} 赞成${g.no ? ' · ' + g.no + ' 反对' : ''}</b></div>
+        <div class="kv"><span>状态</span><b>${({ pending: '待投票', approved: '已通过', applied: '已生效', rejected: '已否决' }[g.status]) || g.status}${g.apply_height ? ' · 生效 #' + g.apply_height : ''}${g.applied_height ? ' · 已落地 #' + g.applied_height : ''}</b></div>
+        <div class="row stretch" style="margin:0 0 6px">
+          ${Object.prototype.hasOwnProperty.call(g.votes || {}, (S.node || {}).node_id || '')
+            ? `<span class="hint" style="flex:1">本机已投：${g.votes[(S.node || {}).node_id] === 'yes' ? '赞成' : '反对'}</span>`
+            : `<button data-gov-vote="${esc(g.proposal_id)}" data-vote="yes" style="flex:1">投赞成</button>
+               <button data-gov-vote="${esc(g.proposal_id)}" data-vote="no" style="flex:1">投反对</button>`}
+        </div>`).join('') : '<div class="hint">还没有治理提案。多节点下改名单要先提案，过半同意后从「通过那块 +1」起生效。</div>'}
+      <div class="kv"><span>提案：把某节点设为</span></div>
+      <input id="govTarget" placeholder="节点 id（上面可直接复制）" style="width:100%">
+      <select id="govValue" style="width:100%;margin-top:6px">
+        <option value="validator">validator（验证者，参与出块）</option>
+        <option value="observer">observer（观察者，只同步）</option>
+      </select>
+      <div class="row stretch" style="margin-top:8px">
+        <button class="primary" id="btnGovProp">提交提案</button>
+      </div>
       <div class="kv"><span>加入对端 URL</span></div>
       <input id="peerUrl" placeholder="http://127.0.0.1:8040" style="width:100%">
       <div class="kv"><span>对端写权限 token（可选，用于双向登记）</span></div>
@@ -543,9 +563,33 @@
       ${(S.peers || []).length ? '<div class="row stretch" style="margin-top:8px"><button id="btnSyncPush">同步并推送</button><button id="btnPeerDrop">移除最后一个对端</button></div>' : ''}
       <div class="hint">同步规则：只接「接得上」的块（prev / 块哈希 / Merkle / 签名四道全过）；同高不同块视为分叉，保留本地块并记审计，<b>不做最长链重组</b>——登记类链重组会让已经发出的回执失效。</div>
     `;
+    p.querySelectorAll('[data-gov-vote]').forEach(btn => {
+      btn.onclick = () => act('投票', async () => {
+        await api('/api/chain/gov/vote',
+          { proposal_id: btn.getAttribute('data-gov-vote'), vote: btn.getAttribute('data-vote') });
+        toast('投票已提交（本机不在出块轮次时会排队，等轮到再上链）', 'ok');
+        await loadNodes(); renderPanel();
+      });
+    });
+    $('btnGovProp').onclick = () => act('提案', async () => {
+      const target = ($('govTarget').value || '').trim();
+      if (!target) throw new Error('先填目标节点 id');
+      const r = await api('/api/chain/gov/propose', { target, value: $('govValue').value });
+      toast(r.existed ? '这个提案已经存在' : `已提案 ${r.proposal_id}（quorum ${(r.quorum || []).length} 人）`, 'ok');
+      await loadNodes(); renderPanel();
+    });
     $('btnSelfRole').onclick = () => act('切换本机角色', async () => {
       const want = (S.turn || {}).self_role === 'observer' ? 'validator' : 'observer';
-      await api('/api/chain/node/role', { role: want });
+      try {
+        await api('/api/chain/node/role', { role: want });
+      } catch (e) {
+        // 多节点下升验证者要别人同意：这不是错误，是规则，翻成人话。
+        if (want === 'validator') {
+          toast('多节点下升为验证者要先提案、过半同意（下方治理区）', 'bad');
+          return;
+        }
+        throw e;
+      }
       toast(want === 'validator' ? '本机已升为验证者，下一块起参与轮转'
         : '本机已降为观察者，只同步不出块', 'ok');
       await loadNodes(); renderPanel();
@@ -554,7 +598,12 @@
       btn.onclick = () => act('改对端角色', async () => {
         const pid = btn.getAttribute('data-role-toggle');
         const role = btn.getAttribute('data-role');
-        await api('/api/chain/peer/role', { peer_id: pid, role });
+        try {
+          await api('/api/chain/peer/role', { peer_id: pid, role });
+        } catch (e) {
+          toast('多节点下改名单要走治理：在下方填目标节点 id 提案，过半同意后自动生效', 'bad');
+          return;
+        }
         toast(`已把 ${short(pid, 16)} 设为${role === 'validator' ? '验证者' : '观察者'}`, 'ok');
         await loadNodes(); renderPanel();
       });
@@ -915,6 +964,7 @@
     S.peers = r.items || [];
     S.fork = r.fork || null;
     S.turn = await api('/api/chain/validators');
+    try { S.gov = (await api('/api/chain/gov')).items || []; } catch (e) { S.gov = []; }
     rebuildNodes();
   }
 
@@ -964,6 +1014,9 @@
                     mails: S.mails.map(m => m.id),
                     node: S.node, peers: S.peers.map(x => ({ id: x.peer_id, h: x.height, ahead: x.ahead })),
                     fork: S.fork, nodeMarkers: gNodes ? gNodes.children.length : 0,
+                    gov: (S.gov || []).map(g => ({ id: g.proposal_id, target: g.target,
+                      value: g.value, yes: g.yes, no: g.no, quorum: (g.quorum || []).length,
+                      status: g.status, apply: g.apply_height, applied: g.applied_height })),
                     turn: S.turn ? { n: (S.turn.validators || []).length,
                                      next: S.turn.next_height,
                                      expected: S.turn.expected_proposer,

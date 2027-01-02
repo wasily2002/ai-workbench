@@ -490,12 +490,19 @@ def chain_peer_remove(body: dict, request: Request):
 
 @router.post("/api/chain/peer/role")
 def chain_peer_role(body: dict, request: Request):
-    """改对端在本机名单里的角色（validator / observer）。角色要两端各自确认，不自动跟随自报。"""
+    """改对端在本机名单里的角色。
+
+    单机（n=1）直接改；多节点必须走治理（R232）：先提案、过半同意，生效高度到了自动落地。
+    """
     _need_uid(request)
     peer_id = (body.get("peer_id") or "").strip()
     if not peer_id:
         raise HTTPException(400, "peer_id_required")
     with get_conn() as c:
+        if len(cc.validators(c)) > 1:
+            raise HTTPException(409, {"error": "use_governance",
+                                      "hint": "多节点下改名单要走治理提案（/api/chain/gov/propose）",
+                                      "peer_id": peer_id})
         res = cc.peer_set_role(c, peer_id, body.get("role") or "")
     if not res.get("ok"):
         raise HTTPException(400 if res.get("error") == "bad_role" else 404, res)
@@ -504,12 +511,57 @@ def chain_peer_role(body: dict, request: Request):
 
 @router.post("/api/chain/node/role")
 def chain_node_role(body: dict, request: Request):
-    """本机角色：observer 只同步不出块（新节点先跟着别人跑一段，确认一致再升成验证者）。"""
+    """本机角色：observer 只同步不出块（新节点先跟着别人跑一段，确认一致再升成验证者）。
+
+    降为观察者是本机自己的事（我说我不出块）；**升为验证者要别人同意**——多节点时必须走提案，
+    否则等于自己给自己升权（R232）。
+    """
     _need_uid(request)
+    want = (body.get("role") or "").strip()
     with get_conn() as c:
-        res = cc.set_self_role(c, body.get("role") or "")
+        n = len(cc.validators(c))
+        if want == "validator" and n > 1:
+            raise HTTPException(409, {"error": "use_governance",
+                                      "hint": "多节点下升为验证者要先提案、过半同意；单机可直接改"})
+        res = cc.set_self_role(c, want)
     if not res.get("ok"):
         raise HTTPException(400, res)
+    return res
+
+
+# ---------------------------------------------------------------- 治理（R232）
+@router.get("/api/chain/gov")
+def chain_gov():
+    """提案列表：票数、门槛、状态、生效高度（本机视角 + 链上重算）。"""
+    with get_conn() as c:
+        applied = cc.gov_apply_due(c)
+        return {"ok": True, "items": cc.gov_list(c), "applied": applied,
+                "me": cc.node_info(c), "ts": cc.now_iso()}
+
+
+@router.post("/api/chain/gov/propose")
+def chain_gov_propose(body: dict, request: Request):
+    """提一个「把某节点设为 validator / observer」的提案（quorum = 提案时的验证者名单）。"""
+    _need_uid(request)
+    target = (body.get("target") or "").strip()
+    if not target:
+        raise HTTPException(400, "target_required")
+    with get_conn() as c:
+        res = cc.gov_propose(c, target, (body.get("value") or "").strip())
+    if not res.get("ok"):
+        raise HTTPException(400, res)
+    return res
+
+
+@router.post("/api/chain/gov/vote")
+def chain_gov_vote(body: dict, request: Request):
+    _need_uid(request)
+    with get_conn() as c:
+        res = cc.gov_vote(c, (body.get("proposal_id") or "").strip(),
+                          (body.get("vote") or "").strip())
+    if not res.get("ok"):
+        code = 404 if res.get("error") == "proposal_not_found" else 400
+        raise HTTPException(code, res)
     return res
 
 
