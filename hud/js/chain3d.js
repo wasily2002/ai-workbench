@@ -538,6 +538,14 @@
           <b>应出 ${i.expected} · 实出 ${i.produced}${i.missed ? ' · 缺席 ' + i.missed : ''}</b></div>
         ${i.missed >= ((S.live || {}).miss_limit || 3)
           ? `<div class="row stretch" style="margin:0 0 6px"><button data-gov-penalty="${esc(i.node_id)}" style="flex:1">提议降为观察者（缺席 ${i.missed} 次）</button></div>` : ''}`).join('')}
+      ${((S.live || {}).observers || []).length ? `
+        <div class="kv"><span>观察者（只同步、不出块）</span><b>${(S.live.observers).length} 个</b></div>
+        ${(S.live.observers).map(o => `
+          <div class="kv"><span>${esc(short(o.node_id, 16))}${o.kind === 'self' ? ' · 本机' : ''}</span>
+            <b>不参与轮转</b></div>
+          <div class="row stretch" style="margin:0 0 6px">
+            <button data-gov-promote="${esc(o.node_id)}" style="flex:1">提议升回验证者</button>
+          </div>`).join('')}` : ''}
       ${(S.live || {}).takeover ? `
         <div class="kv"><span>下一块 #${(S.live.takeover).next_height} 他不来时接替顺序</span>
           <b>${((S.live.takeover).candidates || []).slice(0, 4).map(x => short(x, 10)).join(' → ') || '名单里没有别的验证者能接'}</b></div>
@@ -598,6 +606,15 @@
         await loadNodes(); renderPanel();
       });
     });
+    p.querySelectorAll('[data-gov-promote]').forEach(btn => {
+      btn.onclick = () => act('复权提案', async () => {
+        const r = await api('/api/chain/gov/promote',
+          { node_id: btn.getAttribute('data-gov-promote') });
+        toast(r.existed ? '已经有一份复权提案在投票中，直接投那份就行'
+          : `已提案：把 ${short(btn.getAttribute('data-gov-promote'), 12)} 升回验证者（按 ${(r.quorum || []).length} 个验证者过半）`, 'ok');
+        await loadNodes(); renderPanel();
+      });
+    });
     p.querySelectorAll('[data-gov-revoke]').forEach(btn => {
       btn.onclick = () => act('撤回提案', async () => {
         await api('/api/chain/gov/revoke', { proposal_id: btn.getAttribute('data-gov-revoke') });
@@ -618,8 +635,19 @@
       try {
         await api('/api/chain/node/role', { role: want });
       } catch (e) {
-        // 多节点下升验证者要别人同意：这不是错误，是规则，翻成人话。
+        // 多节点下改名单要走治理。R239：不再只丢一句提示就走人 ——
+        // 升验证者直接替用户把复权提案提上（下一步就是投票），降级则让他自己决定投不投。
         if (want === 'validator') {
+          const me = (S.node || {}).node_id || ((S.turn || {}).self_node) || '';
+          if (me) {
+            try {
+              const r = await api('/api/chain/gov/promote', { node_id: me });
+              toast(r.existed ? '已有一份复权提案在投票中，去治理区投赞成'
+                : `已代你提交复权提案（quorum ${(r.quorum || []).length} 人）—— 过半同意后本机恢复出块`, 'ok');
+              await loadNodes(); renderPanel();
+              return;
+            } catch (e2) { /* 落到下面那句提示 */ }
+          }
           toast('多节点下升为验证者要先提案、过半同意（下方治理区）', 'bad');
           return;
         }

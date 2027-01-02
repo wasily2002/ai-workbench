@@ -1423,6 +1423,22 @@ def node_info(conn) -> dict:
     }
 
 
+def observer_list(conn) -> list[dict]:
+    """当前是观察者的节点（本机 + 对端）。复权入口按这个名单给按钮（R239）。
+
+    观察者只同步不出块；要升回验证者必须走治理（有人提案、过半同意），
+    所以这里只负责「谁现在是观察者」这一件事，不做任何写入。
+    """
+    me = ensure_self_node(conn)
+    out = []
+    if self_role(conn) == "observer":
+        out.append({"node_id": me["node_id"], "name": me.get("name") or "本机", "kind": "self"})
+    for r in conn.execute("SELECT * FROM chain_peers ORDER BY added_at").fetchall():
+        if (r["role"] or "") == "observer":
+            out.append({"node_id": r["peer_id"], "name": r["name"] or r["peer_id"], "kind": "peer"})
+    return out
+
+
 def peer_list(conn) -> list[dict]:
     rows = [dict(r) for r in conn.execute(
         "SELECT * FROM chain_peers ORDER BY added_at").fetchall()]

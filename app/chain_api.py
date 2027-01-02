@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -133,13 +135,15 @@ def chain_submit(body: dict, request: Request):
 
 
 def _peer_heights(rows) -> tuple[int, int]:
-    """(对端报的最高高度, 探测成功的台数)。对端高度只在算「本机落后几块」时用，不参与轮次计算。"""
-    hs = []
-    for p in rows:
-        ji = _http_json_soft(f"{p['url']}/api/chain/node/info")
-        if isinstance(ji.get("height"), int):
-            hs.append(int(ji["height"]))
-    return (max(hs) if hs else 0), (len(hs))
+    """(对端报的最高高度, 探测成功的台数)。对端高度只在算「本机落后几块」时用，不参与轮次计算。
+
+    R239：并发探、单次 1.2 s —— 有 hung 的对端时不再「几台就等几个 4 秒」。
+    """
+    def one(p):
+        ji = _http_json_soft(f"{p['url']}/api/chain/node/info", timeout=PROBE_TIMEOUT)
+        return int(ji["height"]) if isinstance(ji.get("height"), int) else None
+    hs = [x for x in _probe_many(list(rows or []), one) if x is not None]
+    return (max(hs) if hs else 0), len(hs)
 
 
 @router.post("/api/chain/seal")
@@ -170,7 +174,7 @@ def chain_seal(request: Request, body: dict | None = None):
             url = next((p.get("url") for p in peers if p.get("peer_id") == pid), "")
             if not url:
                 return "unknown", None
-            ji = _http_json_soft(f"{url}/api/chain/node/info")
+            ji = _http_json_soft(f"{url}/api/chain/node/info", timeout=PROBE_TIMEOUT)
             ph = ji.get("height")
             if not isinstance(ph, int):
                 return "unreachable", None
@@ -178,12 +182,16 @@ def chain_seal(request: Request, body: dict | None = None):
                 return "behind", int(ph)
             return "alive", int(ph)
 
-        why, ph = _probe(exp)
+        # R239：「本该出块那台 + 全部候选」一次并发探完，再按接替顺序挑。
+        # 串行版本在「对端只连不答」时要付 (1+N)×4 s，出块接口就这么被拖成十几秒。
+        order = [exp] + [x for x in cands if x != exp]
+        probes = dict(zip(order, _probe_many(order, _probe)))
+        why, ph = probes.get(exp, ("unknown", None))
         if why != "alive":
             taker, skipped = None, []
             for cand in cands:
                 # 候选是本机：本机当然活着（不需要探测自己），到此为止
-                if cand == local_id or _probe(cand)[0] == "alive":
+                if cand == local_id or probes.get(cand, ("unknown", None))[0] == "alive":
                     taker = cand
                     break
                 skipped.append(cand)
@@ -203,10 +211,15 @@ def chain_seal(request: Request, body: dict | None = None):
 
 @router.get("/api/chain/liveness")
 def chain_liveness(window: int | None = None):
-    """最近 N 块里每个人的应出 / 实出 / 缺席，以及「缺席够了该建议降级」的名单。"""
+    """最近 N 块里每个人的应出 / 实出 / 缺席，以及「缺席够了该建议降级」的名单。
+
+    R239：多带一份 `observers`（现在是观察者的节点），节点页据此给「提议升回验证者」按钮 ——
+    之前只有降级入口，被降下去的节点没法从界面上走回来。
+    """
     with get_conn() as c:
         out = cc.liveness(c, window)
         out["takeover"] = cc.takeover_info(c)
+        out["observers"] = cc.observer_list(c)
     out["ok"] = True
     out["ts"] = cc.now_iso()
     return out
@@ -449,11 +462,39 @@ def _http_json_soft(url: str, timeout: float = 4.0) -> dict:
 
     轮次接管与出块活跃度都靠它：一台机器死了，不能让别人整页报 502。
     返回 {} 就代表「探测失败」，调用方自己判断这算不算缺席证据。
+
+    R239：加 1.5 s 的短缓存 —— 一次出块里 `_peer_heights` 与接管探测会问同一个对端两遍，
+    有 hung 对端时那就是两倍的 1.2 s 白等。缓存只放 1.5 s，对端刚复活也不会被记错太久。
     """
+    now = time.monotonic()
+    hit = _PROBE_CACHE.get(url)
+    if hit and now - hit[0] < _PROBE_CACHE_TTL:
+        return hit[1]
     try:
-        return _http_json(url, timeout=timeout)
+        j = _http_json(url, timeout=timeout)
     except HTTPException:
-        return {}
+        j = {}
+    _PROBE_CACHE[url] = (now, j)
+    return j
+
+
+# R239：探测超时与并发。
+# 旧的坑：`_peer_heights` 逐个问、每次 4 s，出块接口还要再串行探「本该出块那台 + 一串候选」。
+# 一台「只连不答」的对端（端口在听、进程卡死）不报错也不回包，于是每次出块先干等 4 s、
+# 有几台就等几个 4 s —— 链没死，但每次出块像被人拽住。现在两条都改：
+#   ① 单次探测 1.2 s 就算它没吭声（正常局域网内 node/info 是毫秒级，1.2 s 已经极宽松）；
+#   ② 一轮并发探完，取最短路径。
+PROBE_TIMEOUT = 1.2
+_PROBE_CACHE: dict[str, tuple[float, dict]] = {}
+_PROBE_CACHE_TTL = 1.5
+
+
+def _probe_many(items, fn):
+    """并发跑一轮探测，结果按输入顺序返回。items 为空时直接返回空列表。"""
+    if not items:
+        return []
+    with ThreadPoolExecutor(max_workers=min(8, len(items))) as ex:
+        return list(ex.map(fn, items))
 
 
 def _bearer(request: Request) -> str:
@@ -652,6 +693,35 @@ def chain_gov_penalty(body: dict, request: Request):
         if not res.get("ok"):
             raise HTTPException(400, res)
         res["liveness"] = live
+    return res
+
+
+@router.post("/api/chain/gov/promote")
+def chain_gov_promote(body: dict, request: Request):
+    """复权提案：把某个观察者升回验证者（R239）。
+
+    与惩戒对称，但不设门槛 —— 惩戒要「缺席到阈值」才有资格提，复权只要有节点是观察者就能提。
+    门槛用**当前全部验证者**（basis=all）：被降的那台自己不在 quorum 里，复权得由别人点头，
+    这正是要的效果（自己不能把自己拉回来）。
+    """
+    _need_uid(request)
+    node_id = (body.get("node_id") or "").strip()
+    if not node_id:
+        raise HTTPException(400, "node_id_required")
+    with get_conn() as c:
+        me = cc.ensure_self_node(c)
+        roles = {me["node_id"]: cc.self_role(c)}
+        for p in cc.peer_list(c):
+            roles[p["peer_id"]] = (p.get("role") or "validator")
+        if node_id not in roles:
+            raise HTTPException(404, {"error": "unknown_node",
+                                      "hint": "先把这个节点加为对端，才谈得上把它升回来"})
+        if roles[node_id] != "observer":
+            raise HTTPException(400, {"error": "not_an_observer", "role": roles[node_id],
+                                      "hint": "它已经是验证者了，不需要复权"})
+        res = cc.gov_propose(c, node_id, "validator", basis="all")
+    if not res.get("ok"):
+        raise HTTPException(400, res)
     return res
 
 

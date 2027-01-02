@@ -339,6 +339,17 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       `scripts/r238_nav_always.py` 5/5（24 页导航在、无遮挡、世界页落地仍有菜单、普通页与浮窗内点外链均不出浏览器）；
       `pytest -k "chain or mail or addr or site or hud or nav"` 78 passed。`docs/R238_REPORT.md`。
       仍留：`/static/app.html` 是另一套浅色外壳（是否退出菜单待定）；世界页窄屏让位未验。
+- [x] **出块探测不被 hung 对端拖住 + 观察者一键复权** — R239 落地。
+      ① `PROBE_TIMEOUT=1.2` + `_probe_many` 并发探 + `_http_json_soft` 1.5 s 短缓存，
+      一块里对同一台只问一次；黑洞对端（端口在听、不回包）下 `POST /api/chain/seal` 实测
+      1.24–1.28 s，链 1→6 照常长高，3 次 `expected=B` 全被 A 接管（`peer_unreachable`）。
+      ② 新端点 `POST /api/chain/gov/promote`（404 `unknown_node` / 400 `not_an_observer`），
+      `liveness` 多返 `observers`，节点页出「观察者」段与「提议升回验证者」按钮，
+      本机角色按钮被 409 挡住时自动替用户提复权提案。降级→复权全流程 applied #11 → #15 落地。
+      `scripts/r239_probe_promote.py` 24/24 ALL PASS；`pytest -k "chain or mail or addr or site or hud or nav"`
+      78 passed。`docs/R239_REPORT.md`。
+      仍留：复权不清零 miss 计数（刚复权就可能被建议再降级）；1.2 s 探测只在本机 loopback 验过，
+      跨公网要按 RTT 自适应；无自动复权策略。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

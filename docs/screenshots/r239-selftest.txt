@@ -1,0 +1,25 @@
+PASS  拓扑：A、B 两个验证者  ['self-f78e4', 'self-6fd25']
+PASS  黑洞对端确实在听端口但一个字节都不回（客户端只能等到超时）  {'status': 0, 'cost_s': 8.01}
+PASS  有 hung 对端时出块仍在 2.5 s 内返回（旧实现单次探 4 s、一块里探两遍 = 8 s 起）  {'per_call_s': [1.24, 1.27, 1.26, 1.26, 1.28, 1.27], 'worst_s': 1.28}
+PASS  该场景下链照常前进  {'heights': [1, 2, 3, 4, 5, 6]}
+PASS  轮到 B 的块由 A 接管（expected=B）  [('self-6fd25', 'peer_unreachable'), ('self-6fd25', 'peer_unreachable'), ('self-6fd25', 'peer_unreachable')]
+PASS  B 复活并追上了链
+PASS  提案提交成（进内存池等出块）  {'status': 200}
+PASS  提案随块同步到两台（B 本地也能看到这份提案）
+PASS  两台各投一票 yes  {'A': 200, 'B': 200}
+PASS  提案到高度落地（applied_height 有值）  {'apply_height': 11, 'applied_height': 11, 'yes': 2, 'threshold': 2}
+PASS  治理落地后 B 变成观察者  {'role_b': 'observer'}
+PASS  观察者出块被拒（403）  {'status': 403, 'detail': "{'self_role': 'observer', 'validators': ['self-f78e41b9c8c6'"}
+PASS  liveness 带出 observers 名单（节点页据此给复权按钮）  ['self-6fd25']
+PASS  节点页出「观察者」段与「提议升回验证者」按钮  {'has_btn': True}
+PASS  全程无 JS 报错  []
+PASS  对未知节点提复权被拒（unknown_node）  404
+PASS  对已经是验证者的节点提复权被拒（not_an_observer）  400
+PASS  复权提案按「全部验证者」算门槛（B 不在 quorum 里，自己不能把自己拉回来）  {'status': 200, 'quorum': ['self-f78e4']}
+PASS  复权提案落块（本地 gov 表可见）
+PASS  复权提案到高度落地  {'applied_height': 15}
+PASS  复权落地：B 回到验证者名单  {'role_b': 'validator', 'validators': ['self-6fd25', 'self-f78e4']}
+PASS  复权后 B 重新能出块（轮次不对时才是 403 not_your_turn）  {'status': 200}
+PASS  复权落地后节点页不再有观察者/复权按钮  {'has_btn': False}
+PASS  复权后页面仍无 JS 报错  []
+ALL PASS
