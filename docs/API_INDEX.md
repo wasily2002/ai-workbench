@@ -365,3 +365,11 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
   `licensing.html` → `/hud/pay.html`；`rules.html` → `/hud/settings.html`；
   `index.html`、`dashboard.html` → `/hud/home.html`；`universe.html`、`world_runner.html` → `/hud/universe3d.html?enter=1`
 - `/hud/crm.html` → `/hud/mail.html`（商机整套删除，接口 `/api/crm/*` 已 404）
+
+## R258 · 门牌号邮件「攒几笔再出块」
+
+- `POST /api/chain/mail/send` body 新增可选 `seal`（默认 `true`）——`false` 时只把 `mail_anchor` 押进内存池，不立即出块；
+  返回新增 `skip_seal` 与 `pending`（当前池深）。攒几笔后 `POST /api/chain/seal` 一次封块，块内多笔交易 → Merkle 才有归并层。
+- `app/chain_core.send_mail(..., seal_it=True)`：默认行为不变（发一封即出一块），老脚本/老页面不受影响。
+- 前端 `hud/chain3d.html`（`hud/js/chain3d.js`）邮件页签：加「先攒着，稍后一起出块」勾选（`S.batchMail` 粘性，
+  刷新面板不复位），并显示「现在有 N 笔已入池、还没出块」的提示。

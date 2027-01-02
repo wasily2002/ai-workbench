@@ -1082,7 +1082,8 @@ def revoke_address(conn, addr: str, owner_id: int = 0) -> dict:
 
 # ------------------------------------------------------------------ 站内邮件
 def send_mail(conn, from_addr: str, to_addr: str, subject: str, body: str,
-              cc: str = "", owner_id: int = 0, attachments: list | None = None) -> dict:
+              cc: str = "", owner_id: int = 0, attachments: list | None = None,
+              seal_it: bool = True) -> dict:
     """门牌号直投：解析收件人 → 内容预审 → 本地落库 → 摘要入链。
 
     正文/附件原文不离开这台机器，链上只有 `body_digest` 与收发双方门牌号，
@@ -1138,10 +1139,15 @@ def send_mail(conn, from_addr: str, to_addr: str, subject: str, body: str,
     audit(conn, "mail_scan", actor=sender, subject=rcpt, result=report["result"],
           detail={"msgid": msgid, "txid": res["txid"], "hits": report["hits"]})
     conn.commit()
-    sealed = seal(conn)
+    # seal_it=False：只把摘要押进内存池，等多笔一起出块。
+    # 一笔一块时块根就等于那笔摘要，Merkle 看不出层级；攒几笔再封，第一层才是两两归并。
+    sealed = seal(conn) if seal_it else {"ok": True, "skip_seal": True, "height": head_height(conn)}
     return {"ok": True, "msgid": msgid, "txid": res["txid"], "body_digest": body_digest,
             "audit": report, "height": sealed.get("height"),
-            "queued": sealed.get("error") == "not_your_turn",
+            # 只入池、等下一次出块：给批量场景（对账回执、批量通知）用
+            "skip_seal": bool(sealed.get("skip_seal")),
+            "pending": pending_count(conn),
+            "queued": sealed.get("error") == "not_your_turn" or bool(sealed.get("skip_seal")),
             "block": sealed.get("hash")}
 
 

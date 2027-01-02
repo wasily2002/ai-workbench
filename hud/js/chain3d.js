@@ -57,6 +57,9 @@
   const S = {
     stats: null, blocks: [], detail: null, selected: 0, tab: 'chain',
     addresses: [], mails: [], mail: null, comp: null, myAddr: '', folder: 'inbox',
+    // 「先攒着，稍后一起出块」是个粘性偏好：发完一封刷新面板别把它复位，
+    // 否则批量发信时第二封就悄悄即时出块了（R258 实测就是这么漏的）。
+    batchMail: false,
     busy: false, verified: null,
     node: null, peers: [], fork: null, turn: null, gov: [], live: null,
   };
@@ -902,11 +905,17 @@
       <input id="mTo" placeholder="收件门牌号，例如 lisi@${esc((S.stats && S.stats.addr_domain) || 'wb')}" style="margin-top:8px">
       <input id="mSub" placeholder="主题" style="margin-top:8px">
       <textarea id="mBody" placeholder="正文。注意：链上只存摘要，正文不离开本机。" style="margin-top:8px"></textarea>
+      <div style="display:flex;gap:8px;align-items:flex-start;margin-top:10px">
+        <input type="checkbox" id="mBatch"${S.batchMail ? ' checked' : ''} style="width:auto;margin:2px 0 0 0;flex:0 0 auto">
+        <span style="font-size:12px;line-height:1.5;color:#9db9d6">先攒着，稍后一起出块（同一块里几笔邮件，Merkle 树才有层级可看）</span>
+      </div>
       <div class="row stretch">
         <button id="btnScan">预审</button>
         <button class="primary" id="btnSend">发送并入链</button>
       </div>
       <div id="scanOut"></div>
+      ${(S.stats && S.stats.pending) ? `<div class="hint" style="color:#9ff0cd">现在有 ${S.stats.pending} 笔已入池、还没出块。
+        去「链」页签点<b>出块</b>，它们会一起进下一个块。</div>` : ''}
       <div class="row" style="margin-top:14px">
         <button class="ok" data-folder="inbox" ${S.folder === 'inbox' ? 'disabled' : ''}>收件</button>
         <button class="ok" data-folder="sent" ${S.folder === 'sent' ? 'disabled' : ''}>已发出</button>
@@ -941,11 +950,16 @@
         r.result === 'block' ? '阻断（不宜入链）' : r.result === 'review' ? '提示复核（含个人敏感信息）' : '通过'}${
         r.hits.length ? '<br>' + r.hits.map(h => esc(h.word || (h.kind + ' ' + h.masked))).join('、') : ''}</div>`;
     });
+    const mb = $('mBatch');
+    if (mb) mb.onchange = () => { S.batchMail = !!mb.checked; };
     $('btnSend').onclick = () => act('发送', async () => {
+      const batch = !!S.batchMail;
       const r = await api('/api/chain/mail/send', {
         from: $('mFrom').value, to: $('mTo').value,
-        subject: $('mSub').value, body: $('mBody').value });
-      toast(`已发送并入链 #${r.height}`, 'ok');
+        subject: $('mSub').value, body: $('mBody').value, seal: !batch });
+      toast(batch
+        ? `已入池（待打包 ${r.pending ?? 1} 笔）—— 去「链」页签点出块，它们一起进下一块`
+        : `已发送并入链 #${r.height}`, 'ok');
       $('mSub').value = ''; $('mBody').value = ''; $('scanOut').innerHTML = '';
       S.folder = 'sent';
       await refreshAll();

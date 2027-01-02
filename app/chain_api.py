@@ -332,7 +332,8 @@ def mail_send(body: dict, request: Request):
         res = cc.send_mail(c, body.get("from") or "", body.get("to") or "",
                            body.get("subject") or "", body.get("body") or "",
                            cc=body.get("cc") or "", owner_id=uid,
-                           attachments=body.get("attachments") or [])
+                           attachments=body.get("attachments") or [],
+                           seal_it=bool(body.get("seal", True)))
         if not res.get("ok"):
             raise HTTPException(400, res)
         return res
