@@ -1,8 +1,6 @@
-/* 邮件（R176）：真实 IMAP 收信 / SMTP 发信 + 联系人与好友。
- *
- * 和原来的「收件箱」不是一回事：那个是 captures（把网页链接存进工作台），
- * 里面本来就不该有信 —— 用户看着空是正常的。这里接的是他自己邮箱的 IMAP/SMTP。
- */
+/* 邮件工作台（R240）：在 R176「IMAP 收信 / SMTP 发信」之上补客户端那一半 ——
+ * 文件夹体系（系统视图 + 自定义夹）、会话折叠、批量已读/星标/移动/删除、
+ * 草稿（自动保存）、回复/全部回复/转发、规则过滤器、全文搜索、导入导出。 */
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
@@ -15,20 +13,47 @@
     const r = await fetch(url, {headers: {'Authorization': 'Bearer ' + token()}});
     return r.json();
   }
-  async function jpost(url, body) {
+  async function jpost(url, body, method) {
     const r = await fetch(url, {
-      method: 'POST', headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token()},
+      method: method || 'POST',
+      headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token()},
       body: JSON.stringify(body || {}),
     });
     return r.json();
   }
 
   let CFG = {accounts: [], contacts: [], providers: {}};
-  let LIST = [];
-  let CUR = null;          // 当前打开的邮件 id
-  const recips = [];       // 写信时的收件人 chip
+  let LIST = [];            // 当前列表（会话模式下每行是一个会话）
+  let CUR = null;           // 当前打开的邮件 id
+  let FOLDERS = [];         // 后端返回的文件夹 + 视图
+  let FKEY = 'inbox';       // 当前文件夹 key
+  let FQ = '';              // 搜索词
+  let FILT = {unread: false, starred: false, has_att: false};
+  let THREADS = true;
+  const SEL = new Set();    // 批量选中的邮件 id
+  let DRAFTID = 0;          // 当前写信对应的草稿 id（0 = 新写）
+  let ATT_FILES = [];       // 附件（base64）
+  let QUOTE = {in_reply_to: '', refs: ''};
+  let DRAFT_TIMER = 0;
+  let LAST_DRAFT = '';
+
+  const SYS_ICON = {inbox: '▣', sent: '↗', drafts: '✎', trash: '✕', starred: '★', att: '⎘', all: '☰'};
+
+  function toast(text, bad) {
+    const t = $('toast');
+    t.textContent = text;
+    t.style.color = bad ? 'var(--bad)' : 'var(--ink)';
+    t.classList.add('on');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => t.classList.remove('on'), 2200);
+  }
 
   /* ---------------- 侧栏：账号 + 文件夹 ---------------- */
+  function folderName(key) {
+    const f = FOLDERS.find((x) => x.key === key);
+    return f ? f.name : (key === 'inbox' ? '收件箱' : key);
+  }
+
   function renderSide() {
     const accs = CFG.accounts;
     let h = '';
@@ -47,14 +72,61 @@
           <div class="ms">${esc(a.email)}</div><div class="ms">${st}</div></div>`;
       });
     }
-    h += `<div class="lh" style="position:static">文件夹</div>
-      <div class="fold on" data-f="inbox">收件箱<b id="nUnread">0</b></div>
-      <div class="fold" data-f="sent">已发送</div>`;
-    $('side').innerHTML = h;
-    $('side').querySelectorAll('.fold').forEach((el) => el.onclick = () => {
-      $('side').querySelectorAll('.fold').forEach((x) => x.classList.toggle('on', x === el));
-      if (el.dataset.f === 'sent') loadSent(); else loadList();
+    const badge = (f) => (f.unread ? `<b class="hot">${f.unread}</b>`
+      : (f.total ? `<b>${f.total}</b>` : ''));
+    const sys = FOLDERS.filter((f) => f.kind === 'system');
+    const views = FOLDERS.filter((f) => f.kind === 'view');
+    const custom = FOLDERS.filter((f) => f.kind === 'custom');
+    h += '<div class="lh" style="position:static">文件夹</div>';
+    sys.forEach((f) => {
+      h += `<div class="fold ${f.key === FKEY ? 'on' : ''}" data-f="${esc(f.key)}">
+        <span class="ico">${SYS_ICON[f.key] || '▣'}</span>${esc(f.name)}${badge(f)}</div>`;
     });
+    h += '<div class="lh" style="position:static">视图</div>';
+    views.forEach((f) => {
+      h += `<div class="fold ${f.key === FKEY ? 'on' : ''}" data-f="${esc(f.key)}">
+        <span class="ico">${SYS_ICON[f.key] || '▣'}</span>${esc(f.name)}${badge(f)}</div>`;
+    });
+    custom.forEach((f) => {
+      h += `<div class="fold ${f.key === FKEY ? 'on' : ''}" data-f="${esc(f.key)}"
+        title="${esc(f.name)}">
+        <span class="ico">▤</span>${esc(f.name)}${badge(f)}
+        <span class="more" data-foldel="${f.id}" title="删除文件夹（信退回收件箱）">✕</span></div>`;
+    });
+    h += `<div class="fold" style="gap:6px;padding:6px 8px">
+        <input id="newFoldName" placeholder="新文件夹名" style="padding:4px 7px;font-size:11.5px">
+        <button class="btn sm" id="newFoldAdd">建</button></div>`;
+    $('side').innerHTML = h;
+
+    $('side').querySelectorAll('.fold[data-f]').forEach((el) => el.onclick = (e) => {
+      if (e.target.dataset.foldel) return;
+      FKEY = el.dataset.f;
+      SEL.clear();
+      CUR = null;
+      renderSide();
+      loadBox();
+    });
+    $('side').querySelectorAll('[data-foldel]').forEach((el) => el.onclick = async (e) => {
+      e.stopPropagation();
+      const r = await fetch('/api/mail/folders/' + el.dataset.foldel, {method: 'DELETE'}).then((x) => x.json());
+      if (r.ok) { toast(`文件夹已删，${r.moved_back} 封信退回收件箱`); if (FKEY.startsWith('f:')) FKEY = 'inbox'; await loadFolders(); await loadBox(); }
+    });
+    $('newFoldAdd').onclick = async () => {
+      const name = ($('newFoldName').value || '').trim();
+      if (!name) { toast('先填文件夹名', true); return; }
+      const r = await jpost('/api/mail/folders', {name});
+      if (r.ok) { toast('已新建「' + r.name + '」'); await loadFolders(); }
+      else toast(r.error || '建失败', true);
+    };
+    $('newFoldName').onkeydown = (e) => { if (e.key === 'Enter') $('newFoldAdd').click(); };
+  }
+
+  function renderMoveOptions() {
+    const opts = FOLDERS.filter((f) => f.kind !== 'view')
+      .map((f) => `<option value="${esc(f.key)}">${esc(f.name)}</option>`).join('');
+    if ($('moveSel')) $('moveSel').innerHTML = `<option value="">移到…</option>` + opts;
+    if ($('rMove')) $('rMove').innerHTML = opts;
+    if ($('rMove') && !$('rMove').value) $('rMove').value = 'inbox';
   }
 
   /* ---------------- 列表 ---------------- */
@@ -69,43 +141,82 @@
       : `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
 
+  function renderBatch() {
+    const bar = $('batchBar');
+    if (!bar) return;
+    bar.classList.toggle('on', SEL.size > 0);
+    $('ckN').textContent = '已选 ' + SEL.size;
+    $('ckAll').checked = !!LIST.length && LIST.every((m) => SEL.has(m.id));
+  }
+
   function renderList(items) {
     if (!items.length) {
       $('list').innerHTML = `<div class="empty">${CFG.accounts.length
-        ? '还没有信。点上方「收信」从邮箱拉一次。'
-        : '先添加邮箱账号，再点「收信」。'}</div>`;
+        ? (FQ ? '没有匹配的邮件。' : '这个文件夹是空的。')
+        : '先添加邮箱账号，再点「收信」；也可以「导入 .eml」把本地邮件放进来。'}</div>`;
+      renderBatch();
       return;
     }
     $('list').innerHTML = items.map((m) => `
-      <div class="row ${m.seen ? '' : 'unread'}" data-id="${m.id}">
-        <div class="r1">${m.seen ? '' : '<span class="dot"></span>'}
-          <span class="frm">${esc(m.from_name || m.from_addr || '(未知发件人)')}</span>
-          <span class="tm">${fmtTime(m.sent_at)}</span></div>
-        <div class="sb">${esc(m.subject || '(无主题)')}</div>
-        <div class="sn">${esc((m.snippet || '').slice(0, 90))}</div>
+      <div class="row ${m.seen ? '' : 'unread'} ${CUR === m.id ? 'on' : ''}" data-id="${m.id}">
+        <input class="ck" type="checkbox" data-ck="${m.id}" ${SEL.has(m.id) ? 'checked' : ''}>
+        <div>
+          <div class="r1">${m.seen ? '' : '<span class="dot"></span>'}
+            <span class="frm">${esc(FKEY === 'drafts' ? '草稿' :
+              (m.from_name || m.from_addr || '(未知发件人)'))}</span>
+            ${m.count > 1 ? `<span class="cnt">${m.count}</span>` : ''}
+            <span class="star ${m.starred ? 'on' : ''}" data-star="${m.id}">${m.starred ? '★' : '☆'}</span>
+            <span class="tm">${fmtTime(m.sent_at)}</span></div>
+          <div class="sb">${esc(m.subject || '(无主题)')}</div>
+          <div class="sn">${esc((m.snippet || '').slice(0, 96))}${m.has_att ? ' ⎘' : ''}</div>
+        </div>
       </div>`).join('');
-    $('list').querySelectorAll('.row').forEach((el) => el.onclick = () => openMsg(+el.dataset.id));
+    $('list').querySelectorAll('.row').forEach((el) => el.onclick = (e) => {
+      if (e.target.dataset.ck || e.target.dataset.star) return;
+      const id = +el.dataset.id;
+      if (FKEY === 'drafts') { openDraft(id); return; }
+      openMsg(id);
+    });
+    $('list').querySelectorAll('[data-ck]').forEach((el) => el.onclick = (e) => {
+      e.stopPropagation();
+      const id = +el.dataset.ck;
+      if (el.checked) SEL.add(id); else SEL.delete(id);
+      renderBatch();
+    });
+    $('list').querySelectorAll('[data-star]').forEach((el) => el.onclick = async (e) => {
+      e.stopPropagation();
+      const id = +el.dataset.star;
+      const on = !el.classList.contains('on');
+      await jpost(`/api/mail/msg/${id}/flags`, {starred: on}, 'PATCH');
+      const row = LIST.find((x) => x.id === id);
+      if (row) row.starred = on ? 1 : 0;
+      el.classList.toggle('on', on);
+      el.textContent = on ? '★' : '☆';
+      loadFolders();
+    });
+    renderBatch();
   }
 
-  async function loadList() {
+  async function loadFolders() {
+    const d = await jget('/api/mail/folders');
+    FOLDERS = d.items || [];
+    renderSide();
+    renderMoveOptions();
+  }
+
+  async function loadBox() {
     $('list').innerHTML = '<div class="empty">读取中…</div>';
-    const q = encodeURIComponent($('q').value.trim());
-    const d = await jget('/api/mail/list?q=' + q + '&limit=80');
+    const p = new URLSearchParams({folder: FKEY, q: FQ, threads: THREADS ? 1 : 0, limit: 200});
+    if (FILT.unread) p.set('unread', 1);
+    if (FILT.starred) p.set('starred', 1);
+    if (FILT.has_att) p.set('has_att', 1);
+    const d = await jget('/api/mail/box?' + p.toString());
     LIST = d.items || [];
+    $('boxTitle').textContent = folderName(FKEY) + (FQ ? ` · 搜索「${FQ}」` : '');
     renderList(LIST);
-    const n = $('nUnread'); if (n) n.textContent = d.unread || 0;
   }
-
-  async function loadSent() {
-    $('list').innerHTML = '<div class="empty">读取中…</div>';
-    const d = await jget('/api/mail/list?folder=sent&limit=80');
-    const items = d.items || [];
-    if (!items.length) {
-      $('list').innerHTML = '<div class="empty">从工作台发出去的信会在这里留一份。</div>';
-      return;
-    }
-    renderList(items);
-  }
+  const loadList = loadBox;
+  function loadSent() { FKEY = 'sent'; renderSide(); return loadBox(); }
 
   /* ---------------- 正文 ---------------- */
   function fmtLocal(s) {
@@ -139,18 +250,44 @@
     const hasHtml = !!(m.body_html_safe || '').trim();
     const atts = m.atts || [];
     const needFetch = m.has_att && !atts.length;
+    const moveOpts = FOLDERS.filter((f) => f.kind !== 'view')
+      .map((f) => `<option value="${esc(f.key)}">${esc(f.name)}</option>`).join('');
 
-    $('read').innerHTML = `
+    // 会话条：同一 thread 里还有别的信时，先把整串列出来（点哪封读哪封）
+    let strip = '';
+    if (m.thread_id) {
+      try {
+        const t = await jget('/api/mail/thread/' + encodeURIComponent(m.thread_id));
+        const items = t.items || [];
+        if (items.length > 1) {
+          strip = `<div class="threads"><div class="thd">本会话 ${items.length} 封</div>
+            ${items.map((x) => `<div class="trow ${x.id === id ? 'on' : ''}" data-t="${x.id}">
+              <span class="tm">${fmtTime(x.sent_at)}</span>
+              <span class="tt">${esc(x.subject || '(无主题)')}</span>
+              <span class="tf">${esc(x.from_name || x.from_addr || '')}</span></div>`).join('')}
+          </div>`;
+        }
+      } catch (e) {}
+    }
+
+    $('read').innerHTML = `${strip}
       <h3>${esc(m.subject || '(无主题)')}</h3>
       <div class="meta">发件人：${esc(m.from_name ? m.from_name + ' <' + m.from_addr + '>' : m.from_addr)}<br>
         收件人：${esc(m.to_addrs || '')}<br>
         时间：${esc((m.sent_at || '').replace('T', ' ').slice(0, 19))}</div>
       <div class="acts">
-        <button class="btn" id="rReply">回复</button>
-        ${hasHtml ? `<button class="btn ghost" id="rImg">${showImgs ? '不显示图片' : '显示图片'}</button>
-                     <button class="btn ghost" id="rPlain">纯文本</button>` : ''}
-        ${needFetch ? '<button class="btn ghost" id="rRefetch">补拉附件</button>' : ''}
-        <button class="btn ghost" id="rDel">删除本地副本</button>
+        <button class="btn sm" id="rReply">回复</button>
+        <button class="btn sm ghost" id="rReplyAll">全部回复</button>
+        <button class="btn sm ghost" id="rForward">转发</button>
+        <button class="btn sm ghost" id="rStar">${m.starred ? '取消星标' : '加星标'}</button>
+        <select id="rMoveSel" style="width:auto;padding:4px 8px;font-size:11.5px;border-radius:8px">
+          <option value="">移到…</option>${moveOpts}</select>
+        <button class="btn sm ghost" id="rTrash">删除</button>
+        <a class="btn sm ghost" href="/api/mail/msg/${id}/eml" download="mail-${id}.eml"
+           style="text-decoration:none">导出 .eml</a>
+        ${hasHtml ? `<button class="btn sm ghost" id="rImg">${showImgs ? '不显示图片' : '显示图片'}</button>
+                     <button class="btn sm ghost" id="rPlain">纯文本</button>` : ''}
+        ${needFetch ? '<button class="btn sm ghost" id="rRefetch">补拉附件</button>' : ''}
       </div>
       <div id="atts">${atts.length
         ? `<div class="atthd">附件 ${atts.length} 个</div>` + atts.map(attRow).join('')
@@ -168,59 +305,141 @@
         try {
           const b = f.contentDocument && f.contentDocument.body;
           if (!b) return;
-          const h = Math.max(b.scrollHeight, b.offsetHeight);
-          if (h > 40) f.style.height = Math.max(200, Math.min(1600, h + 10)) + 'px';
+          const hh = Math.max(b.scrollHeight, b.offsetHeight);
+          if (hh > 40) f.style.height = Math.max(200, Math.min(1600, hh + 10)) + 'px';
         } catch (e) {}
       };
       f.onload = fitFrame;
       f.srcdoc = m.body_html_safe;
-      // srcdoc 的 load 有时早于 onload 绑定、图片也会晚到：轮询几秒兜住
       let n = 0;
       const tk = setInterval(() => { fitFrame(); if (++n > 24) clearInterval(tk); }, 220);
-      $('rImg').onclick = () => openMsg(id, !showImgs);
+      if ($('rImg')) $('rImg').onclick = () => openMsg(id, !showImgs);
       let plain = false;
-      $('rPlain').onclick = () => {
+      if ($('rPlain')) $('rPlain').onclick = () => {
         plain = !plain;
         $('rText').style.display = plain ? 'block' : 'none';
         f.style.display = plain ? 'none' : 'block';
         $('rPlain').textContent = plain ? '显示 HTML' : '纯文本';
       };
     }
-    $('rReply').onclick = () => composeTo(m.from_addr, 'Re: ' + (m.subject || ''));
+
+    $('read').querySelectorAll('[data-t]').forEach((el) => el.onclick =
+      () => openMsg(+el.dataset.t, showImgs));
+
+    const quoteInto = async (mode) => {
+      const q = await jget(`/api/mail/msg/${id}/quote?mode=${mode}`);
+      if (!q.ok) { toast(q.error || '取引用失败', true); return; }
+      openCompose({to: q.to, subject: q.subject, cc: q.cc, body: q.quote,
+        in_reply_to: q.in_reply_to, refs: q.refs});
+    };
+    $('rReply').onclick = () => quoteInto('reply');
+    $('rReplyAll').onclick = () => quoteInto('reply_all');
+    $('rForward').onclick = () => quoteInto('forward');
+    $('rStar').onclick = async () => {
+      const on = $('rStar').textContent === '加星标';
+      await jpost(`/api/mail/msg/${id}/flags`, {starred: on}, 'PATCH');
+      openMsg(id, showImgs);
+      loadFolders();
+    };
+    $('rMoveSel').onchange = async (e) => {
+      const key = e.target.value;
+      if (!key) return;
+      const r = await jpost(`/api/mail/msg/${id}/move`, {folder_key: key});
+      if (r.ok) { toast('已移到「' + folderName(key) + '」'); await loadFolders(); await loadBox(); }
+      else toast(r.error || '移动失败', true);
+    };
+    $('rTrash').onclick = async () => {
+      await jpost(`/api/mail/msg/${id}/trash`, {});
+      toast('已放入垃圾箱');
+      await loadFolders(); await loadBox();
+      $('read').innerHTML = '<div class="empty">已放入垃圾箱。到「垃圾箱」里可以再彻底删除。</div>';
+    };
     if ($('rRefetch')) $('rRefetch').onclick = async () => {
       $('rMsg').className = 'msg'; $('rMsg').textContent = '正在从邮箱重新拉这封…';
       const r = await jpost('/api/mail/msg/' + id + '/refetch', {});
       if (r.ok) openMsg(id, showImgs);
       else { $('rMsg').className = 'msg bad'; $('rMsg').textContent = '补拉失败：' + r.error; }
     };
-    $('rDel').onclick = async () => {
-      await fetch('/api/mail/msg/' + id, {method: 'DELETE'});
-      $('read').innerHTML = '<div class="empty">已删除本地副本（不影响你邮箱服务器上的信）。</div>';
-      loadList();
-    };
     LIST = LIST.map((x) => x.id === id ? {...x, seen: 1} : x);
     renderList(LIST);
   }
 
-  /* ---------------- 写信 ---------------- */
-  function renderChips() {
-    $('cChips').innerHTML = recips.map((e, i) =>
-      `<span class="chip">${esc(e)}<i data-i="${i}">×</i></span>`).join('');
-    $('cChips').querySelectorAll('i').forEach((el) => el.onclick = () => {
-      recips.splice(+el.dataset.i, 1); renderChips();
+  /* ---------------- 写信（含草稿） ---------------- */
+  function renderAtts() {
+    $('cAttList').innerHTML = ATT_FILES.map((a, i) => `${esc(a.name)} (${fmtSize(a.size)})
+      <span style="cursor:pointer;color:var(--bad)" data-attrm="${i}">×</span>`).join(' · ');
+    $('cAttList').querySelectorAll('[data-attrm]').forEach((el) => el.onclick = () => {
+      ATT_FILES.splice(+el.dataset.attrm, 1);
+      renderAtts();
+      scheduleDraft();
     });
   }
 
-  function composeTo(to, sub) {
-    recips.length = 0;
-    if (to) recips.push(to);
-    renderChips();
-    $('cTo').value = '';
-    $('cSub').value = sub || '';
-    $('cBody').value = '';
+  function composeState() {
+    const to = ($('cTo').value || '').trim();
+    return {
+      to, cc: ($('cCc').value || '').trim(), bcc: ($('cBcc').value || '').trim(),
+      subject: $('cSub').value, body: $('cBody').value,
+      account_id: +$('cAcc').value || 0, atts: ATT_FILES,
+      in_reply_to: QUOTE.in_reply_to, refs: QUOTE.refs,
+    };
+  }
+
+  function openCompose(opt) {
+    opt = opt || {};
+    DRAFTID = opt.draft_id || 0;
+    ATT_FILES = (opt.atts || []).slice();
+    QUOTE = {in_reply_to: opt.in_reply_to || '', refs: opt.refs || ''};
+    $('cTitle').textContent = opt.title || (opt.draft_id ? '编辑草稿' : '写邮件');
+    $('cTo').value = opt.to || '';
+    $('cCc').value = opt.cc || '';
+    $('cBcc').value = opt.bcc || '';
+    $('cSub').value = opt.subject || '';
+    $('cBody').value = opt.body || '';
+    if (opt.account_id) $('cAcc').value = String(opt.account_id);
+    renderAtts();
     $('cMsg').textContent = '';
+    $('cDraftHint').textContent = DRAFTID ? `草稿 #${DRAFTID}` : '未保存的草稿会自动存到「草稿」';
+    LAST_DRAFT = '';
     $('mCompose').classList.add('on');
     $('cBody').focus();
+  }
+
+  function composeTo(to, sub) {
+    openCompose({to: to || '', subject: sub || ''});
+  }
+
+  async function openDraft(id) {
+    const d = await jget('/api/mail/drafts/' + id);
+    if (!d.ok) { toast('草稿读不到', true); return; }
+    const dr = d.draft || {};
+    openCompose({draft_id: id, to: dr.to || '', cc: dr.cc || '', bcc: dr.bcc || '',
+      subject: dr.subject || '', body: dr.body || '', atts: dr.atts || [],
+      in_reply_to: dr.in_reply_to || '', refs: dr.refs || '', title: '编辑草稿',
+      account_id: d.draft_account_id || 0});
+  }
+
+  async function saveDraft(silent) {
+    const st = composeState();
+    if (!st.to && !st.subject && !st.body) return 0;
+    const r = await jpost('/api/mail/drafts', {id: DRAFTID || undefined, ...st});
+    if (r.ok) {
+      DRAFTID = r.id;
+      if (!silent) toast('已存到草稿');
+      $('cDraftHint').textContent = `草稿 #${DRAFTID}`;
+      loadFolders();
+    } else if (!silent) toast(r.error || '存草稿失败', true);
+    return r.ok ? r.id : 0;
+  }
+
+  function scheduleDraft() {
+    clearTimeout(DRAFT_TIMER);
+    DRAFT_TIMER = setTimeout(() => {
+      const sig = JSON.stringify(composeState());
+      if (sig === LAST_DRAFT) return;
+      LAST_DRAFT = sig;
+      saveDraft(true);
+    }, 5000);
   }
 
   function accOptions() {
@@ -229,8 +448,95 @@
       || '<option value="">（没有账号）</option>';
   }
 
+  async function sendMail() {
+    const st = composeState();
+    if (!st.to) { $('cMsg').className = 'msg bad'; $('cMsg').textContent = '收件人不能为空'; return; }
+    const b = $('cSend');
+    b.disabled = true; b.textContent = '发送中…';
+    const payload = {...st};
+    if (DRAFTID) payload.draft_id = DRAFTID;
+    const r = await jpost('/api/mail/send_rich', payload);
+    b.disabled = false; b.textContent = '发送';
+    $('cMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad');
+    $('cMsg').textContent = r.ok
+      ? `已发出（SMTP 回执：${r.smtp_message_id || 'ok'}）${r.atts ? ' · 附件 ' + r.atts + ' 个' : ''}`
+      : '发送失败：' + r.error;
+    if (r.ok) {
+      DRAFTID = 0;
+      clearTimeout(DRAFT_TIMER);
+      await loadFolders();
+      if (FKEY === 'sent') loadBox();
+      setTimeout(() => $('mCompose').classList.remove('on'), 1100);
+    }
+  }
+
+  /* ---------------- 规则 ---------------- */
+  async function renderRules() {
+    const d = await jget('/api/mail/rules');
+    const items = d.items || [];
+    if (!items.length) {
+      $('ruleList').innerHTML = '<div class="hint">还没有规则。下面填条件与动作，保存后新信进库就会自动套用。</div>';
+    } else {
+      const foldName = (k) => folderName(k);
+      $('ruleList').innerHTML = items.map((r) => {
+        const c = [];
+        if (r.cond.from_contains) c.push('发件人含 ' + r.cond.from_contains);
+        if (r.cond.subject_contains) c.push('主题含 ' + r.cond.subject_contains);
+        if (r.cond.body_contains) c.push('正文含 ' + r.cond.body_contains);
+        if (r.cond.has_att) c.push('只对带附件');
+        const a = [];
+        if (r.act.move_to) a.push('移到 ' + foldName(r.act.move_to));
+        if (r.act.star) a.push('加星标');
+        if (r.act.seen) a.push('标已读');
+        if (r.act.trash) a.push('丢垃圾箱');
+        return `<div class="rule">
+          <div class="rn">${esc(r.name)} ${r.enabled ? '' : '<span class="tag">已停用</span>'}
+            <span style="flex:1"></span>
+            <span class="hint">命中 ${r.hits || 0} 次</span></div>
+          <div class="rc">条件：${esc(c.join('，') || '—')}<br>动作：${esc(a.join('、') || '—')}</div>
+          <div class="ra">
+            <button class="btn sm ghost" data-rdry="${r.id}">看命中</button>
+            <button class="btn sm ghost" data-rrun="${r.id}">执行</button>
+            <button class="btn sm ghost" data-rdel="${r.id}">删除</button>
+          </div></div>`;
+      }).join('');
+      $('ruleList').querySelectorAll('[data-rdry]').forEach((b) => b.onclick = async () => {
+        const r = await jpost('/api/mail/rules/run', {id: +b.dataset.rdry, dry_run: true});
+        $('rMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad');
+        $('rMsg').textContent = `扫描 ${r.scanned} 封，命中 ${(r.hits || []).map((h) => h.matched).join(' / ')} 封（未改动任何邮件）`;
+      });
+      $('ruleList').querySelectorAll('[data-rrun]').forEach((b) => b.onclick = async () => {
+        const r = await jpost('/api/mail/rules/run', {id: +b.dataset.rrun});
+        $('rMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad');
+        $('rMsg').textContent = `已执行：扫描 ${r.scanned} 封，命中 ${(r.hits || []).map((h) => h.matched).join(' / ')} 封`;
+        await renderRules(); await loadFolders(); await loadBox();
+      });
+      $('ruleList').querySelectorAll('[data-rdel]').forEach((b) => b.onclick = async () => {
+        await fetch('/api/mail/rules/' + b.dataset.rdel, {method: 'DELETE'});
+        await renderRules();
+      });
+    }
+    renderMoveOptions();
+  }
+
+  async function saveRule() {
+    const cond = {
+      from_contains: ($('rFrom').value || '').trim(),
+      subject_contains: ($('rSub').value || '').trim(),
+      body_contains: ($('rBody').value || '').trim(),
+    };
+    if ($('rAtt').checked) cond.has_att = true;
+    const act = {move_to: $('rMove').value};
+    if ($('rStar').checked) act.star = true;
+    if ($('rSeen').checked) act.seen = true;
+    if ($('rTrash').checked) act.trash = true;
+    const r = await jpost('/api/mail/rules', {name: $('rName').value.trim(), cond, act});
+    $('rMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad');
+    $('rMsg').textContent = r.ok ? '规则已保存（新信进库时自动套用）' : '保存失败：' + (r.error || '') + (r.hint ? ' · ' + r.hint : '');
+    if (r.ok) { $('rName').value = ''; await renderRules(); }
+  }
+
   /* ---------------- 账号 ---------------- */
-  // 各服务商「去哪拿授权码」的实操路径。弹层里按所选服务商切换，避免用户拿登录密码去试。
   const GUIDE = {
     '163': { name: '163 邮箱', url: 'https://mail.163.com',
       steps: ['登录 mail.163.com（网页版，不是手机 App）',
@@ -346,7 +652,7 @@
         $('aMsg').className = 'msg ' + (r.test.ok ? 'ok' : 'bad');
         $('aMsg').textContent = `IMAP：${r.test.imap}\nSMTP：${r.test.smtp}`;
         await boot(false);
-        if (r.test.ok) await loadList();
+        if (r.test.ok) await loadBox();
       };
     });
     $('accList').querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
@@ -356,7 +662,6 @@
     });
   }
 
-  /* ---------------- 右侧首屏 ---------------- */
   function renderReadHome() {
     if (!CFG.accounts.length) return;  // 无账号时保留 HTML 里的三步引导
     const bad = CFG.accounts.filter((a) => !a.secret_set || (a.last_error && a.recv_via !== 'pop3'));
@@ -372,7 +677,7 @@
         <div class="gnote">${esc(errHint(a.last_error) || '授权码在邮箱网页版里生成，不是登录密码。')}</div>
       </div></div>`;
     } else {
-      $('read').innerHTML = '<div class="empty">左侧选一封信，正文与附件会显示在这里。<br>点上方「收信」从你的邮箱拉取最新邮件。</div>';
+      $('read').innerHTML = '<div class="empty">左侧选一封信，正文与附件会显示在这里。<br>点上方「收信」从你的邮箱拉取最新邮件，「导入 .eml」可把本地邮件放进来。</div>';
     }
   }
 
@@ -419,11 +724,12 @@
   }
 
   /* ---------------- 启动 ---------------- */
-  async function boot(renderAll = true) {
+  async function boot(renderAll) {
+    if (renderAll === undefined) renderAll = true;
     CFG = await jget('/api/mail/config');
     try { await loadMe(); } catch (e) {}
+    renderSide(); accOptions(); renderAccList();
     if (renderAll) {
-      renderSide(); accOptions(); renderAccList();
       $('aProv').innerHTML = Object.entries(CFG.providers)
         .map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('');
       $('aHint').textContent = CFG.providers[Object.keys(CFG.providers)[0]].hint;
@@ -435,10 +741,9 @@
       $('aProv').onchange = synGuide;
       synGuide();
       renderReadHome();
-      await loadList();
-    } else {
-      renderSide(); accOptions(); renderAccList();
     }
+    await loadFolders();
+    await loadBox();
   }
 
   async function loadMe() {
@@ -456,52 +761,135 @@
   $('compose').onclick = () => composeTo('', '');
   $('accBtn').onclick = () => { $('mAcc').classList.add('on'); renderAccList(); };
   $('frBtn').onclick = () => { $('mFr').classList.add('on'); renderFriends(); };
+  $('ruleBtn').onclick = async () => { $('mRule').classList.add('on'); await renderRules(); };
   document.querySelectorAll('[data-close]').forEach((el) =>
     el.onclick = () => el.closest('.modal').classList.remove('on'));
   document.querySelectorAll('.modal').forEach((m) =>
     m.onclick = (e) => { if (e.target === m) m.classList.remove('on'); });
 
+  // 列表筛选
+  const bindChip = (id, key) => {
+    $(id).onclick = () => {
+      FILT[key] = !FILT[key];
+      $(id).classList.toggle('on', FILT[key]);
+      loadBox();
+    };
+  };
+  bindChip('fUnread', 'unread');
+  bindChip('fStar', 'starred');
+  bindChip('fAtt', 'has_att');
+  $('fThread').onclick = () => {
+    THREADS = !THREADS;
+    $('fThread').classList.toggle('on', THREADS);
+    loadBox();
+  };
+  $('ckAll').onclick = () => {
+    if ($('ckAll').checked) LIST.forEach((m) => SEL.add(m.id)); else SEL.clear();
+    renderList(LIST);
+  };
+  document.querySelectorAll('[data-batch]').forEach((b) => b.onclick = async () => {
+    const op = b.dataset.batch;
+    if (!SEL.size) { toast('先在列表里勾一封信', true); return; }
+    let value = null;
+    if (op === 'move') { toast('用右边的下拉选目标文件夹', true); return; }
+    const r = await jpost('/api/mail/msg/batch', {ids: [...SEL], op, value});
+    if (r.ok) {
+      const n = r.updated || r.moved || r.trashed || 0;
+      toast(`已处理 ${n} 封`);
+      SEL.clear();
+      await loadFolders();
+      await loadBox();
+    } else toast(r.error || '失败', true);
+  });
+  $('moveSel').onchange = async (e) => {
+    const key = e.target.value;
+    e.target.value = '';
+    if (!key || !SEL.size) { if (!SEL.size) toast('先勾选邮件', true); return; }
+    const r = await jpost('/api/mail/msg/batch', {ids: [...SEL], op: 'move', value: key});
+    if (r.ok) { toast(`已移动 ${r.moved} 封到「${folderName(key)}」`); SEL.clear(); await loadFolders(); await loadBox(); }
+    else toast(r.error || '失败', true);
+  };
+
+  // 导入 .eml
+  $('importBtn').onclick = () => $('importFile').click();
+  $('importFile').onchange = async () => {
+    const files = [...($('importFile').files || [])];
+    if (!files.length) return;
+    const fd = new FormData();
+    let ok = 0, dup = 0, bad = 0;
+    for (const f of files) {
+      const single = new FormData();
+      single.append('file', f, f.name);
+      try {
+        const r = await fetch('/api/mail/import', {method: 'POST', body: single}).then((x) => x.json());
+        if (r.ok && r.duplicate) dup++; else if (r.ok) ok++; else bad++;
+      } catch (e) { bad++; }
+    }
+    $('importFile').value = '';
+    toast(`导入完成：新增 ${ok}，重复跳过 ${dup}${bad ? '，失败 ' + bad : ''}`, bad > 0);
+    await loadFolders();
+    await loadBox();
+  };
+
+  // 写信：附件、草稿、发送
+  $('cAttBtn').onclick = () => $('cAtt').click();
+  $('cAtt').onchange = async () => {
+    for (const f of [...($('cAtt').files || [])]) {
+      const b64 = await new Promise((res) => {
+        const fr = new FileReader();
+        fr.onload = () => res(String(fr.result).split(',')[1] || '');
+        fr.readAsDataURL(f);
+      });
+      ATT_FILES.push({name: f.name, mime: f.type || 'application/octet-stream',
+        size: f.size, b64});
+    }
+    $('cAtt').value = '';
+    renderAtts();
+    scheduleDraft();
+  };
+  ['cTo', 'cCc', 'cBcc', 'cSub', 'cBody'].forEach((id) => {
+    $(id).oninput = scheduleDraft;
+  });
+  $('cDraft').onclick = () => saveDraft(false);
+  $('cSend').onclick = sendMail;
+  $('cBody').onkeydown = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') sendMail();
+  };
+
   $('sync').onclick = async () => {
     if (!CFG.accounts.length) { $('accBtn').click(); return; }
     const b = $('sync'); b.disabled = true; b.textContent = '收信中…';
-    let okAll = true, msgs = [], pop3 = false;
+    let okAll = true, msgs = [], pop3 = false, ruled = 0;
     for (const a of CFG.accounts) {
       const r = await jpost(`/api/mail/${a.id}/sync?limit=120`, {});
       if (r.ok) {
         msgs.push(`${a.email} 新增 ${r.added} 封${r.proto === 'pop3' ? '（POP3）' : ''}`);
         if (r.proto === 'pop3') pop3 = true;
+        ruled += (r.rules && r.rules.hits || []).reduce((s, h) => s + (h.matched || 0), 0);
       } else { okAll = false; msgs.push(`${a.email}：${r.error}`); }
     }
     b.disabled = false; b.textContent = '收信';
-    await boot(false); await loadList();
+    await boot(false);
+    if (ruled) toast(`收信完成，规则归了 ${ruled} 封`);
     if (!okAll) alert(msgs.join('\n'));
-    else if (pop3) {
-      // IMAP 没开时用 POP3 收的，明说一下，别让用户以为哪里不对
-      const el = document.getElementById('read');
-      if (el && !LIST.length) el.innerHTML = `<div class="empty">${msgs.join('；')}<br>
-        IMAP 登录被拒，已自动改用 POP3 收信。</div>`;
-    }
+    else if (pop3) toast(msgs.join('；') + ' · 已自动改用 POP3 收信', true);
   };
 
-  $('q').oninput = () => { clearTimeout(window.__qt); window.__qt = setTimeout(loadList, 260); };
+  $('q').oninput = () => {
+    clearTimeout(window.__qt);
+    window.__qt = setTimeout(() => { FQ = $('q').value.trim(); loadBox(); }, 260);
+  };
 
   $('cTo').onkeydown = (e) => {
     if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
       e.preventDefault();
-      const v = $('cTo').value.trim().replace(/[,;]$/, '');
-      if (v && v.includes('@')) { recips.push(v); renderChips(); $('cTo').value = ''; }
+      const v = ($('cTo').value || '').trim().replace(/[,;]$/, '');
+      if (v && v.indexOf('@') > 0) {
+        const now = v.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+        $('cTo').value = now.join(', ') + ', ';
+        scheduleDraft();
+      }
     }
-  };
-
-  $('cSend').onclick = async () => {
-    const to = [...recips, $('cTo').value.trim()].filter(Boolean).join(',');
-    const r = await jpost('/api/mail/send', {
-      account_id: +$('cAcc').value, to, subject: $('cSub').value,
-      body: $('cBody').value,
-    });
-    $('cMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad');
-    $('cMsg').textContent = r.ok ? '已发出（SMTP 回执：' + (r.smtp_message_id || 'ok') + '）' : '发送失败：' + r.error;
-    if (r.ok) setTimeout(() => $('mCompose').classList.remove('on'), 1200);
   };
 
   $('aAdd').onclick = async () => {
@@ -529,6 +917,19 @@
     await renderFriends();
   };
 
+  $('rAdd').onclick = saveRule;
+  $('rDry').onclick = async () => {
+    const r = await jpost('/api/mail/rules/run', {dry_run: true});
+    $('rMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad');
+    $('rMsg').textContent = `扫描 ${r.scanned} 封，命中 ${(r.hits || []).map((h) => h.matched).join(' / ')} 封（未改动任何邮件）`;
+  };
+  $('rRun').onclick = async () => {
+    const r = await jpost('/api/mail/rules/run', {});
+    $('rMsg').className = 'msg ' + (r.ok ? 'ok' : 'bad');
+    $('rMsg').textContent = `已执行：扫描 ${r.scanned} 封，命中 ${(r.hits || []).map((h) => h.matched).join(' / ')} 封`;
+    await renderRules(); await loadFolders(); await loadBox();
+  };
+
   // 空态引导里的「邮箱账号」链接：统一跳到账号弹层
   document.addEventListener('click', (e) => {
     if (e.target && (e.target.id === 'jumpAcc' || e.target.id === 'jumpAcc2')) {
@@ -537,5 +938,7 @@
   });
 
   boot();
-  window.__mail = {get cfg() { return CFG;}, get list() { return LIST;}, boot, openMsg, loadList};
+  window.__mail = {get cfg() { return CFG; }, get list() { return LIST; },
+    get folders() { return FOLDERS; }, get folder() { return FKEY; },
+    boot, openMsg, loadList, loadBox, loadFolders};
 })();

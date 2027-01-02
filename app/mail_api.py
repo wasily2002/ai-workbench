@@ -461,6 +461,25 @@ def _ingest_atts(msg_id: int, atts, conn=None) -> int:
 
 
 
+def _after_ingest(c, msg_id, folder_key=None):
+    """R240：新信落库后补 `folder_key` / 会话线程 / 全文索引。
+
+    邮件工作台按 `folder_key` 分文件夹、按 `thread_id` 折会话、按 FTS 搜正文 —— 这三样
+    由 `mail_workbench.index_msg` 一次补齐。补齐失败只影响本地管理能力，不该让收信中段，
+    所以这里吞异常只打日志。
+    """
+    if not msg_id:
+        return
+    try:
+        from app.mail_workbench import index_msg
+        if folder_key:
+            c.execute("UPDATE mail_msgs SET folder_key=? WHERE id=? AND "
+                      "(folder_key IS NULL OR folder_key='')", (folder_key, msg_id))
+        index_msg(c, msg_id)
+    except Exception as e:
+        print("[mail] index skipped:", type(e).__name__, e)
+
+
 def _sync_imap(acc, limit=30, folder="INBOX"):
     conn = _imap_open(acc)
     added = 0
@@ -545,6 +564,7 @@ def _sync_imap(acc, limit=30, folder="INBOX"):
                      seen, flagged, 1 if atts else 0, len(raw[0][1])))
                 if cur.lastrowid:
                     _ingest_atts(cur.lastrowid, atts, conn=c)
+                    _after_ingest(c, cur.lastrowid, "inbox")
                 added += 1
             c.execute("UPDATE mail_accounts SET last_sync_at=?, last_error=NULL WHERE id=?",
                       (datetime.now(timezone.utc).isoformat(timespec="seconds"), acc["id"]))
@@ -619,6 +639,7 @@ def _sync_pop3(acc, limit=30):
                      0, 0, 1 if atts else 0, len(raw)))
                 if cur.lastrowid:
                     _ingest_atts(cur.lastrowid, atts, conn=c)
+                    _after_ingest(c, cur.lastrowid, "inbox")
                 added += 1
             c.commit()
     finally:
@@ -651,8 +672,11 @@ def _sync_account(acc, limit=30, folder="INBOX"):
 
 
 # ---------------------------------------------------------------- SMTP
-def _smtp_send(acc, to, cc, subject, body, in_reply_to="", atts=None, html=None):
-    """atts: [(filename, mime, bytes)]；html 传了就走 text+html 双段，纯文本仍保留给不支持 HTML 的客户端。"""
+def _smtp_send(acc, to, cc, subject, body, in_reply_to="", atts=None, html=None, bcc=""):
+    """atts: [(filename, mime, bytes)]；html 传了就走 text+html 双段，纯文本仍保留给不支持 HTML 的客户端。
+
+    bcc 只进 SMTP 的信封收件人（`RCPT TO`），不进任何头 —— 密送的意义就在这儿。
+    """
     msg = EmailMessage()
     msg["From"] = f"{acc['label'] or acc['email']} <{acc['email']}>" if acc["label"] else acc["email"]
     msg["To"] = to
@@ -674,7 +698,8 @@ def _smtp_send(acc, to, cc, subject, body, in_reply_to="", atts=None, html=None)
 
     host, port = acc["smtp_host"], int(acc["smtp_port"] or 465)
     user, pw = acc["username"] or acc["email"], _dec(acc["secret_enc"])
-    rcpts = [x.strip() for x in _addr_list(f"{to or ''}, {cc or ''}").split(",") if x.strip()]
+    rcpts = [x.strip() for x in _addr_list(f"{to or ''}, {cc or ''}, {bcc or ''}").split(",")
+             if x.strip()]
     if not rcpts:
         raise RuntimeError("收件人地址为空")
     if (acc["smtp_mode"] or "ssl") == "starttls":
@@ -852,8 +877,15 @@ def mail_sync(acct_id: int, limit: int = 30):
         note = ""
         if proto == "pop3":
             note = "IMAP 登录被拒，已改用 POP3 收信（163 的「POP3/SMTP」与「IMAP/SMTP」是两个独立开关）"
+        # R240：新拉下来的信按规则归一次档（只对没跑过规则的信，重复同步不会二次动作）
+        rules = {}
+        try:
+            from app.mail_workbench import apply_rules_to_new
+            rules = apply_rules_to_new(acct_id)
+        except Exception as e:
+            rules = {"ok": False, "error": f"{type(e).__name__}: {e}"}
         return {"ok": True, "added": n, "total": mail_count(acct_id),
-                "proto": proto, "note": note, "imap_error": imap_err or ""}
+                "proto": proto, "note": note, "imap_error": imap_err or "", "rules": rules}
     except Exception as e:
         with get_conn() as c:
             c.execute("UPDATE mail_accounts SET last_error=? WHERE id=?",
@@ -1028,13 +1060,14 @@ def mail_send(body: dict):
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with get_conn() as c:
-        c.execute(
+        cur = c.execute(
             """INSERT INTO mail_msgs(account_id, folder, uid, msgid, from_addr, from_name,
                  to_addrs, subject, sent_at, snippet, body_text, seen)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,1)""",
             (acct["id"], "sent", f"local-{int(time.time()*1000)}", mid,
              acct["email"], acct["label"] or acct["email"], to, subject, now,
              re.sub(r"\s+", " ", text)[:240], text))
+        _after_ingest(c, cur.lastrowid, "sent")
         c.commit()
     return {"ok": True, "smtp_message_id": mid}
 

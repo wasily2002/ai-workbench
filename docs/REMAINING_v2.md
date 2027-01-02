@@ -350,6 +350,22 @@ v2 变更：向量检索由 P1 降为 P2（架构师 2026-12-19 确认，纯 FTS
       78 passed。`docs/R239_REPORT.md`。
       仍留：复权不清零 miss 计数（刚复权就可能被建议再降级）；1.2 s 探测只在本机 loopback 验过，
       跨公网要按 RTT 自适应；无自动复权策略。
+- [x] **邮件工作台补成 Foxmail 级客户端** — R240 落地。
+      ① 后端 `app/mail_workbench.py`（≈700 行）：系统夹做视图（收件箱/已发送/草稿/垃圾箱/星标/带附件/全部），
+      只有自定义夹落 `mail_folders`；会话 id 三级退回（References 根 → msgid → `s:<规范化主题>`）；
+      `mail_msgs` 补 `folder_key/starred/thread_id/draft_json/in_reply_to/refs/deleted_at/rules_at` 并灌 FTS5。
+      中文搜索按「汉字逐字插空格 + 短语查询」切词，`对账单`/`工时费`/`bill` 均命中（`unicode61` 把整串中文当一个词是坑）。
+      ② `app/mail_workbench_api.py` 19 个端点：folders / box（folder+q+unread+starred+has_att+threads）/ thread /
+      flags / move / batch / trash / purge / quote / eml 导出 / unread / drafts(+send) / rules(+run,dry_run) /
+      import(+import_json) / **send_rich**（抄送+密送+附件+HTML）。`mail_api._after_ingest` 在 IMAP/POP3/SMTP
+      落库后统一补 folder_key + 线程 + FTS；`_smtp_send` 加 `bcc`（只进信封不进头）。
+      ③ 前端 `hud/mail.html` + `hud/mail.js` 重写：三栏（218/376/1fr），左文件夹树（含「新文件夹」内联输入、自定义夹 ✕），
+      中列表（未读/星标/附件三 chip + 会话开关 + 搜索 + 批量条），右正文（会话条 + 回复/全部回复/转发/星标/移到/删除/导出 .eml），
+      写信框（抄送/密送/附件/存草稿/5 s 自动草稿/Ctrl+Enter），规则弹窗（条件×动作 + 看命中 + 立即执行）。
+      `scripts/r240_ui.py` 18/18 ALL PASS（导入 4 封 .eml 造数据后逐条断言）；`pytest -k "chain or mail or addr or site or hud or nav"`
+      88 passed。`docs/R240_REPORT.md`。
+      仍留：真机 IMAP 多文件夹树 / IDLE 推送 / 服务器端已读·移动回写 / 垃圾判定未做（现在全为本地视图，不同步回服务器）；
+      导入逐文件串行；无按账号多套签名。
 - [ ] WebRTC 串流（`aiortc`）替代 WebSocket 中继
 - [ ] 世界编排器（多 world 传送门、结算/掉落物）
 - [ ] Rapier 物理与 LOD 联调、移动端性能预算

@@ -6,66 +6,99 @@
 <title>邮件 · AI 工作台</title>
 <link rel="stylesheet" href="/hud/side.css">
 <style>
-  .wrap.wide { max-width: 1500px; }
-  .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
-  .seg { display: flex; gap: 6px; }
-  .mail3 { display: grid; grid-template-columns: 208px 340px 1fr; gap: 12px;
-    height: calc(100vh - 168px); }
-  @media (max-width: 1150px) { .mail3 { grid-template-columns: 170px 1fr; height: auto; }
-    .mail3 .rd { grid-column: 1 / -1; height: 60vh; } }
+  .wrap.wide { max-width: 1560px; }
+  .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .mail3 { display: grid; grid-template-columns: 218px 376px 1fr; gap: 10px;
+    height: calc(100vh - 150px); }
+  @media (max-width: 1150px) { .mail3 { grid-template-columns: 180px 1fr; height: auto; }
+    .mail3 .rd { grid-column: 1 / -1; height: 62vh; } }
   @media (max-width: 820px) { .mail3 { grid-template-columns: 1fr; } .mail3 .ls { display: none; } }
   .pane { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-    overflow: auto; min-height: 0; }
-  .pane .lh { position: sticky; top: 0; z-index: 2; background: var(--card); padding: 10px 12px 8px;
+    overflow: auto; min-height: 0; display: flex; flex-direction: column; }
+  .pane .lh { position: sticky; top: 0; z-index: 3; background: var(--card); padding: 8px 10px;
     border-bottom: 1px solid var(--line); font-size: 11.5px; color: var(--ink-3);
-    display: flex; align-items: center; gap: 8px; }
-  .fold { padding: 9px 12px; font-size: 12.5px; color: var(--ink-2); cursor: pointer;
-    display: flex; align-items: center; gap: 8px; border-left: 2px solid transparent; }
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .fold { padding: 7px 11px; font-size: 12.5px; color: var(--ink-2); cursor: pointer;
+    display: flex; align-items: center; gap: 7px; border-left: 2px solid transparent; }
   .fold:hover { background: rgba(96,165,250,.06); }
   .fold.on { color: var(--ink); background: rgba(47,107,255,.14); border-left-color: var(--blue); }
-  .fold b { margin-left: auto; font-weight: 500; font-size: 11px; color: var(--ink-3); }
-  .acc { padding: 9px 12px; border-bottom: 1px solid rgba(96,165,250,.10); font-size: 12px; }
-  .acc .em { color: var(--ink); }
-  .acc .ms { color: var(--ink-3); font-size: 11px; }
-  .acc .bad { color: var(--bad); }
-  .acc .ok { color: var(--ok); }
-  .row { padding: 10px 12px; border-bottom: 1px solid rgba(96,165,250,.10); cursor: pointer; }
+  .fold b { margin-left: auto; font-weight: 500; font-size: 10.5px; color: var(--ink-3);
+    background: rgba(96,165,250,.14); border-radius: 999px; padding: 1px 6px; }
+  .fold b.hot { color: #fff; background: var(--blue); }
+  .fold .ico { width: 14px; text-align: center; opacity: .85; }
+  .fold .more { margin-left: auto; font-size: 11px; color: var(--ink-3); cursor: pointer; }
+  .acc { padding: 7px 11px; border-bottom: 1px solid rgba(96,165,250,.10); font-size: 11.5px; }
+  .acc .em { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acc .ms { color: var(--ink-3); font-size: 10.5px; line-height: 1.5; }
+  .acc .bad { color: var(--bad); } .acc .ok { color: var(--ok); }
+  .row { padding: 8px 10px; border-bottom: 1px solid rgba(96,165,250,.10); cursor: pointer;
+    display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 4px 7px; align-items: start;
+    overflow: hidden; }
+  .row > div { min-width: 0; overflow: hidden; }
   .row:hover { background: rgba(96,165,250,.06); }
   .row.on { background: rgba(47,107,255,.14); }
-  .row .r1 { display: flex; align-items: baseline; gap: 8px; }
+  .row .ck { margin-top: 3px; }
+  .row .r1 { display: flex; align-items: baseline; gap: 6px; }
   .row .frm { font-size: 12.5px; color: var(--ink); flex: 1; overflow: hidden;
     text-overflow: ellipsis; white-space: nowrap; }
-  .row .tm { font-size: 11px; color: var(--ink-3); flex: none; }
-  .row .sb { font-size: 12px; color: var(--ink-2); margin-top: 3px; overflow: hidden;
+  .row .tm { font-size: 10.5px; color: var(--ink-3); flex: none; }
+  .row .sb { font-size: 12px; color: var(--ink-2); margin-top: 2px; overflow: hidden;
     text-overflow: ellipsis; white-space: nowrap; }
-  .row .sn { font-size: 11.5px; color: var(--ink-3); margin-top: 3px; overflow: hidden;
+  .row .sn { font-size: 11px; color: var(--ink-3); margin-top: 2px; overflow: hidden;
     text-overflow: ellipsis; white-space: nowrap; }
-  .row.unread .frm { font-weight: 600; }
-  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--blue); flex: none; }
-  .rd { padding: 14px 18px; }
-  .rd h3 { margin: 0 0 8px; font-size: 15px; }
+  .row.unread .frm, .row.unread .sb { font-weight: 600; color: var(--ink); }
+  .row .cnt { font-size: 10.5px; color: var(--ink-3); border: 1px solid var(--line);
+    border-radius: 999px; padding: 0 5px; flex: none; }
+  .row .star { color: var(--ink-3); flex: none; font-size: 11px; }
+  .row .star.on { color: #ffd166; }
+  .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--blue); flex: none; }
+  .chipf { border: 1px solid var(--line); background: transparent; color: var(--ink-2);
+    border-radius: 999px; padding: 2px 9px; font-size: 11px; cursor: pointer; font-family: inherit; }
+  .chipf.on { background: rgba(47,107,255,.22); border-color: var(--blue); color: #fff; }
+  .batchbar { display: none; gap: 4px; align-items: center; padding: 5px 8px;
+    border-bottom: 1px solid var(--line); background: rgba(47,107,255,.10); font-size: 11px;
+    color: var(--ink-2); flex-wrap: wrap; }
+  .batchbar.on { display: flex; }
+  .batchbar .btn.sm { padding: 2px 6px; font-size: 10.5px; }
+  .batchbar select { width: auto; padding: 2px 4px; font-size: 10.5px; border-radius: 7px; }
+  .rd { padding: 12px 16px; }
+  .rd h3 { margin: 0 0 6px; font-size: 15px; }
   .rd .meta { font-size: 11.5px; color: var(--ink-3); line-height: 1.7; }
-  .rd .bd { margin-top: 12px; font-size: 12.5px; line-height: 1.85; white-space: pre-wrap;
+  .rd .bd { margin-top: 10px; font-size: 12.5px; line-height: 1.85; white-space: pre-wrap;
     word-break: break-word; color: var(--ink); }
-  .empty { padding: 44px 18px; text-align: center; color: var(--ink-3); font-size: 12.5px; line-height: 1.9; }
-  .frm-grid { display: grid; grid-template-columns: 74px 1fr; gap: 8px 10px; align-items: center; }
-  .frm-grid label { font-size: 12px; color: var(--ink-3); }
+  .threads { border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px;
+    margin-bottom: 10px; background: rgba(96,165,250,.05); }
+  .threads .thd { font-size: 11px; color: var(--ink-3); margin-bottom: 4px; }
+  .trow { display: flex; gap: 8px; align-items: baseline; font-size: 11.5px; color: var(--ink-2);
+    padding: 4px 6px; border-radius: 7px; cursor: pointer; }
+  .trow:hover { background: rgba(96,165,250,.08); }
+  .trow.on { background: rgba(47,107,255,.20); color: var(--ink); }
+  .trow .tm { flex: none; color: var(--ink-3); font-size: 10.5px; width: 78px; }
+  .trow .tt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trow .tf { flex: none; color: var(--ink-3); font-size: 10.5px; max-width: 130px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { padding: 40px 18px; text-align: center; color: var(--ink-3); font-size: 12.5px; line-height: 1.9; }
+  .frm-grid { display: grid; grid-template-columns: 74px 1fr; gap: 8px 10px;
+    align-items: start; }
+  .frm-grid label { font-size: 12px; color: var(--ink-3); padding-top: 8px; }
+  input[type=checkbox] { width: auto; accent-color: #2f6bff; }
   input, textarea, select {
     background: #071120; border: 1px solid var(--line); color: var(--ink); border-radius: 8px;
     padding: 8px 10px; font-size: 12.5px; font-family: inherit; width: 100%; box-sizing: border-box; }
   textarea { resize: vertical; }
   .btn { border: 1px solid var(--line); background: rgba(47,107,255,.14); color: var(--ink);
-    border-radius: 8px; padding: 7px 13px; font-size: 12.5px; cursor: pointer; font-family: inherit; }
+    border-radius: 8px; padding: 6px 11px; font-size: 12px; cursor: pointer; font-family: inherit; }
   .btn:hover { background: rgba(47,107,255,.26); }
   .btn.main { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 500; }
   .btn.ghost { background: transparent; }
+  .btn.sm { padding: 3px 8px; font-size: 11px; }
   .btn:disabled { opacity: .5; cursor: default; }
   .hint { font-size: 11.5px; color: var(--ink-3); line-height: 1.75; }
   .modal { position: fixed; inset: 0; background: rgba(2,6,14,.66); display: none;
     align-items: center; justify-content: center; z-index: 90; padding: 20px; }
   .modal.on { display: flex; }
   .mbox { background: #0a1322; border: 1px solid var(--line); border-radius: 14px; width: 100%;
-    max-width: 620px; max-height: 88vh; overflow: auto; padding: 18px 20px 20px;
+    max-width: 680px; max-height: 88vh; overflow: auto; padding: 18px 20px 20px;
     box-shadow: 0 24px 60px rgba(0,0,0,.5); }
   .mbox h2 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; }
   .mbox .x { margin-left: auto; cursor: pointer; color: var(--ink-3); font-size: 18px; }
@@ -79,13 +112,13 @@
   .chip i { cursor: pointer; color: var(--ink-3); font-style: normal; }
   .msg { font-size: 12px; margin-top: 8px; white-space: pre-line; }
   .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
-  .acts { margin: 12px 0 8px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .acts { margin: 10px 0 6px; display: flex; gap: 6px; flex-wrap: wrap; }
   .atthd { font-size: 11.5px; color: var(--ink-3); margin: 10px 0 6px; }
-  .att { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line);
-    border-radius: 8px; margin-bottom: 6px; font-size: 12.5px; }
+  .att { display: flex; align-items: center; gap: 10px; padding: 6px 9px; border: 1px solid var(--line);
+    border-radius: 8px; margin-bottom: 6px; font-size: 12px; }
   .att .an { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
   .att .as { color: var(--ink-3); font-size: 11px; flex: none; }
-  .att a.btn { text-decoration: none; padding: 4px 10px; font-size: 11.5px; }
+  .att a.btn { text-decoration: none; padding: 3px 9px; font-size: 11px; }
   .hdoc { width: 100%; border: 0; background: #0a1322; margin-top: 8px; border-radius: 8px;
     min-height: 180px; }
   .guide { text-align: left; background: rgba(96,165,250,.06); border: 1px solid rgba(96,165,250,.22);
@@ -99,6 +132,15 @@
   .guide .glinks a:hover { text-decoration: underline; }
   .guide .gnote { margin-top: 8px; font-size: 11.5px; color: var(--ink-3); line-height: 1.75;
     border-top: 1px dashed rgba(96,165,250,.18); padding-top: 8px; }
+  .rule { border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; margin-bottom: 8px; }
+  .rule .rn { font-size: 12.5px; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+  .rule .rc { font-size: 11px; color: var(--ink-3); margin-top: 4px; line-height: 1.6; }
+  .rule .ra { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
+    background: #0d1a2e; border: 1px solid var(--line); border-radius: 10px; padding: 9px 16px;
+    font-size: 12.5px; color: var(--ink); z-index: 120; opacity: 0; transition: opacity .18s;
+    pointer-events: none; box-shadow: 0 12px 30px rgba(0,0,0,.45); }
+  .toast.on { opacity: 1; }
 </style>
 </head>
 <body>
@@ -111,18 +153,39 @@
     <span class="hint" id="who">未登录</span>
     <span style="flex:1"></span>
     <button class="btn main" id="compose">写邮件</button>
-    <a class="btn" href="/hud/chain3d.html" style="display:inline-flex;align-items:center;text-decoration:none">门牌号链</a>
     <button class="btn" id="sync">收信</button>
-    <a class="btn ghost" href="/hud/crm.html" style="display:inline-flex;align-items:center;text-decoration:none">商机</a>
+    <button class="btn ghost" id="importBtn" title="把本地 .eml 文件导入到邮件库">导入 .eml</button>
+    <button class="btn ghost" id="ruleBtn">规则</button>
+    <a class="btn ghost" href="/hud/chain3d.html" style="display:inline-flex;align-items:center;text-decoration:none">门牌号链</a>
     <button class="btn ghost" id="accBtn">邮箱账号</button>
     <button class="btn ghost" id="frBtn">好友</button>
+    <input type="file" id="importFile" accept=".eml,message/rfc822" multiple style="display:none">
   </div>
 
   <div class="mail3">
     <div class="pane ls" id="side"></div>
     <div class="pane md">
-      <div class="lh"><span>收件箱</span><span style="flex:1"></span>
-        <input id="q" placeholder="搜主题/发件人" style="width:130px;padding:5px 8px;font-size:11.5px"></div>
+      <div class="lh">
+        <b id="boxTitle" style="color:var(--ink);font-size:12.5px;font-weight:600">收件箱</b>
+        <span style="flex:1"></span>
+        <button class="chipf" id="fUnread" title="只看未读">未读</button>
+        <button class="chipf" id="fStar" title="只看星标">星标</button>
+        <button class="chipf" id="fAtt" title="只看带附件">附件</button>
+        <button class="chipf on" id="fThread" title="同一会话折叠成一行">会话</button>
+      </div>
+      <div class="lh" style="padding-top:4px;padding-bottom:6px">
+        <input id="q" placeholder="搜主题 / 发件人 / 正文 / 附件名" style="padding:5px 8px;font-size:11.5px">
+      </div>
+      <div class="batchbar" id="batchBar">
+        <input type="checkbox" id="ckAll" title="全选当前列表">
+        <span id="ckN">已选 0</span>
+        <span style="flex:1"></span>
+        <button class="btn sm ghost" data-batch="seen">标已读</button>
+        <button class="btn sm ghost" data-batch="unseen">标未读</button>
+        <button class="btn sm ghost" data-batch="star">加星标</button>
+        <select id="moveSel" title="移动到文件夹"></select>
+        <button class="btn sm ghost" data-batch="trash">删除</button>
+      </div>
       <div id="list"><div class="empty">读取中…</div></div>
     </div>
     <div class="pane rd">
@@ -153,16 +216,27 @@
 
 <!-- 写邮件 -->
 <div class="modal" id="mCompose"><div class="mbox">
-  <h2>写邮件<span class="x" data-close>×</span></h2>
+  <h2><span id="cTitle">写邮件</span><span class="x" data-close>×</span></h2>
   <div class="frm-grid">
     <label>发件</label><select id="cAcc"></select>
-    <label>收件人</label><div><input id="cTo" placeholder="a@x.com，多个用逗号隔开"><div id="cChips"></div></div>
+    <label>收件人</label><div><input id="cTo" placeholder="a@x.com，回车收成一个地址条"><div id="cChips"></div></div>
+    <label>抄送</label><input id="cCc" placeholder="抄送（可空，多个用逗号）">
+    <label>密送</label><input id="cBcc" placeholder="密送（可空）">
     <label>主题</label><input id="cSub" placeholder="主题">
-    <label>正文</label><textarea id="cBody" rows="9" placeholder="正文…"></textarea>
+    <label>正文</label><textarea id="cBody" rows="10" placeholder="正文…"></textarea>
+    <label>附件</label><div>
+      <input type="file" id="cAtt" multiple hidden>
+      <button class="btn ghost sm" id="cAttBtn">＋ 添加附件</button>
+      <div id="cAttList" class="hint" style="margin-top:4px"></div>
+    </div>
   </div>
   <div class="msg" id="cMsg"></div>
-  <div class="ft"><button class="btn ghost" data-close>取消</button>
-    <button class="btn main" id="cSend">发送</button></div>
+  <div class="ft">
+    <span class="hint" id="cDraftHint" style="margin-right:auto"></span>
+    <button class="btn ghost" data-close>取消</button>
+    <button class="btn ghost" id="cDraft">存草稿</button>
+    <button class="btn main" id="cSend">发送</button>
+  </div>
 </div></div>
 
 <!-- 邮箱账号 -->
@@ -184,6 +258,36 @@
   </div>
 </div></div>
 
+<!-- 规则 -->
+<div class="modal" id="mRule"><div class="mbox">
+  <h2>收信规则（过滤器）<span class="x" data-close>×</span></h2>
+  <div class="hint">新信进库时自动套用；也可以「先看命中」再决定，或「立即执行」把已有邮件也归一次档。
+    规则只做四类可逆动作：移到文件夹、加星标、标已读、丢垃圾箱。</div>
+  <div id="ruleList" style="margin:12px 0"></div>
+  <div style="border-top:1px solid var(--line);padding-top:12px">
+    <div class="frm-grid">
+      <label>规则名</label><input id="rName" placeholder="例：发票自动归档">
+      <label>发件人含</label><input id="rFrom" placeholder="例：@163.com（可空）">
+      <label>主题含</label><input id="rSub" placeholder="例：发票（可空）">
+      <label>正文含</label><input id="rBody" placeholder="例：对账单（可空）">
+      <label>只对带附件</label><input type="checkbox" id="rAtt" style="width:auto;justify-self:start">
+      <label>移到</label><select id="rMove"></select>
+      <label>其它动作</label>
+      <div style="display:flex;gap:12px;align-items:center;font-size:12px;color:var(--ink-2)">
+        <label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="rStar" style="width:auto">加星标</label>
+        <label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="rSeen" style="width:auto">标已读</label>
+        <label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="rTrash" style="width:auto">丢垃圾箱</label>
+      </div>
+    </div>
+    <div class="ft" style="justify-content:flex-start">
+      <button class="btn" id="rAdd">保存规则</button>
+      <button class="btn ghost" id="rDry">先看命中</button>
+      <button class="btn ghost" id="rRun">立即执行</button>
+    </div>
+    <div class="msg" id="rMsg"></div>
+  </div>
+</div></div>
+
 <!-- 好友 / 联系人 -->
 <div class="modal" id="mFr"><div class="mbox">
   <h2>好友与联系人<span class="x" data-close>×</span></h2>
@@ -201,6 +305,7 @@
   </div>
 </div></div>
 
+<div class="toast" id="toast"></div>
 <script src="/hud/mail.js"></script>
 </body>
 </html>

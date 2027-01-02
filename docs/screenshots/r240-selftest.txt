@@ -1,0 +1,19 @@
+PASS  侧栏含收件箱/星标等夹  ['inbox', 'sent', 'drafts', 'trash', 'starred', 'att', 'all', 'f:1', 'f:2']
+PASS  自定义夹出现在侧栏  ['f:1', 'f:2']
+PASS  未读数落到徽标  1
+PASS  同一会话折叠成一行（角标 2）  ['', '', '2']
+PASS  右栏渲染正文标题  Re: 报价单 R240：铝合金外壳 200 件
+PASS  会话条列出同会话多封  2
+PASS  正文动作条含回复/全部回复/转发  ['回复', '全部回复', '转发', '加星标', '删除']
+PASS  勾选后出现批量条并计数  {'on': True, 'n': '已选 2', 'moveOpts': 7}
+PASS  批量条的目标夹下拉有选项  7
+PASS  批量标已读前后未读徽标  1 → 1
+PASS  写信弹窗含抄送/密送/附件/存草稿  {'on': True, 'cc': True, 'bcc': True, 'att': True, 'draft': True, 'hint': '未保存的草稿会自动存到「草稿」'}
+PASS  手动存草稿有回执   | 草稿 #8
+PASS  草稿夹里有自动存 + 手动存的草稿  2
+PASS  点草稿直接回到写信框并带回收件人  {'on': True, 'to': 'zhang@szzysd.com', 'sub': '试产排产确认'}
+PASS  规则弹窗列出已存规则  ['发票自动归档 \n            ']
+PASS  规则 dry-run 报扫描/命中  扫描 8 封，命中 1 封（未改动任何邮件）
+PASS  搜「发票」命中  ['12 月发票与对账单']
+PASS  无 JS 报错
+ALL PASS
