@@ -373,3 +373,16 @@ R45：`GET /api/evolve/stats` 增 `negatives`（ok=0 样本数）、`neg_tools`�
 - `app/chain_core.send_mail(..., seal_it=True)`：默认行为不变（发一封即出一块），老脚本/老页面不受影响。
 - 前端 `hud/chain3d.html`（`hud/js/chain3d.js`）邮件页签：加「先攒着，稍后一起出块」勾选（`S.batchMail` 粘性，
   刷新面板不复位），并显示「现在有 N 笔已入池、还没出块」的提示。
+
+## R261 · 邮箱附件「直接看内容」
+
+- `GET /api/mail/att/{att_id}/view` —— 把附件拆成能直接看的结构化内容：
+  `{ok, att_id, filename, mime, size, kind}`，`kind` ∈ `sheet`（`sheets[{name,rows,n_cols,truncated}]`）/
+  `doc`（`blocks[{t,p|h|li|table}]`）/ `ppt`（`slides[{i,title,lines}]`）/ `text`（`{text,truncated}`）/
+  `raw`（`raw_kind=image|pdf`，仍走 `/inline`）/ `unsupported` / `old_excel` / `parse_failed`；
+  文件真丢了返回 200 + `{ok:false, error:"file_gone", hint:"…补拉附件…"}`（404 只在记录不存在时）。
+- `POST /api/mail/att/{att_id}/refetch` —— 回 IMAP 重取这封信的原始报文，附件重新落盘；
+  返回 `{ok, att_id(可能变), filename, file_ok}`（`INSERT OR REPLACE` 会换 id，前端要用新 id 再预览）。
+- `app/mail_client.py`：`att_path()` 现在会在「库里绝对路径过期、文件其实还在当前工作目录」时
+  按 `<WORKBENCH_WORKSPACE>/mail_atts/<msg_id>/<文件名>` 找回来并回写库；`repair_att_paths()` 幂等批量校正，
+  在 `app/main.py` lifespan 启动时跑一次（R257 数据目录从 C 搬到 D 之后，8 条附件记录全靠这次校正复活）。

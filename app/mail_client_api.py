@@ -62,6 +62,29 @@ def mail_contact_add(body: dict = Body(...)):
 
 
 # ---------------------------------------------------------------- 附件
+@router.get("/api/mail/att/{att_id}/view")
+def mail_att_view(att_id: int):
+    """R261：附件「直接看」。xlsx/docx/pptx/csv/文本在服务端拆成结构化内容给前端排版；
+    图片/PDF 回 `raw`，前端仍走 inline 让浏览器自己画。文件丢了回 `file_gone`。"""
+    from app import mail_att_view as V
+
+    r = V.view(att_id)
+    if r.get("error") == "not_found":
+        raise HTTPException(404, r)
+    return r
+
+
+@router.post("/api/mail/att/{att_id}/refetch")
+def mail_att_refetch(att_id: int):
+    """附件文件不在了：按这封信回邮箱服务器再拉一次（提示里说的「补拉附件」就是它）。"""
+    from app import mail_att_view as V
+
+    r = V.refetch(att_id)
+    if not r.get("ok"):
+        raise HTTPException(400, r)
+    return r
+
+
 @router.get("/api/mail/att/{att_id}/inline")
 def mail_att_inline(att_id: int):
     """预览用：不给 Content-Disposition: attachment，浏览器直接显示。"""

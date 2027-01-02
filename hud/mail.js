@@ -331,13 +331,15 @@
     return (n / 1024 / 1024).toFixed(2) + ' MB';
   }
 
-  const PREVIEWABLE = /^(image\/|text\/|application\/(pdf|json))|\.(md|txt|log|csv|json|x?html?)$/i;
+  // 能「点开直接看」的：图片/PDF/纯文本，以及 R261 后端能拆成表格或段落的 Office 文件
+  const PREVIEWABLE = /^(image\/|text\/|application\/(pdf|json|vnd\.ms-excel|vnd\.ms-powerpoint|vnd\.openxmlformats-officedocument|vnd\.oasis\.opendocument|rtf|msword))|\.(md|txt|log|csv|tsv|json|x?html?|xlsx|xlsm|docx|pptx|odt|ods|odp)$/i;
+  const ATT_BAD = /^(old_excel|unsupported|parse_failed)$/;   // 后端说「拆不动」，就不要显示「预览」按钮
   function attRow(a) {
     const prev = PREVIEWABLE.test(a.mime || '') || PREVIEWABLE.test(a.filename || '');
     return `<div class="att" data-att="${a.id}">
-      <span class="an" data-prev="${a.id}" title="${prev ? '点一下预览' : '这种文件不能预览，直接下载'}">${esc(a.filename)}</span>
+      <span class="an" data-prev="${a.id}" title="${prev ? '点一下直接看内容' : '这种文件不能预览，直接下载'}">${esc(a.filename)}</span>
       <span class="as">${fmtSize(a.size)}${a.is_inline ? ' · 内嵌' : ''}</span>
-      ${prev ? `<button class="btn ghost sm" data-prev="${a.id}">预览</button>` : ''}
+      ${prev ? `<button class="btn ghost sm" data-prev="${a.id}">直接看</button>` : ''}
       <button class="btn ghost sm" data-atsave="${a.id}">存到文件</button>
       <a class="btn" href="/api/mail/att/${a.id}" download="${esc(a.filename)}">下载</a></div>`;
   }
@@ -401,7 +403,7 @@
         ${needFetch ? '<button class="btn sm ghost" id="rRefetch">补拉附件</button>' : ''}
       </div>
       <div id="atts">${atts.length
-        ? `<div class="atthd">附件 ${atts.length} 个（点名字可预览）</div>` + atts.map(attRow).join('')
+        ? `<div class="atthd">附件 ${atts.length} 个（点名字直接看内容，不用下载）</div>` + atts.map(attRow).join('')
         : ''}</div>
       ${hasHtml
         ? `<iframe class="hdoc" id="rFrame" sandbox="allow-same-origin allow-popups"
@@ -583,7 +585,87 @@
     $('mHead').classList.add('on');
   }
 
-  /* ================================================================ 附件预览 / 存到文件 */
+  /* ================================================================ 附件预览 / 存到文件
+     R261：以前除图片/PDF 外一律 `fetch(inline).text()` 塞进 <pre>，于是
+     ① xlsx 这类二进制变成满屏乱码；② 文件丢了的时候把 `{"detail":{"error":"file_gone"…}}`
+     原样贴进预览框。现在走 /api/mail/att/{id}/view：服务端把 Office 拆成结构化内容，
+     这里排成表格/段落/分页；文件不在就给一张人话卡片 + 「补拉附件」（真的会去服务器再拉一次）。 */
+  function pviewErr(r, attId, name) {
+    const gone = (r && r.error) === 'file_gone';
+    const hint = (r && r.hint) || '这个附件现在打不开。';
+    return `<div class="verr">
+      <b>${gone ? '这个附件的文件不在了' : '不能在这里直接看'}</b>
+      <p>${esc(hint)}</p>
+      <div class="row">
+        ${gone ? '<button class="btn primary sm" data-refetch="' + attId + '">补拉附件</button>' : ''}
+        <a class="btn ghost sm" href="/api/mail/att/${attId}" download="${esc(name)}">下载</a>
+        <button class="btn ghost sm" data-save="${attId}">存到文件…</button>
+      </div>
+      <p class="vnote" style="margin-top:10px">${gone
+        ? '补拉会按这封信的 UID 回邮箱服务器取一次原始报文，附件重新落盘后就能在这里看。'
+        : '这类格式页面里没有渲染器，下载后用本地程序打开最稳。'}</p>
+    </div>`;
+  }
+
+  // 一张表到底有没有「表头」很难猜：报价单这类第一行是大标题（只有一个格子），
+  // 有表头的才是列名。下面按「首行实填格子数 ≥ 一半列数」判表头，否则整张表都当正文。
+  function sheetHead(rows, ncols) {
+    const r0 = rows[0] || [];
+    const filled = r0.filter((c) => String(c || '').trim() !== '').length;
+    const numeric = r0.some((c) => /^-?\d+(\.\d+)?$/.test(String(c || '').trim()));
+    return filled >= 2 && filled >= ncols * 0.5 && !numeric;
+  }
+  function sheetRowsHtml(rows, ncols) {
+    return rows.map((r) => '<tr>' + Array.from({ length: ncols }, (_, k) => {
+      const v = r[k] == null ? '' : String(r[k]);
+      return `<td class="${/^-?[\d.,]+$/.test(v) ? 'n' : ''}">${esc(v)}</td>`;
+    }).join('') + '</tr>').join('');
+  }
+  function vSheet(sheets) {
+    if (!sheets || !sheets.length) return '<div class="vnote">这个工作簿没有内容。</div>';
+    const tabs = sheets.length > 1
+      ? '<div class="vshtabs">' + sheets.map((s, i) =>
+          `<button data-sht="${i}" class="${i === 0 ? 'on' : ''}">${esc(s.name || ('表' + (i + 1)))}</button>`).join('') + '</div>'
+      : '';
+    const tables = sheets.map((s, i) => {
+      const rows = s.rows || [];
+      if (!rows.length) return `<div data-pane="${i}" ${i ? 'style="display:none"' : ''}><div class="vnote">这张表是空的。</div></div>`;
+      const ncols = Math.max(s.n_cols || 0, ...rows.slice(0, 30).map((r) => (r || []).length), 1);
+      const hasHead = sheetHead(rows, ncols);
+      const head = hasHead ? rows[0] : null;
+      const body = hasHead ? rows.slice(1) : rows;
+      return `<div data-pane="${i}" ${i ? 'style="display:none"' : ''}>
+        <table class="vtbl ${hasHead ? '' : 'nohead'}">` +
+        (head ? '<thead><tr>' + Array.from({ length: ncols }, (_, k) =>
+          `<th>${esc(head[k] == null ? '' : head[k])}</th>`).join('') + '</tr></thead>' : '') +
+        '<tbody>' + sheetRowsHtml(body, ncols) + '</tbody></table>' +
+        `${s.truncated ? '<div class="vnote">内容较长，这里只显示前面一部分；完整内容见「下载」。</div>' : ''}</div>`;
+    }).join('');
+    return '<div class="vwrap">' + tabs + tables + '</div>';
+  }
+
+  function vDoc(blocks) {
+    let html = '<div class="vwrap vdoc">';
+    let listOpen = false;
+    for (const b of (blocks || [])) {
+      if (b.t !== 'li' && listOpen) { html += '</ul>'; listOpen = false; }
+      if (b.t === 'h') html += `<h4>${esc(b.text)}</h4>`;
+      else if (b.t === 'li') { if (!listOpen) { html += '<ul>'; listOpen = true; } html += `<li>${esc(b.text)}</li>`; }
+      else if (b.t === 'table') {
+        html += '<table class="vtbl"><tbody>' + (b.rows || []).map((r) =>
+          '<tr>' + r.map((c) => `<td>${esc(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table>';
+      } else html += `<p>${esc(b.text)}</p>`;
+    }
+    if (listOpen) html += '</ul>';
+    return html + '</div>';
+  }
+
+  function vPpt(slides) {
+    return '<div class="vwrap vppt">' + (slides || []).map((s) =>
+      `<div class="sl"><b>${esc(s.title || ('第 ' + s.i + ' 页'))}</b>` +
+      (s.lines || []).map((t) => `<i>${esc(t)}</i>`).join('') + '</div>').join('') + '</div>';
+  }
+
   async function previewAtt(attId) {
     const row = (CUR && (await jget('/api/mail/msg/' + CUR)).atts || []).find((a) => a.id === attId);
     const name = row ? row.filename : ('附件 ' + attId);
@@ -594,21 +676,71 @@
     $('pDown').download = name;
     $('pSave').onclick = () => { $('mPrev').classList.remove('on'); openSave(attId); };
     const body = $('pBody');
+    body.className = 'pbody';
     body.innerHTML = '<div class="empty">打开中…</div>';
     $('mPrev').classList.add('on');
     const url = '/api/mail/att/' + attId + '/inline';
-    if (/^image\//i.test(mime)) {
+
+    const r = await jget('/api/mail/att/' + attId + '/view').catch(() => null);
+    // 老接口兜不住时（后端没起 / 网络断）按 mime 退回直接 inline
+    if (!r) {
+      if (/^image\//i.test(mime)) body.innerHTML = `<img src="${url}" alt="${esc(name)}">`;
+      else body.innerHTML = pviewErr({error: 'view_unavailable',
+        hint: '读不到这份附件的解析结果（服务可能没起）。'}, attId, name);
+      bindPrevActions(body, attId, name);
+      return;
+    }
+    if (!r.ok) return void (body.innerHTML = pviewErr(r, attId, name), bindPrevActions(body, attId, name));
+
+    const k = r.kind;
+    if (k === 'sheet') body.innerHTML = vSheet(r.sheets);
+    else if (k === 'doc') body.innerHTML = vDoc(r.blocks) + (r.note ? `<div class="vnote">${esc(r.note)}</div>` : '');
+    else if (k === 'ppt') body.innerHTML = vPpt(r.slides) + (r.note ? `<div class="vnote">${esc(r.note)}</div>` : '');
+    else if (k === 'text') {
+      body.innerHTML = `<pre>${esc(r.text || '')}</pre>` +
+        (r.truncated ? '<div class="vnote" style="padding:0 12px 10px">内容较长，只显示前面一部分。</div>' : '');
+    } else if (k === 'raw' && r.raw_kind === 'image') {
+      body.classList.add('center');
       body.innerHTML = `<img src="${url}" alt="${esc(name)}">`;
-    } else if (/pdf/i.test(mime) || /\.pdf$/i.test(name)) {
+    } else if (k === 'raw' && r.raw_kind === 'pdf') {
       body.innerHTML = `<iframe src="${url}"></iframe>`;
     } else {
-      try {
-        const t = await fetch(url).then((x) => x.text());
-        body.innerHTML = `<pre>${esc(t.slice(0, 200000))}</pre>`;
-      } catch (e) {
-        body.innerHTML = '<div class="empty">这个文件不能在这里预览，点下面「下载」。</div>';
-      }
+      body.innerHTML = `<pre>${esc((r.text || r.hint || ''))}</pre>`;
     }
+    // 工作表切换
+    body.querySelectorAll('[data-sht]').forEach((b) => {
+      b.onclick = () => {
+        body.querySelectorAll('[data-sht]').forEach((x) => x.classList.toggle('on', x === b));
+        body.querySelectorAll('[data-pane]').forEach((p) => {
+          p.style.display = (+p.dataset.pane === +b.dataset.sht) ? '' : 'none';
+        });
+      };
+    });
+    bindPrevActions(body, attId, name);
+  }
+
+  // 预览里两个兜底动作：补拉附件（真去服务器再拉一次）、存到文件
+  function bindPrevActions(body, attId, name) {
+    body.querySelectorAll('[data-refetch]').forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true; b.textContent = '拉取中…';
+        const r0 = await jpost('/api/mail/att/' + attId + '/refetch', {}).catch(() => null);
+        // 后端出错时是 HTTPException(400, {...})，FastAPI 会包一层 detail，这里摊平
+        const r = r0 && r0.detail ? Object.assign({ok: false}, r0.detail) : r0;
+        if (!r || !r.ok) {
+          b.disabled = false; b.textContent = '补拉附件';
+          body.insertAdjacentHTML('afterbegin',
+            `<div class="verr"><b>补拉没成功</b><p>${esc((r && (r.error || r.hint)) || '请求失败')}。可以稍后再试，或直接下载原邮件。</p></div>`);
+          return;
+        }
+        // 落盘后 att id 可能变（INSERT OR REPLACE），用返回的新 id 再预览一次
+        $('mPrev').classList.remove('on');
+        previewAtt(r.att_id || attId);
+      };
+    });
+    body.querySelectorAll('[data-save]').forEach((b) => {
+      b.onclick = () => { $('mPrev').classList.remove('on'); openSave(+b.dataset.save); };
+    });
   }
 
   let SAVE_ATT = 0;

@@ -210,13 +210,43 @@
     text-align: left; word-break: break-all; }
   .hd td:first-child { color: var(--ink-3); width: 116px; white-space: nowrap; }
 
-  .preview { max-width: min(92vw, 1040px); max-height: 90vh; }
+  .preview { max-width: min(94vw, 1120px); max-height: 90vh; }
   .preview .pbody { background: #0a1322; border: 1px solid var(--line); border-radius: 10px;
-    overflow: auto; max-height: 74vh; display: flex; align-items: center; justify-content: center; }
+    overflow: auto; max-height: 74vh; display: block; }
+  .preview .pbody.center { display: flex; align-items: center; justify-content: center; }
   .preview .pbody img { max-width: 100%; max-height: 72vh; display: block; }
   .preview .pbody iframe { width: 100%; height: 72vh; border: 0; }
   .preview .pbody pre { margin: 0; padding: 12px; font-size: 12px; color: var(--ink-2);
     white-space: pre-wrap; word-break: break-word; width: 100%; }
+
+  /* R261 附件「直接看」：表格 / 工作表标签 / Word 段落 / PPT 分页 / 兜底提示 */
+  .preview .vwrap { padding: 10px 12px; }
+  .preview .vshtabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .preview .vshtabs button { font: inherit; font-size: 11.5px; padding: 4px 10px; cursor: pointer;
+    border-radius: 7px; border: 1px solid var(--line); background: #0b1526; color: var(--ink-2); }
+  .preview .vshtabs button.on { background: rgba(47,107,255,.20); border-color: rgba(47,107,255,.5);
+    color: #eaf1ff; }
+  .preview table.vtbl { border-collapse: collapse; font-size: 12px; }
+  .preview table.vtbl th, .preview table.vtbl td { border: 1px solid rgba(96,165,250,.18);
+    padding: 4px 8px; text-align: left; vertical-align: top; max-width: 340px;
+    overflow: hidden; text-overflow: ellipsis; }
+  .preview table.vtbl tr:first-child th { background: rgba(96,165,250,.10); color: #dbe8ff;
+    font-weight: 600; position: sticky; top: 0; }
+  .preview table.vtbl td.n { text-align: right; color: var(--ink-2); }
+  .preview .vnote { color: var(--ink-3); font-size: 11px; margin-top: 6px; }
+  .preview .vdoc p { margin: 0 0 9px; font-size: 12.5px; line-height: 1.75; color: var(--ink); }
+  .preview .vdoc h4 { margin: 14px 0 7px; font-size: 13.5px; color: #eaf1ff; }
+  .preview .vdoc ul { margin: 0 0 9px; padding-left: 20px; }
+  .preview .vdoc li { font-size: 12.5px; line-height: 1.75; }
+  .preview .vppt .sl { border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px;
+    margin-bottom: 8px; background: #0b1526; }
+  .preview .vppt .sl b { display: block; font-size: 12.5px; color: #eaf1ff; margin-bottom: 5px; }
+  .preview .vppt .sl i { display: block; font-style: normal; font-size: 12px; color: var(--ink-2);
+    line-height: 1.7; }
+  .preview .verr { padding: 16px 14px; }
+  .preview .verr b { display: block; color: #ffd98a; font-size: 13px; margin-bottom: 6px; }
+  .preview .verr p { margin: 0 0 10px; color: var(--ink-2); font-size: 12px; line-height: 1.75; }
+  .preview .verr .row { display: flex; gap: 8px; flex-wrap: wrap; }
   .signlist .s { border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px;
     margin-bottom: 8px; }
   .signlist .s .sn { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink); }

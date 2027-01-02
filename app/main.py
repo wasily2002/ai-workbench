@@ -27,6 +27,13 @@ async def lifespan(app):
     except Exception as e:
         logger.error("schema guard skip: %s", e)
     try:
+        from app import mail_client
+        n = mail_client.repair_att_paths()
+        if n:
+            logger.warning("附件路径校正：%s 条（工作目录搬过后库里的绝对路径过期）", n)
+    except Exception as e:
+        logger.warning("att path repair skip: %s", e)
+    try:
         from app.tasks_boot import start_all
         await start_all()
         logger.info("background tasks started")

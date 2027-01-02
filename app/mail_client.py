@@ -12,12 +12,14 @@
 from __future__ import annotations
 
 import base64
+import os
 import shutil
 from pathlib import Path
 
 from app.db import get_conn
 
 MAX_SIG_BYTES = 200 * 1024
+HOME = Path(os.path.expanduser(os.getenv("WORKBENCH_WORKSPACE", "~/.ai-workbench")))
 
 
 # ---------------------------------------------------------------- 签名
@@ -160,15 +162,52 @@ def contact_add(email: str, name: str = "") -> dict:
 
 
 # ---------------------------------------------------------------- 附件：预览 / 存到文件
+def _rebased(p: Path, msg_id: int) -> Path | None:
+    """库里的附件路径是**绝对路径**，工作目录一搬（R257 从 C 盘搬到 D 盘）就全指向老家。
+    文件确实还在、只是前缀过期时，按 `<工作目录>/mail_atts/<msg_id>/<文件名>` 找回来。"""
+    cand = HOME / "mail_atts" / str(msg_id) / p.name
+    return cand if cand.exists() else None
+
+
+def repair_att_paths() -> int:
+    """把 mail_atts.path 里过期的绝对前缀改写成当前工作目录（幂等，只改真的找得到的）。"""
+    n = 0
+    with get_conn() as c:
+        rows = c.execute("SELECT id, msg_id, path FROM mail_atts").fetchall()
+        for r in rows:
+            p = Path(r["path"] or "")
+            if not r["path"] or p.exists():
+                continue
+            fixed = _rebased(p, int(r["msg_id"]))
+            if not fixed:
+                continue
+            c.execute("UPDATE mail_atts SET path=? WHERE id=?", (str(fixed), r["id"]))
+            n += 1
+        c.commit()
+    return n
+
+
 def att_path(att_id: int) -> tuple[Path | None, dict]:
     with get_conn() as c:
         a = c.execute("SELECT * FROM mail_atts WHERE id=?", (att_id,)).fetchone()
     if not a:
         return None, {"error": "not_found"}
     p = Path(a["path"] or "")
-    if not p.exists():
-        return None, {"error": "file_gone", "hint": "附件文件不在了，对这封邮件「补拉附件」再试"}
-    return p, dict(a)
+    if p.exists():
+        return p, dict(a)
+    fixed = _rebased(p, int(a["msg_id"])) if a["path"] else None
+    if fixed:
+        # 顺手把库里的路径改对，下次不用再找一遍
+        try:
+            with get_conn() as c:
+                c.execute("UPDATE mail_atts SET path=? WHERE id=?", (str(fixed), att_id))
+                c.commit()
+        except Exception:
+            pass
+        d = dict(a)
+        d["path"] = str(fixed)
+        return fixed, d
+    return None, {"error": "file_gone", "hint": "附件文件不在了，对这封邮件「补拉附件」再试"}
 
 
 def save_att(att_id: int, dest_dir: str) -> dict:
