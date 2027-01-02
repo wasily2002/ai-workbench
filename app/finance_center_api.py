@@ -5,7 +5,7 @@
 """
 from fastapi import APIRouter, Depends, HTTPException
 
-from app import finance_center, fx, stepup
+from app import finance_center, fx, fx_source, stepup
 from app.rbac import require_dep
 from app.tax_rules import TaxError, all_rules, CURRENCIES, resolve, split_tax, from_minor, to_minor
 
@@ -61,6 +61,22 @@ def tax_quote(body: dict):
 @router.get("/api/finance/fx")
 def fx_list(limit: int = 100):
     return {"base_currency": fx.base_currency(), "rates": fx.list_rates(limit)}
+
+
+@router.get("/api/finance/fx/live")
+def fx_live():
+    """真实汇率源状态。顺手做「过期就在后台拉一次」，所以首屏不会被外网卡住。"""
+    kicked = fx_source.refresh_in_background_if_stale()
+    return {**fx_source.status(), "background_refresh": kicked}
+
+
+@router.post("/api/finance/fx/refresh")
+def fx_refresh(user_id: int = Depends(require_dep("finance:settle"))):
+    """强制拉一次真实汇率并落库。手工改过的行不会被覆盖（见 fx_source.apply）。"""
+    res = fx_source.refresh(force=True)
+    if not res.get("ok"):
+        raise HTTPException(502, "fx_source_unreachable: " + str(res.get("error") or ""))
+    return {"operator": user_id, **res}
 
 
 @router.post("/api/finance/fx")

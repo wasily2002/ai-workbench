@@ -141,6 +141,11 @@
     <h2>汇率</h2>
     <div class="why">外币开票要折成本位币入账，汇率必须按业务日记一条，否则报表口径会漂。
       改汇率需要「分账/结算」权限，点保存会校验权限与二次验证。</div>
+    <div class="form" style="margin-top:4px">
+      <span id="fxLivePill" class="pill">汇率源：读取中</span>
+      <button id="btnFxLive" class="sm">立即拉取真实汇率</button>
+    </div>
+    <div class="hint" id="fxLiveNote" style="margin-bottom:8px"></div>
     <div class="scroll"><table id="fxList"><thead><tr>
       <th>基准</th><th>报价</th><th>汇率</th><th>生效日</th><th>来源</th>
     </tr></thead><tbody></tbody></table></div>
@@ -285,10 +290,59 @@
     const j = await japi('GET', '/api/finance/fx');
     const tb = $('fxList').querySelector('tbody');
     tb.innerHTML = (j.rates || []).map((r) => `<tr><td>${r.base}</td><td>${r.quote}</td>
-      <td>${r.rate}</td><td>${r.as_of}</td><td>${r.source || ''}</td></tr>`).join('') ||
+      <td>${r.rate}</td><td>${r.as_of}</td><td>${srcBadge(r.source)}</td></tr>`).join('') ||
       '<tr><td colspan="5" class="hint">还没有汇率记录。</td></tr>';
     $('fxNote').textContent = '本位币：' + j.base_currency +
       '。外币金额按「不晚于开票日」的最近一条折算；缺的就是要补的。';
+  }
+
+  // —— 汇率源（真实报价 vs 演示值，必须一眼看出）——
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g,
+    (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
+
+  function srcBadge(src) {
+    const s = String(src || '');
+    if (s.indexOf('live:') === 0) return `<span class="pill ok">真实 ${esc(s.slice(5))}</span>`;
+    if (s.indexOf('seed:') === 0) return `<span class="pill bad">演示值（${esc(s.slice(5))} 手填）</span>`;
+    if (s.indexOf('manual') === 0) return `<span class="pill warn">手工校正</span>`;
+    return esc(s || '—');
+  }
+
+  function renderFxLive(s) {
+    const pill = $('fxLivePill'), note = $('fxLiveNote');
+    if (s.ok) {
+      pill.textContent = '汇率源：' + s.provider + ' · 真实报价';
+      pill.className = 'pill ok';      note.innerHTML = `报价日 <b>${s.as_of || '—'}</b>（提供方公布日，也是记账取数的日期）·
+        最近拉取 ${s.fetched_at || '—'}（${s.age_hours == null ? '—' : s.age_hours + ' 小时前'}，
+        ${s.ttl_hours} 小时自动续拉）· 真实源币种 ${s.live.length} 个` +
+        (s.manual.length ? ` · 手工校正 ${s.manual.join('、')}` : '') +
+        (s.missing.length ? ` · <span class="bad">还缺 ${s.missing.join('、')}</span>` : '') +
+        (s.seeded.length ? `<br><span class="bad">仍有演示值：${s.seeded.join('、')}，请点上面按钮拉真实汇率。</span>` : '');
+    } else {
+      pill.textContent = '汇率源：没拉到';
+      pill.className = 'pill bad';
+      note.innerHTML = `真实汇率源这次没取到（${esc(s.error || '未知原因')}）。
+        库里的汇率仍按最后一次成功的数据用，不会悄悄换成演示值；
+        下面「来源」列写 <b class="bad">演示值</b> 的行就是手填的种子，资方问起来必须能说清。` +
+        (s.seeded.length ? ` <br>仍是演示值：${s.seeded.join('、')}。` : '');
+    }
+  }
+
+  async function loadFxLive() {
+    try { renderFxLive(await japi('GET', '/api/finance/fx/live')); }
+    catch (e) { $('fxLiveNote').textContent = '汇率源状态读取失败：' + e.message; }
+  }
+
+  async function pullFxLive() {
+    const btn = $('btnFxLive'); btn.disabled = true; btn.textContent = '拉取中…';
+    try {
+      const s = await japi('POST', '/api/finance/fx/refresh');
+      renderFxLive(s); await loadFx(); await loadOverview();
+      toast(`已写入 ${s.written} 条真实汇率（报价日 ${s.as_of}）`);
+    } catch (e) {
+      toast('拉取失败：' + e.message);
+      await loadFxLive();
+    } finally { btn.disabled = false; btn.textContent = '立即拉取真实汇率'; }
   }
 
   async function boot() {
@@ -299,7 +353,8 @@
       fillSelects();
     } catch (e) { toast('规则读取失败：' + e.message); }
     await Promise.all([loadOverview().catch((e) => toast('总览失败：' + e.message)),
-                       loadInvoices().catch(() => {}), loadFx().catch(() => {})]);
+                       loadInvoices().catch(() => {}), loadFx().catch(() => {}),
+                       loadFxLive().catch(() => {})]);
   }
 
   // —— 试算（开票前的那一步，同一套规则）——

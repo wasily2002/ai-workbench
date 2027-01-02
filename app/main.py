@@ -60,8 +60,15 @@ async def lifespan(app):
     except Exception as e:
         logger.warning("plugin tick loop skip: %s", e)
     try:
-        # R40：OCR 首次调用要初始化 onnxruntime（实测冷启动 ~45 s），
-        # 放到后台线程预热，别让第一个拖扫描件的人白等
+        # R254：汇率真实源。报价方按日更新，服务起来顺手拉一次（缓存 6 小时内不重复拉），
+        # 免得报表要等「有人打开财务页」才有真实汇率。外网不可达时只写失败状态，不影响启动。
+        from app import fx_source
+        if fx_source.refresh_in_background_if_stale():
+            logger.info("fx live refresh scheduled")
+    except Exception as e:
+        logger.warning("fx live refresh skip: %s", e)
+    try:
+        # R40：OCR 首次调用要初始化 onnxruntime（实测冷启动 ~45 s），        # 放到后台线程预热，别让第一个拖扫描件的人白等
         if os.getenv("OCR_WARMUP", "1") not in ("0", "false"):
             def _warm():
                 try:
