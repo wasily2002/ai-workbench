@@ -94,14 +94,15 @@
 #hudNav .grow{flex:1;overflow:auto}
 #hudNav .morebox{margin:2px 8px 6px;border-top:1px solid rgba(96,165,250,.14);padding-top:2px;
   max-height:calc(100vh - 320px);overflow:auto}
-/* 分组标题是「路的标签」，不是菜单项：比项小一号、比项暗一档、字距拉开一点。
-   之前它 10.5px + 字距 .8px，中文字形在亚像素尺寸被取整后反而比 12px 的项看起来更大，
-   于是「世界 / 沟通 / 创作 / 经营 / 系统」读起来像一级菜单，和「我的星球 / 室内」抢视线。 */
-#hudNav .morebox>b{display:block;color:#46597a;font-size:10px;font-weight:500;
-  letter-spacing:1.4px;padding:10px 8px 2px}
+/* R259 曾把分组标题压到 10px（按「标签是路的标签、不该跟菜单项抢视线」的通用规则）。
+   R264 用户明确改口：分组标题要**比项大**——「世界」必须比下面的「我的星球」显眼，
+   分组名才是这一片的分类，项是它下面的具体页面。所以这里反过来：标签 15px/600 更亮，
+   项保持 12.5px 略暗。别再把这条改回去。 */
+#hudNav .morebox>b{display:block;color:#c3d5f2;font-size:15px;font-weight:600;
+  letter-spacing:.4px;padding:12px 8px 5px;line-height:1.2}
 #hudNav .morebox .grp{display:grid;grid-template-columns:1fr 1fr;gap:1px 2px}
 #hudNav .morebox a{display:block;height:27px;line-height:27px;padding:0 8px;border-radius:6px;
-  color:#9ab0d0;text-decoration:none;white-space:nowrap;overflow:hidden;
+  color:#93a9c9;text-decoration:none;white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis;font-size:12.5px}
 #hudNav .morebox a:hover{background:rgba(96,165,250,.08);color:var(--wb-ink-hi)}
 #hudNav .morebox a.on{color:#cfe0ff}
